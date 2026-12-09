@@ -58,6 +58,7 @@ import { radarStore } from './store'
 import { createTaskWriter } from './task-writer'
 import { createTriage, type Launched } from './triage'
 import { createFlows, flowWorld } from './workflows'
+import { portProbe } from './ports'
 
 const exists = (path: string): Promise<boolean> =>
   access(path).then(
@@ -286,9 +287,11 @@ async function activate(ctx: PluginCtx) {
     token: () => ctx.githubToken(),
     fetch: (url, init) => fetch(url, init),
   })
+  const ports = portProbe()
   const flows = createFlows({
     store,
     world,
+    ports,
     now: Date.now,
     // Merged, and so (until deploys are watched) deployed: closed as
     // Radar's own close, its Dash task archived first, both undone by the
@@ -389,6 +392,8 @@ async function activate(ctx: PluginCtx) {
       hook: heard,
       dash,
       flows: world,
+      ports,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       now: Date.now,
       addTask,
       writer,

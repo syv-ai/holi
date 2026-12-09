@@ -136,9 +136,18 @@ export interface Evidence {
   }
   /** The code review's result, once it reported. */
   review?: { ok: boolean; text: string; at: string }
+  /** A Dash task on the pull request's own branch, found by it when the
+   *  item has no Dash task of its own (`branchTaskOf`). Evidence for the
+   *  preview at Pull request and Merge only: it never moves a step, starts
+   *  nothing by itself, and is never archived with the item. */
+  branchTask?: string
   /** The task's services that run (`dashctl services list`, those with a
-   *  run command): the preview. */
-  services?: { label: string; port?: number; url?: string; running: boolean }[]
+   *  run command): the preview. At Pull request and Merge, those of the
+   *  Dash task `previewTaskOf` names. `running`: Dash runs it; `live`:
+   *  something answers on its port (Dash's probe). Never one for the
+   *  other: a port that answers while Dash does not run the service is
+   *  somebody else's. */
+  services?: { label: string; port?: number; url?: string; running: boolean; live: boolean }[]
   /** The person said the preview is fine. */
   tested?: { at: string }
   /** The review's verdict could not be read from the task's terminal (a
@@ -197,6 +206,10 @@ export interface FlowView {
   /** The line says nothing the item's own reason does not ("Not started"):
    *  the card and the ranking keep the item's reason. */
   quiet?: true
+  /** A second place, beside `place`, at Pull request and Merge: the dev
+   *  preview of the work's Dash task, when its services include a frontend
+   *  (`radar.where` with `preview`). Where it is, in words. */
+  preview?: { label: 'Open the preview'; running: boolean; where: string }
 }
 
 /** What an item needs to say which workflow it follows. */
@@ -314,11 +327,75 @@ const autoReview = (dash: Evidence['dash']): boolean =>
 const hasPreview = (ev: Evidence): boolean | undefined =>
   ev.services === undefined ? undefined : ev.services.length > 0
 
-/** The service a person tests in: the frontend, by its label, else the
- *  first that runs. */
-export function previewOf(ev: Evidence): NonNullable<Evidence['services']>[number] | undefined {
-  const services = ev.services ?? []
-  return services.find((s) => /front|web|ui|client|app|site/i.test(s.label)) ?? services[0]
+type Service = NonNullable<Evidence['services']>[number]
+
+/** The service a person tests in by its label: the frontend. */
+export function frontendOf(ev: Evidence): Service | undefined {
+  return (ev.services ?? []).find((s) => /front|web|ui|client|app|site/i.test(s.label))
+}
+
+/** The service a person tests in: the frontend, else the first that runs. */
+export function previewOf(ev: Evidence): Service | undefined {
+  return frontendOf(ev) ?? ev.services?.[0]
+}
+
+/** The services the preview needs running behind it, by their label: a
+ *  backend, an API, a server. Only those with a run command are services
+ *  at all, so a database Dash cannot start is never among them. */
+export function backendsOf(ev: Evidence, preview: Service): Service[] {
+  return (ev.services ?? []).filter((s) => s !== preview && /back|api|server/i.test(s.label))
+}
+
+/** The Dash task whose preview is offered: the item's own, unless archived,
+ *  else the one found on its pull request's branch. */
+export function previewTaskOf(ev: Evidence): string | undefined {
+  return ev.dash !== undefined && ev.dash.archived !== true ? ev.dash.task : ev.branchTask
+}
+
+/** A Dash task as the branch lookup sees it. */
+export interface BranchCandidate {
+  task: string
+  branch?: string
+  repo?: string
+  archived?: boolean
+}
+
+/**
+ * The Dash task on a pull request's own branch, for its preview: one in the
+ * same repository (both known), on exactly its head branch, which is not a
+ * default branch, and not archived. Only for a pull request or a review of
+ * one; the first listed when Dash has more than one there.
+ */
+export function branchTaskOf(
+  item: { kind: SignalKind; repo?: string; branch?: string },
+  tasks: readonly BranchCandidate[],
+): string | undefined {
+  if (item.kind !== 'pull-request' && item.kind !== 'review') return undefined
+  const { repo, branch } = item
+  if (repo === undefined || branch === undefined || branch === '' || isDefaultBranch(branch)) {
+    return undefined
+  }
+  return tasks.find(
+    (t) =>
+      t.archived !== true &&
+      t.branch === branch &&
+      t.repo !== undefined &&
+      t.repo.toLowerCase() === repo.toLowerCase(),
+  )?.task
+}
+
+/** Where a service is, in words: its address, its port, else its name. */
+const whereOf = (s: Service): string =>
+  s.url ?? (s.port === undefined ? s.label : `localhost:${s.port}`)
+
+/** The preview offered beside the step's place, at Pull request and Merge:
+ *  only with a Dash task to run it and a frontend among its services. */
+function previewAt(step: StepId, ev: Evidence): FlowView['preview'] {
+  if (step !== 'pr' && step !== 'merge') return undefined
+  if (previewTaskOf(ev) === undefined) return undefined
+  const front = frontendOf(ev)
+  if (front === undefined) return undefined
+  return { label: 'Open the preview', running: front.running, where: whereOf(front) }
 }
 
 /** Whether the person put the item on its step by hand. */
@@ -789,8 +866,7 @@ function nowAt(item: { kind: SignalKind }, state: WorkflowState, ev: Evidence): 
           place: d === undefined ? null : 'dash',
         }
       }
-      const where =
-        preview.url ?? (preview.port === undefined ? preview.label : `localhost:${preview.port}`)
+      const where = whereOf(preview)
       return {
         ball: 'you',
         line: preview.running ? `Test it at ${where}` : `Start the preview and test it at ${where}`,
@@ -857,6 +933,7 @@ export function stepView(
   const at = nowAt(item, state, evidence)
   const note = state.note?.step === state.step ? state.note : undefined
   const moved = state.history.at(-1)
+  const preview = previewAt(step.id, evidence)
   return {
     workflow: state.workflow,
     step: step.id,
@@ -871,5 +948,6 @@ export function stepView(
     ...(note === undefined ? {} : { note }),
     ...(moved === undefined ? {} : { movedBy: moved.by, movedAt: moved.at }),
     ...(at.quiet === true ? { quiet: true as const } : {}),
+    ...(preview === undefined ? {} : { preview }),
   }
 }

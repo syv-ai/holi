@@ -21,6 +21,7 @@ import { activeRemoteAtom } from '@/plugin-api'
 import { viewItems, type Item } from '../../shared/rank'
 import type { StepAction, StepId, WorkflowId } from '../../shared/workflow'
 import { radarCap } from '../radar-cap'
+import { refusalToast } from '../refusal-toast'
 import { message, radarAtom } from '../state'
 import { useUndoToast } from '../undo-toast'
 import { useScope } from '../use-scope'
@@ -89,7 +90,7 @@ export function useStepAction(): (item: Item) => Promise<void> {
       settle(await radarCap.state(remote), item.id)
       toast(DID[action.id], { description: item.title })
     } catch (e) {
-      toast(`Could not do that: ${action.label}: ${message(e)}`, { description: item.title })
+      refusalToast(`Could not do that: ${action.label}`, e, item.title)
     } finally {
       pending.current.delete(item.id)
     }

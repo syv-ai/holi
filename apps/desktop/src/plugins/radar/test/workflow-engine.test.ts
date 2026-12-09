@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { JsonFileStore } from '../../../main/plugin-api'
+import type { PortHolder } from '../main/ports'
 import { createRadar } from '../main/radar'
 import type { Triage } from '../main/triage'
 import { createFlows, flowWorld, type FlowWorld } from '../main/workflows'
@@ -74,6 +75,8 @@ function setup(
     services?: Evidence['services']
     state?: Partial<RadarState>
     finish?: (item: Item, task: string | undefined) => Promise<void>
+    /** Who holds which port on this machine. */
+    held?: Record<number, PortHolder>
   } = {},
 ) {
   let now = NOW
@@ -133,8 +136,14 @@ function setup(
         ])
       },
       startService: async (task, label) => void calls.push(['start', task, label]),
+      serviceOutput: async () => '',
+      taskPath: async () => '/worktrees/d1',
       merge: async () => undefined,
     } as FlowWorld,
+    ports: {
+      holder: async (port) => over.held?.[port] ?? null,
+      answers: async (port) => over.held?.[port] !== undefined,
+    },
     finish: over.finish ?? (async (item, task) => void calls.push(['finish', item.id, task])),
     log: (m) => calls.push(['log', m]),
   })
@@ -172,7 +181,7 @@ describe('a pass', () => {
 
   it('moves Build on, then starts the review once, marked before it is sent', async () => {
     const { flows, store, calls, later } = setup({
-      services: [{ label: 'Frontend', running: false }],
+      services: [{ label: 'Frontend', running: false, live: false }],
     })
     await flows.pass([issue])
     later(60_000)
@@ -190,6 +199,25 @@ describe('a pass', () => {
     expect(calls.filter((c) => c[0] === 'start')).toEqual([['start', 'd1', 'Frontend']])
   })
 
+  it('starts no preview on a port somebody else holds, and says so', async () => {
+    const { flows, calls, later } = setup({
+      services: [
+        { label: 'Backend', port: 10300, running: false, live: false },
+        { label: 'Frontend', port: 7473, running: false, live: false },
+      ],
+      held: { 10300: { pid: 49443, command: 'python3.1', cwd: '/worktrees/other' } },
+    })
+    await flows.pass([issue])
+    later(60_000)
+    await flows.pass([issue])
+    await flows.pass([issue])
+    expect(calls.filter((c) => c[0] === 'start')).toEqual([])
+    expect(calls).toContainEqual([
+      'log',
+      expect.stringContaining('Port 10300 (Backend) is already in use'),
+    ])
+  })
+
   it('reads the verdict from the task and moves on to Test', async () => {
     const { flows, store, world, later } = setup()
     await flows.pass([issue])
@@ -197,7 +225,7 @@ describe('a pass', () => {
     await flows.pass([issue])
     const nonce = reviewNonce(store.value().workflows['github:I1']!)
     world.output = `…\n⏺ RADAR-REVIEW ${nonce}: pass — ready`
-    world.services = [{ label: 'Frontend', running: true }]
+    world.services = [{ label: 'Frontend', running: true, live: true }]
     await flows.pass([issue])
     expect(store.value().workflows['github:I1']).toMatchObject({ step: 'test' })
   })
@@ -464,6 +492,77 @@ describe('the steps drawn', () => {
       action: { id: 'merge' },
     })
     expect([...folded]).toEqual(['github:P7'])
+  })
+
+  it('offers the preview of the Dash task on a pull request’s branch, and nothing more', async () => {
+    const stopped = {
+      id: 'dash:d1',
+      source: 'dash' as const,
+      kind: 'dash-task' as const,
+      title: 'Fix the login',
+      at: iso(NOW),
+      version: 'stopped|',
+      dashState: 'stopped' as const,
+      branch: 'fix-login',
+      repo: 'o/r',
+    }
+    const { flows, store, calls, world } = setup({
+      pr: openPr,
+      services: [
+        { label: 'Backend', port: 10300, running: false, live: false },
+        { label: 'Frontend', port: 7473, running: false, live: false },
+      ],
+      // The pull request was opened elsewhere: no Dash task of its own.
+      state: { dashLinks: {}, signals: { dash: [stopped] } },
+    })
+    await flows.pass([prItem])
+    await flows.pass([prItem])
+    expect(store.value().workflows['github:P7']).toMatchObject({ step: 'merge', pr: 7 })
+    expect(flows.evidence(prItem, store.value())).toMatchObject({ branchTask: 'd1' })
+    expect(flows.evidence(prItem, store.value()).dash).toBeUndefined()
+    const view = flows.flows([prItem], store.value()).byItem.get('github:P7')
+    expect(view).toMatchObject({
+      step: 'merge',
+      action: { id: 'merge' },
+      place: { kind: 'github' },
+      preview: { label: 'Open the preview', running: false, where: 'localhost:7473' },
+    })
+    // Its task is told nothing and nothing is started by itself.
+    expect(calls.filter((c) => c[0] === 'ask' || c[0] === 'start')).toEqual([])
+    // Merged, the item closes; the task on its branch is not its to archive.
+    world.pr = { ...openPr, state: 'merged' }
+    await flows.pass([prItem])
+    await flows.pass([prItem])
+    expect(calls.filter((c) => c[0] === 'finish')).toEqual([['finish', 'github:P7', undefined]])
+  })
+
+  it('finds no Dash task on a pull request’s branch in another repository', async () => {
+    const { flows, store } = setup({
+      pr: openPr,
+      services: [{ label: 'Frontend', port: 7473, running: false, live: false }],
+      state: {
+        dashLinks: {},
+        signals: {
+          dash: [
+            {
+              id: 'dash:d1',
+              source: 'dash',
+              kind: 'dash-task',
+              title: 'x',
+              at: iso(NOW),
+              version: 'idle|',
+              dashState: 'idle',
+              branch: 'fix-login',
+              repo: 'o/other',
+            },
+          ],
+        },
+      },
+    })
+    await flows.pass([prItem])
+    await flows.pass([prItem])
+    expect(flows.evidence(prItem, store.value()).branchTask).toBeUndefined()
+    expect(flows.flows([prItem], store.value()).byItem.get('github:P7')?.preview).toBeUndefined()
   })
 })
 

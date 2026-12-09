@@ -593,7 +593,10 @@ the work, only that one closed comes back as "Closed without merging".
 
 **After each sweep** Radar reads what each step needs (`gather`): the Dash task's state (from the
 state), the item's pull request, the task's services (`dashctl services list`, those with a run
-command), whether its worktree holds work, and at Review, once the task has finished its turn, its
+command; at Review and Test, and at Pull request and Merge for the preview below), each with
+whether Dash runs it and whether its port answers, kept apart (a port that answers while Dash does
+not run the service is somebody else's: another worktree's dev server left running), whether its
+worktree holds work, and at Review, once the task has finished its turn, its
 terminal (`dashctl tasks output`). The pull requests are one GitHub GraphQL request with the token
 Holi signed in with: a pull request or review item by its own number (never by a branch), an item
 at Merge by the number it follows, anything else on its branch (its own or its Dash task's), where
@@ -613,7 +616,9 @@ message sent twice is a turn taken twice, so a failure is never retried; the ste
 person starts it again): on Review, the review, by telling the Dash task the review brief
 (`reviewBrief`: run the /conventions review on the diff, fix what it finds, commit, push nothing,
 and end with `RADAR-REVIEW <nonce>: <verdict> — <summary>`); and the dev preview when the task has
-one, its frontend service started (`dashctl services start`). Radar tells the review brief by
+one, its backend services and then its frontend started (`dashctl services start`), with the same
+port check as a click (below): a port somebody else holds starts nothing, which the log says, and
+the person's click says why. It is not waited for: the person opens it. Radar tells the review brief by
 itself only when the work went to the task through Radar (Radar started the task, or the person
 sent the item to it from Radar: Radar's link), the task is idle or stopped (never mid-turn) and its
 worktree holds changes (unknown counts as none). A Dash session the person runs by hand is never
@@ -627,6 +632,36 @@ task is idle or stopped comes back too, saying so, and the terminal is still rea
 verdict counts. A task that waits on a permission prompt or a question is not silent: the ball is
 the person's, in Dash ("Its Dash task waits for your permission"). A terminal Dash cannot read (a
 sleeping task has none) is no verdict; the silence then says Radar could not read the review.
+
+**The preview beside a pull request.** At Pull request and Merge the step's place stays where it
+is (Dash, GitHub), and the dev preview is a second place beside it (`FlowView.preview`, "Open the
+preview") when the work has a Dash task whose services include a frontend (by its label,
+`frontendOf`): an item that came in at Merge, its pull request opened elsewhere, never had a Test
+step to offer it. The Dash task is the item's own (Radar's link) unless that one is archived; else,
+for a pull request or a review of one, a Dash task in the same repository (both known) on exactly
+its head branch, which is not a default branch (`branchTaskOf`; Dash lists no archived task). The
+one found on the branch is evidence for the preview only (`Evidence.branchTask`): it is never the
+step's Dash task, so its state moves no step, it is told no brief, nothing is started for it by
+itself, and it is not archived when the item closes. With no Dash task, nothing more shows. A
+click (`radar.where <id> --preview`) starts its backend services (by their label: backend, API,
+server) and then the frontend, each only when not running and only those with a run command (a
+database Dash does not run is no service), in Dash terminal tabs, apart from the task's agent
+session, which is not woken for it; the frontend's address opens in the browser. Before anything
+starts, every port the preview needs is checked (`preview.ts`), so nothing is half-started: a
+service Dash does not run whose port answers or has a listener, or one Dash runs whose port's
+listener works outside the task's worktree, is somebody else's, and nothing starts or opens. Dash's
+own probe connects to 127.0.0.1 only, so Radar also tries ::1 and asks `lsof` who listens
+(`ports.ts`), and the refusal names the port, the service and, when `lsof` can say, the process and
+its folder ("Port 10300 (Backend) is already in use by something Dash did not start." / "Held by
+python3.1 in …/.claude/worktrees/date-picker-input-87f (pid 49443)." / "Stop it, then open the
+preview again."). Radar never stops a process: the person does. After starting, the address is
+given only once Dash runs every service and its port answers, looked at every half second for at
+most twenty seconds; a service that stopped ("Backend did not start.") or never answered ("Nothing
+answered on port 7473 within 20 seconds.") is refused with its last fifteen lines
+(`dashctl services output`) when Dash still has them, so the person never lands on a dead page or
+on another worktree's. A frontend with no address is refused before anything starts, a start Dash
+refuses comes back with its reason, and a second click while one starts for the same Dash task is
+refused. Opening the preview at Test, the step's place, goes the same way.
 
 **Anything outward waits for the person's click** (`radar.act`), and only the action the step
 offers now: the window says which action and step the click meant, and main refuses one the step no
@@ -660,7 +695,8 @@ tested at Test, which moves it on to Pull request and no further: the next pass 
 Radar started since stays started); `radar.act <id> [--action …] [--step …]` does the action the
 step offers now, a receipt that cannot be undone; `radar.where <id>` says where the step happens:
 its Dash task, an address (the preview, started on the way when it is not running; the pull
-request), or where the item lives. It writes: it may start a service.
+request), or where the item lives; with `--preview`, the preview a Pull request or Merge step
+offers beside its place. It writes: it may start a service.
 
 ## Adding work
 
@@ -791,7 +827,12 @@ own.
   the review, Review again, Request review),
   that action is the card's one primary button in place of Send, and a quiet button beside the
   project names the step's place ("Open the preview", "Open on GitHub", "Open in Dash") and opens it
-  without sending the card. Mark tested is the person's own step (`radar.step` with `tested`, said
+  without sending the card. At Pull request and Merge a second quiet button beside it, Open the
+  preview (`flow.preview`), starts the work's dev preview and opens it (`radar.where` with
+  `preview`, `useOpenPreview`), whether or not the step has an action; it is disabled while it
+  starts, and a refusal is a toast that leaves the card as it is: one of several lines (a port
+  somebody else holds, a service that did not start) has its first line as the title and the rest,
+  kept as lines, below, stays longer, and offers no action (`refusal-toast.tsx`). Mark tested is the person's own step (`radar.step` with `tested`, said
   with Undo); the other actions are main's (`radar.act`, told the action and step the click meant),
   and main opens a page one needs. The button is disabled while its action is under way. A plain item (no `flow`) looks as it always did. The first card
   is expanded with a field, "Add a word for it, optional"; clicking or tabbing to another card

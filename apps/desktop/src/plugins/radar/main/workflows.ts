@@ -17,9 +17,12 @@ import type { Item, RankFlows } from '../shared/rank'
 import { isDefaultBranch, type RadarState } from '../shared/signal'
 import {
   advance,
+  backendsOf,
+  branchTaskOf,
   flowStateOf,
   initial,
   previewOf,
+  previewTaskOf,
   readVerdict,
   reviewBrief,
   reviewNonce,
@@ -30,6 +33,9 @@ import {
   type WorkflowState,
 } from '../shared/workflow'
 import type { RunDashctl } from './collectors/dash'
+import { FlowRefusal } from './flow-refusal'
+import type { PortProbe } from './ports'
+import { startNeeded } from './preview'
 
 const ENDPOINT = 'https://api.github.com/graphql'
 
@@ -48,9 +54,6 @@ export interface FlowWorldDeps {
 
 type Pr = NonNullable<Evidence['pr']>
 type Service = NonNullable<Evidence['services']>[number]
-
-/** Why Radar could not do it, in words for the person. */
-export class FlowRefusal extends Error {}
 
 interface PrNode {
   number: number
@@ -143,6 +146,12 @@ export function flowWorld(deps: FlowWorldDeps) {
     }
     if (failed) throw new FlowRefusal(answer.errors![0]!.message)
     throw new FlowRefusal('GitHub answered nothing')
+  }
+
+  /** The task's worktree, or undefined when Dash does not say. */
+  async function taskPath(task: string): Promise<string | undefined> {
+    const got = json(await deps.run(['tasks', 'get', task])) as { path?: unknown } | null
+    return typeof got?.path === 'string' ? got.path : undefined
   }
 
   return {
@@ -297,9 +306,31 @@ export function flowWorld(deps: FlowWorldDeps) {
           label: s.label as string,
           ...(typeof s.hostPort === 'number' ? { port: s.hostPort } : {}),
           ...(typeof s.url === 'string' ? { url: s.url } : {}),
-          running: s.running === true || s.liveness === 'up',
+          // Whether Dash runs it, and whether its port answers: apart, since
+          // a port that answers while Dash does not run it is somebody
+          // else's (another worktree's dev server left running).
+          running: s.running === true,
+          live: s.liveness === 'up',
         }))
     },
+
+    /** The last `lines` lines a service's Dash terminal tab shows. Dash
+     *  refuses one it does not run. */
+    async serviceOutput(task: string, label: string, lines: number): Promise<string> {
+      const out = await deps.run([
+        'services',
+        'output',
+        label,
+        '--task-id',
+        task,
+        '--lines',
+        String(lines),
+      ])
+      if (out === null) throw new FlowRefusal('Dash is not installed on this machine.')
+      return out
+    },
+
+    taskPath,
 
     /** Start one of the task's services, in a Dash terminal tab. */
     async startService(task: string, label: string): Promise<void> {
@@ -317,9 +348,8 @@ export function flowWorld(deps: FlowWorldDeps) {
      *  commits its default branch has not. Undefined when unreadable. */
     async changes(task: string): Promise<boolean | undefined> {
       try {
-        const got = json(await deps.run(['tasks', 'get', task])) as { path?: unknown } | null
-        const path = got?.path
-        if (typeof path !== 'string') return undefined
+        const path = await taskPath(task)
+        if (path === undefined) return undefined
         const dirty = (await deps.git(path, ['status', '--porcelain'])).trim() !== ''
         if (dirty) return true
         const ahead = await deps
@@ -390,6 +420,21 @@ function dashOf(item: Item, state: RadarState, entered: string | undefined): Evi
   }
 }
 
+/** The Dash task on a pull request item's own branch, when the item has no
+ *  Dash task of its own (none linked, or its linked one archived): for its
+ *  preview only (`branchTaskOf`). Dash lists no archived task. */
+function branchTaskFor(item: Item, state: RadarState, dash: Evidence['dash']): string | undefined {
+  if (dash !== undefined && dash.archived !== true) return undefined
+  const tasks = (state.signals.dash ?? [])
+    .filter((s) => s.kind === 'dash-task')
+    .map((s) => ({
+      task: s.id.replace(/^dash:/, ''),
+      ...(s.branch === undefined ? {} : { branch: s.branch }),
+      ...(s.repo === undefined ? {} : { repo: s.repo }),
+    }))
+  return branchTaskOf(item, tasks)
+}
+
 /** A pull request's repository and number, from its address. */
 function prAt(url: string | undefined): { repo: string; number: number } | null {
   const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url ?? '')
@@ -430,6 +475,9 @@ const workflowOf = (item: Item, state: RadarState) =>
 export interface FlowsDeps {
   store: JsonFileStore<RadarState>
   world: FlowWorld
+  /** Who holds a port on this machine, so the preview is never started on
+   *  a port somebody else holds (`ports.ts`). */
+  ports: PortProbe
   now(): number
   /** Close an item whose work is finished (merged, and in phase 1 so
    *  deployed) as Radar's own close, its Dash task `task` archived first
@@ -483,14 +531,17 @@ export function createFlows(deps: FlowsDeps) {
 
   const why = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
-  /** The evidence for an item now: its Dash task from the state, the rest
-   *  as the last pass read it. */
+  /** The evidence for an item now: its Dash task from the state (or the
+   *  one on its pull request's branch, for the preview), the rest as the
+   *  last pass read it. */
   function evidenceOf(item: Item, state: RadarState): Evidence {
     const w = stateOf(item, state)
     const dash = dashOf(item, state, w === undefined ? undefined : enteredAt(w))
     const read = seen.get(item.id) ?? {}
+    const branchTask = branchTaskFor(item, state, dash)
     return {
       ...read,
+      ...(branchTask === undefined ? {} : { branchTask }),
       ...(dash === undefined
         ? {}
         : {
@@ -522,6 +573,22 @@ export function createFlows(deps: FlowsDeps) {
       if (pr !== undefined) next.pr = pr
       const step = w?.step ?? 'build'
       const rest = dash !== undefined && (dash.state === 'idle' || dash.state === 'stopped')
+      // At Pull request and Merge, the services of the task whose preview is
+      // offered: its own, else the one on its pull request's branch.
+      if (step === 'pr' || step === 'merge') {
+        const branchTask = branchTaskFor(item, state, dash)
+        const task = previewTaskOf({
+          ...(dash === undefined ? {} : { dash }),
+          ...(branchTask === undefined ? {} : { branchTask }),
+        })
+        if (task !== undefined) {
+          try {
+            next.services = await deps.world.services(task)
+          } catch (e) {
+            deps.log(`Radar: workflows: Dash: ${why(e)}`)
+          }
+        }
+      }
       if (dash !== undefined && !dash.archived) {
         try {
           if (step === 'review' || step === 'test')
@@ -570,9 +637,13 @@ export function createFlows(deps: FlowsDeps) {
         await deps.world.ask(task, reviewBrief(reviewNonce(start.state)!))
         return
       }
+      // The preview's services, its backends first, each on a port nobody
+      // else holds; it is not waited for: the person opens it.
       const preview = previewOf(start.evidence)
-      if (preview !== undefined && !preview.running)
-        await deps.world.startService(task, preview.label)
+      if (preview !== undefined) {
+        const needed = [...backendsOf(start.evidence, preview), preview]
+        await startNeeded({ flows: deps.world, ports: deps.ports }, task, needed)
+      }
     } catch (e) {
       deps.log(`Radar: could not start the ${start.what} of ${start.item.title}: ${why(e)}`)
       if (start.what !== 'review') return

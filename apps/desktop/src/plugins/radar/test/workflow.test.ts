@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   advance,
+  backendsOf,
+  branchTaskOf,
   flowStateOf,
   initial,
   markTested,
@@ -39,7 +41,13 @@ const pr = (over: Partial<NonNullable<Evidence['pr']>> = {}): NonNullable<Eviden
   ...over,
 })
 
-const frontend = { label: 'Frontend', port: 7473, url: 'http://localhost:7473', running: false }
+const frontend = {
+  label: 'Frontend',
+  port: 7473,
+  url: 'http://localhost:7473',
+  running: false,
+  live: false,
+}
 
 describe('workflowFor', () => {
   it.each([
@@ -503,5 +511,119 @@ describe('steering', () => {
       steered: { at: iso(NOW) },
     })
     expect(stepView({ kind: 'issue' }, switchWorkflow('plain', NOW), {})).toBeNull()
+  })
+})
+
+describe('the preview beside a pull request', () => {
+  const mine = pr({ checks: 'passing', mine: true, headOid: 'abc' })
+  const backend = { label: 'Backend', port: 10300, running: false, live: false }
+
+  it('is offered at Merge and Pull request when the Dash task has a frontend', () => {
+    const merge = stepView({ kind: 'pull-request' }, at('merge', { pr: 7 }), {
+      pr: mine,
+      branchTask: 'd9',
+      services: [backend, frontend],
+    })
+    expect(merge?.place?.label).toBe('Open on GitHub')
+    expect(merge?.preview).toEqual({
+      label: 'Open the preview',
+      running: false,
+      where: 'http://localhost:7473',
+    })
+    const own = stepView({ kind: 'issue' }, at('pr'), {
+      dash: { task: 'd1', state: 'idle' },
+      services: [{ label: 'Frontend', port: 5173, running: true, live: true }],
+    })
+    expect(own?.preview).toEqual({
+      label: 'Open the preview',
+      running: true,
+      where: 'localhost:5173',
+    })
+  })
+
+  it('is not offered without a frontend, without a Dash task, or at another step', () => {
+    const view = (step: StepId, ev: Evidence) =>
+      stepView({ kind: 'pull-request' }, at(step, { pr: 7 }), { pr: mine, ...ev })?.preview
+    expect(view('merge', { branchTask: 'd9', services: [backend] })).toBeUndefined()
+    expect(view('merge', { branchTask: 'd9', services: [] })).toBeUndefined()
+    expect(view('merge', { services: [frontend] })).toBeUndefined()
+    // An archived task of its own and none on the branch: nothing to run it.
+    expect(
+      view('merge', {
+        dash: { task: 'd1', state: 'stopped', archived: true },
+        services: [frontend],
+      }),
+    ).toBeUndefined()
+    expect(view('test', { branchTask: 'd9', services: [frontend] })).toBeUndefined()
+    expect(view('deploy', { branchTask: 'd9', services: [frontend] })).toBeUndefined()
+  })
+
+  it('starts only the backends behind it, by their label', () => {
+    const db = { label: 'Postgres', port: 5432, running: false, live: false }
+    const api = { label: 'API', port: 8000, running: true, live: true }
+    expect(backendsOf({ services: [backend, frontend, db, api] }, frontend)).toEqual([backend, api])
+  })
+
+  describe('the Dash task on its branch', () => {
+    const item = {
+      kind: 'pull-request' as const,
+      repo: 'syv-ai/flows',
+      branch: 'side-view-guide',
+    }
+    const task = { task: 'd9', branch: 'side-view-guide', repo: 'syv-ai/flows' }
+
+    it('is the one in the same repository on exactly its head branch', () => {
+      expect(branchTaskOf(item, [{ ...task, task: 'd0', branch: 'side-view' }, task])).toBe('d9')
+      expect(branchTaskOf({ ...item, repo: 'Syv-AI/Flows' }, [task])).toBe('d9')
+      expect(branchTaskOf({ ...item, kind: 'review' }, [task])).toBe('d9')
+    })
+
+    it('is none in another repository, or where either repository is unknown', () => {
+      expect(branchTaskOf(item, [{ ...task, repo: 'syv-ai/other' }])).toBeUndefined()
+      expect(branchTaskOf(item, [{ task: 'd9', branch: 'side-view-guide' }])).toBeUndefined()
+      expect(branchTaskOf({ kind: 'pull-request', branch: 'side-view-guide' }, [task])).toBe(
+        undefined,
+      )
+    })
+
+    it('is never on a default branch', () => {
+      const main = { ...task, branch: 'main' }
+      expect(branchTaskOf({ ...item, branch: 'main' }, [main])).toBeUndefined()
+      expect(branchTaskOf({ ...item, branch: '' }, [{ ...task, branch: '' }])).toBeUndefined()
+    })
+
+    it('is never an archived one', () => {
+      expect(branchTaskOf(item, [{ ...task, archived: true }])).toBeUndefined()
+    })
+
+    it('is looked for only for a pull request', () => {
+      expect(branchTaskOf({ ...item, kind: 'issue' }, [task])).toBeUndefined()
+      expect(branchTaskOf({ ...item, kind: 'branch' }, [task])).toBeUndefined()
+    })
+  })
+
+  it('never moves a step, nor starts anything', () => {
+    const services = [frontend]
+    // At Merge: the pull request decides, the task on its branch nothing.
+    const merging = at('merge', { pr: 7 })
+    expect(advance(merging, { pr: mine, branchTask: 'd9', services }, NOW)).toEqual({
+      state: merging,
+      changed: false,
+    })
+    // At Pull request with none open yet: nobody is asked to open one.
+    const opening = at('pr')
+    expect(advance(opening, { branchTask: 'd9', services }, NOW)).toEqual({
+      state: opening,
+      changed: false,
+    })
+    // And the line and action are those it had without it.
+    const without = stepView({ kind: 'pull-request' }, at('merge', { pr: 7 }), { pr: mine })
+    const withIt = stepView({ kind: 'pull-request' }, at('merge', { pr: 7 }), {
+      pr: mine,
+      branchTask: 'd9',
+      services: [frontend],
+    })
+    const { preview: _p, ...rest } = withIt!
+    expect(rest).toEqual(without)
   })
 })

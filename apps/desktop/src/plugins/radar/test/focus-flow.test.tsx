@@ -27,15 +27,27 @@ vi.mock('@/lib/trpc', () => ({
   },
 }))
 
-/** Every toast said, with its action. */
+/** Every toast said, with its action and description. */
 const toasts = vi.hoisted(
-  () => [] as { text: string; action?: { label: string; onClick: () => void } }[],
+  () =>
+    [] as {
+      text: string
+      action?: { label: string; onClick: () => void }
+      description?: unknown
+    }[],
 )
 vi.mock('sonner', async (original) => {
   const real = await original<typeof import('sonner')>()
   const toast = Object.assign(
-    (text: string, opts?: { action?: { label: string; onClick: () => void } }) => {
-      toasts.push({ text, ...(opts?.action === undefined ? {} : { action: opts.action }) })
+    (
+      text: string,
+      opts?: { action?: { label: string; onClick: () => void }; description?: unknown },
+    ) => {
+      toasts.push({
+        text,
+        ...(opts?.action === undefined ? {} : { action: opts.action }),
+        ...(opts?.description === undefined ? {} : { description: opts.description }),
+      })
       return text
     },
     real.toast,
@@ -356,6 +368,98 @@ test('the place beside the action opens the preview, as main resolves it, and th
   await waitFor(() => expect(openExternal).toHaveBeenCalledWith('http://localhost:5173'))
   expect(calls('radar.where')).toEqual([{ id: 'a' }])
   expect(cardTitles()).toEqual(['Fix a'])
+})
+
+/** A pull request of mine ready to merge, its Dash task's preview offered
+ *  beside GitHub. */
+const readyWithPreview = () =>
+  issue(
+    'a',
+    flow('merge', 'you', {
+      action: { id: 'merge', label: 'Merge' },
+      at: 'github',
+      preview: { label: 'Open the preview', running: false, where: 'localhost:7473' },
+    }),
+    { kind: 'pull-request' },
+  )
+
+test('at Merge, the preview is a second place beside GitHub, started by main and opened once', async () => {
+  let finish: (v: unknown) => void = () => undefined
+  run.mockImplementation(async (input: unknown) => {
+    const { name } = input as { name: string }
+    if (name === 'radar.where') return new Promise((resolve) => (finish = resolve))
+    return name === 'radar.log' ? { entries: [] } : undefined
+  })
+  show(payload({ now: [readyWithPreview()] }))
+  const card = screen.getByRole('listitem', { name: 'Fix a' })
+  expect(within(card).getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument()
+  expect(within(card).getByRole('button', { name: 'Merge' })).toBeInTheDocument()
+  const button = within(card).getByRole('button', { name: 'Open the preview' })
+  await userEvent.click(button)
+  await waitFor(() => expect(button).toBeDisabled())
+  await userEvent.click(button)
+  expect(calls('radar.where')).toEqual([{ id: 'a', preview: true }])
+  act(() => finish({ kind: 'url', url: 'http://localhost:7473' }))
+  await waitFor(() => expect(openExternal).toHaveBeenCalledWith('http://localhost:7473'))
+  expect(openExternal).toHaveBeenCalledTimes(1)
+  expect(toasts.map((t) => t.text)).toContain('Started the preview at localhost:7473')
+  expect(calls('radar.act')).toEqual([])
+  expect(cardTitles()).toEqual(['Fix a'])
+  await waitFor(() => expect(button).toBeEnabled())
+})
+
+test('a preview that could not start says so, and the card stays as it is', async () => {
+  run.mockImplementation(async (input: unknown) => {
+    const { name } = input as { name: string }
+    if (name === 'radar.where') throw new Error('Frontend has no port to open')
+    return name === 'radar.log' ? { entries: [] } : undefined
+  })
+  show(payload({ now: [readyWithPreview()] }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open the preview' }))
+  await waitFor(() =>
+    expect(toasts.map((t) => t.text)).toContain(
+      'Could not open the preview: Frontend has no port to open',
+    ),
+  )
+  expect(openExternal).not.toHaveBeenCalled()
+  expect(cardTitles()).toEqual(['Fix a'])
+  expect(screen.getByRole('button', { name: 'Merge' })).toBeEnabled()
+})
+
+test('a port somebody else holds is the toast’s title, who holds it below, and no action', async () => {
+  const refusal = [
+    'Port 10300 (Backend) is already in use by something Dash did not start.',
+    'Held by python3.1 in …/.claude/worktrees/date-picker-input-87f (pid 49443).',
+    'Stop it, then open the preview again.',
+  ]
+  run.mockImplementation(async (input: unknown) => {
+    const { name } = input as { name: string }
+    if (name === 'radar.where') throw new Error(refusal.join('\n'))
+    return name === 'radar.log' ? { entries: [] } : undefined
+  })
+  show(payload({ now: [readyWithPreview()] }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open the preview' }))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain(refusal[0]))
+  const said = toasts.find((t) => t.text === refusal[0])!
+  expect(said.action).toBeUndefined()
+  // Kept as lines.
+  const { container } = render(<>{said.description as React.ReactNode}</>)
+  expect(container.textContent).toBe(refusal.slice(1).join('\n'))
+  expect(container.querySelector('.whitespace-pre-wrap')).not.toBeNull()
+  expect(openExternal).not.toHaveBeenCalled()
+})
+
+test('a step with no preview offers none', () => {
+  answer()
+  show(
+    payload({
+      now: [
+        issue('a', flow('merge', 'you', { action: { id: 'merge', label: 'Merge' }, at: 'github' })),
+      ],
+    }),
+  )
+  expect(screen.getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Open the preview' })).toBeNull()
 })
 
 test('the place in Dash opens the item’s Dash task', async () => {

@@ -64,10 +64,13 @@ import type { TaskDraft } from '../shared/task-note'
 import type { TaskWriter } from './task-writer'
 import type { Triage } from './triage'
 import {
+  backendsOf,
   flowStateOf,
+  frontendOf,
   initial,
   markTested,
   previewOf,
+  previewTaskOf,
   PR_BRIEF,
   reviewBrief,
   reviewNonce,
@@ -84,7 +87,10 @@ import {
   type WorkflowId,
   type WorkflowState,
 } from '../shared/workflow'
-import { FlowRefusal, type FlowWorld } from './workflows'
+import { FlowRefusal } from './flow-refusal'
+import type { PortProbe } from './ports'
+import { bringUp, startNeeded } from './preview'
+import type { FlowWorld } from './workflows'
 
 export const RADAR_NAMESPACES = ['radar'] as const
 
@@ -161,7 +167,14 @@ export interface RadarCapabilityDeps {
   }
   /** What the workflows do outside Radar's state (`workflows.ts`): tell a
    *  Dash task, merge, the dev preview. */
-  flows: Pick<FlowWorld, 'ask' | 'merge' | 'services' | 'startService'>
+  flows: Pick<
+    FlowWorld,
+    'ask' | 'merge' | 'services' | 'startService' | 'serviceOutput' | 'taskPath'
+  >
+  /** Who holds a port on this machine, for the dev preview (`ports.ts`). */
+  ports: PortProbe
+  /** Wait, while a started preview comes up. */
+  sleep(ms: number): Promise<void>
 }
 
 const allItems = (p: RadarPayload): Item[] => viewItems(p.view)
@@ -774,17 +787,46 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
     return started
   }
 
-  /** The dev preview of a Dash task, started when it is not running: its
-   *  address, or undefined when the task has none. */
-  async function previewUrl(task: string): Promise<string | undefined> {
+  /** The dev preview of a Dash task, started when it is not running, its
+   *  backend first (a frontend without its backend is not testable): its
+   *  address, or undefined when the task has none. `frontend`: only a
+   *  frontend counts, and one with no address is refused before anything
+   *  starts. A service already running is not started again; a port
+   *  somebody else holds is refused before anything starts, and the
+   *  address is given only once every service runs and answers
+   *  (`preview.ts`), so the person never lands on a dead or wrong page. */
+  async function previewUrl(task: string, frontend = false): Promise<string | undefined> {
     const services = await outside(() => deps.flows.services(task))
-    const preview = previewOf({ services })
-    if (preview === undefined) return undefined
-    if (!preview.running) await outside(() => deps.flows.startService(task, preview.label))
-    return (
+    const preview = frontend ? frontendOf({ services }) : previewOf({ services })
+    if (preview === undefined) {
+      if (frontend) throw new CapabilityError('NOT_FOUND', 'its Dash task has no frontend')
+      return undefined
+    }
+    const url =
       preview.url ?? (preview.port === undefined ? undefined : `http://localhost:${preview.port}`)
-    )
+    if (frontend && url === undefined) {
+      throw new CapabilityError('NOT_FOUND', `${preview.label} has no port to open`)
+    }
+    if (previewing.has(task)) {
+      throw new CapabilityError('CONFLICT', 'its preview is starting already')
+    }
+    previewing.add(task)
+    try {
+      const needed = [...backendsOf({ services }, preview), preview]
+      // With no address there is nothing to open, so nothing to wait for.
+      await outside(async () => {
+        if (url === undefined) await startNeeded(deps, task, needed)
+        else await bringUp(deps, task, services, needed)
+      })
+    } finally {
+      previewing.delete(task)
+    }
+    return url
   }
+
+  /** Dash tasks whose preview is starting: a second click while one
+   *  starts is refused, so nothing is started twice. */
+  const previewing = new Set<string>()
 
   /** Items whose step's action is under way: a second click while one
    *  runs is refused, so nothing is done twice. */
@@ -2143,19 +2185,40 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
 
     /** Where an item's step happens: its Dash task, a web address (the dev
      *  preview, started first when it is not running; the pull request),
-     *  or where the item lives. */
+     *  or where the item lives. With `preview`, the dev preview a Pull
+     *  request or Merge step offers beside its place (`FlowView.preview`),
+     *  started the same way. */
     'radar.where': cap({
       doors: ['ui', 'cli'],
       cli: {
         args: ['id'],
+        flags: ['preview'],
         summary:
-          "where an item's workflow step happens: its Dash task, or an address (the dev preview, started if it is not running; the pull request)",
+          "where an item's workflow step happens: its Dash task, or an address (the dev preview, started if it is not running; the pull request); --preview: the dev preview offered beside a pull request, its frontend and backend started if they are not running",
       },
-      // It may start the preview's service.
+      // It may start the preview's services.
       writes: true,
-      params: idParams,
-      run: async (_ctx, { id }): Promise<PlaceTarget> => {
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return {
+          id: stringParam(p, 'id').trim(),
+          ...(flagParam(p, 'preview') ? { preview: true as const } : {}),
+        }
+      },
+      run: async (_ctx, { id, preview = false }): Promise<PlaceTarget> => {
         const item = await itemOf(id)
+        if (preview) {
+          // The preview beside the step's place, at Pull request and Merge:
+          // its Dash task's (its own, else the one on its branch).
+          const { state, evidence } = await deps.radar.workflowOf(item)
+          const offered = state === undefined ? null : stepView(item, state, evidence)
+          const task = previewTaskOf(evidence)
+          if (offered?.preview === undefined || task === undefined) {
+            throw new CapabilityError('NOT_FOUND', 'its step offers no preview')
+          }
+          const url = (await previewUrl(task, true))!
+          return { kind: 'url', url }
+        }
         const kind = item.flow?.place?.kind
         if (kind === undefined || kind === 'source') return { kind: 'source' }
         const { evidence } = await deps.radar.workflowOf(item)

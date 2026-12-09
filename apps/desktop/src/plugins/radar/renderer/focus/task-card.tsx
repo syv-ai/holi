@@ -6,7 +6,9 @@
  * card's one primary button at its top right, which is the step's action
  * when it has one ("Mark tested", "Open the PR", "Merge"), with a quiet
  * button beside the project naming the step's place, else Send, which goes
- * to the place; and the rest behind one menu, steering the step among it.
+ * to the place; at Pull request and Merge, a second quiet button for the
+ * dev preview when its Dash task has one (`flow.preview`); and the rest
+ * behind one menu, steering the step among it.
  * Expanded, it has a field for a word to send with it, where Enter sends.
  * A collapsed card expands when it is clicked or reached by the keyboard.
  */
@@ -205,6 +207,7 @@ export function TaskCard({
   onSend,
   onAct,
   onPlace,
+  onPreview,
 }: {
   item: Item
   /** Its project, and its case when it is in one. */
@@ -221,19 +224,30 @@ export function TaskCard({
   onAct: () => Promise<void>
   /** Open where its workflow step happens, without sending it. */
   onPlace: () => void
+  /** Open the dev preview its step offers beside its place; the button
+   *  waits until it is open. */
+  onPreview: () => Promise<void>
 }): React.JSX.Element {
   const [word, setWord] = useState('')
   const [asking, setAsking] = useState(false)
   const [acting, setActing] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
   const send = () => onSend(word)
   const doAct = () => {
     if (acting) return
     setActing(true)
     void onAct().finally(() => setActing(false))
   }
+  const doPreview = () => {
+    if (previewing) return
+    setPreviewing(true)
+    void onPreview().finally(() => setPreviewing(false))
+  }
   const flow = flowOf(item)
   const action = flow?.action ?? null
   const place = flow?.place ?? null
+  const preview = flow?.preview ?? null
+  const showPlace = action !== null && place !== null
   return (
     <div
       role="listitem"
@@ -279,10 +293,24 @@ export function TaskCard({
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
               <p className="min-w-0 truncate text-xs text-muted-foreground">{where}</p>
-              {action !== null && place !== null && (
-                <Button variant="section" size="inline" className="shrink-0" onClick={onPlace}>
-                  {place.label}
-                </Button>
+              {(showPlace || preview !== null) && (
+                <div className="flex shrink-0 items-center gap-2">
+                  {preview !== null && (
+                    <Button
+                      variant="section"
+                      size="inline"
+                      disabled={previewing}
+                      onClick={doPreview}
+                    >
+                      {preview.label}
+                    </Button>
+                  )}
+                  {action !== null && place !== null && (
+                    <Button variant="section" size="inline" onClick={onPlace}>
+                      {place.label}
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
             {expanded && (

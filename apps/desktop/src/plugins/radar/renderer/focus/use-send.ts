@@ -32,6 +32,7 @@ import type { Item } from '../../shared/rank'
 import { useCommands } from '../commands'
 import { useOpenItem } from '../open-item'
 import { radarCap } from '../radar-cap'
+import { refusalToast } from '../refusal-toast'
 import { clarifyAtom, message, shownItemAtom } from '../state'
 import { useStartDash } from '../work-on'
 import { useDismissed, useSent } from './state'
@@ -62,8 +63,36 @@ export function useGoToPlace(): (item: Item) => Promise<boolean> {
       else openTask(item)
       return true
     } catch (e) {
-      toast(`Could not open where its step happens: ${message(e)}`, { description: item.title })
+      refusalToast('Could not open where its step happens', e, item.title)
       return false
+    }
+  }
+}
+
+/** Open the dev preview a Pull request or Merge step offers beside its
+ *  place (`flow.preview`): main starts its frontend, and the backend behind
+ *  it, when they are not running (`radar.where` with `preview`), and gives
+ *  the address once both answer; it opens in the browser. One click at a
+ *  time per task; a refusal (a port somebody else holds, a service that did
+ *  not start) is a toast, and the card stays as it is. */
+export function useOpenPreview(): (item: Item) => Promise<void> {
+  const remote = useAtomValue(activeRemoteAtom)
+  const pending = useRef(new Set<string>())
+  return async (item) => {
+    const preview = item.flow?.preview
+    if (remote === null || preview === undefined || pending.current.has(item.id)) return
+    pending.current.add(item.id)
+    try {
+      const where = await radarCap.where(remote, { id: item.id, preview: true })
+      if (where.kind !== 'url') throw new Error('it has no address')
+      openExternal(where.url)
+      if (!preview.running) {
+        toast(`Started the preview at ${preview.where}`, { description: item.title })
+      }
+    } catch (e) {
+      refusalToast('Could not open the preview', e, item.title)
+    } finally {
+      pending.current.delete(item.id)
     }
   }
 }
