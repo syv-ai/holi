@@ -567,10 +567,7 @@ export function TabStrip({
                               {/* Transparent, not invisible: Chromium must keep the same native drag target. */}
                               <span className="relative flex min-w-0 flex-1 items-center gap-2">
                                 {shortcutModifierHeld && shortcutNumber !== null ? (
-                                  <Kbd
-                                    aria-hidden="true"
-                                    className="absolute bottom-0 start-1/2 z-10 -translate-x-1/2"
-                                  >
+                                  <Kbd aria-hidden="true" variant="tab-shortcut">
                                     {shortcutNumber}
                                   </Kbd>
                                 ) : null}
