@@ -1,5 +1,6 @@
 #import "HoliManagedAcquisition.h"
 #import "HoliManagedIdentity.h"
+#import "HoliGitCancellation.h"
 #import <sys/stat.h>
 #import <fcntl.h>
 #import <unistd.h>
@@ -182,6 +183,9 @@ static BOOL HMASyncTree(int directory, NSUInteger depth, NSUInteger *entries, NS
   return ok || HMAFail(error, EPERM, @"Acquisition checkpoint identity changed");
 }
 - (NSDictionary *)finishReceipt:(NSDictionary *)receipt error:(NSError **)error {
+  return [self finishReceipt:receipt token:nil checkpoint:nil error:error];
+}
+- (NSDictionary *)finishReceipt:(NSDictionary *)receipt token:(HoliGitCancellation *)token checkpoint:(void (^)(NSString *, NSString *))checkpoint error:(NSError **)error {
   NSDictionary *record = nil;
   int directory = HMAOpenReceipt(receipt, &record, error);
   if (directory < 0) return nil;
@@ -205,7 +209,21 @@ static BOOL HMASyncTree(int directory, NSUInteger depth, NSUInteger *entries, NS
   int parentFD = open(parent.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   struct stat opened, visible;
   BOOL ok = parentFD >= 0 && fstat(directory, &opened) == 0 && fstatat(parentFD, [record[@"container"] lastPathComponent].fileSystemRepresentation, &visible, AT_SYMLINK_NOFOLLOW) == 0 && HMASame(&opened, &visible);
+  if (ok && !targetExists && token && token.isCancelled) {
+    close(parentFD);
+    close(directory);
+    if (error) *error = [NSError errorWithDomain:@"HoliManagedAcquisition" code:ECANCELED userInfo:@{@"HoliGitCancelled":@YES, NSLocalizedDescriptionKey:@"Acquisition cancelled"}];
+    return nil;
+  }
+  if (ok && !targetExists && checkpoint) checkpoint(@"before-rename", target);
+  if (ok && !targetExists && token && token.isCancelled) {
+    close(parentFD);
+    close(directory);
+    if (error) *error = [NSError errorWithDomain:@"HoliManagedAcquisition" code:ECANCELED userInfo:@{@"HoliGitCancelled":@YES, NSLocalizedDescriptionKey:@"Acquisition cancelled"}];
+    return nil;
+  }
   if (ok && !targetExists) ok = renameatx_np(directory, "checkout", parentFD, target.lastPathComponent.fileSystemRepresentation, RENAME_EXCL) == 0;
+  if (ok && !targetExists && checkpoint) checkpoint(@"after-rename", target);
   if (ok) ok = fsync(parentFD) == 0;
   if (ok) {
     NSMutableDictionary *next = [record mutableCopy];
@@ -217,6 +235,34 @@ static BOOL HMASyncTree(int directory, NSUInteger depth, NSUInteger *entries, NS
   close(directory);
   if (!ok) { if (error && !*error) HMAFail(error, errno ?: EIO, @"Acquisition publication failed"); return nil; }
   return @{@"targetPath":target, @"rootKey":target, @"containerPath":record[@"container"], @"stagePath":record[@"stage"], @"receipt":record};
+}
+- (void)finishReceipt:(NSDictionary<NSString *, id> *)receipt cancellation:(HoliGitCancellation *)token checkpoint:(void (^ _Nullable)(NSString *phase, NSString *path))checkpoint completion:(void (^)(NSDictionary<NSString *, id> *_Nullable result, NSError *_Nullable error))completion {
+  NSDictionary *receiptCopy = [receipt copy];
+  HoliGitCancellation *tokenCopy = token ?: [[HoliGitCancellation alloc] init];
+  void (^checkpointCopy)(NSString *, NSString *) = [checkpoint copy];
+  void (^completionCopy)(NSDictionary *, NSError *) = [completion copy];
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    @autoreleasepool {
+      NSError *error = nil;
+      __block NSError *callbackError = nil;
+      NSDictionary *result = [self finishReceipt:receiptCopy token:tokenCopy checkpoint:checkpointCopy ? ^(NSString *phase, NSString *path) {
+        dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_main_queue(), ^{
+          @try {
+            checkpointCopy(phase, path);
+          } @catch (__unused NSException *exception) {
+            if (!callbackError) callbackError = [NSError errorWithDomain:@"HoliManagedAcquisition" code:EIO userInfo:@{NSLocalizedDescriptionKey:@"Publication checkpoint failed"}];
+            if ([phase isEqual:@"before-rename"]) [tokenCopy cancel];
+          } @finally {
+            dispatch_semaphore_signal(semaphore);
+          }
+        });
+        dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+      } : nil error:&error];
+      if (callbackError) error = callbackError;
+      dispatch_async(dispatch_get_main_queue(), ^{ completionCopy(error ? nil : result, error); });
+    }
+  });
 }
 - (NSDictionary *)receiptsAtTarget:(NSString *)target error:(NSError **)error {
   NSString *key = [self rootKeyAtTarget:target error:error];

@@ -1,6 +1,14 @@
 /// <reference types="@nativescript/ios" />
 
 declare class HoliNativeGit extends NSObject {
+  acquireAtRootBranchUsernamePasswordCancellationCompletion(
+    root: string,
+    branch: string,
+    username: string | null,
+    password: string | null,
+    cancellation: HoliGitCancellation,
+    completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
+  ): void
   static alloc(): HoliNativeGit
   init(): this
   initWithOwnerRepositoryNameEndpointError(

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { get, Agent } from 'node:https'
+import { get, request as httpsRequest, Agent } from 'node:https'
 import { connect as connectTcp } from 'node:net'
 import { createManagedGitFixture } from '../scripts/managed-git-fixture.mjs'
 
@@ -218,6 +218,101 @@ it('takes the listener offline without destroying collector connections', async 
     peer?.destroy()
     if (offlinePromise) await offlinePromise.catch(() => {})
     agent?.destroy()
+    try {
+      await fixture?.close()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  }
+}, 30000)
+
+it('supports reusable authenticated transport faults and drains stalled requests', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-transport-fixture-'))
+  let fixture
+  const requests = new Set()
+  try {
+    fixture = await createManagedGitFixture(parent)
+    const remote = 'fixture-owner/retry'
+    const endpoint = await fixture.addRemote(remote)
+    const ca = await readFile(fixture.cert)
+    const getResponse = (path, method = 'GET') =>
+      new Promise((resolve, reject) => {
+        const request = httpsRequest(
+          path,
+          {
+            ca,
+            agent: false,
+            auth: `${fixture.username}:${fixture.password}`,
+            method,
+            ...(method === 'POST'
+              ? { headers: { 'content-type': 'application/x-git-upload-pack-request' } }
+              : {}),
+          },
+          (response) => {
+            response.once('data', () => resolve({ response, firstByte: true }))
+            response.once('end', () => resolve({ response, firstByte: false }))
+            response.once('error', reject)
+          },
+        )
+        requests.add(request)
+        request.once('close', () => requests.delete(request))
+        request.once('error', reject)
+        if (method === 'POST') request.end('0000')
+        else request.end()
+      })
+    const awaitObserved = async (path) => {
+      const deadline = Date.now() + 2000
+      while (!fixture.requests.some((request) => request.path === path)) {
+        if (Date.now() >= deadline) throw new Error('Authenticated request was not observed')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
+
+    fixture.setTransport(remote, 'stall-advertisement')
+    const advertisement = getResponse(`${endpoint}/info/refs?service=git-upload-pack`)
+    await awaitObserved(`/fixture-owner/retry.git/info/refs`)
+    const silent = await Promise.race([
+      advertisement.then(
+        () => false,
+        () => false,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve(true), 100)),
+    ])
+    assert.equal(silent, true, 'advertisement must remain silent')
+    for (const request of requests) request.destroy()
+    await assert.rejects(advertisement)
+    const stalled = fixture.requests.findLast((request) => request.path.endsWith('/info/refs'))
+    const disconnectDeadline = Date.now() + 2000
+    while (!stalled.closed && Date.now() < disconnectDeadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(stalled.closed, true, 'fixture observes client disconnect')
+
+    fixture.setTransport(remote, 'normal')
+    const retry = await getResponse(`${endpoint}/info/refs?service=git-upload-pack`)
+    assert.equal(retry.response.statusCode, 200)
+    assert.equal(retry.firstByte, true)
+
+    fixture.setTransport(remote, 'drop')
+    await assert.rejects(getResponse(`${endpoint}/info/refs?service=git-upload-pack`), (error) =>
+      ['ECONNRESET', 'ECONNREFUSED'].includes(error.code),
+    )
+    fixture.setTransport(remote, 'stall-pack')
+    const pack = getResponse(`${endpoint}/git-upload-pack`, 'POST')
+    await awaitObserved('/fixture-owner/retry.git/git-upload-pack')
+    const packSilent = await Promise.race([
+      pack.then(
+        () => false,
+        () => false,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve(true), 100)),
+    ])
+    assert.equal(packSilent, true, 'pack response must remain silent')
+    for (const request of requests) request.destroy()
+    await assert.rejects(pack)
+    await fixture.close()
+    fixture = undefined
+  } finally {
+    for (const request of requests) request.destroy()
     try {
       await fixture?.close()
     } finally {

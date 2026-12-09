@@ -23,6 +23,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { readOwnedFile } from './ios-acceptance-session.mjs'
 import { validateManagedCheckpoint } from './ios-phase-receipts.mjs'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
+import { runAcquisitionCancellationIOSScenarios } from './acquisition-cancellation-ios-scenarios.mjs'
 import {
   selectIOSIntegrationCases,
   selectIOSReclamationCases,
@@ -372,6 +373,21 @@ export async function runManagedIOSScenarios({
     }
     const token = payload.token ?? fixture.password
     delete payload.token
+    delete payload.observePending
+    const observePending = async (pending) => {
+      if (!options.observePending) return pending
+      const observer = new AbortController()
+      const observerSignal = signal ? AbortSignal.any([signal, observer.signal]) : observer.signal
+      const observation = Promise.resolve().then(() =>
+        options.observePending({ caseId, signal: observerSignal }),
+      )
+      try {
+        return (await Promise.all([pending, observation]))[0]
+      } finally {
+        observer.abort()
+        await observation.catch(() => undefined)
+      }
+    }
     const startedAt = Date.now()
     const observeHeld = async (pid, generation, requestSignal) => {
       const marker = await wait(
@@ -420,11 +436,13 @@ export async function runManagedIOSScenarios({
         }
         return marker
       }
-      managedResult = await session.request(acceptanceCommand, {
-        caseId,
-        credential: token,
-        signal,
-      })
+      managedResult = await observePending(
+        session.request(acceptanceCommand, {
+          caseId,
+          credential: token,
+          signal,
+        }),
+      )
       pid = session.summary().pid
       assert.ok(Number.isSafeInteger(pid) && pid > 0)
       active = { pid, caseId, action, target, launchedAt: Date.now() }
@@ -447,12 +465,14 @@ export async function runManagedIOSScenarios({
     if (options.holdAt) return observeHeld(pid, null, signal)
     const report = session
       ? managedResult?.report
-      : await wait(
-          reportPath,
-          (value) =>
-            value.runId === runId &&
-            value.managedGit?.caseId === caseId &&
-            value.managedGit?.pid === pid,
+      : await observePending(
+          wait(
+            reportPath,
+            (value) =>
+              value.runId === runId &&
+              value.managedGit?.caseId === caseId &&
+              value.managedGit?.pid === pid,
+          ),
         )
     assert.equal(report.runId, runId)
     assert.equal(report.phase, 'managed-git')
@@ -682,7 +702,7 @@ export async function runManagedIOSScenarios({
     } finally {
       await fixture.online()
     }
-    for (const phase of ['before-publication', 'after-publication']) {
+    for (const phase of ['before-publication', 'after-publication', 'after-rename']) {
       const interrupted = coordinatorTarget(`death-${phase}`)
       coordinatorEndpoints.set(interrupted.remote, await fixture.addRemote(interrupted.remote))
       const marker = await request(
@@ -719,7 +739,7 @@ export async function runManagedIOSScenarios({
         passed(restored)
         assert.notEqual(restored.pid, marker.pid)
         assert.deepEqual(restored.selection, selectionOf(coordinatorTwo))
-        if (phase === 'after-publication') {
+        if (phase !== 'before-publication') {
           const opened = await coordinatorRequest(
             'coordinator-cold-published-open',
             'open',
@@ -775,6 +795,16 @@ export async function runManagedIOSScenarios({
         }),
       )
     }
+    const cancellationCases = await runAcquisitionCancellationIOSScenarios({
+      fixture,
+      coordinatorTarget,
+      coordinatorRequest,
+      coordinatorEndpoints,
+      previous: coordinatorTwo,
+      documents,
+      runId,
+      signal,
+    })
     const target = targetFor('selected')
     const unrelatedBefore = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main')
     const acquired = await request('selected-clone', 'acquire', target)
@@ -3154,6 +3184,7 @@ export async function runManagedIOSScenarios({
       runId,
       cases: outcomes.length,
       coordinatorCases: coordinatorCases.length,
+      cancellationCases,
       coordinatorDeaths: deaths.filter(({ name }) => name.startsWith('coordinator-')).length,
       coordinatorOfflineCredentialRefusal: true,
       coordinatorPublishedActivationRecovery: true,

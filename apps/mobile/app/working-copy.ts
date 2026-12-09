@@ -10,6 +10,31 @@ import {
 import { withVaultLock } from './vault-lock'
 import { withVaultOperation } from './operation-gate'
 import type { NativeFiles } from './native-files'
+import { createCancellation } from './device-auth'
+
+export type AcquisitionSignal = NonNullable<ReturnType<typeof createCancellation>['signal']>
+export type AcquisitionOptions = { signal?: AcquisitionSignal }
+
+export class AcquisitionCancelled extends Error {
+  readonly cancelled = true
+  constructor() {
+    super('Vault acquisition cancelled')
+  }
+}
+
+export function throwIfAcquisitionCancelled(signal?: AcquisitionSignal): void {
+  if (signal?.aborted) throw new AcquisitionCancelled()
+}
+
+export function isAcquisitionCancelled(error: unknown): boolean {
+  return (
+    error instanceof AcquisitionCancelled ||
+    (typeof error === 'object' &&
+      error !== null &&
+      'cancelled' in error &&
+      error.cancelled === true)
+  )
+}
 
 export type WorkingCopyChange = {
   path: VaultRelPath
@@ -158,6 +183,7 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     remote: string,
     branch: string,
     credential: string,
+    signal?: AcquisitionSignal,
   ): Promise<ManagedWorkingCopyIdentity>
   binding(root: string): Promise<ManagedWorkingCopyIdentity>
   reopen(root: string): Promise<ManagedWorkingCopyIdentity>
@@ -413,12 +439,17 @@ export function createManagedWorkingCopy(
     })
   }
   return {
-    async acquire() {
+    async acquire(options: AcquisitionOptions = {}) {
+      const { signal } = options
+      throwIfAcquisitionCancelled(signal)
       const token = requireCredential()
       const root = await rootPath()
+      throwIfAcquisitionCancelled(signal)
       return withVaultLock(root, async () => {
+        throwIfAcquisitionCancelled(signal)
         await recover(root)
-        const identity = await native.prepare(root, remote, branch, token)
+        throwIfAcquisitionCancelled(signal)
+        const identity = await native.prepare(root, remote, branch, token, signal)
         assertIdentity(identity)
         return identity
       })

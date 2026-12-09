@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { createVaultAcquisition } from '../app/vault-acquisition'
+import { createCancellation } from '../app/device-auth'
 import { createVaultSelectionRegistry, type VaultSelection } from '../app/vault-selection-registry'
 
 const roots: string[] = []
@@ -260,6 +261,79 @@ it('snapshots concurrent requests, serializes selection changes and recovers aft
   expect(await last).toEqual(f.two)
   expect(await restored).toEqual(f.two)
   expect(f.registry().selected()).toEqual(f.two)
+})
+
+it('rejects pre-cancelled and queued acquisitions before credential lookup or activation', async () => {
+  const f = fixture()
+  let credentialReads = 0
+  let release!: () => void
+  let entered!: () => void
+  const started = new Promise<void>((resolve) => (entered = resolve))
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const registry = f.registry()
+  const coordinator = createVaultAcquisition({
+    registry,
+    rootFor: f.rootFor,
+    credential: () => {
+      credentialReads++
+      return 'token'
+    },
+    workingCopy: (selection) => ({
+      reopen: async () => ({ ...selection, nativeId: 'native' }),
+      acquire: async () => {
+        entered()
+        await held
+        return { ...selection, nativeId: 'native' }
+      },
+    }),
+  })
+  const preCancelled = createCancellation()
+  preCancelled.abort()
+  await expect(coordinator.acquire(f.one, { signal: preCancelled.signal })).rejects.toThrow(
+    'Vault acquisition cancelled',
+  )
+  expect(credentialReads).toBe(0)
+  const first = coordinator.acquire(f.one)
+  await started
+  const queued = createCancellation()
+  const second = coordinator.acquire(f.two, { signal: queued.signal })
+  queued.abort()
+  release()
+  await expect(first).resolves.toEqual(f.one)
+  await expect(second).rejects.toThrow('Vault acquisition cancelled')
+  expect(credentialReads).toBe(1)
+  expect(registry.selected()).toEqual(f.one)
+})
+
+it('keeps a published clone usable and selection unchanged when cancellation precedes activation', async () => {
+  const f = fixture()
+  await f.coordinator().acquire(f.one)
+  const before = readFileSync(f.preferences)
+  const cancellation = createCancellation()
+  const coordinator = createVaultAcquisition({
+    registry: f.registry(),
+    rootFor: f.rootFor,
+    credential: () => 'token',
+    workingCopy: (selection) => ({
+      reopen: async () => ({ ...selection, nativeId: 'native' }),
+      acquire: async () => {
+        const stage = `${selection.root}.stage`
+        mkdirSync(stage)
+        writeFileSync(
+          join(stage, 'binding.json'),
+          JSON.stringify({ ...selection, nativeId: 'native' }),
+        )
+        renameSync(stage, selection.root)
+        cancellation.abort()
+        return { ...selection, nativeId: 'native' }
+      },
+    }),
+  })
+  await expect(coordinator.acquire(f.two, { signal: cancellation.signal })).rejects.toThrow(
+    'Vault acquisition cancelled',
+  )
+  expect(readFileSync(f.preferences)).toEqual(before)
+  expect(existsSync(join(f.rootFor(f.two.remote), 'binding.json'))).toBe(true)
 })
 
 it('sanitizes invalid inputs and underlying filesystem errors, including list failures', async () => {
