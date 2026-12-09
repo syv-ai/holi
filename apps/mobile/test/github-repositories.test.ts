@@ -29,6 +29,106 @@ describe('listGitHubRepositories', () => {
     expect(result).toEqual(['feature/topic', 'Main'])
   })
 
+  it('collects validated branch pages and discards results when a later page fails', async () => {
+    const urls: string[] = []
+    const result = await (
+      await import('../app/github-repositories')
+    ).listGitHubBranches({
+      remote: 'Owner/Repo',
+      token: 'token',
+      fetch: async (url) => {
+        urls.push(url)
+        return urls.length === 1
+          ? response(
+              [{ name: 'feature/topic' }, { name: 'Main' }],
+              link('https://api.github.com/repos/Owner/Repo/branches?per_page=100&page=2'),
+            )
+          : response([{ name: 'Feature/topic' }, { name: 'release/v1' }])
+      },
+    })
+    expect(result).toEqual(['feature/topic', 'Main', 'Feature/topic', 'release/v1'])
+    expect(new URL(urls[1]!).pathname).toBe('/repos/Owner/Repo/branches')
+    let requests = 0
+    await errorCode(
+      (await import('../app/github-repositories')).listGitHubBranches({
+        remote: 'Owner/Repo',
+        token: 'token',
+        fetch: async () => {
+          requests++
+          return requests === 1
+            ? response(
+                [{ name: 'main' }],
+                link('https://api.github.com/repos/Owner/Repo/branches?per_page=100&page=2'),
+              )
+            : response({}, undefined, 503)
+        },
+      }),
+      'http',
+    )
+    expect(requests).toBe(2)
+  })
+
+  it.each([
+    'https://attacker.example/repos/Owner/Repo/branches?per_page=100&page=2',
+    'https://api.github.com/repos/Owner/Other/branches?per_page=100&page=2',
+    'https://api.github.com/repos/Owner/Repo/branches?per_page=100&page=3',
+    'https://api.github.com/repos/Owner/Repo/branches?per_page=100&page=2#fragment',
+  ])('does not follow unsafe branch pagination URL %s', async (href) => {
+    let requests = 0
+    await errorCode(
+      (await import('../app/github-repositories')).listGitHubBranches({
+        remote: 'Owner/Repo',
+        token: 'token',
+        fetch: async () => {
+          requests++
+          return response([{ name: 'main' }], link(href))
+        },
+      }),
+      'invalid-response',
+    )
+    expect(requests).toBe(1)
+  })
+
+  it('classifies branch lookup failures without exposing provider text', async () => {
+    const { listGitHubBranches } = await import('../app/github-repositories')
+    for (const [status, headers, code] of [
+      [401, {}, 'unauthorized'],
+      [403, {}, 'forbidden'],
+      [404, {}, 'not-found'],
+      [429, {}, 'rate-limited'],
+      [503, {}, 'http'],
+      [403, { 'x-ratelimit-remaining': '0' }, 'rate-limited'],
+    ] as const) {
+      await errorCode(
+        listGitHubBranches({
+          remote: 'Owner/Repo',
+          token: 'token',
+          fetch: async () => response({ message: 'private provider detail' }, headers, status),
+        }),
+        code,
+      )
+    }
+    await errorCode(
+      listGitHubBranches({
+        remote: 'Owner/Repo',
+        token: 'token',
+        fetch: async () => {
+          throw new Error('secret')
+        },
+      }),
+      'network',
+    )
+    await expect(
+      listGitHubBranches({
+        remote: 'Owner/Repo',
+        token: 'token',
+        fetch: async () => {
+          throw new Error('secret')
+        },
+      }),
+    ).rejects.not.toThrow('secret')
+  })
+
   it('returns a genuine empty result and does not request without a valid token', async () => {
     await expect(
       listGitHubRepositories({ token: 'token', fetch: async () => response([]) }),
