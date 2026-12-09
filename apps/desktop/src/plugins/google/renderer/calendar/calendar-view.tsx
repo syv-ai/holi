@@ -232,13 +232,13 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   useEffect(() => {
     const isAway = () => !visible || !document.hasFocus() || document.visibilityState === 'hidden'
     const updateAbsence = () => {
-      const away = isAway()
-      if (away) {
-        absentSince.current ??= Date.now()
+      const now = new Date()
+      if (isAway()) {
+        absentSince.current ??= now.getTime()
         return
       }
-      if (absentSince.current !== null && Date.now() - absentSince.current >= 30_000)
-        setDate(new Date())
+      if (absentSince.current !== null && now.getTime() - absentSince.current >= 30_000)
+        setDate(now)
       absentSince.current = null
     }
     updateAbsence()
