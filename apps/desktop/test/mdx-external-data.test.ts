@@ -154,6 +154,27 @@ describe('fetchMdxExternalResourceData', () => {
     await expect(fetchResource('css')).rejects.toMatchObject({ code: 'unsupported-format' })
   })
 
+  it.each(['image', 'media'] as const)(
+    'rejects fragments on document %s before contacting the resource',
+    async (kind) => {
+      const extension = kind === 'image' ? '.png' : '.wav'
+      await expect(
+        fetchResource(kind, { url: `${network.entryURL.replace('.js', extension)}#crop` }),
+      ).rejects.toMatchObject({ code: 'unsafe-url' })
+      expectNoContact()
+    },
+  )
+
+  it.each(['image', 'media'] as const)(
+    'rejects fragment-bearing redirect destinations for document %s',
+    async (kind) => {
+      const target = kind === 'image' ? 'image.png' : 'sound.wav'
+      network.routes.respond = (_, res) => redirectTo(res, `https://two.example/${target}#crop`)
+      await expect(fetchResource(kind)).rejects.toMatchObject({ code: 'unsafe-url' })
+      expect(network.requests).toHaveLength(1)
+    },
+  )
+
   it('fetches document images as images without allowing stylesheet assets', async () => {
     network.routes.respond = (_, res) => {
       res.setHeader('Content-Type', 'image/png')

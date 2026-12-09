@@ -71,7 +71,7 @@ export function resolveMdxExternalResource(
     const result = resolveMdxExternalModule(raw, base)
     return 'error' in result ? result : { ...result, kind }
   }
-  const url = parseDestination(raw, base, kind === 'asset')
+  const url = parseDestination(raw, base, kind === 'asset' || kind === 'image' || kind === 'media')
   if (!url) return { error: 'unsafe-url' }
   const path = decodedPath(url.pathname)
   if (!path) return { error: 'unsupported-format' }
