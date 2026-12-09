@@ -74,7 +74,7 @@ function setup(
     output?: string
     services?: Evidence['services']
     state?: Partial<RadarState>
-    finish?: (item: Item, task: string | undefined) => Promise<void>
+    finish?: (item: Item, task: string | undefined, left?: string) => Promise<void>
     /** Who holds which port on this machine. */
     held?: Record<number, PortHolder>
     /** The Radar projects that map to a Dash project. */
@@ -146,7 +146,10 @@ function setup(
       holder: async (port) => over.held?.[port] ?? null,
       answers: async (port) => over.held?.[port] !== undefined,
     },
-    finish: over.finish ?? (async (item, task) => void calls.push(['finish', item.id, task])),
+    finish:
+      over.finish ??
+      (async (item, task, left) =>
+        void calls.push(['finish', item.id, task, ...(left === undefined ? [] : [left])])),
     ...(over.dashProjects === undefined
       ? {}
       : {
@@ -672,11 +675,14 @@ describe('the steps drawn', () => {
     })
     // Its task is told nothing and nothing is started by itself.
     expect(calls.filter((c) => c[0] === 'ask' || c[0] === 'start')).toEqual([])
-    // Merged, the item closes; the task on its branch is not its to archive.
+    // Merged, the item closes; the task on its branch is not its to
+    // archive, and is named as left open, so closing it can be offered.
     world.pr = { ...openPr, state: 'merged' }
     await flows.pass([prItem])
     await flows.pass([prItem])
-    expect(calls.filter((c) => c[0] === 'finish')).toEqual([['finish', 'github:P7', undefined]])
+    expect(calls.filter((c) => c[0] === 'finish')).toEqual([
+      ['finish', 'github:P7', undefined, 'd1'],
+    ])
   })
 
   it('finds no Dash task on a pull request’s branch in another repository', async () => {
@@ -859,6 +865,20 @@ describe('Radar’s close of merged work', () => {
     })
     await radar.undo(receipt.id)
     expect(viewItems((await radar.payload()).view).some((i) => i.id === 'github:I1')).toBe(true)
+  })
+
+  it('keeps the Dash task left open on the record of the close, archiving nothing', async () => {
+    const { store, radar } = radarOn(start)
+    const item = viewItems((await radar.payload()).view).find((i) => i.id === 'github:I1')!
+    const archived: string[] = []
+    await radar.finishFlow(item, undefined, async (t) => void archived.push(t), 'd9')
+    expect(archived).toEqual([])
+    expect(store.value().closed.at(-1)).toMatchObject({
+      id: 'github:I1',
+      byRadar: true,
+      reason: 'Merged',
+      task: 'd9',
+    })
   })
 
   it('closes nothing when Dash refuses the archive', async () => {

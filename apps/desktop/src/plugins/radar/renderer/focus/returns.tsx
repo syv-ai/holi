@@ -8,11 +8,12 @@
  * program (the Dash task, where the step happens, the command's terminal,
  * the question in the chat) or is dismissed; either way it is not shown
  * again for the same return, and its task, if any, is an ordinary open task
- * again.
+ * again. Work that merged while its Dash task is still open offers the next
+ * step instead of a place to go: Close task, which is Done on that task.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ArrowUpRight, XIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { activeRemoteAtom } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
@@ -28,11 +29,13 @@ import {
   type SeenSteps,
 } from '../../shared/focus'
 import { viewItems } from '../../shared/rank'
+import { radarCap } from '../radar-cap'
 import {
   chatPrefillAtom,
   chatTargetAtom,
   commandsAtom,
   commandsDoneAtom,
+  message,
   radarAtom,
   scopeAtom,
   shownItemAtom,
@@ -92,8 +95,15 @@ export function useReturns(): readonly Return[] {
 }
 
 /** Open what came back in its program, or put it away. */
-function useActOnReturn(): { open: (r: Return) => void; dismiss: (r: Return) => void } {
+function useActOnReturn(): {
+  open: (r: Return) => void
+  dismiss: (r: Return) => void
+  close: (r: Return) => void
+} {
   const radar = useAtomValue(radarAtom)
+  const remote = useAtomValue(activeRemoteAtom)
+  const setRadar = useSetAtom(radarAtom)
+  const closing = useRef(new Set<string>())
   const { scopes } = useScope()
   const startDash = useStartDash()
   const showItem = useSetAtom(shownItemAtom)
@@ -150,17 +160,35 @@ function useActOnReturn(): { open: (r: Return) => void; dismiss: (r: Return) => 
     }
     dismiss(r)
   }
-  return { open, dismiss }
+  // The Dash task of work that merged, closed as Done on it would: archived
+  // in Dash, and undone from the toast.
+  const close = (r: Return): void => {
+    const id = r.closes
+    if (remote === null || id === undefined || closing.current.has(id)) return
+    closing.current.add(id)
+    void radarCap
+      .done(remote, { id, by: 'you' })
+      .then((next) => {
+        if (next !== null) setRadar(next)
+        dismiss(r)
+        void undoToast('Closed its Dash task', id, r.title)
+      })
+      .catch((e: unknown) => toast(`Could not close its Dash task: ${message(e)}`))
+      .finally(() => closing.current.delete(id))
+  }
+  return { open, dismiss, close }
 }
 
 function ReturnCard({
   back,
   onOpen,
   onDismiss,
+  onClose,
 }: {
   back: Return
   onOpen: () => void
   onDismiss: () => void
+  onClose: () => void
 }): React.JSX.Element {
   return (
     <Card size="sm" role="listitem" aria-label={back.title}>
@@ -174,9 +202,15 @@ function ReturnCard({
             <IconButton label={`Dismiss ${back.title}`} onClick={onDismiss}>
               <XIcon aria-hidden />
             </IconButton>
-            <IconButton label={`Open ${back.title}`} variant="default" onClick={onOpen}>
-              <ArrowUpRight aria-hidden />
-            </IconButton>
+            {back.closes === undefined ? (
+              <IconButton label={`Open ${back.title}`} variant="default" onClick={onOpen}>
+                <ArrowUpRight aria-hidden />
+              </IconButton>
+            ) : (
+              <Button size="sm" onClick={onClose}>
+                Close task
+              </Button>
+            )}
           </div>
         </CardAction>
       </CardHeader>
@@ -185,7 +219,7 @@ function ReturnCard({
 }
 
 export function Returns({ returns }: { returns: readonly Return[] }): React.JSX.Element | null {
-  const { open, dismiss } = useActOnReturn()
+  const { open, dismiss, close } = useActOnReturn()
   const [all, setAll] = useState(false)
   if (returns.length === 0) return null
   const shown = all ? returns : returns.slice(0, RETURN_SLOTS)
@@ -194,7 +228,13 @@ export function Returns({ returns }: { returns: readonly Return[] }): React.JSX.
     <section aria-label="What came back" className="flex flex-col gap-2">
       <div role="list" className="flex flex-col gap-2">
         {shown.map((r) => (
-          <ReturnCard key={r.key} back={r} onOpen={() => open(r)} onDismiss={() => dismiss(r)} />
+          <ReturnCard
+            key={r.key}
+            back={r}
+            onOpen={() => open(r)}
+            onDismiss={() => dismiss(r)}
+            onClose={() => close(r)}
+          />
         ))}
       </div>
       {more > 0 && (

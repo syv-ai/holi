@@ -696,6 +696,36 @@ test('work Radar closed as merged comes back once, and its close can be undone f
   await waitFor(() => expect(calls('radar.undo')).toEqual([{ id: 'r9' }]))
 })
 
+test('merged work whose Dash task is still open offers Close task, which is Done on that task', async () => {
+  const task = issue('dash:d7', flow('build', 'you'), { source: 'dash', kind: 'dash-task' })
+  const merged = {
+    id: 'a',
+    title: 'Fix a',
+    source: 'github' as const,
+    at: '2026-12-08T09:00:00Z',
+    byRadar: true as const,
+    reason: 'Merged',
+    task: 'd7',
+  }
+  run.mockImplementation(async (input: unknown) => {
+    const { name } = input as { name: string }
+    if (name === 'radar.log') return { entries: [] }
+    return name === 'radar.done' || name === 'radar.state' ? payload() : undefined
+  })
+  const s = show(payload({ now: [issue('a', flow('merge', 'you', { at: 'github' }))] }))
+  act(() => {
+    s.set(radarAtom, { ...payload({ later: [task] }), closed: [merged] })
+  })
+  const back = screen.getByRole('region', { name: 'What came back' })
+  const card = within(back).getByRole('listitem', { name: 'Fix a' })
+  expect(card).toHaveTextContent('Merged: close its Dash task')
+  expect(within(card).queryByRole('button', { name: 'Open Fix a' })).toBeNull()
+  await userEvent.click(within(card).getByRole('button', { name: 'Close task' }))
+  await waitFor(() => expect(calls('radar.done')).toEqual([{ id: 'dash:d7', by: 'you' }]))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Closed its Dash task'))
+  await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Fix a' })).toBeNull())
+})
+
 /** Main's answer to every change: the same task, so it stays on screen. */
 const answering = (p: RadarPayload, names: readonly string[]) =>
   run.mockImplementation(async (input: unknown) => {

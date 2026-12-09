@@ -491,8 +491,10 @@ export interface FlowsDeps {
   dashProjects?(projects: readonly string[]): Promise<ReadonlySet<string>>
   /** Close an item whose work is finished (merged, and in phase 1 so
    *  deployed) as Radar's own close, its Dash task `task` archived first
-   *  when given. Throws when it could not, nothing closed. */
-  finish(item: Item, task: string | undefined): Promise<void>
+   *  when given. `left` is the Dash task on the work's branch that is not
+   *  the item's own and so stays open. Throws when it could not, nothing
+   *  closed. */
+  finish(item: Item, task: string | undefined, left?: string): Promise<void>
   log(message: string): void
 }
 
@@ -730,7 +732,12 @@ export function createFlows(deps: FlowsDeps) {
     const guesses = await guessesOf(items, before)
     const now = deps.now()
     const starts: Start[] = []
-    const done: { item: Item; task: string | undefined; step: WorkflowState['step'] }[] = []
+    const done: {
+      item: Item
+      task: string | undefined
+      step: WorkflowState['step']
+      left?: string
+    }[] = []
     let changed = false
     await deps.store.update((s) => {
       let workflows = s.workflows
@@ -788,15 +795,23 @@ export function createFlows(deps: FlowsDeps) {
           )
           const archive = own === undefined || earlier || archived.has(own) ? undefined : own
           if (archive !== undefined) archived.add(archive)
-          done.push({ item, task: archive, step: next.step })
+          // A task on the branch that is not the item's own is the person's
+          // session: left open, and closing it offered.
+          const left = own === undefined ? ev.branchTask : undefined
+          done.push({
+            item,
+            task: archive,
+            step: next.step,
+            ...(left === undefined ? {} : { left }),
+          })
         }
       }
       return workflows === s.workflows ? s : { ...s, workflows }
     })
     // Marked started in the state above before anything is sent.
     for (const start of starts) await perform(start)
-    for (const { item, task, step } of done) {
-      await deps.finish(item, task).catch(async (e: unknown) => {
+    for (const { item, task, step, left } of done) {
+      await deps.finish(item, task, left).catch(async (e: unknown) => {
         deps.log(`Radar: could not close ${item.title}: ${why(e)}`)
         // Left open, saying so: the person closes it.
         const at = new Date(deps.now()).toISOString()

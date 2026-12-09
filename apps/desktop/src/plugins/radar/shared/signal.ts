@@ -287,6 +287,9 @@ export interface Closed {
   reason?: string
   /** The open item the same work goes on as, when later work settled it. */
   into?: string
+  /** The Dash task still open on merged work's branch that Radar did not
+   *  archive, as the person ran it themselves: closing it is theirs. */
+  task?: string
 }
 
 /** Something the curator suggests that waits for the person's yes. `key` is

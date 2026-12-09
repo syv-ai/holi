@@ -297,9 +297,9 @@ async function activate(ctx: PluginCtx) {
     // Merged, and so (until deploys are watched) deployed: closed as
     // Radar's own close, its Dash task archived first, both undone by the
     // receipt it leaves.
-    async finish(item, task) {
+    async finish(item, task, left) {
       if (radar === null) throw new Error('Radar is not running')
-      await radar.finishFlow(item, task, (t) => dash.archive(t))
+      await radar.finishFlow(item, task, (t) => dash.archive(t), left)
       if (task !== undefined) void radar.sweep('dash')
     },
     log,

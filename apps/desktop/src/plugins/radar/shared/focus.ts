@@ -172,6 +172,9 @@ export interface Return {
   session?: string
   /** The question's id. */
   askId?: string
+  /** The open item to close as the next step: the Dash task left open on
+   *  the branch of work that merged. */
+  closes?: string
 }
 
 /** A Dash task that came back for its item, and why, in words. An item
@@ -259,13 +262,18 @@ function flowReturnsOf(items: readonly Item[], closed: readonly Closed[], seen: 
     // closed (its source, the person) is not said to be merged.
     if (c.byRadar !== true || c.reason !== MERGED) continue
     if (!LAST.includes(stepOfKey(was) as StepId)) continue
+    // Its Dash task is still open when the person ran it themselves:
+    // closing that is what is left.
+    const task =
+      c.task === undefined ? undefined : items.find((i) => i.signalId === `dash:${c.task}`)
     out.push({
       key: `flow:${c.id}:done`,
       kind: 'flow',
       title: c.title,
-      line: 'Merged, and done',
+      line: task === undefined ? 'Merged, and done' : 'Merged: close its Dash task',
       at: c.at,
       itemId: c.id,
+      ...(task === undefined ? {} : { closes: task.id }),
     })
   }
   return out

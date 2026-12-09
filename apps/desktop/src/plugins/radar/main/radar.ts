@@ -237,12 +237,15 @@ export interface Radar {
   ): Promise<RadarPayload>
   /** Work Radar saw merged, closed as Radar's own close (reason Merged, the
    *  record saying by Radar), its Dash task `task` archived first when
-   *  given; a receipt by Radar undoes both. Throws, nothing closed, when
+   *  given; a receipt by Radar undoes both. `left` is the Dash task on the
+   *  work's branch that stays open, the person's own session, kept on the
+   *  record so closing it can be offered. Throws, nothing closed, when
    *  Dash refused. */
   finishFlow(
     item: Item,
     task: string | undefined,
     archive: (task: string) => Promise<void>,
+    left?: string,
   ): Promise<void>
   /** Move every item's step on now, as after a sweep. */
   flowPass(): Promise<void>
@@ -843,7 +846,7 @@ export function createRadar(deps: RadarDeps): Radar {
         return { ...s, corrections: correction === null ? rest : { ...rest, [itemId]: correction } }
       }),
     record,
-    async finishFlow(item, task, archive) {
+    async finishFlow(item, task, archive, left) {
       const print = printOf(await deps.store.read(), item.id)
       const at = new Date(deps.now()).toISOString()
       const markLink = (closed: string | undefined) => (s: RadarState) => {
@@ -881,6 +884,7 @@ export function createRadar(deps: RadarDeps): Radar {
             source: item.source,
             reason: 'Merged',
             settled: {},
+            ...(left === undefined ? {} : { task: left }),
           },
           deps.now(),
         ),

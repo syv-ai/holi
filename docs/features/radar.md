@@ -960,7 +960,11 @@ own.
   unmerged ("Merge: Closed without merging"); "Title — Test: Test it at localhost:5173". An item
   last seen at its merge or deploy step that Radar closed as merged (its own close, reason Merged;
   nothing another close did) comes back once as merged and done, and opening it offers Undo of that
-  close. Which step each item was last seen at is kept per
+  close. When a Dash task on the merged branch is still open, because the person ran it themselves
+  and Radar archives only a task of the item's own, the close keeps it (`Closed.task`) and the
+  card reads "Merged: close its Dash task" with **Close task** where Open was: Done on that task,
+  archived in Dash, with Undo. Closing the task is the step after a merge, and a task that is not
+  Radar's is closed by the person's click, never by itself. Which step each item was last seen at is kept per
   vault on this machine (`holi:radar:focusSteps`, `seenStepsOf`): an item seen for the first time,
   or moved by the person's own steering, is no return, only an open task; a step that stands as a
   return keeps what it was until the return is opened or dismissed, and an item no longer open is

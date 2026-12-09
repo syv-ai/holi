@@ -353,6 +353,31 @@ describe('returnsOf', () => {
       )
     })
 
+    it('offers closing the Dash task left open on merged work, while it is open', () => {
+      const closed = [
+        {
+          id: 'a',
+          title: 'Fix login',
+          source: 'github' as const,
+          at: at(12),
+          byRadar: true as const,
+          reason: 'Merged',
+          task: 'd7',
+        },
+      ]
+      const seen = { a: k('a', 'merge', 'you') }
+      const task = item('dash:d7', { source: 'dash', kind: 'dash-task' })
+      const merged = (v: RadarView) =>
+        returnsOf({ view: v, closed }, [], NONE, seen).filter((b) => b.kind === 'flow')
+      expect(merged(view({ later: [task] })).map((b) => [b.line, b.closes])).toEqual([
+        ['Merged: close its Dash task', 'dash:d7'],
+      ])
+      // Closed since: nothing is left to do.
+      expect(merged(view()).map((b) => [b.line, b.closes])).toEqual([
+        ['Merged, and done', undefined],
+      ])
+    })
+
     it('says a pull request closed without merging so', () => {
       const note = { step: 'merge' as const, text: 'Closed without merging', at: at(12), ok: false }
       const closed = item('a', {

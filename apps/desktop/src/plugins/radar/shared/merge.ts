@@ -206,6 +206,8 @@ export type OverrideChange =
       /** Radar closes it itself: later work settled it, going on as
        *  `into` when that is given. */
       settled?: { into?: string }
+      /** The Dash task left open on merged work's branch (`Closed.task`). */
+      task?: string
     }
   | { kind: 'snooze'; until: string }
   /** Snoozed until something happens rather than until a time. */
@@ -248,6 +250,7 @@ export function applyOverride(
                     ...(change.settled.into === undefined ? {} : { into: change.settled.into }),
                   }),
               ...(change.reason === undefined ? {} : { reason: change.reason }),
+              ...(change.task === undefined ? {} : { task: change.task }),
             },
           ],
           now,
