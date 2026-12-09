@@ -53,6 +53,10 @@ function shellFor(store: CredentialStore, fetch: DeviceAuthHttp, overrides = {})
       listRepositories: async () => [],
       listBranches: async () => [],
       acquireVault: async (selection: { remote: string; branch: string }) => selection,
+      notesFor: () => ({
+        folder: async () => ({ folders: [], notes: [] }),
+        note: async (path) => ({ path, text: '' }),
+      }),
       ...overrides,
     },
     publish,

@@ -38,6 +38,7 @@ export type ShellDependencies = {
   listRepositories(signal: ShellSignal): Promise<GitHubRepository[]>
   listBranches(remote: string, signal: ShellSignal): Promise<string[]>
   acquireVault(selection: VaultSelection, signal: ShellSignal): Promise<VaultSelection>
+  notesFor(selection: VaultSelection): import('./notes-browser').NotesBrowser
 }
 
 export function createMobileShell(deps: ShellDependencies, publish: (state: ShellState) => void) {
@@ -387,14 +388,17 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
     emit()
   }
-  const openVault = async (selection: VaultSelection) => {
-    if (acquisitionPromise || state.acquisitionCancelling) return
+  const openVault = async (selection: VaultSelection): Promise<VaultSelection | null> => {
+    if (acquisitionPromise || state.acquisitionCancelling) return null
     const request = ++restoreGeneration
     state = { ...state, vaultLoading: true, vaultError: undefined }
     emit()
     try {
       const vault = await deps.openVault(selection)
-      if (request === restoreGeneration) state = { ...state, vault, vaultError: undefined }
+      if (request === restoreGeneration) {
+        state = { ...state, vault, vaultError: undefined }
+        if (!disposed) return vault
+      }
     } catch {
       if (request === restoreGeneration)
         state = {
@@ -404,6 +408,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
     if (request === restoreGeneration) state = { ...state, vaultLoading: false }
     emit()
+    return null
   }
   return {
     restore,
