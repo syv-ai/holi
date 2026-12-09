@@ -84,13 +84,13 @@ jobs:
           SOURCE_SHA: ${{ inputs.source-sha }}
         run: |
           set -euo pipefail
-          args=()
+          set --
           if [[ -n "$RELEASED_TAG" || -n "$SOURCE_SHA" ]]; then
-            [[ -n "$RELEASED_TAG" && -n "$SOURCE_SHA" ]]
-            [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$GITHUB_REPOSITORY" == 'syv-ai/holi' ]]
-            args=(--released-tag "$RELEASED_TAG" --source-sha "$SOURCE_SHA")
+            [[ -n "$RELEASED_TAG" && -n "$SOURCE_SHA" ]] || exit 1
+            [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$GITHUB_REPOSITORY" == 'syv-ai/holi' ]] || exit 1
+            set -- --released-tag "$RELEASED_TAG" --source-sha "$SOURCE_SHA"
           fi
-          node apps/desktop/scripts/run-connection-upgrade.mjs "${args[@]}"
+          node apps/desktop/scripts/run-connection-upgrade.mjs "$@"
 
       - name: Upload connection upgrade evidence
         if: always()
