@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { build } from 'vite'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 
@@ -53,6 +54,7 @@ for (const binary of [
   'xdotool',
   'xprop',
   'ffmpeg',
+  'ffprobe',
   'holi-xres-client-pid',
 ]) {
   await (binary === 'electron'
@@ -81,27 +83,26 @@ try {
   })
   const bundle = join(runtime, 'main.cjs')
   const entry = join(appDir, 'scripts/mail-notification-smoke-main.ts')
-  await owned.run(
-    'pnpm',
-    [
-      '--filter',
-      '@holi/desktop',
-      'exec',
-      'esbuild',
-      entry,
-      '--bundle',
-      '--platform=node',
-      '--format=cjs',
-      '--external:electron',
-      `--outfile=${bundle}`,
-    ],
-    {
-      cwd: appDir,
-      env: process.env,
-      signal,
-      timeoutMs: 30000,
+  await build({
+    configFile: false,
+    root: appDir,
+    ssr: { noExternal: ['@holi/shared'] },
+    build: {
+      ssr: true,
+      target: 'node24',
+      outDir: runtime,
+      emptyOutDir: false,
+      rollupOptions: {
+        input: entry,
+        external: ['electron', /^node:/],
+        output: {
+          format: 'cjs',
+          entryFileNames: 'main.cjs',
+          banner: `module.paths.unshift(${JSON.stringify(join(appDir, 'node_modules'))});`,
+        },
+      },
     },
-  )
+  })
   const env = {
     ...desktop.env,
     HOLI_MAIL_SMOKE_RUNTIME: runtime,
@@ -128,48 +129,164 @@ try {
     }
     throw new Error(`Timed out waiting for ${name}`)
   }
-  const notifyAndCapture = async (command, file, expectedBody) => {
-    const monitor = owned.start(
-      'dbus-monitor',
-      ["type='method_call',interface='org.freedesktop.Notifications',member='Notify'"],
-      { env, outputLimit: 32768 },
+  const bus = async (method, name) => {
+    const reply = await owned.run(
+      'dbus-send',
+      [
+        '--session',
+        '--print-reply',
+        '--dest=org.freedesktop.DBus',
+        '/org/freedesktop/DBus',
+        'org.freedesktop.DBus.' + method,
+        'string:' + name,
+      ],
+      { env, signal, timeoutMs: 5000 },
     )
-    const monitorEnd = Date.now() + 10000
-    while (Date.now() < monitorEnd && !monitor.stdout.includes('NameAcquired')) {
-      if (signal.aborted) throw signal.reason
-      if (monitor.child.exitCode !== null) throw new Error(`dbus-monitor exited: ${monitor.stderr}`)
-      await sleep(25)
-    }
-    if (!monitor.stdout.includes('NameAcquired'))
-      throw new Error('dbus-monitor did not acquire its bus name')
-    await writeFile(join(runtime, command), 'go', { flag: 'wx' })
-    const notifyEnd = Date.now() + 15000
-    while (Date.now() < notifyEnd && !monitor.stdout.includes(`string "${expectedBody}"`)) {
-      if (signal.aborted) throw signal.reason
-      await sleep(25)
-    }
-    if (!monitor.stdout.includes(`string "${expectedBody}"`))
-      throw new Error(`Native Notify body missing: ${expectedBody}`)
-    const displayed = await owned.run('dunstctl', ['count', 'displayed'], {
-      env,
-      signal,
-      timeoutMs: 5000,
-    })
-    assert.equal(displayed.stdout.trim(), '1')
-    const waiting = await owned.run('dunstctl', ['count', 'waiting'], {
-      env,
-      signal,
-      timeoutMs: 5000,
-    })
-    assert.equal(waiting.stdout.trim(), '0')
-    await owned.run('xdotool', ['search', '--onlyvisible', '--class', '[Dd]unst'], {
-      env,
-      signal,
-      timeoutMs: 5000,
-    })
-    await desktop.capture(file, signal)
-    await owned.stop(monitor)
+    return reply.stdout
   }
+  const daemon = (await bus('GetNameOwner', 'org.freedesktop.Notifications')).match(
+    /string "(:[\d.]+)"/u,
+  )?.[1]
+  assert(daemon, 'Missing notification daemon identity')
+  assert.equal(
+    Number((await bus('GetConnectionUnixProcessID', daemon)).match(/uint32 (\d+)/u)?.[1]),
+    desktop.processes.daemon,
+  )
+  const monitor = owned.start(
+    'dbus-monitor',
+    [
+      "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
+      "type='method_return'",
+      "type='signal',interface='org.freedesktop.Notifications',member='NotificationClosed'",
+    ],
+    { env, outputLimit: 65536 },
+  )
+  const until = async (observe, label) => {
+    const end = Date.now() + 15000
+    while (Date.now() < end) {
+      signal.throwIfAborted()
+      assert(!monitor.truncated, 'Native notification trace overflowed')
+      assert.equal(monitor.child.exitCode, null, 'Native notification monitor exited')
+      if (await observe()) return
+      if (electron.child.exitCode !== null || electron.child.signalCode !== null)
+        throw new Error('Electron exited: ' + electron.stderr)
+      await sleep(25, undefined, { signal })
+    }
+    throw new Error('Timed out: ' + label + '\n' + monitor.stdout)
+  }
+  await until(() => monitor.stdout.includes('NameAcquired'), 'notification monitor readiness')
+  let sender
+  const receipt = []
+  const ledger = () => {
+    const calls = new Map()
+    const open = new Set()
+    const delivered = []
+    for (const part of monitor.stdout.split(/(?=^(?:method call|method return|signal) time=)/mu)) {
+      const peer = part.match(/sender=(:[\d.]+)/u)?.[1]
+      if (part.startsWith('method call ') && /member=Notify\b/u.test(part)) {
+        const serial = part.match(/\bserial=(\d+)/u)?.[1]
+        if (peer && serial && (!sender || peer === sender)) calls.set(peer + ':' + serial, part)
+      } else if (peer === daemon && part.startsWith('method return ')) {
+        const destination = part.match(/destination=(:[\d.]+)/u)?.[1]
+        const serial = part.match(/reply_serial=(\d+)/u)?.[1]
+        const call = calls.get(destination + ':' + serial)
+        const id = Number(part.match(/^\s*uint32 (\d+)\s*$/mu)?.[1])
+        if (call && Number.isSafeInteger(id) && id > 0) {
+          open.add(id)
+          delivered.push({ id, call, sender: destination })
+        }
+      } else if (
+        peer === daemon &&
+        part.startsWith('signal ') &&
+        /member=NotificationClosed\b/u.test(part)
+      ) {
+        const id = Number(part.match(/^\s*uint32 (\d+)\s*$/mu)?.[1])
+        open.delete(id)
+      }
+    }
+    return { open, delivered }
+  }
+  const notifyAndCapture = async (command, file, expectedBody) => {
+    await writeFile(join(runtime, command), 'go', { flag: 'wx' })
+    await until(() => {
+      const current = ledger()
+      return (
+        current.open.size === 1 &&
+        current.delivered.at(-1)?.call.includes('string "' + expectedBody + '"')
+      )
+    }, 'one pending native notification: ' + expectedBody)
+    const current = ledger()
+    const latest = current.delivered.at(-1)
+    assert(latest && current.open.has(latest.id), 'Latest notification is not pending')
+    sender ??= latest.sender
+    assert.equal(
+      Number((await bus('GetConnectionUnixProcessID', sender)).match(/uint32 (\d+)/u)?.[1]),
+      electron.child.pid,
+    )
+    const windows = await owned.run('xdotool', ['search', '--onlyvisible', '--class', '[Dd]unst'], {
+      env,
+      signal,
+      timeoutMs: 5000,
+    })
+    const ids = windows.stdout.trim().split(/\s+/u)
+    assert.equal(ids.length, 1, 'Expected one mapped native notification window')
+    const owner = await owned.run(process.env.HOLI_XRES_HELPER, [ids[0]], {
+      env,
+      signal,
+      timeoutMs: 5000,
+    })
+    assert.equal(
+      Number(owner.stdout.trim()),
+      desktop.processes.daemon,
+      'Native window is not owned by Dunst',
+    )
+    await desktop.capture(file, signal)
+    await sleep(900, undefined, { signal })
+    receipt.push({
+      body: expectedBody,
+      id: latest.id,
+      pending: current.open.size,
+      senderPid: electron.child.pid,
+      daemonPid: desktop.processes.daemon,
+      screenshot: file,
+    })
+    await writeFile(join(evidence, 'deliveries.json'), JSON.stringify(receipt, null, 2))
+  }
+  const video = join(evidence, 'native-mail.webm')
+  const recorder = owned.start(
+    'ffmpeg',
+    [
+      '-nostdin',
+      '-loglevel',
+      'error',
+      '-f',
+      'x11grab',
+      '-framerate',
+      '10',
+      '-video_size',
+      '1280x900',
+      '-i',
+      env.DISPLAY,
+      '-progress',
+      'pipe:1',
+      '-stats_period',
+      '0.1',
+      '-t',
+      '80',
+      '-c:v',
+      'libvpx-vp9',
+      '-b:v',
+      '600k',
+      '-fs',
+      '8000000',
+      video,
+    ],
+    { env, outputLimit: 8192 },
+  )
+  await until(() => {
+    assert.equal(recorder.child.exitCode, null, 'Native recorder exited: ' + recorder.stderr)
+    return /^frame=[1-9]\d*$/mu.test(recorder.stdout)
+  }, 'desktop recording readiness')
   await wait('ready')
   await notifyAndCapture('continue-1', 'mail-single.png', 'Ada Holm — Synthetic subject')
   await notifyAndCapture('continue-2', 'mail-pair.png', '2 unread messages arrived.')
@@ -191,6 +308,21 @@ try {
   ])
   if (exit.code !== 0 || exit.signal)
     throw new Error(`Electron exited ${exit.code ?? exit.signal}: ${electron.stderr}`)
+  recorder.child.kill('SIGINT')
+  const recorded = await Promise.race([
+    recorder.exited,
+    sleep(5000).then(() => {
+      throw new Error('Native recorder did not finalize')
+    }),
+  ])
+  assert.equal(recorded.signal, null, 'Native recording was killed')
+  assert([0, 255].includes(recorded.code), 'Native recording failed')
+  await owned.stop(recorder)
+  await owned.run(
+    'ffmpeg',
+    ['-nostdin', '-v', 'error', '-xerror', '-i', video, '-f', 'null', '-'],
+    { env, signal, timeoutMs: 15000 },
+  )
 } catch (error) {
   failure = error
 } finally {

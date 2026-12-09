@@ -320,6 +320,72 @@ describe('mail attention', () => {
     await lease.stop()
   })
 
+  it('keeps a pending notice group across subscription recreation for the same grant', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    r.connect('vault/a', session, server)
+    let lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    server.setMessages({ first: ['INBOX', 'UNREAD'], second: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': { historyId: '11', history: [{ messagesAdded: [{ message: { id: 'first' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    const original = r.notices.get('vault/a')![0]!
+    const key = original.replaceKey
+    await lease.stop()
+
+    server.setHistory({ profile: '11', pages: { '': { historyId: '11' } } })
+    lease = await r.subscribe('vault/a')
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')).toEqual([])
+
+    server.setHistory({
+      pages: {
+        '': { historyId: '12', history: [{ messagesAdded: [{ message: { id: 'second' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    const replacement = r.notices.get('vault/a')![0]!
+    expect(replacement.body).toBe('2 unread messages arrived.')
+    expect(replacement.replaceKey).toBe(key)
+
+    original.onRetire?.()
+    server.setMessages({
+      first: ['INBOX', 'UNREAD'],
+      second: ['INBOX', 'UNREAD'],
+      third: ['INBOX', 'UNREAD'],
+    })
+    server.setHistory({
+      pages: {
+        '': { historyId: '13', history: [{ messagesAdded: [{ message: { id: 'third' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')![1]?.body).toBe('3 unread messages arrived.')
+
+    r.notices.get('vault/a')![1]!.onRetire?.()
+    server.setMessages({
+      first: ['INBOX', 'UNREAD'],
+      second: ['INBOX', 'UNREAD'],
+      third: ['INBOX', 'UNREAD'],
+      fourth: ['INBOX', 'UNREAD'],
+    })
+    server.setHistory({
+      pages: {
+        '': { historyId: '14', history: [{ messagesAdded: [{ message: { id: 'fourth' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')![2]?.body).toBe('Unknown sender — (no subject)')
+    await lease.stop()
+  })
+
   it('does not count a refused notification in later arrivals', async () => {
     const r = rig()
     const server = gmail()

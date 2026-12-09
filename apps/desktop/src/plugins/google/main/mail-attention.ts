@@ -76,6 +76,17 @@ interface Subscriber<S extends MailAttentionSession> extends MailAttentionSubscr
   stopping: Promise<void> | null
 }
 
+interface PendingNotice {
+  key: object
+  count: number
+}
+
+interface PendingCell {
+  pending: PendingNotice | null
+}
+
+const pendingCells = new WeakMap<object, PendingCell>()
+
 interface AccountState<S extends MailAttentionSession> {
   grant: object
   sub: string
@@ -85,7 +96,7 @@ interface AccountState<S extends MailAttentionSession> {
   stopTimer: () => void
   retired: boolean
   polling: Promise<void> | null
-  pending: { key: object; count: number } | null
+  pendingCell: PendingCell
 }
 
 interface RawHistoryMessage {
@@ -208,6 +219,11 @@ export function createMailAttention<S extends MailAttentionSession>(
     const grant = deps.grantFor(session)
     let state = accounts.get(grant)
     if (state === undefined) {
+      let pendingCell = pendingCells.get(grant)
+      if (pendingCell === undefined) {
+        pendingCell = { pending: null }
+        pendingCells.set(grant, pendingCell)
+      }
       state = {
         grant,
         sub,
@@ -217,7 +233,7 @@ export function createMailAttention<S extends MailAttentionSession>(
         stopTimer: () => {},
         retired: false,
         polling: null,
-        pending: null,
+        pendingCell,
       }
       state.stopTimer = schedule(
         () => void pollAccount(state!).catch((error) => log(`poll ${sub}: ${String(error)}`)),
@@ -332,15 +348,15 @@ export function createMailAttention<S extends MailAttentionSession>(
         continue
       }
       if (!isLive(subscriber) || subscriber.state !== state || !preference.enabled) continue
-      const before = state.pending
+      const before = state.pendingCell.pending
       const count = (before?.count ?? 0) + arrivals.length
       const candidate = { key: before?.key ?? {}, count }
-      state.pending = candidate
+      state.pendingCell.pending = candidate
       const single = count === 1 ? (arrivals[0] ?? null) : null
       const details =
         single === null || preference.anonymize ? null : (result.details.get(single) ?? null)
       if (!isLive(subscriber) || subscriber.state !== state) {
-        if (state.pending === candidate) state.pending = before
+        if (state.pendingCell.pending === candidate) state.pendingCell.pending = before
         continue
       }
       const accepted = subscriber.notify({
@@ -353,7 +369,7 @@ export function createMailAttention<S extends MailAttentionSession>(
               : `${details?.sender ?? 'Unknown sender'} — ${details?.subject ?? '(no subject)'}`,
         replaceKey: candidate.key,
         onRetire: () => {
-          if (state.pending === candidate) state.pending = null
+          if (state.pendingCell.pending === candidate) state.pendingCell.pending = null
         },
         navigate: {
           name: OPEN_MAIL_EVENT,
@@ -375,7 +391,7 @@ export function createMailAttention<S extends MailAttentionSession>(
           },
         },
       })
-      if (!accepted && state.pending === candidate) state.pending = before
+      if (!accepted && state.pendingCell.pending === candidate) state.pendingCell.pending = before
       break
     }
   }
