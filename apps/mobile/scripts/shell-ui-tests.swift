@@ -188,7 +188,7 @@ final class HoliShellAcceptance: XCTestCase {
         expectation(for: recovered, evaluatedWith: status)
         waitForExpectations(timeout: 60)
         capture("missing-branch-recovery-selects-main")
-        app.buttons["vault-picker-close"].tap()
+        XCTAssertTrue(app.buttons["vault-add"].waitForExistence(timeout: 20))
         let remembered = app.buttons["vault-open-fixture-vault"]
         XCTAssertTrue(remembered.waitForExistence(timeout: 20))
         swipeUntilHittable(remembered)
