@@ -13,7 +13,8 @@ type VaultStorage = {
   read(path: VaultRelPath): Promise<{ path: VaultRelPath; bytes: Uint8Array }>
 }
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const comparePaths = (left: string, right: string) =>
+  left.toLowerCase().localeCompare(right.toLowerCase()) || left.localeCompare(right)
 const publicPath = (path: string) =>
   !path.split('/').some((part) => part.startsWith('.')) &&
   !isLocalOnlyPath(path) &&
@@ -45,11 +46,11 @@ export function createNotesBrowser(storage: VaultStorage) {
       const folders = immediate
         .filter((entry) => entry.kind === 'directory')
         .map((entry) => entry.path)
-        .sort(collator.compare)
+        .sort(comparePaths)
       const notes = immediate
         .filter((entry) => entry.kind === 'file' && publicMarkdown(entry.path))
         .map((entry) => entry.path)
-        .sort(collator.compare)
+        .sort(comparePaths)
       return { folders, notes }
     },
     async note(path: VaultRelPath): Promise<{ path: VaultRelPath; text: string }> {

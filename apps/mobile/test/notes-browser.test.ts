@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createVaultStorage } from '../app/vault-storage'
 import { createNotesBrowser } from '../app/notes-browser'
 import { nodeFiles } from './native-files-node'
@@ -17,6 +17,23 @@ afterEach(async () =>
 )
 
 describe('notes browser', () => {
+  it('loads and browses on native runtimes without Intl', async () => {
+    const base = await root()
+    await writeFile(join(base, 'zeta.md'), 'last')
+    await writeFile(join(base, 'Alpha.md'), 'first')
+    vi.stubGlobal('Intl', undefined)
+    try {
+      vi.resetModules()
+      const { createNotesBrowser: nativeBrowser } = await import('../app/notes-browser')
+      const browser = nativeBrowser(
+        createVaultStorage(nodeFiles, { remote: 'holi/native', root: base }),
+      )
+      expect(await browser.folder(null)).toEqual({ folders: [], notes: ['Alpha.md', 'zeta.md'] })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('lists immediate folders and public markdown notes with exact source text', async () => {
     const base = await root()
     await mkdir(join(base, 'Empty'))
