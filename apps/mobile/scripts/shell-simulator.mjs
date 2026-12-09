@@ -10,38 +10,21 @@ import { runCommand } from './host-checks.mjs'
 import { bootSimulator } from './simulator-boot.mjs'
 import { runIOSLifecycle } from './ios-run-lifecycle.mjs'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
+import { publishShellEvidence, validateRequestedTests } from './shell-evidence.mjs'
+export { validateRequestedTests } from './shell-evidence.mjs'
 
 const cwd = fileURLToPath(new URL('..', import.meta.url))
 const bundleId = 'ai.syv.holi.compatibility'
-
-export function validateRequestedTests(resultJson, requestedTests) {
-  const nodes = []
-  const collect = (value) => {
-    if (!value || typeof value !== 'object') return
-    if (Array.isArray(value)) return value.forEach(collect)
-    if (typeof value.name === 'string') nodes.push(value)
-    for (const child of Object.values(value)) collect(child)
-  }
-  collect(typeof resultJson === 'string' ? JSON.parse(resultJson) : resultJson)
-  const outcomes = requestedTests.map((test) => ({
-    test,
-    passed: nodes.some((node) => node.name === test && node.result === 'Passed'),
-  }))
-  const missing = outcomes.filter(({ passed }) => !passed).map(({ test }) => test)
-  assert.deepEqual(missing, [], `Requested XCTest selector did not pass: ${missing.join(', ')}`)
-  return outcomes
-}
 
 async function runShellSimulator() {
   assert.equal(process.platform, 'darwin', 'Shell acceptance requires macOS and Xcode')
   const runId = randomUUID()
   const repository = await realpath(
-    await runCommand('git', ['rev-parse', '--show-toplevel'], { cwd }),
+    await runCommand('git', ['rev-parse', '--show-toplevel'], { cwd, drainProcessGroup: true }),
   )
   const artifacts = process.env.HOLI_IOS_ARTIFACTS ?? (await mkdtemp('/tmp/holi-shell-evidence-'))
   const privateArtifacts =
     process.env.HOLI_IOS_PRIVATE ?? (await mkdtemp('/tmp/holi-shell-private-'))
-  await mkdir(artifacts, { recursive: true, mode: 0o700 })
   await mkdir(privateArtifacts, { recursive: true, mode: 0o700 })
   assert.ok(resolve(artifacts).startsWith('/tmp/'))
   assert.ok(resolve(privateArtifacts).startsWith('/tmp/'))
@@ -52,7 +35,7 @@ async function runShellSimulator() {
   process.on('SIGINT', interrupt)
   process.on('SIGTERM', interrupt)
   const receipt = (name, data) =>
-    writeFile(join(artifacts, name), JSON.stringify(data, null, 2), { mode: 0o600 })
+    writeFile(join(privateArtifacts, name), JSON.stringify(data, null, 2), { mode: 0o600 })
   let device
   let simulator
   let fixture
@@ -225,27 +208,39 @@ async function runShellSimulator() {
           GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
         }
         await writeFile(join(shellFixture, 'README.md'), 'Disposable offline shell fixture.\n')
-        await command('git', ['init', '--initial-branch=main'], { cwd: shellFixture, env: gitEnv })
+        await command('git', ['init', '--initial-branch=main'], {
+          cwd: shellFixture,
+          env: gitEnv,
+          drainProcessGroup: true,
+        })
         await command(
           'git',
           ['remote', 'add', '-t', 'main', 'origin', 'https://github.com/fixture/shell.git'],
           {
             cwd: shellFixture,
             env: gitEnv,
+            drainProcessGroup: true,
           },
         )
-        await command('git', ['add', 'README.md'], { cwd: shellFixture, env: gitEnv })
+        await command('git', ['add', 'README.md'], {
+          cwd: shellFixture,
+          env: gitEnv,
+          drainProcessGroup: true,
+        })
         await command('git', ['commit', '-m', 'fixture checkout'], {
           cwd: shellFixture,
           env: gitEnv,
+          drainProcessGroup: true,
         })
         await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
           cwd: shellFixture,
           env: gitEnv,
+          drainProcessGroup: true,
         })
         await command('git', ['branch', '--set-upstream-to=origin/main', 'main'], {
           cwd: shellFixture,
           env: gitEnv,
+          drainProcessGroup: true,
         })
         projectRoot = join(buildRoot, 'ui-project')
         project = join(projectRoot, 'ShellAcceptance.xcodeproj')
@@ -260,6 +255,7 @@ async function runShellSimulator() {
         const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.test_action.xml_element.attributes['systemAttachmentLifetime']='keepAlways'; s.test_action.xml_element.attributes['preferredScreenCaptureFormat']='video'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
         await writeFile(join(projectRoot, 'generate.rb'), ruby)
         await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
+        let offlineSnapshot
         const phases = [
           {
             name: 'phase-0-picker-recovery-states',
@@ -319,9 +315,29 @@ async function runShellSimulator() {
               assert.ok(failedRequest, 'Truncated pack did not reach native clone transport')
               const target = join(appData, 'vaults', 'fixture', 'partial')
               await assert.rejects(realpath(target), { code: 'ENOENT' })
+              const parent = join(appData, 'vaults', 'fixture')
+              const stagedNames = (await readdir(parent)).filter((name) =>
+                name.startsWith('.holi-acquire-'),
+              )
+              const stagedRecords = await Promise.all(
+                stagedNames.map(async (name) => {
+                  const record = JSON.parse(
+                    await readFile(join(parent, name, '.holi-acquisition.json'), 'utf8'),
+                  )
+                  const stageEntries = await readdir(record.stage)
+                  return { record, stageEntries }
+                }),
+              )
+              const retained = stagedRecords.find(
+                ({ record }) => record.remote === 'fixture/partial' && record.branch === 'main',
+              )
+              assert.ok(retained, 'Partial-pack acquisition receipt was not retained')
+              assert.equal(retained.record.phase, 'prepared')
               await receipt('partial-pack-failure.json', {
                 authenticatedUploadPack: true,
                 checkoutPublished: false,
+                acquisitionReceiptRetained: true,
+                stageEntries: retained.stageEntries.sort(),
               })
               fixture.setTransport('fixture/partial', 'normal')
             },
@@ -333,6 +349,14 @@ async function runShellSimulator() {
               const checkout = join(appData, 'vaults', 'fixture', 'partial')
               assert.equal(await realpath(checkout), checkout)
               assert.equal(await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'), 'main')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'main branch bytes\n')
+              const identity = JSON.parse(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+              )
+              assert.equal(identity.remote, 'fixture/partial')
+              assert.equal(identity.branch, 'main')
+              assert.equal(identity.endpoint, partialEndpoint)
+              assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
             },
           },
           {
@@ -406,7 +430,27 @@ async function runShellSimulator() {
           {
             name: 'phase-5-offline-remembered-vaults',
             tests: ['testReopensAndSwitchesRememberedVaultsOffline'],
-            before: async () => fixture.offline(),
+            before: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              offlineSnapshot = {
+                identity: await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+                content: await readFile(join(checkout, 'selected.md')),
+                requestCount: fixture.requests.length,
+              }
+              await fixture.offline()
+            },
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+                offlineSnapshot.identity,
+              )
+              assert.deepEqual(
+                await readFile(join(checkout, 'selected.md')),
+                offlineSnapshot.content,
+              )
+              assert.equal(fixture.requests.length, offlineSnapshot.requestCount)
+            },
           },
         ]
         for (const phase of phases) {
@@ -448,7 +492,7 @@ async function runShellSimulator() {
           } catch (error) {
             phaseError = error
           }
-          const captures = join(artifacts, `${phase.name}-captures`)
+          const captures = join(privateArtifacts, `${phase.name}-captures`)
           try {
             await command(
               'xcrun',
@@ -512,13 +556,20 @@ async function runShellSimulator() {
       }
     }
   }
-  await receipt('evidence.json', {
-    runId,
-    status: 'passed',
-    provenance,
-    buildCommands: receipts,
-    finalOwnedCleanup: cleanupResult,
-    artifacts,
+  await publishShellEvidence({
+    staging: privateArtifacts,
+    destination: artifacts,
+    evidence: {
+      runId,
+      status: 'passed',
+      provenance: {
+        sourceHead: provenance.sourceHead,
+        runtime: provenance.runtime,
+        deviceType: provenance.deviceType,
+        signing: provenance.signing,
+        provisioning: provenance.provisioning,
+      },
+    },
   })
   process.stdout.write(`Shell acceptance evidence: ${artifacts}\n`)
   return artifacts
