@@ -85,6 +85,7 @@ interface AccountState<S extends MailAttentionSession> {
   stopTimer: () => void
   retired: boolean
   polling: Promise<void> | null
+  pending: { key: object; count: number } | null
 }
 
 interface RawHistoryMessage {
@@ -216,6 +217,7 @@ export function createMailAttention<S extends MailAttentionSession>(
         stopTimer: () => {},
         retired: false,
         polling: null,
+        pending: null,
       }
       state.stopTimer = schedule(
         () => void pollAccount(state!).catch((error) => log(`poll ${sub}: ${String(error)}`)),
@@ -330,20 +332,50 @@ export function createMailAttention<S extends MailAttentionSession>(
         continue
       }
       if (!isLive(subscriber) || subscriber.state !== state || !preference.enabled) continue
-      const single = arrivals.length === 1 ? (arrivals[0] ?? null) : null
+      const before = state.pending
+      const count = (before?.count ?? 0) + arrivals.length
+      const candidate = { key: before?.key ?? {}, count }
+      state.pending = candidate
+      const single = count === 1 ? (arrivals[0] ?? null) : null
       const details =
         single === null || preference.anonymize ? null : (result.details.get(single) ?? null)
-      if (!isLive(subscriber) || subscriber.state !== state) continue
-      subscriber.notify({
+      if (!isLive(subscriber) || subscriber.state !== state) {
+        if (state.pending === candidate) state.pending = before
+        continue
+      }
+      const accepted = subscriber.notify({
         title: 'New mail',
         body:
-          arrivals.length !== 1
-            ? `${arrivals.length} unread messages arrived.`
+          count > 1
+            ? `${count} unread messages arrived.`
             : preference.anonymize
               ? `1 unread message arrived.`
               : `${details?.sender ?? 'Unknown sender'} — ${details?.subject ?? '(no subject)'}`,
-        navigate: { name: OPEN_MAIL_EVENT, payload: { mailbox: 'inbox' } },
+        replaceKey: candidate.key,
+        onRetire: () => {
+          if (state.pending === candidate) state.pending = null
+        },
+        navigate: {
+          name: OPEN_MAIL_EVENT,
+          payload: { mailbox: 'inbox' },
+          guard: async () => {
+            if (!isLive(subscriber) || subscriber.state !== state) return false
+            try {
+              const current = await deps.sessionFor(subscriber.remote)
+              return (
+                isLive(subscriber) &&
+                subscriber.state === state &&
+                current === subscriber.session &&
+                current !== null &&
+                deps.grantFor(current) === state.grant
+              )
+            } catch {
+              return false
+            }
+          },
+        },
       })
+      if (!accepted && state.pending === candidate) state.pending = before
       break
     }
   }

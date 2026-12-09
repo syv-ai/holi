@@ -496,6 +496,41 @@ describe('the plugin host', () => {
     ])
   })
 
+  it('forwards notice lifecycle metadata and denies stale guarded clicks', async () => {
+    const navigations: unknown[][] = []
+    let notice: import('../src/main/plugin-api').Notice | null = null
+    let resolveGuard: (allowed: boolean) => void = () => {}
+    const guard = vi.fn(() => new Promise<boolean>((resolve) => (resolveGuard = resolve)))
+    const onRetire = vi.fn()
+    const r = rig({
+      navigate: (...args) => void navigations.push(args),
+      notify: (value) => {
+        notice = value
+        return true
+      },
+    })
+    await r.enter(openVault('o/r', await tempDir()))
+    const key = {}
+    r.ctx().notify({
+      title: 'Needs you',
+      body: 'A decision is waiting.',
+      replaceKey: key,
+      onRetire,
+      navigate: { name: 'inbox-open', payload: {}, guard },
+      onClick: () => navigations.push(['legacy callback']),
+    })
+
+    expect(notice).toMatchObject({ replaceKey: key, onRetire })
+    notice!.onClick?.()
+    await r.host.stop('o/r')
+    resolveGuard(true)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(guard).toHaveBeenCalledOnce()
+    expect(navigations).toEqual([])
+  })
+
   it('tags plugin log lines and activation failures with actual ids, not labels', async () => {
     const plugins: MainPlugin[] = [
       {

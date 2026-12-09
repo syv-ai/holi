@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { GoogleApi } from '../main/api'
 import { createMailAttention, type MailAttentionSession } from '../main/mail-attention'
 import type { MailAttentionSnapshot } from '../shared/types'
+import type { Notice } from '../../../main/plugin-api'
 
 interface Session extends MailAttentionSession {
   id: string
@@ -139,7 +140,7 @@ function gmail() {
 function rig() {
   const sessions = new Map<string, Session | null>()
   const servers = new Map<Session, ReturnType<typeof gmail>>()
-  const notices = new Map<string, { title: string; body: string; navigate?: unknown }[]>()
+  const notices = new Map<string, Notice[]>()
   const snapshots = new Map<string, MailAttentionSnapshot[]>()
   const preferences = new Map<string, { enabled: boolean; anonymize: boolean }>()
   const attention = createMailAttention<Session>({
@@ -232,6 +233,31 @@ describe('mail attention', () => {
     await lease.stop()
   })
 
+  it('accumulates separate arrivals while an aggregate notification is pending', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    r.connect('vault/a', session, server)
+    const lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    server.setMessages({ first: ['INBOX', 'UNREAD'], second: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': { historyId: '11', history: [{ messagesAdded: [{ message: { id: 'first' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    server.setHistory({
+      pages: {
+        '': { historyId: '12', history: [{ messagesAdded: [{ message: { id: 'second' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('2 unread messages arrived.')
+    await lease.stop()
+  })
+
   it('notifies one aggregate for delivered unread mail including a reply', async () => {
     const r = rig()
     const server = gmail()
@@ -270,13 +296,12 @@ describe('mail attention', () => {
     await r.attention.refresh()
 
     expect(lease.snapshot()).toMatchObject({ unreadThreads: 2, status: 'fresh' })
-    expect(r.notices.get('vault/a')).toEqual([
-      {
-        title: 'New mail',
-        body: '2 unread messages arrived.',
-        navigate: { name: 'open-mail', payload: { mailbox: 'inbox' } },
-      },
-    ])
+    expect(r.notices.get('vault/a')).toHaveLength(1)
+    expect(r.notices.get('vault/a')?.[0]).toMatchObject({
+      title: 'New mail',
+      body: '2 unread messages arrived.',
+      navigate: { name: 'open-mail', payload: { mailbox: 'inbox' } },
+    })
 
     server.setHistory({
       pages: {
@@ -326,6 +351,7 @@ describe('mail attention', () => {
     })
     await r.attention.refresh()
     expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('Ada Holm — (no subject)')
+    r.notices.get('vault/a')?.at(-1)?.onRetire?.()
 
     server.setMessages({ missingBoth: ['INBOX', 'UNREAD'] })
     server.setHistory({
