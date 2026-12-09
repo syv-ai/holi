@@ -247,13 +247,10 @@ export function createManagedWorkingCopyIOS(
       const previous = receipts(path)
       for (const receipt of previous) {
         const record = receipt.objectForKey('receipt') as NSDictionary<string, NSObject>
-        if (
-          String(record.objectForKey('remote')) !== remote ||
-          String(record.objectForKey('branch')) !== selected
-        )
+        if (String(record.objectForKey('remote')) !== remote)
           throw new TransportFailure(
             'recovery-needed',
-            'Interrupted acquisition belongs to another selection',
+            'Interrupted acquisition belongs to another remote',
           )
       }
       if (exists(path)) {
@@ -267,6 +264,12 @@ export function createManagedWorkingCopyIOS(
       }
       // Resume a complete metadata stage; incomplete network stages remain intact.
       let receipt = previous.find((item) => {
+        const record = item.objectForKey('receipt') as NSDictionary<string, NSObject>
+        if (
+          String(record.objectForKey('remote')) !== remote ||
+          String(record.objectForKey('branch')) !== selected
+        )
+          return false
         const stage = String(item.objectForKey('stagePath'))
         try {
           const binding = reopen(stage)

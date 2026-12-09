@@ -120,7 +120,7 @@ final class HoliShellAcceptance: XCTestCase {
                 XCTAssertTrue(app.buttons["github-sign-out"].exists)
                 capture("picker-recovery-\\(mode)")
             case "delayed":
-                XCTAssertTrue(app.otherElements["repository-loading"].waitForExistence(timeout: 10))
+                XCTAssertTrue(app.activityIndicators["repository-loading"].waitForExistence(timeout: 10))
                 app.buttons["vault-picker-close"].tap()
                 let headingReturns = XCTNSPredicateExpectation(
                     predicate: NSPredicate(format: "exists == true"),
@@ -173,8 +173,33 @@ final class HoliShellAcceptance: XCTestCase {
         branch.tap()
         app.buttons["acquisition-start"].tap()
         XCTAssertTrue(app.staticTexts["acquisition-error"].waitForExistence(timeout: 30))
-        XCTAssertTrue(app.staticTexts["vault-status"].label.contains("fixture/vault"))
+        let status = app.staticTexts["vault-status"]
+        XCTAssertTrue(status.label.contains("fixture/vault"))
         capture("missing-branch-keeps-previous-selection")
+        let main = app.buttons["branch-main"]
+        XCTAssertTrue(main.waitForExistence(timeout: 30))
+        main.tap()
+        app.buttons["acquisition-start"].tap()
+        let recovered = NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@",
+            "fixture/missing",
+            "main",
+        )
+        expectation(for: recovered, evaluatedWith: status)
+        waitForExpectations(timeout: 60)
+        capture("missing-branch-recovery-selects-main")
+        app.buttons["vault-picker-close"].tap()
+        let remembered = app.buttons["vault-open-fixture-vault"]
+        XCTAssertTrue(remembered.waitForExistence(timeout: 20))
+        swipeUntilHittable(remembered)
+        remembered.tap()
+        let restored = NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@",
+            "fixture/vault",
+            "review/mobile",
+        )
+        expectation(for: restored, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
     }
 
     func testCancelsNativeAcquisitionAndReopensSavedVault() {

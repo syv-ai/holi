@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildCredentialApp } from './credential-build.mjs'
@@ -277,6 +277,46 @@ async function runShellSimulator() {
           {
             name: 'phase-3-missing-branch',
             tests: ['testMissingBranchAcquisitionPreservesSavedVault'],
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'missing')
+              assert.equal(await realpath(checkout), checkout)
+              assert.equal(await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'), 'main')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'main branch bytes\n')
+              assert.equal(
+                await fixture.git(checkout, 'config', '--get', 'remote.origin.url'),
+                fixture.endpoint,
+              )
+              const identity = JSON.parse(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+              )
+              assert.equal(identity.remote, 'fixture/missing')
+              assert.equal(identity.branch, 'main')
+              assert.equal(identity.endpoint, fixture.endpoint)
+              assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
+              const parent = join(appData, 'vaults', 'fixture')
+              const receipts = (await readdir(parent)).filter((name) =>
+                name.startsWith('.holi-acquire-'),
+              )
+              const receiptRecords = await Promise.all(
+                receipts.map(async (name) =>
+                  JSON.parse(await readFile(join(parent, name, '.holi-acquisition.json'), 'utf8')),
+                ),
+              )
+              const retained = receiptRecords.find(
+                (record) =>
+                  record.remote === 'fixture/missing' && record.branch === 'missing/mobile',
+              )
+              assert.ok(retained, 'Missing-branch acquisition receipt was not preserved')
+              assert.equal(retained.phase, 'prepared')
+              assert.equal(await realpath(retained.stage), retained.stage)
+              await receipt('missing-branch-recovery.json', {
+                remote: identity.remote,
+                branch: identity.branch,
+                nativeId: identity.nativeId,
+                branchContentVerified: true,
+                sandboxVerified: true,
+              })
+            },
           },
           {
             name: 'phase-4-native-acquisition-cancellation',

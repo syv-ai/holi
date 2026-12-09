@@ -96,8 +96,13 @@ diagnostics entitlement and a valid run identifier. OAuth client configuration i
 public iOS bundle value, never a secret.
 
 The mobile vault-acquisition module composes this managed working copy with the existing
-versioned selection preferences. Restore, open and acquire are serialized in request
-order; inputs are snapshotted at invocation. Restore and open validate the reopened
+versioned selection preferences. Same-remote acquisition receipts may coexist across
+branches: only an exact remote-and-branch receipt can resume or publish for the current
+selection, while other validated receipts and stage contents remain intact. A different
+remote remains a recovery refusal. Publication remains exclusive, and an existing target
+is accepted only when its saved native identity, remote and branch match the receipt. See
+[retained-selection recovery](adr/0007-retained-mobile-acquisition-selections.md).
+Restore, open and acquire are serialized in request order; inputs are snapshotted at invocation. Restore and open validate the reopened
 remote and branch offline before activation. New remote identities and sandbox paths use
 lowercase; existing selections retain their stored spelling. Native path discovery
 resolves a single existing owner/repository spelling and refuses ambiguous aliases,
