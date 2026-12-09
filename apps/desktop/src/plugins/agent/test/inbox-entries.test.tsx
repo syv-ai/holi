@@ -93,8 +93,8 @@ test('lists the entries, reads them, and keeps the unread marked', async () => {
 })
 
 test.each([
-  { id: 'j0123456789ab', provider: 'codex', terminalId: 'codex-terminal' },
-  { id: 'c0123456789ab', provider: 'claude', terminalId: 'claude-terminal' },
+  { id: 'p0123456789ab', provider: 'codex', terminalId: 'codex-terminal' },
+  { id: 'pabcdef012345', provider: 'claude', terminalId: 'claude-terminal' },
 ] as const)(
   'the inbox-open event reopens the $provider session',
   async ({ id, provider, terminalId }) => {
