@@ -238,15 +238,48 @@ async function runShellSimulator() {
               'testWaitingAndCancel',
               'testTransientErrorCanRetryAndCredentialPersists',
               'testOfflineVaultStatusRemainsVisible',
-              'testPickerAcquiresPagedRepositoryAndBranch',
             ],
           },
           {
-            name: 'phase-2-missing-branch',
+            name: 'phase-2-picker-acquisition',
+            tests: ['testPickerAcquiresPagedRepositoryAndBranch'],
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await realpath(checkout), checkout)
+              assert.equal(
+                await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'),
+                'review/mobile',
+              )
+              assert.equal(
+                await readFile(join(checkout, 'selected.md'), 'utf8'),
+                'selected branch bytes\n',
+              )
+              assert.equal(
+                await fixture.git(checkout, 'config', '--get', 'remote.origin.url'),
+                fixture.endpoint,
+              )
+              const identity = JSON.parse(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+              )
+              assert.equal(identity.remote, 'fixture/vault')
+              assert.equal(identity.branch, 'review/mobile')
+              assert.equal(identity.endpoint, fixture.endpoint)
+              assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
+              await receipt('acquired-checkout.json', {
+                remote: identity.remote,
+                branch: identity.branch,
+                nativeId: identity.nativeId,
+                branchContentVerified: true,
+                sandboxVerified: true,
+              })
+            },
+          },
+          {
+            name: 'phase-3-missing-branch',
             tests: ['testMissingBranchAcquisitionPreservesSavedVault'],
           },
           {
-            name: 'phase-3-native-acquisition-cancellation',
+            name: 'phase-4-native-acquisition-cancellation',
             tests: ['testCancelsNativeAcquisitionAndReopensSavedVault'],
             before: async () => fixture.setTransport('fixture/cancel', 'stall-advertisement'),
             after: async () => {
@@ -270,7 +303,7 @@ async function runShellSimulator() {
             },
           },
           {
-            name: 'phase-4-offline-remembered-vaults',
+            name: 'phase-5-offline-remembered-vaults',
             tests: ['testReopensAndSwitchesRememberedVaultsOffline'],
             before: async () => fixture.offline(),
           },
