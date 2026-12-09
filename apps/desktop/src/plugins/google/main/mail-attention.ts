@@ -11,6 +11,7 @@ import type { Notice } from '../../../main/plugin-api'
 import { MAIL_ATTENTION_EVENT, OPEN_MAIL_EVENT, type MailAttentionSnapshot } from '../shared/types'
 import { GoogleApiError, type GoogleApi } from './api'
 import { fetchMailCounts } from './gmail'
+import { parseAddress } from './gmail-headers'
 import { mapPooled } from './map-pooled'
 
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
@@ -33,7 +34,7 @@ export interface MailAttentionSession {
 interface MailAttentionSubscription {
   remote: string
   /** Read fresh after network work, so a preference change cannot race a banner. */
-  notifications(): Promise<boolean>
+  notifications(): Promise<{ enabled: boolean; anonymize: boolean }>
   /** A full snapshot, suitable for a revision-aware renderer store. */
   changed(snapshot: MailAttentionSnapshot): void
   /** The activation-bound native notification adapter (`PluginCtx.notify`). */
@@ -104,10 +105,16 @@ interface RawHistoryPage {
 interface RawMessage {
   id?: string
   labelIds?: string[]
+  payload?: { headers?: { name?: string; value?: string }[] }
 }
 
 type HistoryResult =
-  | { kind: 'arrivals'; cursor: string; messageIds: string[] }
+  | {
+      kind: 'arrivals'
+      cursor: string
+      messageIds: string[]
+      details: Map<string, { sender: string; subject: string }>
+    }
   | { kind: 'recover'; cursor: string | null }
 
 export function createMailAttention<S extends MailAttentionSession>(
@@ -315,19 +322,28 @@ export function createMailAttention<S extends MailAttentionSession>(
     if (state.retired || current.size === 0) return
     for (const subscriber of [...current].sort((a, b) => a.remote.localeCompare(b.remote))) {
       if (!isLive(subscriber) || subscriber.state !== state) continue
-      let enabled = false
+      let preference: { enabled: boolean; anonymize: boolean }
       try {
-        enabled = await subscriber.notifications()
+        preference = await subscriber.notifications()
       } catch (error) {
         log(`preference ${subscriber.remote}: ${String(error)}`)
+        continue
       }
-      if (!isLive(subscriber) || subscriber.state !== state || !enabled) continue
+      if (!isLive(subscriber) || subscriber.state !== state || !preference.enabled) continue
+      const single = arrivals.length === 1 ? (arrivals[0] ?? null) : null
+      const details =
+        single === null || preference.anonymize || result.kind !== 'arrivals'
+          ? null
+          : (result.details.get(single) ?? null)
+      if (!isLive(subscriber) || subscriber.state !== state) continue
       subscriber.notify({
         title: 'New mail',
         body:
-          arrivals.length === 1
-            ? '1 unread message arrived.'
-            : `${arrivals.length} unread messages arrived.`,
+          arrivals.length !== 1
+            ? `${arrivals.length} unread messages arrived.`
+            : preference.anonymize || details === null
+              ? `1 unread message arrived.`
+              : `${details.sender} — ${details.subject}`,
         navigate: { name: OPEN_MAIL_EVENT, payload: { mailbox: 'inbox' } },
       })
       break
@@ -427,14 +443,31 @@ async function historySince(api: GoogleApi, cursor: string): Promise<HistoryResu
         const messages = await mapPooled([...ids], MESSAGE_CONCURRENCY, (id) =>
           api.get<RawMessage>(`${BASE}/messages/${encodeURIComponent(id)}`, {
             format: 'metadata',
-            fields: 'id,labelIds',
+            fields: 'id,labelIds,payload/headers',
+            metadataHeaders: ['From', 'Subject'],
           }),
         )
         const delivered = messages.flatMap((message, index) => {
           const labels = new Set(message.labelIds ?? [])
           return labels.has('INBOX') && labels.has('UNREAD') ? [message.id ?? [...ids][index]!] : []
         })
-        return { kind: 'arrivals', cursor: latest, messageIds: [...new Set(delivered)] }
+        const details = new Map<string, { sender: string; subject: string }>()
+        for (const message of messages) {
+          const id = message.id
+          const headers = message.payload?.headers ?? []
+          const from = headers.find((header) => header.name?.toLowerCase() === 'from')?.value
+          const subject = headers.find((header) => header.name?.toLowerCase() === 'subject')?.value
+          if (
+            id === undefined ||
+            from === undefined ||
+            subject === undefined ||
+            subject.trim() === ''
+          )
+            continue
+          const sender = parseAddress(from).name
+          if (sender.trim() !== '') details.set(id, { sender, subject })
+        }
+        return { kind: 'arrivals', cursor: latest, messageIds: [...new Set(delivered)], details }
       }
       pageToken = page.nextPageToken
     }

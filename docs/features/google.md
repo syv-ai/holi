@@ -160,9 +160,12 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   expired-history recovery or history overflow establish a silent baseline, so
   old mail cannot raise a banner. The generic **New mail** desktop banner has
   only an aggregate arrival count and is opt-in through `mailNotifications`,
-  which defaults to `false` in each vault's local plugin settings. A shared
-  account raises at most one banner, choosing the first opted-in vault by remote,
-  and `ctx.notify` suppresses it while any Holi window is focused. A click uses
+  which defaults to `false` in each vault's local plugin settings. A single
+  newly delivered unread message includes its plain-text sender and subject by
+  default; the machine/vault-local **Hide email details in notifications** setting
+  suppresses both. Multi-message notifications always show only an aggregate count.
+  A shared account raises at most one banner, choosing the first opted-in vault
+  by remote, and `ctx.notify` suppresses it while any Holi window is focused. A click uses
   the composed plugin navigation target: it brings the originating vault forward
   and opens its Inbox through the normal plugin and vault event guards. Holi must
   be running with that vault activated; this is not closed-app delivery.
