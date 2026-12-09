@@ -569,7 +569,7 @@ export function TabStrip({
                                 {shortcutModifierHeld && shortcutNumber !== null ? (
                                   <Kbd
                                     aria-hidden="true"
-                                    className="absolute start-0 top-1/2 z-10 -translate-y-1/2"
+                                    className="absolute bottom-0 start-1/2 z-10 -translate-x-1/2"
                                   >
                                     {shortcutNumber}
                                   </Kbd>
