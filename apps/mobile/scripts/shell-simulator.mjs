@@ -222,10 +222,24 @@ async function runShellSimulator() {
         const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.test_action.xml_element.attributes['systemAttachmentLifetime']='keepAlways'; s.test_action.xml_element.attributes['preferredScreenCaptureFormat']='video'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
         await writeFile(join(projectRoot, 'generate.rb'), ruby)
         await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
-        const resultBundle = join(artifacts, 'results.xcresult')
-        await command(
-          'xcodebuild',
-          [
+        const phases = [
+          {
+            name: 'phase-1-shell-and-picker',
+            tests: [
+              'testDefaultLaunchIsShell',
+              'testWaitingAndCancel',
+              'testTransientErrorCanRetryAndCredentialPersists',
+              'testOfflineVaultStatusRemainsVisible',
+              'testPickerAcquiresPagedRepositoryAndBranch',
+            ],
+          },
+          { name: 'phase-2-missing-branch', tests: ['testMissingBranchAcquisitionPreservesSavedVault'] },
+        ]
+        for (const phase of phases) {
+          const resultBundle = join(artifacts, `${phase.name}.xcresult`)
+          await command(
+            'xcodebuild',
+            [
             '-project',
             project,
             '-scheme',
@@ -243,6 +257,7 @@ async function runShellSimulator() {
             'DEVELOPMENT_TEAM=',
             'PROVISIONING_PROFILE=',
             'test',
+            ...phase.tests.flatMap((test) => ['-only-testing:ShellAcceptance/HoliShellAcceptance/' + test]),
           ],
           {
             cwd: repository,
@@ -250,20 +265,15 @@ async function runShellSimulator() {
             timeout: 60 * 60_000,
             outputLimit: 256 * 1024,
           },
-        )
-        await command(
-          'xcrun',
-          [
-            'xcresulttool',
-            'export',
-            'attachments',
-            '--path',
-            resultBundle,
-            '--output-path',
-            join(artifacts, 'captures'),
-          ],
-          { drainProcessGroup: true },
-        )
+          )
+          const captures = join(artifacts, `${phase.name}-captures`)
+          await command(
+            'xcrun',
+            ['xcresulttool', 'export', 'attachments', '--path', resultBundle, '--output-path', captures],
+            { drainProcessGroup: true },
+          )
+          await receipt(`${phase.name}-outcome.json`, { phase: phase.name, status: 'passed', resultBundle, captures })
+        }
         completed = true
       },
     )
