@@ -156,7 +156,9 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
 - **Unread attention:** the Mail sidebar badge is Gmail's exact unread `INBOX`
   thread count, available before Mail opens and shown only while its last count is
   fresh. Main polls once a minute per connected account session; vaults sharing
-  that session share the poll. Initial connection and every reconnect,
+  that session share the poll. Successful read/unread writes request a fresh count
+  immediately for that account, after any older in-flight poll; refused writes
+  leave attention unchanged. Initial connection and every reconnect,
   expired-history recovery or history overflow establish a silent baseline, so
   old mail cannot raise a banner. The generic **New mail** desktop banner
   is opt-in through `mailNotifications`, which defaults to `false` in each
