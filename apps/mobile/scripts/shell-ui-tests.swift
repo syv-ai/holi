@@ -122,6 +122,91 @@ final class HoliShellAcceptance: XCTestCase {
         capture("missing-branch-keeps-previous-selection")
     }
 
+    func testCancelsNativeAcquisitionAndReopensSavedVault() {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "cancel"
+        app.launch()
+        signIn()
+        app.buttons["vault-add"].tap()
+        let repository = app.buttons["repository-fixture-cancel"]
+        XCTAssertTrue(repository.waitForExistence(timeout: 30))
+        swipeUntilHittable(repository)
+        repository.tap()
+        let branch = app.buttons["branch-main"]
+        XCTAssertTrue(branch.waitForExistence(timeout: 30))
+        swipeUntilHittable(branch)
+        branch.tap()
+        app.buttons["acquisition-start"].tap()
+        let cancel = app.buttons["acquisition-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30))
+        capture("native-acquisition-stalled-before-cancel")
+        cancel.tap()
+        XCTAssertTrue(app.buttons["acquisition-start"].waitForExistence(timeout: 60))
+        XCTAssertFalse(app.staticTexts["acquisition-error"].exists)
+        app.buttons["vault-picker-close"].tap()
+        let status = app.staticTexts["vault-status"]
+        let shell = app.buttons["vault-open-fixture-shell"]
+        XCTAssertTrue(shell.waitForExistence(timeout: 20))
+        swipeUntilHittable(shell)
+        shell.tap()
+        let shellStatus = NSPredicate(format: "label CONTAINS %@", "fixture/shell")
+        expectation(for: shellStatus, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
+        let saved = app.buttons["vault-open-fixture-vault"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 20))
+        swipeUntilHittable(saved)
+        saved.tap()
+        let selected = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/vault", "review/mobile")
+        expectation(for: selected, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
+        capture("native-acquisition-cancelled-saved-vault-selected")
+    }
+
+    func testReopensAndSwitchesRememberedVaultsOffline() {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "offline"
+        app.launch()
+        XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
+        if app.buttons["github-sign-out"].exists {
+            app.buttons["github-sign-out"].tap()
+            XCTAssertTrue(app.buttons["github-sign-in"].waitForExistence(timeout: 20))
+        }
+        let status = app.staticTexts["vault-status"]
+        let shell = NSPredicate(format: "label CONTAINS %@", "fixture/shell")
+        let shellVault = app.buttons["vault-open-fixture-shell"]
+        XCTAssertTrue(shellVault.waitForExistence(timeout: 20))
+        swipeUntilHittable(shellVault)
+        shellVault.tap()
+        expectation(for: shell, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
+        let savedVault = app.buttons["vault-open-fixture-vault"]
+        XCTAssertTrue(savedVault.waitForExistence(timeout: 20))
+        swipeUntilHittable(savedVault)
+        savedVault.tap()
+        let acquired = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/vault", "review/mobile")
+        expectation(for: acquired, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
+        XCTAssertFalse(app.staticTexts["vault-error"].exists)
+        capture("offline-remembered-acquired-vault-opened")
+        app.terminate()
+        app.launch()
+        expectation(for: acquired, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
+        XCTAssertFalse(app.buttons["github-sign-out"].exists)
+        let openedShell = app.buttons["vault-open-fixture-shell"]
+        XCTAssertTrue(openedShell.waitForExistence(timeout: 20))
+        swipeUntilHittable(openedShell)
+        openedShell.tap()
+        expectation(for: shell, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
+        XCTAssertFalse(app.staticTexts["vault-error"].exists)
+        capture("offline-remembered-shell-vault-reopened")
+        app.terminate()
+        app.launch()
+        expectation(for: shell, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
+        XCTAssertFalse(app.buttons["github-sign-out"].exists)
+        capture("offline-vault-selection-persists-after-relaunch")
+    }
+
     func testOfflineVaultStatusRemainsVisible() {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "offline"
         app.launch()

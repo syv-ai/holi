@@ -35,6 +35,7 @@ async function runShellSimulator() {
   let fixture
   let project
   let projectRoot
+  let appData
   let provenance
   let completed = false
   let cleanupResult
@@ -154,7 +155,7 @@ async function runShellSimulator() {
           ['simctl', 'get_app_container', simulator, bundleId, 'data'],
           { drainProcessGroup: true },
         )
-        const appData = join(dataContainer, 'Documents')
+        appData = join(dataContainer, 'Documents')
         await writeFile(
           join(appData, `shell-fixture-${runId}.json`),
           JSON.stringify({
@@ -200,7 +201,10 @@ async function runShellSimulator() {
           },
         )
         await command('git', ['add', 'README.md'], { cwd: shellFixture, env: gitEnv })
-        await command('git', ['commit', '-m', 'fixture checkout'], { cwd: shellFixture, env: gitEnv })
+        await command('git', ['commit', '-m', 'fixture checkout'], {
+          cwd: shellFixture,
+          env: gitEnv,
+        })
         await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
           cwd: shellFixture,
           env: gitEnv,
@@ -233,46 +237,95 @@ async function runShellSimulator() {
               'testPickerAcquiresPagedRepositoryAndBranch',
             ],
           },
-          { name: 'phase-2-missing-branch', tests: ['testMissingBranchAcquisitionPreservesSavedVault'] },
+          {
+            name: 'phase-2-missing-branch',
+            tests: ['testMissingBranchAcquisitionPreservesSavedVault'],
+          },
+          {
+            name: 'phase-3-native-acquisition-cancellation',
+            tests: ['testCancelsNativeAcquisitionAndReopensSavedVault'],
+            before: async () => fixture.setTransport('fixture/cancel', 'stall-advertisement'),
+            after: async () => {
+              const request = fixture.requests.find(
+                (item) => item.path === '/fixture/cancel.git/info/refs' && item.authenticated,
+              )
+              assert.ok(request, 'Cancellation did not reach the authenticated fixture endpoint')
+              assert.equal(request.closed, true, 'Cancelled fixture request remained open')
+              const publication = join(appData, 'vaults', 'fixture', 'cancel')
+              await assert.rejects(realpath(publication), { code: 'ENOENT' })
+              await receipt('phase-3-cancellation-receipt.json', {
+                phase: 'phase-3-native-acquisition-cancellation',
+                request: {
+                  path: request.path,
+                  method: request.method,
+                  authenticated: true,
+                  closed: true,
+                },
+                published: false,
+              })
+            },
+          },
+          {
+            name: 'phase-4-offline-remembered-vaults',
+            tests: ['testReopensAndSwitchesRememberedVaultsOffline'],
+            before: async () => fixture.offline(),
+          },
         ]
         for (const phase of phases) {
+          await phase.before?.()
           const resultBundle = join(artifacts, `${phase.name}.xcresult`)
           await command(
             'xcodebuild',
             [
-            '-project',
-            project,
-            '-scheme',
-            'ShellAcceptance',
-            '-destination',
-            `id=${simulator}`,
-            '-resultBundlePath',
-            resultBundle,
-            '-derivedDataPath',
-            join(buildRoot, 'ui-derived'),
-            'CODE_SIGNING_ALLOWED=YES',
-            'CODE_SIGNING_REQUIRED=YES',
-            'CODE_SIGN_IDENTITY=-',
-            'CODE_SIGN_STYLE=Manual',
-            'DEVELOPMENT_TEAM=',
-            'PROVISIONING_PROFILE=',
-            'test',
-            ...phase.tests.flatMap((test) => ['-only-testing:ShellAcceptance/HoliShellAcceptance/' + test]),
-          ],
-          {
-            cwd: repository,
-            drainProcessGroup: true,
-            timeout: 60 * 60_000,
-            outputLimit: 256 * 1024,
-          },
+              '-project',
+              project,
+              '-scheme',
+              'ShellAcceptance',
+              '-destination',
+              `id=${simulator}`,
+              '-resultBundlePath',
+              resultBundle,
+              '-derivedDataPath',
+              join(buildRoot, 'ui-derived'),
+              'CODE_SIGNING_ALLOWED=YES',
+              'CODE_SIGNING_REQUIRED=YES',
+              'CODE_SIGN_IDENTITY=-',
+              'CODE_SIGN_STYLE=Manual',
+              'DEVELOPMENT_TEAM=',
+              'PROVISIONING_PROFILE=',
+              'test',
+              ...phase.tests.flatMap((test) => [
+                '-only-testing:ShellAcceptance/HoliShellAcceptance/' + test,
+              ]),
+            ],
+            {
+              cwd: repository,
+              drainProcessGroup: true,
+              timeout: 60 * 60_000,
+              outputLimit: 256 * 1024,
+            },
           )
+          await phase.after?.()
           const captures = join(artifacts, `${phase.name}-captures`)
           await command(
             'xcrun',
-            ['xcresulttool', 'export', 'attachments', '--path', resultBundle, '--output-path', captures],
+            [
+              'xcresulttool',
+              'export',
+              'attachments',
+              '--path',
+              resultBundle,
+              '--output-path',
+              captures,
+            ],
             { drainProcessGroup: true },
           )
-          await receipt(`${phase.name}-outcome.json`, { phase: phase.name, status: 'passed', resultBundle, captures })
+          await receipt(`${phase.name}-outcome.json`, {
+            phase: phase.name,
+            status: 'passed',
+            resultBundle,
+            captures,
+          })
         }
         completed = true
       },
