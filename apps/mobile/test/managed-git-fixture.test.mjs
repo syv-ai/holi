@@ -1,4 +1,4 @@
-import { it } from 'vitest'
+import { it, vi } from 'vitest'
 import assert from 'node:assert/strict'
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -466,6 +466,72 @@ it('prepares rename choices and an empty tree without changing the branch tips',
       history.ours,
     )
   } finally {
+    try {
+      await fixture?.close()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  }
+}, 30000)
+
+it('closes both HTTPS listeners even when backend termination is denied', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-fixture-denied-drain-'))
+  let fixture, pending, kill
+  try {
+    fixture = await createManagedGitFixture(parent)
+    const ca = await readFile(fixture.cert)
+    const collectorUrl = await new Promise((resolve, reject) => {
+      const req = get(
+        fixture.origin + '/fixture/redirect.git/info/refs',
+        { ca, agent: false },
+        (res) => {
+          res.resume()
+          res.once('end', () => resolve(res.headers.location))
+        },
+      )
+      req.once('error', reject)
+    })
+    pending = httpsRequest(fixture.endpoint + '/git-upload-pack', {
+      ca,
+      agent: false,
+      auth: fixture.username + ':' + fixture.password,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-git-upload-pack-request',
+        'content-length': '100000',
+      },
+    })
+    pending.on('error', () => {})
+    pending.write('0000')
+    const deadline = Date.now() + 3000
+    while (!fixture.requests.some((r) => r.path.endsWith('/git-upload-pack') && r.authenticated)) {
+      assert.ok(Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    const original = process.kill.bind(process)
+    kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid < 0 && signal === 'SIGTERM')
+        throw Object.assign(new Error('termination denied'), { code: 'EACCES' })
+      return original(pid, signal)
+    })
+    await assert.rejects(fixture.close(), { code: 'EACCES' })
+    kill.mockRestore()
+    for (const endpoint of [fixture.origin, collectorUrl]) {
+      await assert.rejects(
+        new Promise((resolve, reject) => {
+          const peer = connectTcp(Number(new URL(endpoint).port), '127.0.0.1')
+          peer.once('error', reject)
+          peer.once('connect', () => {
+            peer.destroy()
+            resolve()
+          })
+        }),
+        { code: 'ECONNREFUSED' },
+      )
+    }
+  } finally {
+    kill?.mockRestore()
+    pending?.destroy()
     try {
       await fixture?.close()
     } finally {
