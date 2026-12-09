@@ -17,6 +17,31 @@ export { validateRequestedTests } from './shell-evidence.mjs'
 const cwd = fileURLToPath(new URL('..', import.meta.url))
 const bundleId = 'ai.syv.holi.compatibility'
 
+export async function finalizeShellResources({ cleanup, resources, device, fixture, buildRoot }) {
+  let simulatorCleanup
+  const [fixtureDrained] = await Promise.all([
+    fixture ? cleanup('managed-git-fixture', () => fixture.close()) : Promise.resolve(true),
+    device
+      ? cleanup('owned-simulator', async () => {
+          simulatorCleanup = await device.cleanup()
+          assert.equal(simulatorCleanup.simulatorRemoved, true)
+        })
+      : Promise.resolve(true),
+  ])
+  await cleanup('owned-build-and-project', async () => {
+    assert.ok(fixtureDrained, 'Owned build retained because fixture drainage is unconfirmed')
+    assert.ok(
+      !resources.some(
+        ({ resource, status }) =>
+          resource.startsWith('work-command-drain:') && status !== 'confirmed',
+      ),
+      'Owned build retained because process drainage is unconfirmed',
+    )
+    await rm(buildRoot, { recursive: true, force: true })
+  })
+  return simulatorCleanup
+}
+
 async function runShellSimulator() {
   assert.equal(process.platform, 'darwin', 'Shell acceptance requires macOS and Xcode')
   const runId = randomUUID()
@@ -60,26 +85,12 @@ async function runShellSimulator() {
         writeReceipt: (value) => receipt('whole-run-cleanup.json', value),
         finalize: async ({ cleanup, command, resources }) => {
           finalizationCommand = command
-          if (device) {
-            await cleanup('owned-simulator', async () => {
-              cleanupResult = await device.cleanup()
-              assert.equal(cleanupResult.simulatorRemoved, true)
-            })
-          }
-          if (fixture) {
-            await cleanup('managed-git-fixture', async () => {
-              await fixture.close()
-            })
-          }
-          await cleanup('owned-build-and-project', async () => {
-            if (
-              resources.some(
-                ({ resource, status }) =>
-                  resource.startsWith('work-command-drain:') && status !== 'confirmed',
-              )
-            )
-              throw new Error('Owned build retained because process drainage is unconfirmed')
-            await rm(buildRoot, { recursive: true, force: true })
+          cleanupResult = await finalizeShellResources({
+            cleanup,
+            resources,
+            device,
+            fixture,
+            buildRoot,
           })
         },
       },
@@ -262,6 +273,12 @@ async function runShellSimulator() {
         await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
         let partialEvidence
         const snapshotStage = async (stage) => {
+          try {
+            assert.ok((await lstat(stage)).isDirectory())
+          } catch (error) {
+            if (error.code === 'ENOENT') return null
+            throw error
+          }
           const hash = createHash('sha256')
           for (const name of (await readdir(stage, { recursive: true })).sort()) {
             const path = join(stage, name)
@@ -341,8 +358,7 @@ async function runShellSimulator() {
                   const record = JSON.parse(
                     await readFile(join(parent, name, '.holi-acquisition.json'), 'utf8'),
                   )
-                  const stageEntries = await readdir(record.stage)
-                  return { record, stageEntries }
+                  return { record }
                 }),
               )
               const retained = stagedRecords.find(
@@ -360,7 +376,7 @@ async function runShellSimulator() {
                 authenticatedUploadPack: true,
                 checkoutPublished: false,
                 acquisitionReceiptRetained: true,
-                stageEntries: retained.stageEntries.sort(),
+                stagePresent: partialEvidence.hash !== null,
               })
               fixture.setTransport('fixture/partial', 'normal')
             },
