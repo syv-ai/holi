@@ -9,6 +9,7 @@ import { ownCredentialSimulator } from './credential-device.mjs'
 import { runCommand } from './host-checks.mjs'
 import { bootSimulator } from './simulator-boot.mjs'
 import { runIOSLifecycle } from './ios-run-lifecycle.mjs'
+import { createManagedGitFixture } from './managed-git-fixture.mjs'
 
 const cwd = fileURLToPath(new URL('..', import.meta.url))
 const bundleId = 'ai.syv.holi.compatibility'
@@ -31,6 +32,7 @@ async function runShellSimulator() {
     writeFile(join(artifacts, name), JSON.stringify(data, null, 2), { mode: 0o600 })
   let device
   let simulator
+  let fixture
   let project
   let projectRoot
   let provenance
@@ -53,6 +55,11 @@ async function runShellSimulator() {
             await cleanup('owned-simulator', async () => {
               cleanupResult = await device.cleanup()
               assert.equal(cleanupResult.simulatorRemoved, true)
+            })
+          }
+          if (fixture) {
+            await cleanup('managed-git-fixture', async () => {
+              await fixture.close()
             })
           }
           await cleanup('owned-build-and-project', async () => {
@@ -86,6 +93,9 @@ async function runShellSimulator() {
           .sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0]
         assert.ok(runtime, 'No compatible available iOS 26+ runtime')
         await mkdir(buildRoot, { mode: 0o700 })
+        fixture = await createManagedGitFixture(buildRoot)
+        const missingEndpoint = await fixture.addRemote('fixture/missing')
+        const cancelEndpoint = await fixture.addRemote('fixture/cancel')
         const app = await buildCredentialApp({
           root: buildRoot,
           sourceHead,
@@ -135,14 +145,32 @@ async function runShellSimulator() {
           signal,
           metadata: { xcode, runtime: runtime.identifier, deviceType },
         })
+        await command('xcrun', ['simctl', 'keychain', simulator, 'add-root-cert', fixture.cert], {
+          drainProcessGroup: true,
+        })
         await command('xcrun', ['simctl', 'install', simulator, app], { drainProcessGroup: true })
         const dataContainer = await command(
           'xcrun',
           ['simctl', 'get_app_container', simulator, bundleId, 'data'],
           { drainProcessGroup: true },
         )
-        const fixture = join(dataContainer, 'Documents', 'vaults', 'fixture', 'shell')
-        await mkdir(fixture, { recursive: true })
+        const appData = join(dataContainer, 'Documents')
+        await writeFile(
+          join(appData, `shell-fixture-${runId}.json`),
+          JSON.stringify({
+            runId,
+            username: fixture.username,
+            password: fixture.password,
+            endpoints: {
+              'fixture/vault': fixture.endpoint,
+              'fixture/missing': missingEndpoint,
+              'fixture/cancel': cancelEndpoint,
+            },
+          }),
+          { mode: 0o600 },
+        )
+        const shellFixture = join(appData, 'vaults', 'fixture', 'shell')
+        await mkdir(shellFixture, { recursive: true })
         const gitHome = join(buildRoot, 'fixture-git-home')
         const gitTemplates = join(buildRoot, 'fixture-git-templates')
         await mkdir(gitHome, { mode: 0o700 })
@@ -161,24 +189,24 @@ async function runShellSimulator() {
           GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z',
           GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
         }
-        await writeFile(join(fixture, 'README.md'), 'Disposable offline shell fixture.\n')
-        await command('git', ['init', '--initial-branch=main'], { cwd: fixture, env: gitEnv })
+        await writeFile(join(shellFixture, 'README.md'), 'Disposable offline shell fixture.\n')
+        await command('git', ['init', '--initial-branch=main'], { cwd: shellFixture, env: gitEnv })
         await command(
           'git',
           ['remote', 'add', '-t', 'main', 'origin', 'https://github.com/fixture/shell.git'],
           {
-            cwd: fixture,
+            cwd: shellFixture,
             env: gitEnv,
           },
         )
-        await command('git', ['add', 'README.md'], { cwd: fixture, env: gitEnv })
-        await command('git', ['commit', '-m', 'fixture checkout'], { cwd: fixture, env: gitEnv })
+        await command('git', ['add', 'README.md'], { cwd: shellFixture, env: gitEnv })
+        await command('git', ['commit', '-m', 'fixture checkout'], { cwd: shellFixture, env: gitEnv })
         await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
-          cwd: fixture,
+          cwd: shellFixture,
           env: gitEnv,
         })
         await command('git', ['branch', '--set-upstream-to=origin/main', 'main'], {
-          cwd: fixture,
+          cwd: shellFixture,
           env: gitEnv,
         })
         projectRoot = join(buildRoot, 'ui-project')
