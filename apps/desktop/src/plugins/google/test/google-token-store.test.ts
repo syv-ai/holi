@@ -225,7 +225,7 @@ describe("the person's own client, kept the same way", () => {
     expect(await clients.read()).toEqual(CLIENT)
   })
 
-  it('reads a file the keychain can no longer decrypt as no client', async () => {
+  it('does not treat a file the keychain cannot decrypt as an absent client', async () => {
     await createClientStore(file, storage).write(CLIENT)
     const rekeyed = createClientStore(file, {
       ...storage,
@@ -233,7 +233,9 @@ describe("the person's own client, kept the same way", () => {
         throw new Error('keychain re-keyed')
       },
     })
-    expect(await rekeyed.read()).toBeNull()
+    await expect(rekeyed.read()).rejects.toThrow()
+    await expect(rekeyed.readVault('owner/repo')).rejects.toThrow()
+    await expect(rekeyed.hasVault('owner/repo')).rejects.toThrow()
     await expect(rekeyed.writeVault('owner/repo', CLIENT)).rejects.toThrow()
     expect(await readFile(file, 'utf8')).not.toBe('')
   })

@@ -28,6 +28,7 @@ import {
   validateCandidateBundleMetadata,
   validateCandidateDispatch,
 } from './connection-upgrade-candidate.mjs'
+import { resolveReleasedTarget } from './connection-upgrade-release.mjs'
 import { connectUpgradeInspector } from './upgrade-inspector.mjs'
 import { observeFirstTargetConnections } from './upgrade-first-target.mjs'
 import { cleanupUpgradeFixture } from './upgrade-cleanup.mjs'
@@ -46,6 +47,8 @@ const oldTag = 'v0.8.1-dev.275'
 const newTag = 'v0.8.1-dev.276'
 const team = '2DD8ZKZ975'
 let candidateTarget
+let releasedTarget
+let releasedArgs
 let candidateArtifactDirectory
 let reviewedCandidateSha
 const owned = createOwnedProcesses()
@@ -135,7 +138,7 @@ async function installReadyUpdate() {
       return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0;
     };
     const dialogs = [...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].filter(visible);
-    const updateVersion = ${JSON.stringify(candidateTarget?.version ?? '0.8.1-dev.276')};
+    const updateVersion = ${JSON.stringify(candidateTarget?.version ?? releasedTarget?.version ?? newTag.slice(1))};
     if (dialogs.length) {
       if (dialogs.length !== 1 || !dialogs[0].textContent.includes('Holi ' + updateVersion + ' is ready')) return null;
       const buttons = [...dialogs[0].querySelectorAll('button')].filter(button => visible(button) && !button.disabled && button.textContent.trim() === 'Restart now');
@@ -238,12 +241,14 @@ async function prepareSignedArtifacts() {
     await copyFile(candidateTarget.zipPath, join(root, candidateTarget.zipName))
     await copyFile(candidateTarget.feedPath, join(root, 'dev-mac.yml'))
   } else {
+    const targetTag = releasedTarget?.tag ?? newTag
+    const zipName = releasedTarget?.zipName ?? 'Holi-0.8.1-dev.276-mac-arm64.zip'
     const next = JSON.parse(
       (
         await command('gh', [
           'release',
           'view',
-          newTag,
+          targetTag,
           '--repo',
           'syv-ai/holi',
           '--json',
@@ -252,7 +257,7 @@ async function prepareSignedArtifacts() {
       ).stdout,
     )
     assert(
-      next.assets.some((a) => a.name === 'Holi-0.8.1-dev.276-mac-arm64.zip'),
+      next.assets.some((a) => a.name === zipName),
       'target signed ZIP unavailable',
     )
     await command(
@@ -260,11 +265,11 @@ async function prepareSignedArtifacts() {
       [
         'release',
         'download',
-        newTag,
+        targetTag,
         '--repo',
         'syv-ai/holi',
         '--pattern',
-        'Holi-0.8.1-dev.276-mac-arm64.zip',
+        zipName,
         '--pattern',
         'dev-mac.yml',
         '--dir',
@@ -273,7 +278,8 @@ async function prepareSignedArtifacts() {
       { timeout: 180_000 },
     )
   }
-  const targetZip = candidateTarget?.zipName ?? 'Holi-0.8.1-dev.276-mac-arm64.zip'
+  const targetZip =
+    candidateTarget?.zipName ?? releasedTarget?.zipName ?? 'Holi-0.8.1-dev.276-mac-arm64.zip'
   providers = await createUpgradeProviders(root)
   const feedSockets = new Set()
   feed = createServer((request, response) => {
@@ -327,7 +333,7 @@ async function prepareSignedArtifacts() {
         team,
         signatureVerified: true,
       }
-    : { oldTag, targetTag: newTag, team, signatureVerified: true }
+    : { oldTag, targetTag: releasedTarget?.tag ?? newTag, team, signatureVerified: true }
   const bundle = join(root, 'producer')
   await build({
     configFile: false,
@@ -482,7 +488,7 @@ async function observeBeforeUpgrade() {
         const style = getComputedStyle(element), rect = element.getBoundingClientRect();
         return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0;
       };
-      const targetVersion = ${JSON.stringify(candidateTarget?.version ?? '0.8.1-dev.276')};
+      const targetVersion = ${JSON.stringify(candidateTarget?.version ?? releasedTarget?.version ?? newTag.slice(1))};
       const readyDialog = [...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].filter(visible);
       return readyDialog.length === 1
         ? readyDialog[0].textContent.includes('Holi ' + targetVersion + ' is ready')
@@ -510,7 +516,7 @@ async function main() {
     candidateArtifactDirectory = process.argv[3]
     reviewedCandidateSha = process.argv[5]
   } else {
-    assert(process.argv.length === 2, 'no local options or overrides are supported')
+    releasedArgs = process.argv.slice(2)
   }
   assert(
     process.env.GITHUB_ACTIONS === 'true' &&
@@ -572,6 +578,20 @@ async function main() {
     )
     receipt.candidate = { sourceSha: candidateTarget.sourceSha, version: candidateTarget.version }
     await checkpoint('verified-current-fix-candidate')
+  }
+  if (releasedArgs) {
+    releasedTarget = await resolveReleasedTarget(
+      {
+        args: releasedArgs,
+        eventName: process.env.GITHUB_EVENT_NAME,
+        repository: process.env.GITHUB_REPOSITORY,
+      },
+      async (endpoint) => JSON.parse((await command('gh', ['api', endpoint])).stdout),
+    )
+    if (releasedTarget) {
+      receipt.releasedTarget = releasedTarget.provenance
+      await checkpoint('verified-published-release-target')
+    }
   }
   root = await realpath(await mkdtemp(join(tmpdir(), 'holi-565-native-')))
   const scratch = join(root, 'installer-guard')
@@ -760,7 +780,10 @@ async function main() {
     failureOperation = 'candidate-validate'
     validateCandidateBundleMetadata(installedMetadata, candidateTarget)
   } else {
-    assert(installedBuild === '276', 'installed version is not the verified target')
+    assert(
+      installedBuild === (releasedTarget?.bundleVersion ?? '276'),
+      'installed version is not the verified target',
+    )
   }
   receipt.upgrade = { installedBuild, freshProcess: true, signatureVerified: true }
   failureOperation = 'first-target-observation'
@@ -804,8 +827,29 @@ async function main() {
   for (const screenshot of receipt.firstTargetObservation.screenshots) {
     await copyFile(join(firstEvidence, screenshot), join(evidence, screenshot))
   }
+  const beforeRefresh = providers.stats.requests.filter(
+    (request) => request.path === '/token',
+  ).length
+  const agenda = await command(
+    join(profile, 'bin', 'holi'),
+    ['google', 'agenda', '--json', '--vault', seeded.remote],
+    {
+      cwd: seeded.path,
+      env: { HOME: homedir(), PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },
+      timeout: 15_000,
+    },
+  )
+  assert(Array.isArray(JSON.parse(agenda.stdout)), 'updated account could not read its calendar')
+  const afterRefresh = providers.stats.requests.filter(
+    (request) => request.path === '/token',
+  ).length
+  assert(afterRefresh > beforeRefresh, 'updated account did not refresh its expired access token')
   receipt.providerRequests = providers.stats.requests
-  receipt.restored = { googleAccountStateStored: true, ownClientSelected: true }
+  receipt.restored = {
+    googleAccountStateStored: true,
+    ownClientSelected: true,
+    expiredTokenRefreshed: true,
+  }
   receipt.newProcessObserved = true
   const proof = JSON.parse(
     (
