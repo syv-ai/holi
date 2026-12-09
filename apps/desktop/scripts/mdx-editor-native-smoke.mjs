@@ -19,20 +19,25 @@ export async function runEditorNativeAcceptance(page, { checks, ui, saveImage, s
       ')].find(el=>el.textContent.trim()===' +
       JSON.stringify(label) +
       '); if (!target) return null; const r=target.getBoundingClientRect(); return r.width && r.height ? {x:r.x+r.width/2,y:r.y+r.height/2} : null })()'
-    const point = await waitFor(() => evaluate(expression), 'visible ' + label)
-    await ui.clickPointerAt(page, point, async (p) =>
-      evaluate(
-        '(() => {const e=document.elementFromPoint(' +
-          p.x +
-          ',' +
-          p.y +
-          ')?.closest(' +
-          JSON.stringify(role === 'tab' ? '[role="tab"]' : 'button') +
-          '); return e?.textContent.trim()===' +
-          JSON.stringify(label) +
-          '})()',
-      ),
-    )
+    const selector = role === 'tab' ? '[role="tab"]' : 'button'
+    await ui.clickPointerAtCurrentTarget(page, async (deadline) => {
+      const point = await waitFor(() => evaluate(expression), 'visible ' + label, { deadline })
+      return {
+        point,
+        hitTest: (p) =>
+          evaluate(
+            '(() => {const e=document.elementFromPoint(' +
+              p.x +
+              ',' +
+              p.y +
+              ')?.closest(' +
+              JSON.stringify(selector) +
+              '); return e?.textContent.trim()===' +
+              JSON.stringify(label) +
+              '})()',
+          ),
+      }
+    })
   }
   const source = () => click('Source', 'tab')
   const preview = () => click('Preview', 'tab')
