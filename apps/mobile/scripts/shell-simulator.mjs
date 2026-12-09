@@ -284,14 +284,14 @@ async function runShellSimulator() {
               assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'main branch bytes\n')
               assert.equal(
                 await fixture.git(checkout, 'config', '--get', 'remote.origin.url'),
-                fixture.endpoint,
+                missingEndpoint,
               )
               const identity = JSON.parse(
                 await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
               )
               assert.equal(identity.remote, 'fixture/missing')
               assert.equal(identity.branch, 'main')
-              assert.equal(identity.endpoint, fixture.endpoint)
+              assert.equal(identity.endpoint, missingEndpoint)
               assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
               const parent = join(appData, 'vaults', 'fixture')
               const receipts = (await readdir(parent)).filter((name) =>
