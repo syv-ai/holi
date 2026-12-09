@@ -662,7 +662,7 @@ describe('vault-owned mail attention', () => {
     const subscribe = (remote: string) =>
       attention.subscribe({
         remote,
-        notifications: async () => true,
+        notifications: async () => ({ enabled: true, anonymize: false }),
         changed: () => {},
         notify: () => {
           notices.push(remote)

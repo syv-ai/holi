@@ -28,6 +28,7 @@ function gmail() {
   let countStatus = 200
   let historyPages: Record<string, HistoryPage> = { '': { historyId } }
   let messages: Record<string, string[]> = {}
+  let headers: Record<string, { From?: string; Subject?: string }> = {}
   const messageStatuses = new Map<string, number>()
   const messageGates = new Map<string, ReturnType<typeof deferred<void>>>()
   const messageStarted = new Map<string, ReturnType<typeof deferred<void>>>()
@@ -66,7 +67,22 @@ function gmail() {
     const id = path.split('/').pop()!
     messageStarted.get(id)?.resolve()
     await messageGates.get(id)?.promise
-    return ok({ id, labelIds: messages[id] ?? [] }, messageStatuses.get(id) ?? 200)
+    const requested = parsed.searchParams.getAll('metadataHeaders')
+    const selected = Object.fromEntries(
+      requested.flatMap((name) =>
+        headers[id]?.[name as 'From' | 'Subject'] === undefined
+          ? []
+          : [[name, headers[id]![name as 'From' | 'Subject']!]],
+      ),
+    )
+    return ok(
+      {
+        id,
+        labelIds: messages[id] ?? [],
+        payload: { headers: Object.entries(selected).map(([name, value]) => ({ name, value })) },
+      },
+      messageStatuses.get(id) ?? 200,
+    )
   }) as unknown as typeof globalThis.fetch
 
   return {
@@ -84,6 +100,9 @@ function gmail() {
     },
     setMessages(next: Record<string, string[]>) {
       messages = next
+    },
+    setHeaders(next: Record<string, { From?: string; Subject?: string }>) {
+      headers = next
     },
     setMessageStatus(id: string, status: number) {
       messageStatuses.set(id, status)
@@ -122,7 +141,7 @@ function rig() {
   const servers = new Map<Session, ReturnType<typeof gmail>>()
   const notices = new Map<string, { title: string; body: string; navigate?: unknown }[]>()
   const snapshots = new Map<string, MailAttentionSnapshot[]>()
-  const preferences = new Map<string, boolean>()
+  const preferences = new Map<string, { enabled: boolean; anonymize: boolean }>()
   const attention = createMailAttention<Session>({
     grantFor: (session) => session,
     sessionFor: async (remote) => sessions.get(remote) ?? null,
@@ -138,10 +157,10 @@ function rig() {
   const subscribe = async (remote: string) => {
     notices.set(remote, [])
     snapshots.set(remote, [])
-    preferences.set(remote, false)
+    preferences.set(remote, { enabled: false, anonymize: false })
     return attention.subscribe({
       remote,
-      notifications: async () => preferences.get(remote) === true,
+      notifications: async () => preferences.get(remote) ?? { enabled: false, anonymize: false },
       changed: (snapshot) => snapshots.get(remote)!.push(snapshot),
       notify: (notice) => {
         notices.get(remote)!.push(notice)
@@ -198,7 +217,7 @@ describe('mail attention', () => {
       },
     })
     r.connect('vault/b', session, server)
-    r.preferences.set('vault/b', true)
+    r.preferences.set('vault/b', { enabled: true, anonymize: false })
 
     const lease = await r.subscribe('vault/b')
     await r.attention.refresh()
@@ -220,7 +239,7 @@ describe('mail attention', () => {
     r.connect('vault/a', session, server)
     const lease = await r.subscribe('vault/a')
     await r.attention.refresh()
-    r.preferences.set('vault/a', true)
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
     server.setUnread(2)
     server.setMessages({
       new: ['INBOX', 'UNREAD'],
@@ -275,6 +294,65 @@ describe('mail attention', () => {
     await lease.stop()
   })
 
+  it('shows sender and subject for one new unread message and hides them when anonymized', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    r.connect('vault/a', session, server)
+    const lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    server.setMessages({ new: ['INBOX', 'UNREAD'] })
+    server.setHeaders({
+      new: { From: 'Ada Holm <ada@example.com>', Subject: 'Plain text subject' },
+    })
+    server.setHistory({
+      pages: {
+        '': { historyId: '11', history: [{ messagesAdded: [{ message: { id: 'new' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('Ada Holm — Plain text subject')
+
+    server.setHeaders({ missingSubject: { From: 'Ada Holm <ada@example.com>' } })
+    server.setMessages({ missingSubject: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': {
+          historyId: '12',
+          history: [{ messagesAdded: [{ message: { id: 'missingSubject' } }] }],
+        },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('Ada Holm — (no subject)')
+
+    server.setMessages({ missingBoth: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': { historyId: '13', history: [{ messagesAdded: [{ message: { id: 'missingBoth' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('Unknown sender — (no subject)')
+
+    server.setHistory({
+      pages: {
+        '': { historyId: '14', history: [{ messagesAdded: [{ message: { id: 'private' } }] }] },
+      },
+    })
+    r.preferences.set('vault/a', { enabled: true, anonymize: true })
+    server.setHistory({
+      pages: {
+        '': { historyId: '12', history: [{ messagesAdded: [{ message: { id: 'private' } }] }] },
+      },
+    })
+    server.setMessages({ new: ['INBOX', 'UNREAD'], private: ['INBOX', 'UNREAD'] })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('1 unread message arrived.')
+    await lease.stop()
+  })
+
   it('keeps stale counts and silently recovers expired or overflowing history', async () => {
     const r = rig()
     const server = gmail()
@@ -283,7 +361,7 @@ describe('mail attention', () => {
     r.connect('vault/a', session, server)
     const lease = await r.subscribe('vault/a')
     await r.attention.refresh()
-    r.preferences.set('vault/a', true)
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
 
     server.setCountStatus(503)
     server.setHistory({ pages: { '': { status: 503 } } })
@@ -334,9 +412,9 @@ describe('mail attention', () => {
       r.subscribe('vault/c'),
     ])
     await r.attention.refresh()
-    r.preferences.set('vault/a', true)
-    r.preferences.set('vault/b', true)
-    r.preferences.set('vault/c', true)
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    r.preferences.set('vault/b', { enabled: true, anonymize: false })
+    r.preferences.set('vault/c', { enabled: true, anonymize: false })
     shared.setMessages({ shared: ['INBOX', 'UNREAD'] })
     shared.setHistory({
       pages: {
@@ -369,7 +447,7 @@ describe('mail attention', () => {
     r.connect('vault/a', session, server)
     const lease = await r.subscribe('vault/a')
     await r.attention.refresh()
-    r.preferences.set('vault/a', true)
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
     const snapshotsBefore = [...r.snapshots.get('vault/a')!]
 
     server.setUnread(9)
@@ -418,7 +496,7 @@ describe('mail attention', () => {
     r.connect('vault/a', firstSession, first)
     const lease = await r.subscribe('vault/a')
     await r.attention.refresh()
-    r.preferences.set('vault/a', true)
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
     first.setMessages({ pending: ['INBOX', 'UNREAD'] })
     first.setHistory({
       pages: {
@@ -429,12 +507,12 @@ describe('mail attention', () => {
     let gate = first.holdHistory()
     let refresh = r.attention.refresh()
     await gate.started
-    r.preferences.set('vault/a', false)
+    r.preferences.set('vault/a', { enabled: false, anonymize: false })
     gate.release()
     await refresh
     expect(r.notices.get('vault/a')).toEqual([])
 
-    r.preferences.set('vault/a', true)
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
     first.setHistory({
       pages: {
         '': {

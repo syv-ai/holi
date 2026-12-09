@@ -87,6 +87,8 @@ export const googleMain: MainPlugin = {
         calendars: pluginSettingValue(pluginValues, GOOGLE_INFO, 'calendars') as CalendarOverrides,
         mailNotifications:
           pluginSettingValue(pluginValues, GOOGLE_INFO, 'mailNotifications') === true,
+        anonymizeMailNotifications:
+          pluginSettingValue(pluginValues, GOOGLE_INFO, 'anonymizeMailNotifications') === true,
         imageSenders: pluginSettingValue(pluginValues, GOOGLE_INFO, 'imageSenders') as string[],
         imagesFromAllSenders:
           pluginSettingValue(pluginValues, GOOGLE_INFO, 'imagesFromAllSenders') === true,
@@ -96,7 +98,13 @@ export const googleMain: MainPlugin = {
     const attention = await mailAttention.subscribe({
       remote: ctx.remote,
       signal: ctx.activationSignal,
-      notifications: async () => (await readSettings(ctx.root)).mailNotifications,
+      notifications: async () => {
+        const settings = await readSettings(ctx.root)
+        return {
+          enabled: settings.mailNotifications,
+          anonymize: settings.anonymizeMailNotifications,
+        }
+      },
       changed: (snapshot) => ctx.emit(ctx.remote, MAIL_ATTENTION_EVENT, snapshot),
       notify: (notice) => ctx.notify(notice),
     })

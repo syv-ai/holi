@@ -34,6 +34,15 @@ export const GOOGLE_INFO: PluginInfo = {
       localOnly: true,
     },
     {
+      key: 'anonymizeMailNotifications',
+      label: 'Hide email details in notifications',
+      explanation: 'Show only an arrival count, without sender or subject.',
+      type: { kind: 'boolean' },
+      default: false,
+      target: 'local',
+      localOnly: true,
+    },
+    {
       key: 'imagesFromAllSenders',
       label: 'Images from all senders',
       explanation:
