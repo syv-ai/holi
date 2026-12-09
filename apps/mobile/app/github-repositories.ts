@@ -153,6 +153,7 @@ export function validateGitHubBranchesUrl(raw: string, remote: string): string {
     return fail('invalid-response')
   }
   const pageValues = url.searchParams.getAll('page')
+  const repositoryId = /^\/repositories\/(\d+)\/branches$/.exec(url.pathname)?.[1]
   const keys = [...url.searchParams.keys()]
   if (
     url.protocol !== 'https:' ||
@@ -161,16 +162,24 @@ export function validateGitHubBranchesUrl(raw: string, remote: string): string {
     url.password ||
     url.port ||
     url.hash ||
-    url.pathname !== `/repos/${owner}/${repository}/branches` ||
+    !(
+      url.pathname === `/repos/${owner}/${repository}/branches` ||
+      (repositoryId !== undefined &&
+        /^[1-9]\d*$/.test(repositoryId) &&
+        Number.isSafeInteger(Number(repositoryId)))
+    ) ||
     keys.some((key) => key !== 'per_page' && key !== 'page') ||
     url.searchParams.getAll('per_page').length !== 1 ||
     url.searchParams.get('per_page') !== '100' ||
     pageValues.length > 1 ||
     (pageValues.length === 1 &&
-      (!/^[1-9]\d*$/.test(pageValues[0] ?? '') || Number(pageValues[0]) < 2))
+      (!/^[1-9]\d*$/.test(pageValues[0] ?? '') ||
+        !Number.isSafeInteger(Number(pageValues[0])) ||
+        Number(pageValues[0]) < 2))
   )
     return fail('invalid-response')
-  return url.href
+  const page = pageValues[0]
+  return `https://api.github.com/repos/${owner}/${repository}/branches?per_page=100${page ? `&page=${page}` : ''}`
 }
 
 function branchNextLink(

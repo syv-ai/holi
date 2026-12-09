@@ -41,13 +41,13 @@ describe('listGitHubRepositories', () => {
         return urls.length === 1
           ? response(
               [{ name: 'feature/topic' }, { name: 'Main' }],
-              link('https://api.github.com/repos/Owner/Repo/branches?per_page=100&page=2'),
+              link('https://api.github.com/repositories/123456/branches?per_page=100&page=2'),
             )
           : response([{ name: 'Feature/topic' }, { name: 'release/v1' }])
       },
     })
     expect(result).toEqual(['feature/topic', 'Main', 'Feature/topic', 'release/v1'])
-    expect(new URL(urls[1]!).pathname).toBe('/repos/Owner/Repo/branches')
+    expect(urls[1]).toBe('https://api.github.com/repos/Owner/Repo/branches?per_page=100&page=2')
     let requests = 0
     await errorCode(
       (await import('../app/github-repositories')).listGitHubBranches({

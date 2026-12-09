@@ -149,7 +149,7 @@ export function createFixtureMobileShell() {
           page === '2' || remote === 'fixture/missing'
             ? {}
             : {
-                link: `<https://api.github.com/repos/${remote}/branches?per_page=100&page=2>; rel="next"`,
+                link: `<https://api.github.com/repositories/123456/branches?per_page=100&page=2>; rel="next"`,
               }
         return {
           statusCode: 200,
