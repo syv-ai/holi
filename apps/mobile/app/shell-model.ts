@@ -24,6 +24,7 @@ export type ShellState = {
   discoveryLoading: boolean
   discoveryError?: string
   acquisitionLoading: boolean
+  acquisitionCancelling: boolean
   acquisitionError?: string
 }
 export type ShellDependencies = {
@@ -31,11 +32,11 @@ export type ShellDependencies = {
   authOptions: DeviceAuthOptions
   openUrl(url: string): Promise<boolean>
   restoreVault(): Promise<VaultSelection | null>
-  openVault?(selection: VaultSelection): Promise<VaultSelection | null>
-  listVaults?(): VaultSelection[]
-  listRepositories?(signal: ShellSignal): Promise<GitHubRepository[]>
-  listBranches?(remote: string, signal: ShellSignal): Promise<string[]>
-  acquireVault?(selection: VaultSelection, signal: ShellSignal): Promise<VaultSelection>
+  openVault(selection: VaultSelection): Promise<VaultSelection | null>
+  listVaults(): VaultSelection[]
+  listRepositories(signal: ShellSignal): Promise<GitHubRepository[]>
+  listBranches(remote: string, signal: ShellSignal): Promise<string[]>
+  acquireVault(selection: VaultSelection, signal: ShellSignal): Promise<VaultSelection>
 }
 
 export function createMobileShell(deps: ShellDependencies, publish: (state: ShellState) => void) {
@@ -50,6 +51,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     branches: [],
     discoveryLoading: false,
     acquisitionLoading: false,
+    acquisitionCancelling: false,
   }
   let generation = 0
   let restoreGeneration = 0
@@ -60,7 +62,17 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   let acquisitionPromise: Promise<void> | undefined
   let disposed = false
   const emit = () => {
-    if (!disposed) publish({ ...state })
+    if (!disposed)
+      publish({
+        ...state,
+        remembered: [...state.remembered],
+        repositories: [...state.repositories],
+        branches: [...state.branches],
+        repository: state.repository
+          ? { ...state.repository, owner: { ...state.repository.owner } }
+          : undefined,
+        vault: state.vault ? { ...state.vault } : null,
+      })
   }
   const invalidate = () => {
     generation++
@@ -72,7 +84,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     state = { ...state, vaultLoading: true, vaultError: undefined }
     emit()
     try {
-      const remembered = deps.listVaults?.() ?? []
+      const remembered = deps.listVaults()
       if (request === restoreGeneration) state = { ...state, remembered }
     } catch {
       if (request === restoreGeneration)
@@ -135,12 +147,12 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         verificationUri: undefined,
       }
       emit()
-    } catch (error) {
+    } catch {
       if (disposed || request !== generation) return
       state = {
         ...state,
         auth: 'idle',
-        authError: error instanceof Error ? error.message : 'GitHub sign-in failed',
+        authError: 'GitHub sign-in failed. Check your connection and try again.',
       }
       emit()
     }
@@ -187,7 +199,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     state = { ...state, discoveryLoading: false }
   }
   const showRepositories = async () => {
-    if (!deps.listRepositories) return
+    if (acquisitionPromise || state.acquisitionCancelling) return
     invalidateDiscovery()
     const request = discoveryGeneration
     const controller = (discoveryController = createCancellation())
@@ -206,6 +218,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const chooseRepository = async (remote: string) => {
+    if (acquisitionPromise || state.acquisitionCancelling || state.discoveryLoading) return
     const existing = state.remembered.find(
       (selection) => selection.remote.toLowerCase() === remote.toLowerCase(),
     )
@@ -232,7 +245,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     try {
       const token = deps.credentials().readToken()
       if (!token) throw new Error('Sign in to GitHub to browse branches.')
-      const branches = await deps.listBranches!(remote, controller.signal)
+      const branches = await deps.listBranches(remote, controller.signal)
       if (request !== discoveryGeneration || disposed) return
       const branch = branches.includes(repository.defaultBranch)
         ? repository.defaultBranch
@@ -246,7 +259,12 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   const signOut = async () => {
     invalidateDiscovery()
-    if (acquisitionController) acquisitionController.abort()
+    if (acquisitionController) {
+      state = { ...state, acquisitionCancelling: true }
+      acquisitionController.abort()
+      emit()
+      await acquisitionPromise
+    }
     invalidate()
     try {
       const credentials = activeCredentials ?? deps.credentials()
@@ -255,6 +273,13 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       state = {
         ...state,
         credentialAvailable: false,
+        screen: 'vaults',
+        repositories: [],
+        branches: [],
+        repository: undefined,
+        branch: undefined,
+        discoveryError: undefined,
+        discoveryLoading: false,
         credentialError: undefined,
         authError: undefined,
       }
@@ -273,25 +298,52 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const acquireVault = async () => {
-    if (!state.repository || !state.branch || !deps.acquireVault || acquisitionPromise) return
+    if (!state.repository || !state.branch || acquisitionPromise || state.discoveryLoading) return
     const repository = state.repository
     const branch = state.branch
     const controller = (acquisitionController = createCancellation())
-    state = { ...state, acquisitionLoading: true, acquisitionError: undefined }
+    state = {
+      ...state,
+      acquisitionLoading: true,
+      acquisitionCancelling: false,
+      acquisitionError: undefined,
+    }
     emit()
     const promise = deps
       .acquireVault({ remote: repository.remote, branch }, controller.signal)
       .then((vault) => {
-        state = { ...state, vault, acquisitionError: undefined }
+        let remembered = state.remembered
+        let vaultError = state.vaultError
+        try {
+          remembered = deps.listVaults()
+          vaultError = undefined
+        } catch {
+          vaultError = 'Saved vault list could not be read. Retry.'
+        }
+        state = {
+          ...state,
+          vault,
+          acquisitionError: undefined,
+          remembered,
+          vaultError,
+          screen: 'vaults',
+          repository: undefined,
+          branches: [],
+          branch: undefined,
+          repositories: [],
+          discoveryError: undefined,
+        }
       })
       .catch(() => {
         state = {
           ...state,
-          acquisitionError: 'Vault could not be acquired. Check access and retry.',
+          acquisitionError: controller.signal.aborted
+            ? undefined
+            : 'Vault could not be acquired. Check access and retry.',
         }
       })
       .finally(() => {
-        state = { ...state, acquisitionLoading: false }
+        state = { ...state, acquisitionLoading: false, acquisitionCancelling: false }
         acquisitionController = undefined
         acquisitionPromise = undefined
         emit()
@@ -300,10 +352,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     await promise
   }
   const cancelAcquisition = () => {
-    acquisitionController?.abort()
-    emit()
+    if (acquisitionController) {
+      state = { ...state, acquisitionCancelling: true }
+      acquisitionController.abort()
+      emit()
+    }
   }
   const backToRepositories = () => {
+    if (acquisitionPromise || state.acquisitionCancelling) return
     invalidateDiscovery()
     state = {
       ...state,
@@ -316,6 +372,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const closePicker = () => {
+    if (acquisitionPromise || state.acquisitionCancelling) return
     invalidateDiscovery()
     state = {
       ...state,
@@ -328,7 +385,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const openVault = async (selection: VaultSelection) => {
-    if (!deps.openVault) return
+    if (acquisitionPromise || state.acquisitionCancelling) return
     const request = ++restoreGeneration
     state = { ...state, vaultLoading: true, vaultError: undefined }
     emit()

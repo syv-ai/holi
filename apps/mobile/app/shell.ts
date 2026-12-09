@@ -16,6 +16,7 @@ export function createShellView(dependencies: ShellDependencies) {
         branches: [],
         discoveryLoading: false,
         acquisitionLoading: false,
+        acquisitionCancelling: false,
       })
       const model = createMobileShell(dependencies, (next) => {
         state.value = next
@@ -170,7 +171,13 @@ export function createShellView(dependencies: ShellDependencies) {
                       ? label(state.value.acquisitionError, 'acquisition-error')
                       : null,
                     state.value.acquisitionLoading
-                      ? button('Cancel acquisition', 'acquisition-cancel', model.cancelAcquisition)
+                      ? button(
+                          state.value.acquisitionCancelling
+                            ? 'Cancelling acquisition…'
+                            : 'Cancel acquisition',
+                          'acquisition-cancel',
+                          model.cancelAcquisition,
+                        )
                       : h('Button', {
                           text: 'Acquire vault',
                           automationText: 'acquisition-start',
