@@ -14,12 +14,12 @@ type VaultStorage = {
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-const publicMarkdown = (path: string) =>
-  path.toLowerCase().endsWith('.md') &&
+const publicPath = (path: string) =>
   !path.split('/').some((part) => part.startsWith('.')) &&
   !isLocalOnlyPath(path) &&
   !isSecretPath(path) &&
   !isInIgnoredDir(path)
+const publicMarkdown = (path: string) => path.toLowerCase().endsWith('.md') && publicPath(path)
 
 export function createNotesBrowser(storage: VaultStorage) {
   return {
@@ -27,7 +27,8 @@ export function createNotesBrowser(storage: VaultStorage) {
       path: VaultRelPath | null,
     ): Promise<{ folders: VaultRelPath[]; notes: VaultRelPath[] }> {
       const folder = path === null ? null : vaultRelPath(path)
-      const entries = await storage.entries()
+      if (folder !== null && !publicPath(folder)) throw new Error('Folder is not public')
+      const entries = (await storage.entries()).filter((entry) => publicPath(entry.path))
       if (
         folder !== null &&
         !entries.some((entry) => entry.path === folder && entry.kind === 'directory')

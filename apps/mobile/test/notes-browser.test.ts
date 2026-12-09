@@ -38,7 +38,7 @@ describe('notes browser', () => {
       path: 'nested/同名.md',
       text: '\uFEFF---\r\ntitle: 雪\r\n---\r\n[[Link]]\r\n',
     })
-    expect(await readFile(join(base, 'nested', '同名.md'))).toEqual(bytes)
+    expect(new Uint8Array(await readFile(join(base, 'nested', '同名.md')))).toEqual(bytes)
   })
 
   it('recovers from a real enumeration error on retry', async () => {
@@ -64,6 +64,8 @@ describe('notes browser', () => {
 
   it('rejects file-as-folder and missing paths and excludes private entries', async () => {
     const base = await root()
+    await mkdir(join(base, '.private'))
+    await writeFile(join(base, '.private', 'hidden.md'), 'hidden')
     await mkdir(join(base, '.git'))
     await writeFile(join(base, '.git', 'ignored.md'), 'x')
     await writeFile(join(base, 'private.local.md'), 'x')
@@ -77,6 +79,8 @@ describe('notes browser', () => {
       createVaultStorage(nodeFiles, { remote: 'holi/private', root: base }),
     )
     expect(await browser.folder(null)).toEqual({ folders: [], notes: ['file.md'] })
+    await expect(browser.folder('.private')).rejects.toThrow()
+    await expect(browser.note('.private/hidden.md')).rejects.toThrow()
     await expect(browser.folder('file.md')).rejects.toThrow()
     await expect(browser.folder('missing')).rejects.toThrow()
     await expect(browser.note('linked/escaped.md')).rejects.toThrow()

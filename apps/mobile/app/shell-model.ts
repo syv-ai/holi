@@ -395,9 +395,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
     try {
       const vault = await deps.openVault(selection)
-      if (request === restoreGeneration) {
-        state = { ...state, vault, vaultError: undefined }
-        if (!disposed) return vault
+      if (!disposed && request === restoreGeneration) {
+        state = { ...state, vault, vaultError: undefined, vaultLoading: false }
+        emit()
+        return vault
       }
     } catch {
       if (request === restoreGeneration)

@@ -65,6 +65,13 @@ function shellFor(store: CredentialStore, fetch: DeviceAuthHttp, overrides = {})
 }
 
 describe('mobile shell model', () => {
+  it('returns a completed local opening with its loading state settled', async () => {
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply))
+    const selected = { remote: 'owner/repo', branch: 'main' }
+    expect(await shell.openVault(selected)).toEqual(selected)
+    expect(shell.getState()).toMatchObject({ vault: selected, vaultLoading: false })
+  })
+
   it('discovers pushable repositories, requires a returned branch, and activates only after acquisition', async () => {
     const store = memoryStore('token')
     const repository = {

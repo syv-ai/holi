@@ -1,107 +1,205 @@
-import { defineComponent, h, ref, type PropType } from 'nativescript-vue'
+import {
+  $navigateBack,
+  $navigateTo,
+  ListView,
+  defineComponent,
+  h,
+  onUnmounted,
+  ref,
+  type PropType,
+} from 'nativescript-vue'
+import { vaultRelPath, type VaultRelPath } from '@holi/shared/mobile-path-safety'
 import type { NotesBrowser } from './notes-browser'
-import type { VaultRelPath } from '@holi/shared'
+
+type Row = { path: VaultRelPath; kind: 'folder' | 'note' }
+const name = (path: string) => path.split('/').at(-1) ?? path
+const back = () => void $navigateBack()
+const navigation = (title: string) =>
+  h('ActionBar', { title }, [
+    h('NavigationButton', { text: 'Back', automationText: 'notes-back', onTap: back }),
+  ])
 
 export function createNotesBrowserView() {
-  return defineComponent({
-    name: 'HoliNotesBrowser',
-    props: { browser: { type: Object as PropType<NotesBrowser>, required: true } },
-    setup(props: { browser: NotesBrowser }) {
-      const loading = ref(true)
+  const NoteView = defineComponent({
+    name: 'HoliNoteSource',
+    props: {
+      browser: { type: Object as PropType<NotesBrowser>, required: true },
+      path: { type: String, required: true },
+    },
+    setup(props) {
+      const text = ref<string | null>(null)
+      const loading = ref(false)
       const error = ref(false)
-      const folders = ref<VaultRelPath[]>([])
-      const notes = ref<VaultRelPath[]>([])
-      const selectedNote = ref<{ path: VaultRelPath; text: string } | null>(null)
-      const foldersStack = ref<(VaultRelPath | null)[]>([null])
-      const currentFolder = ref<VaultRelPath | null>(null)
+      let active = false
       let generation = 0
-      const refresh = async () => {
+      const read = async () => {
         const request = ++generation
         loading.value = true
         error.value = false
         try {
-          const result = await props.browser.folder(currentFolder.value)
-          if (request !== generation) return
-          folders.value = result.folders
-          notes.value = result.notes
+          const note = await props.browser.note(vaultRelPath(props.path))
+          if (active && request === generation) text.value = note.text
         } catch {
-          if (request === generation) error.value = true
+          if (active && request === generation) error.value = true
         } finally {
-          if (request === generation) loading.value = false
+          if (active && request === generation) loading.value = false
         }
       }
-      void refresh()
-      const back = () => {
-        if (selectedNote.value) {
-          selectedNote.value = null
-          return true
-        }
-        if (foldersStack.value.length > 1) {
-          foldersStack.value.pop()
-          currentFolder.value = foldersStack.value.at(-1) ?? null
-          void refresh()
-          return true
-        }
-        return false
+      const leave = () => {
+        active = false
+        generation++
+        loading.value = false
       }
-      const openNote = async (note: VaultRelPath) => {
-        const request = ++generation
-        loading.value = true
-        try {
-          const result = await props.browser.note(note)
-          if (request === generation) selectedNote.value = result
-        } catch {
-          if (request === generation) error.value = true
-        } finally {
-          if (request === generation) loading.value = false
-        }
-      }
-      const button = (text: string, id: string, action: () => void) =>
-        h('Button', { text, automationText: id, accessible: true, onTap: action, marginTop: 12 })
+      onUnmounted(leave)
       return () =>
-        h('Page', { automationText: 'notes-browser' }, [
-          h('ActionBar', {
-            title: selectedNote.value?.path ?? currentFolder.value ?? 'Vault',
-            onNavigationButtonTap: back,
-          }),
-          selectedNote.value
-            ? h('ScrollView', { automationText: 'note-source-scroll', onBackPressed: back }, [
-                button('Back to notes', 'notes-back', back),
-                h('TextView', {
-                  text: selectedNote.value.text,
-                  editable: false,
-                  automationText: 'note-source',
-                  accessible: true,
-                  accessibilityLabel: selectedNote.value.path,
-                }),
-              ])
-            : h('ScrollView', { automationText: 'notes-folder-scroll', onBackPressed: back }, [
-                foldersStack.value.length > 1 ? button('Back', 'notes-back', back) : null,
-                h('StackLayout', { padding: 20 }, [
-                  loading.value ? h('ActivityIndicator', { busy: true }) : null,
-                  error.value ? h('Label', { text: 'Could not load this folder.' }) : null,
-                  error.value ? button('Retry', 'notes-retry', () => void refresh()) : null,
-                  ...folders.value.map((folder) =>
-                    button(folder.split('/').at(-1) ?? folder, `folder-${folder}`, () => {
-                      currentFolder.value = folder
-                      foldersStack.value.push(folder)
-                      void refresh()
+        h(
+          'Page',
+          {
+            automationText: 'note-page',
+            onNavigatedTo: () => {
+              active = true
+              if (text.value === null && !error.value) void read()
+            },
+            onNavigatedFrom: leave,
+          },
+          [
+            navigation(name(props.path)),
+            loading.value
+              ? h('ActivityIndicator', { busy: true, automationText: 'notes-loading' })
+              : error.value
+                ? h('StackLayout', { padding: 20 }, [
+                    h('Label', {
+                      text: 'This note could not be read.',
+                      automationText: 'notes-error',
                     }),
-                  ),
-                  ...notes.value.map((note) =>
-                    button(
-                      note.split('/').at(-1) ?? note,
-                      `note-${note}`,
-                      () => void openNote(note),
-                    ),
-                  ),
-                  !loading.value && !error.value && !folders.value.length && !notes.value.length
-                    ? h('Label', { text: 'This folder is empty.' })
-                    : null,
-                  !loading.value ? button('Refresh', 'notes-refresh', () => void refresh()) : null,
-                ]),
-              ]),
-        ])
+                    h('Button', {
+                      text: 'Retry',
+                      automationText: 'notes-retry',
+                      onTap: () => void read(),
+                    }),
+                  ])
+                : h('TextView', {
+                    text: text.value ?? '',
+                    editable: false,
+                    automationText: 'note-source',
+                    accessible: true,
+                    accessibilityLabel: props.path,
+                    padding: 20,
+                  }),
+          ],
+        )
     },
   })
+  const FolderView = defineComponent({
+    name: 'HoliNotesBrowser',
+    props: {
+      browser: { type: Object as PropType<NotesBrowser>, required: true },
+      folder: { type: String, default: null },
+    },
+    setup(props) {
+      const rows = ref<Row[]>([])
+      const loading = ref(false)
+      const error = ref(false)
+      let initialized = false
+      let active = false
+      let generation = 0
+      const refresh = async () => {
+        const request = ++generation
+        initialized = true
+        loading.value = true
+        error.value = false
+        try {
+          const result = await props.browser.folder(
+            props.folder === null ? null : vaultRelPath(props.folder),
+          )
+          if (active && request === generation)
+            rows.value = [
+              ...result.folders.map((path) => ({ path, kind: 'folder' as const })),
+              ...result.notes.map((path) => ({ path, kind: 'note' as const })),
+            ]
+        } catch {
+          if (active && request === generation) error.value = true
+        } finally {
+          if (active && request === generation) loading.value = false
+        }
+      }
+      const leave = () => {
+        active = false
+        generation++
+        if (loading.value) initialized = false
+        loading.value = false
+      }
+      onUnmounted(leave)
+      const open = (item: Row) => {
+        if (!active || loading.value) return
+        active = false
+        try {
+          if (item.kind === 'folder')
+            $navigateTo(FolderView, { props: { browser: props.browser, folder: item.path } })
+          else $navigateTo(NoteView, { props: { browser: props.browser, path: item.path } })
+        } catch {
+          active = true
+          error.value = true
+        }
+      }
+      return () =>
+        h(
+          'Page',
+          {
+            automationText: 'notes-browser',
+            onNavigatedTo: () => {
+              active = true
+              if (!initialized) void refresh()
+            },
+            onNavigatedFrom: leave,
+          },
+          [
+            navigation(props.folder === null ? 'Vault' : name(props.folder)),
+            h('GridLayout', { rows: 'auto,*' }, [
+              h('Button', {
+                row: 0,
+                text: error.value ? 'Retry' : 'Refresh',
+                automationText: error.value ? 'notes-retry' : 'notes-refresh',
+                isEnabled: !loading.value,
+                onTap: () => void refresh(),
+              }),
+              loading.value
+                ? h('ActivityIndicator', { row: 1, busy: true, automationText: 'notes-loading' })
+                : error.value
+                  ? h('Label', {
+                      row: 1,
+                      text: 'This folder could not be loaded.',
+                      automationText: 'notes-error',
+                    })
+                  : rows.value.length === 0
+                    ? h('Label', {
+                        row: 1,
+                        text: 'This folder has no notes or folders.',
+                        automationText: 'notes-empty',
+                      })
+                    : h(
+                        ListView,
+                        {
+                          row: 1,
+                          items: rows.value,
+                          automationText: 'notes-folder-list',
+                          onItemTap: ({ item }: { item: Row }) => open(item),
+                        },
+                        {
+                          default: ({ item }: { item: Row }) =>
+                            h('Label', {
+                              text: name(item.path),
+                              automationText: `${item.kind}-${item.path}`,
+                              accessible: true,
+                              accessibilityRole: 'button',
+                              padding: 16,
+                            }),
+                        },
+                      ),
+            ]),
+          ],
+        )
+    },
+  })
+  return FolderView
 }
