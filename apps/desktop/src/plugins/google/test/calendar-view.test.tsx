@@ -518,6 +518,33 @@ describe('the calendar view', () => {
     expect(new Date(window.from).getDay()).toBe(1)
   })
 
+  test('returns to today after a long hidden absence', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView visible />)
+    await screen.findAllByText('Focus block')
+    const initial = agendaMock.mock.calls.at(-1)![0] as { from: string }
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => {
+      const current = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      expect(current.from).not.toBe(initial.from)
+    })
+
+    rerender(<CalendarView visible={false} />)
+    vi.useFakeTimers()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000)
+    })
+    rerender(<CalendarView visible />)
+    vi.useRealTimers()
+
+    await waitFor(() => {
+      const current = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      expect(current.from).toBe(initial.from)
+    })
+    vi.mocked(document.hasFocus).mockRestore()
+  })
+
   test('hiding the calendar cancels its in-flight and blocked gestures', async () => {
     const { container, rerender } = render(<CalendarView visible />)
     await screen.findAllByText('Focus block')
