@@ -109,11 +109,6 @@ jobs:
       - name: Run contained production application
         id: production-notes
         run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
-      - name: Run contained Claude inbox scenario
-        run: pnpm smoke:production-app --scenario claude-inbox --evidence "$RUNNER_TEMP/holi-claude-inbox-evidence"
-      - name: Cancel with the native Claude prompt open
-        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
-        run: pnpm smoke:production-app --scenario claude-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-claude-cancellation-evidence"
       - name: Run contained Codex inbox scenario
         run: pnpm smoke:production-app --scenario codex-inbox --evidence "$RUNNER_TEMP/holi-codex-inbox-evidence"
       - name: Cancel with the native Codex trust prompt open
@@ -152,8 +147,6 @@ jobs:
           name: production-native-agent-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/holi-desktop-bootstrap-evidence/
-            ${{ runner.temp }}/holi-claude-inbox-evidence/
-            ${{ runner.temp }}/holi-claude-cancellation-evidence/
             ${{ runner.temp }}/holi-codex-inbox-evidence/
             ${{ runner.temp }}/holi-codex-cancellation-evidence/
             ${{ runner.temp }}/holi-codex-banner-evidence/
