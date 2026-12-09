@@ -107,8 +107,7 @@ export interface GoogleClientStore {
  *
  * Same two rules as the tokens. **It never writes plaintext**: without the
  * keychain, `write` throws rather than falling back (going back to the default
- * client still works, since that only deletes the file). **A file it cannot
- * read is no client**, which falls back to the next source.
+ * client still works, since that only deletes the file).
  */
 export function createClientStore(path: string, storage: SafeStorageLike): GoogleClientStore {
   let writes = Promise.resolve()

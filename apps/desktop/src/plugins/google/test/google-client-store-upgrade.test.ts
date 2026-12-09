@@ -1,14 +1,14 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { createGoogleAccounts } from '../main/accounts'
-import { createClientStore, resolveClient, type GoogleClient } from '../main/credentials'
+import { createClientStore, resolveClient } from '../main/credentials'
 import { createVaultAccounts } from '../main/vault-accounts'
 import { GoogleTokenStore } from '../main/token-store'
 import { GOOGLE_SCOPES } from '../main/session'
 import type { LoopbackServer } from '../main/loopback-flow'
-import { googleConnectionId } from '../main/connection-id'
 
 const directories: string[] = []
 
@@ -18,10 +18,20 @@ afterEach(async () => {
   )
 })
 
+const encryptionKey = randomBytes(32)
 const storage = {
   isEncryptionAvailable: () => true,
-  encryptString: (plain: string) => Buffer.from(`encrypted:${plain}`),
-  decryptString: (encrypted: Buffer) => encrypted.toString().replace(/^encrypted:/, ''),
+  encryptString(plain: string) {
+    const nonce = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', encryptionKey, nonce)
+    const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()])
+    return Buffer.concat([nonce, cipher.getAuthTag(), encrypted])
+  },
+  decryptString(encrypted: Buffer) {
+    const decipher = createDecipheriv('aes-256-gcm', encryptionKey, encrypted.subarray(0, 12))
+    decipher.setAuthTag(encrypted.subarray(12, 28))
+    return Buffer.concat([decipher.update(encrypted.subarray(28)), decipher.final()]).toString()
+  },
 }
 
 it('restores a historical v1 encrypted own client and keeps it selected for its legacy grant', async () => {
@@ -31,7 +41,10 @@ it('restores a historical v1 encrypted own client and keeps it selected for its 
   const client = { id: 'historical.apps.googleusercontent.com', secret: 'synthetic-secret' }
   await writeFile(
     path,
-    JSON.stringify({ v: 1, data: Buffer.from(JSON.stringify(client)).toString('base64') }),
+    JSON.stringify({
+      v: 1,
+      data: storage.encryptString(JSON.stringify(client)).toString('base64'),
+    }),
   )
 
   const store = createClientStore(path, storage)
@@ -125,21 +138,10 @@ it('preserves a legacy grant when the own-client store is temporarily unreadable
       }) as typeof fetch,
     })
 
-  const startup = await create().catch(() => null)
-  if (startup) {
-    const listed = startup.list(remote)
-    expect(listed).toHaveLength(1)
-    const session = await startup.sessionFor(remote, listed[0]!.sub)
-    await session!.getAccessToken()
-    expect(requests).toEqual([{ client_id: ownClient.id, refresh_token: 'legacy-refresh' }])
-    expect(
-      (await tokens.read())[googleConnectionId('$grant', ownClient.id, subject)],
-    ).toMatchObject({
-      client: ownClient,
-      refreshToken: 'recovered-refresh',
-    })
-    return
-  }
+  const paths = [clientPath, tokenPath, join(directory, 'google-vault-accounts.json')]
+  const before = await Promise.all(paths.map((path) => readFile(path, 'utf8')))
+  await expect(create()).rejects.toThrow()
+  expect(await Promise.all(paths.map((path) => readFile(path, 'utf8')))).toEqual(before)
 
   const persisted = await tokens.read()
   expect(persisted.grant).toMatchObject({
@@ -147,11 +149,18 @@ it('preserves a legacy grant when the own-client store is temporarily unreadable
     refreshToken: 'legacy-refresh',
     accessToken: 'expired-access',
   })
-  expect(persisted[googleConnectionId('$grant', ownClient.id, subject)]).toBeUndefined()
   const reopened = await create()
+  expect(await reopened.overview(remote)).toMatchObject({
+    state: 'connected',
+    client: { id: ownClient.id, source: 'own' },
+    account: { email: 'synthetic@example.test' },
+  })
   const listed = reopened.list(remote)
   expect(listed).toHaveLength(1)
   const session = await reopened.sessionFor(remote, listed[0]!.sub)
   expect(await session!.getAccessToken()).toBe('recovered-access')
   expect(requests).toEqual([{ client_id: ownClient.id, refresh_token: 'legacy-refresh' }])
+  expect(Object.values(await tokens.read())).toMatchObject([
+    { client: ownClient, refreshToken: 'recovered-refresh' },
+  ])
 })

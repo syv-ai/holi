@@ -234,6 +234,8 @@ describe("the person's own client, kept the same way", () => {
       },
     })
     await expect(rekeyed.read()).rejects.toThrow()
+    await expect(rekeyed.readVault('owner/repo')).rejects.toThrow()
+    await expect(rekeyed.hasVault('owner/repo')).rejects.toThrow()
     await expect(rekeyed.writeVault('owner/repo', CLIENT)).rejects.toThrow()
     expect(await readFile(file, 'utf8')).not.toBe('')
   })
