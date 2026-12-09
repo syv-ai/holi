@@ -51,9 +51,9 @@ export function useSidebarFold(app: string | null) {
   /** The title band's sidebar half, kept to the sidebar's width the same way. */
   const leadRef = useRef<HTMLDivElement>(null)
   const widthRef = useRef(defaultWidth)
+  const groupExtent = useRef<number | null>(null)
   const settling = useRef(false)
   const settleTimer = useRef<number | null>(null)
-  const saveTimer = useRef<number | null>(null)
   const foldForApps = useAtomValue(foldSidebarForAppsAtom)
   const settingsReady = useAtomValue(activeVaultSettingsAtom) !== null
   /** Whether the files sidebar was open when an app came forward, so leaving
@@ -66,7 +66,6 @@ export function useSidebarFold(app: string | null) {
   useEffect(() => {
     return () => {
       if (settleTimer.current) window.clearTimeout(settleTimer.current)
-      if (saveTimer.current) window.clearTimeout(saveTimer.current)
     }
   }, [])
 
@@ -107,7 +106,10 @@ export function useSidebarFold(app: string | null) {
   }
 
   /** The panel's `onResize`, every frame of a drag or of the animated toggle. */
-  function onPanelResize(size: { inPixels: number }) {
+  function onPanelResize(size: { asPercentage: number; inPixels: number }) {
+    if (size.asPercentage > 0) {
+      groupExtent.current = (size.inPixels / size.asPercentage) * 100
+    }
     // The band's divider follows the panel every frame, the animated toggle
     // included, so the two never part.
     const lead = leadRef.current
@@ -135,11 +137,16 @@ export function useSidebarFold(app: string | null) {
    *  overwrite the width they chose. */
   function onLayoutChanged(_layout: unknown, meta: { isUserInteraction: boolean }) {
     if (!meta.isUserInteraction) return
-    if (saveTimer.current) window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => {
-      saveTimer.current = null
-      writeStoredSize(WIDTH_KEY, widthRef.current)
-    }, 0)
+    const percentage = sidebarPanel.current?.getSize().asPercentage
+    if (
+      percentage === undefined ||
+      groupExtent.current === null ||
+      percentage <= (RAIL_THRESHOLD / groupExtent.current) * 100
+    ) {
+      return
+    }
+    widthRef.current = (percentage / 100) * groupExtent.current
+    writeStoredSize(WIDTH_KEY, widthRef.current)
   }
 
   useEffect(() => {

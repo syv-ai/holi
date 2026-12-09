@@ -291,19 +291,20 @@ describe('sidebar width consumer', () => {
     expect(localStorage.getItem('holi.sidebar.width')).toBe(resizedWidth)
   })
 
-  it('saves a keyboard-resized sidebar width', async () => {
+  it('saves the target keyboard width before a delayed resize observation', async () => {
     installLayoutAdapter()
     groupWidth = 1000
-    localStorage.setItem('holi.sidebar.width', '280')
+    localStorage.setItem('holi.sidebar.width', '248')
     renderHarness()
     deliverLayout()
 
     const separator = screen.getByRole('separator')
-    fireEvent.keyDown(separator, { key: 'ArrowRight' })
-    deliverLayout()
+    fireEvent.keyDown(separator, { key: 'ArrowRight', shiftKey: true })
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
+    deliverLayout()
 
-    expect(localStorage.getItem('holi.sidebar.width')).not.toBe('280')
+    expect(localStorage.getItem('holi.sidebar.width')).toBe('298')
+    expectWidthsToAlign()
   })
 
   it('tracks expanded allocation after the group grows and shrinks while folded without saving system sizes', async () => {
