@@ -68,7 +68,7 @@ function nameOfKey(config: RadarConfig, key: string): string {
 }
 
 /** Milliseconds at work per project between `from` and `to`.
- *  @public exported for its test */
+ *  @public kept for its test. */
 export function attentionBetween(
   events: readonly AttentionEvent[],
   config: RadarConfig,
@@ -89,7 +89,7 @@ export function attentionBetween(
 
 /** How many times work moved between projects, counting only moves within a
  *  stretch (a return after lunch is not a switch).
- *  @public exported for its test */
+ *  @public kept for its test. */
 export function switchesBetween(
   events: readonly AttentionEvent[],
   config: RadarConfig,

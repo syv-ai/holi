@@ -39,7 +39,7 @@ const NOTE_KEEP_MS = 24 * 60 * 60_000
 const NOTE_BYTES = 64 * 1024
 
 /** The hook's command: Claude Code's input into a fresh file in `spool`.
- *  @public exported for its test */
+ *  @public kept for its test. */
 export function hookCommand(spool: string): string {
   const quoted = `'${spool.replace(/'/g, `'\\''`)}'`
   return `d=${quoted}; [ -d "$d" ] && { f="$d/$(date +%s)-$$"; head -c ${NOTE_BYTES} > "$f.part" && mv "$f.part" "$f.json"; } >/dev/null 2>&1; exit 0 ${HOOK_MARK}`
@@ -75,7 +75,8 @@ function settingsOf(text: string | null): Record<string, unknown> {
   return raw
 }
 
-/** @public exported for its test */
+/** Whether the hook is in the settings: ours, somebody else's, or off.
+ *  @public kept for its test. */
 export function hookState(text: string | null, spool: string): HookState {
   let settings: Record<string, unknown>
   try {
@@ -92,7 +93,7 @@ export function hookState(text: string | null, spool: string): HookState {
 }
 
 /** The settings with the hook in (`on`) or out, everything else as it was.
- *  @public exported for its test */
+ *  @public kept for its test. */
 export function withHook(text: string | null, spool: string, on: boolean): string {
   const settings = settingsOf(text)
   const hooks = isRecord(settings['hooks']) ? { ...settings['hooks'] } : {}

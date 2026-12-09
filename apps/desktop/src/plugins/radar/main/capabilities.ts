@@ -64,24 +64,37 @@ import type { TaskDraft } from '../shared/task-note'
 import type { TaskWriter } from './task-writer'
 import type { Triage } from './triage'
 import {
+  addStep,
   backendsOf,
+  confirmGuess,
+  doneStep,
   flowStateOf,
   frontendOf,
   initial,
+  isExtraStep,
+  isRefused,
   markTested,
+  pathText,
   previewOf,
   previewTaskOf,
   PR_BRIEF,
+  removeStep,
   reviewBrief,
+  released,
   reviewNonce,
+  skipStep,
   steer,
+  stepTitleOf,
   stepView,
   switchWorkflow,
+  unskipStep,
   WORKFLOW_IDS,
   WORKFLOWS,
   workflowFor,
+  type AnyStepId,
   type Evidence,
   type PlaceTarget,
+  type Refused,
   type StepAction,
   type StepId,
   type WorkflowId,
@@ -179,11 +192,28 @@ export interface RadarCapabilityDeps {
 
 const allItems = (p: RadarPayload): Item[] => viewItems(p.view)
 
-const STEP_TO: readonly string[] = [
-  'next',
-  'back',
-  ...WORKFLOWS['code-change'].steps.map((s) => s.id),
-]
+/** Every workflow step's id, as the capabilities take it. */
+const STEP_IDS: readonly string[] = WORKFLOWS['code-change'].steps.map((s) => s.id)
+
+const STEP_TO: readonly string[] = ['next', 'back', ...STEP_IDS]
+
+/** A step named in a param: one of the workflow's, or (`own`) one of the
+ *  person's own (`x:…`). */
+function stepParam(
+  p: Record<string, unknown>,
+  name: string,
+  own = false,
+): StepId | AnyStepId | undefined {
+  const step = optionalStringParam(p, name)?.trim()
+  if (step === undefined || step === '') return undefined
+  if (STEP_IDS.includes(step) || (own && isExtraStep(step) && step.length > 2)) {
+    return step as AnyStepId
+  }
+  throw new CapabilityError(
+    'BAD_REQUEST',
+    `${name} is one of ${STEP_IDS.join(', ')}${own ? ', or a step of your own (x:…)' : ''}`,
+  )
+}
 
 const ACTION_IDS: readonly StepAction['id'][] = [
   'open-pr',
@@ -193,6 +223,8 @@ const ACTION_IDS: readonly StepAction['id'][] = [
   'review-again',
   'start-preview',
   'request-review',
+  'done-step',
+  'close',
 ]
 
 /** The step each action belongs to. */
@@ -204,10 +236,13 @@ const ACTION_STEP: Readonly<Record<StepAction['id'], readonly StepId[]>> = {
   'start-review': ['review'],
   'review-again': ['review'],
   'start-preview': ['review', 'test'],
+  // Any of the person's own steps (`x:…`), checked apart.
+  'done-step': [],
+  // The last step of a path, whichever it is: the ordinary close.
+  close: ['build', 'review', 'test', 'pr', 'merge', 'deploy'],
 }
 
-const stepTitle = (w: WorkflowState): string =>
-  WORKFLOWS[w.workflow].steps.find((s) => s.id === w.step)?.title ?? w.step
+const stepTitle = (w: WorkflowState): string => stepTitleOf(w)
 
 /** What the workflow capabilities answer when something outside refused. */
 async function outside<T>(run: () => Promise<T>): Promise<T> {
@@ -460,11 +495,16 @@ const cut = (s: string, n: number): string => (s.length <= n ? s : `${s.slice(0,
 /**
  * `radar list --brief`: the same order in a few kilobytes, one short line per
  * item with its id, most pressing bands first, each band capped; what does
- * not fit is counted, never cut off unsaid.
+ * not fit is counted, never cut off unsaid. An item with a workflow says
+ * where its path is (`pathText`: "Review 2/6 · own: x:estimate · skipped:
+ * test · guessed"), so a chat can change it.
  */
 function briefText(p: RadarPayload): string {
   const { view } = p
-  const row = (i: Item, why = i.reason): string => `  ${i.id}\t${cut(i.title, 60)}\t${cut(why, 50)}`
+  const row = (i: Item, why = i.reason): string => {
+    const path = pathText(i.flow)
+    return `  ${i.id}\t${cut(i.title, 60)}\t${cut(why, 50)}${path === null ? '' : ` · ${path}`}`
+  }
   const bands: [string, string[], number][] = [
     ['NOW', view.now.map((i) => row(i)), 3],
     ['NEXT', view.next.map((i) => row(i)), 10],
@@ -514,6 +554,14 @@ function helpText(table: CapabilityTable): string {
     '',
     `done: ${WHYS_TEXT}; --note says the rest in words.`,
     'snooze: a time (3h, 2d, tomorrow, monday, next-week, YYYY-MM-DD), or --until-item <id>, --until-person <name>, --until "<what happens>".',
+    "step changes one task's path, one change per call:",
+    '    --skip <step>: pass over a step ("skip the preview, it is backend only"): holi radar step <id> --skip test',
+    '    --unskip <step>: put a skipped step back (back to it when the work is past it): holi radar step <id> --unskip test',
+    "    --add '<title>' [--before <step>]: a step of your own, done by you (\"this needs an estimate first\"), the title one shell word in single quotes: holi radar step <id> --add 'Estimate' --before build",
+    '    --done: the step of your own it is at is done, on to the next: holi radar step <id> --done',
+    '    --remove <x:…>: take a step of your own out: holi radar step <id> --remove x:estimate',
+    '    a step by name steers back or forward ("go back to build"): holi radar step <id> build',
+    'workflow: "this isn\'t code work": holi radar workflow <id> plain; a guessed workflow (marked guessed) is confirmed by choosing it: holi radar workflow <id> code-change.',
     'Every change takes --by chat (kept as a receipt: `holi radar log`, `holi radar undo <id>`) and --scope all|project:<name>|case:<file>.',
     'Read `holi radar list --brief` first; `holi radar list` is the whole list.',
   ].join('\n')
@@ -846,7 +894,8 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
       if (w === undefined || w.step !== step) {
         throw new CapabilityError('CONFLICT', 'its step moved since: look again')
       }
-      marked = mark(w, all)
+      // The person's click: Radar may start its steps by itself again.
+      marked = mark(released(w), all)
       return marked
     })
     return marked!
@@ -998,7 +1047,119 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         await deps.openLink(url)
         return { text: 'started the preview', opened: url }
       }
+      case 'done-step':
+        // A change of the task's path, undoable: `changePath`, in `radar.act`.
+        throw new CapabilityError('BAD_REQUEST', 'mark it done with `holi radar step <id> --done`')
+      case 'close':
+        // The ordinary close, undoable: `radar.done`, refused in `radar.act`.
+        throw new CapabilityError('BAD_REQUEST', 'close it with `holi radar done <id>`')
     }
+  }
+
+  /** The workflow an item follows now, or the one Radar would place it in
+   *  by default (code work, not yet placed); refused for plain work. */
+  async function flowFor(item: Item): Promise<{ was: WorkflowState; evidence: Evidence }> {
+    const { state, evidence } = await deps.radar.workflowOf(item)
+    const was =
+      state ??
+      (workflowFor(item) === 'code-change'
+        ? initial('code-change', evidence, deps.now(), item.kind)
+        : undefined)
+    if (was === undefined || was.workflow === 'plain') {
+      throw new CapabilityError(
+        'BAD_REQUEST',
+        'this item follows no workflow',
+        'Give it one with `holi radar workflow <id> code-change`.',
+      )
+    }
+    return { was, evidence }
+  }
+
+  /** The step and path, which a change checks have not moved since. */
+  const pathKey = (w: WorkflowState): string =>
+    JSON.stringify([w.workflow, w.step, w.skipped ?? [], w.extra ?? []])
+
+  /** Whether a change brings Review on: the item moved onto it, or Review
+   *  put back in its path. Radar's review is a message to an agent. */
+  const bringsReview = (from: WorkflowState, to: WorkflowState): boolean =>
+    (to.step === 'review' && from.step !== 'review') ||
+    (from.skipped?.includes('review') === true && to.skipped?.includes('review') !== true)
+
+  /**
+   * An item's step or path changed by hand, `change` applied to its state:
+   * to `was` first, so a refusal is said as it is, then again to the state
+   * as stored, inside the same write, so whatever a pass started meanwhile
+   * (a review told, a preview started) is kept rather than overwritten. Not
+   * written when the step or path moved since `was` was read, or when the
+   * change no longer applies to what is stored (CONFLICT). Kept as a receipt
+   * whose Undo puts the path back (what Radar started since stays started);
+   * what the new step starts by itself is started by the pass that follows.
+   *
+   * Whose change it is decides what Radar may start by itself afterwards
+   * (`WorkflowState.held`): the chat's bringing Review on holds it, so the
+   * person starts the review; the person's own lets go of any hold; `hold`
+   * asks for one whoever made the change (a guess confirmed by choosing it).
+   */
+  async function changePath(
+    item: Item,
+    was: WorkflowState,
+    change: (w: WorkflowState) => WorkflowState | Refused,
+    actor: Actor,
+    text: (next: WorkflowState) => string,
+    verb = 'step',
+    hold = false,
+  ): Promise<RadarPayload> {
+    const first = change(was)
+    if (isRefused(first)) throw new CapabilityError('BAD_REQUEST', first.refused)
+    const print =
+      actor.by === undefined ? undefined : await deps.radar.print(item.id, { workflow: true })
+    let written: WorkflowState = first
+    const payload = await deps.radar.setWorkflow(item.id, (stored) => {
+      const now = (stored === undefined ? undefined : flowStateOf(item, stored)) ?? was
+      if (pathKey(now) !== pathKey(was)) {
+        throw new CapabilityError('CONFLICT', 'its step moved since: look again')
+      }
+      const next = change(now)
+      if (isRefused(next)) {
+        throw new CapabilityError('CONFLICT', `${next.refused}: look again`)
+      }
+      const held = hold || (actor.by === 'chat' && (now.held === true || bringsReview(now, next)))
+      written = held ? { ...next, held: true } : released(next)
+      return written
+    })
+    await receipt(actor, {
+      verb,
+      text: `“${item.title}”: ${text(written)}`,
+      itemId: item.id,
+      ...(print === undefined ? {} : { print }),
+    })
+    void deps.radar.flowPass()
+    return payload
+  }
+
+  /** Another workflow for an item, from its first step, by hand: kept as a
+   *  receipt whose Undo puts the old one back. `check` may refuse inside
+   *  the write. */
+  async function setWorkflowTo(
+    item: Item,
+    workflow: WorkflowId,
+    actor: Actor,
+    check?: (stored: WorkflowState | undefined) => void,
+  ): Promise<RadarPayload> {
+    const print =
+      actor.by === undefined ? undefined : await deps.radar.print(item.id, { workflow: true })
+    const payload = await deps.radar.setWorkflow(item.id, (stored) => {
+      check?.(stored)
+      return switchWorkflow(workflow, deps.now())
+    })
+    await receipt(actor, {
+      verb: 'workflow',
+      text: `“${item.title}” is a ${WORKFLOWS[workflow].title.toLowerCase()} now`,
+      itemId: item.id,
+      ...(print === undefined ? {} : { print }),
+    })
+    void deps.radar.flowPass()
+    return payload
   }
 
   const keyParams = (raw: unknown): { key: string } => ({
@@ -1983,85 +2144,175 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
       },
     }),
 
-    /** The person's hand on an item's workflow: the next step, the one
-     *  before, one by name, or the preview marked tested. Undoable: the
-     *  step goes back to where it was. */
+    /** The person's hand on an item's workflow and its path: the next
+     *  step, the one before, one by name, the preview marked tested; a step
+     *  skipped or put back; a step of their own put in, marked done or
+     *  taken out. One per call. Undoable: the path goes back to where it
+     *  was (what Radar started since stays started). */
     'radar.step': cap({
       doors: ['ui', 'cli'],
       cli: {
         args: ['id', 'to?'],
-        flags: ['tested'],
-        summary: `move an item's workflow step: to next, back, or a step (${WORKFLOWS['code-change'].steps.map((s) => s.id).join(', ')}); --tested says its preview is tested, which moves Test on`,
+        flags: ['tested', 'done'],
+        summary: `move an item's workflow step, or change this one task's path (one per call): to next, back, or a step (${STEP_IDS.join(', ')}, or one of your own, x:…); --tested says its preview is tested, which moves Test on; --skip <step> passes over a step, --unskip <step> puts it back; --add '<title>' [--before <step>] puts in a step of your own (before the step it is at by default, and it goes there); --done marks the step of your own it is at done; --remove <x:…> takes one out`,
       },
       writes: true,
       params: (raw) => {
         const p = paramsObject(raw)
         const to = optionalStringParam(p, 'to')?.trim()
-        const tested = flagParam(p, 'tested')
-        if (to !== undefined && to !== '' && !STEP_TO.includes(to)) {
-          throw new CapabilityError('BAD_REQUEST', `to is one of ${STEP_TO.join(', ')}`)
+        if (to !== undefined && to !== '' && !STEP_TO.includes(to) && !isExtraStep(to)) {
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            `to is one of ${STEP_TO.join(', ')}, or a step of your own (x:…)`,
+          )
         }
-        if ((to === undefined || to === '') && !tested) {
-          throw new CapabilityError('BAD_REQUEST', 'say where to (next, back, a step) or --tested')
+        const tested = flagParam(p, 'tested')
+        const done = flagParam(p, 'done')
+        const skip = stepParam(p, 'skip') as StepId | undefined
+        const unskip = stepParam(p, 'unskip') as StepId | undefined
+        const before = stepParam(p, 'before') as StepId | undefined
+        const add = optionalStringParam(p, 'add')?.trim()
+        const remove = optionalStringParam(p, 'remove')?.trim()
+        if (remove !== undefined && remove !== '' && !isExtraStep(remove)) {
+          throw new CapabilityError('BAD_REQUEST', 'remove takes a step of your own: x:…')
+        }
+        const given = [
+          to !== undefined && to !== '',
+          tested,
+          done,
+          skip !== undefined,
+          unskip !== undefined,
+          add !== undefined,
+          remove !== undefined && remove !== '',
+        ].filter(Boolean).length
+        if (given !== 1) {
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            "say one: where to (next, back, a step), --tested, --skip <step>, --unskip <step>, --add '<title>', --done or --remove <x:…>",
+          )
+        }
+        if (add === '') throw new CapabilityError('BAD_REQUEST', 'say what the step is')
+        if (before !== undefined && add === undefined) {
+          throw new CapabilityError('BAD_REQUEST', '--before goes with --add')
         }
         return {
           id: stringParam(p, 'id').trim(),
-          ...(to === undefined || to === '' ? {} : { to: to as StepId | 'next' | 'back' }),
+          ...(to === undefined || to === '' ? {} : { to: to as AnyStepId | 'next' | 'back' }),
           ...(tested ? { tested: true as const } : {}),
+          ...(done ? { done: true as const } : {}),
+          ...(skip === undefined ? {} : { skip }),
+          ...(unskip === undefined ? {} : { unskip }),
+          ...(add === undefined ? {} : { add }),
+          ...(before === undefined ? {} : { before }),
+          ...(remove === undefined || remove === '' ? {} : { remove }),
           ...actorParams(p),
         }
       },
-      run: async (_ctx, { id, to, tested, ...actor }) => {
+      run: async (_ctx, { id, to, tested, done, skip, unskip, add, before, remove, ...actor }) => {
         const item = await itemOf(id)
-        const { state, evidence } = await deps.radar.workflowOf(item)
+        const { was } = await flowFor(item)
         const now = deps.now()
-        const was =
-          state ??
-          (workflowFor(item) === 'code-change'
-            ? initial('code-change', evidence, now, item.kind)
-            : undefined)
-        if (was === undefined || was.workflow === 'plain') {
-          throw new CapabilityError(
-            'BAD_REQUEST',
-            'this item follows no workflow',
-            'Give it one with `holi radar workflow <id> code-change`.',
-          )
-        }
-        let next: WorkflowState
+        const title = (w: WorkflowState, step: AnyStepId) => stepTitleOf(w, step)
         if (tested) {
           if (was.step !== 'test') {
             throw new CapabilityError('CONFLICT', `it is at ${stepTitle(was)}, not Test`)
           }
-          // On to Pull request and no further: the pass carries out what
+          // On to the next step and no further: the pass carries out what
           // follows (a pull request already open, a merge, the close).
-          next = markTested(was, now)
-        } else {
-          next = steer(was, to!, now)
-          if (next === was)
-            throw new CapabilityError('BAD_REQUEST', `it is at ${stepTitle(was)} already`)
-        }
-        const print =
-          actor.by === undefined ? undefined : await deps.radar.print(id, { workflow: true })
-        const payload = await deps.radar.setWorkflow(id, (stored) => {
-          // Checked in the write: a step that moved since is not overwritten.
-          if (stored !== undefined && stored.step !== was.step) {
-            throw new CapabilityError('CONFLICT', 'its step moved since: look again')
+          const tested = (w: WorkflowState): WorkflowState | Refused => {
+            const next = markTested(w, now)
+            return next === w
+              ? { refused: 'nothing comes after Test: mark the item done when it is finished' }
+              : next
           }
-          return next
-        })
-        await receipt(actor, {
-          verb: 'step',
-          text: tested
-            ? `“${item.title}”: tested, on to ${stepTitle(next)}`
-            : `“${item.title}”: moved to ${stepTitle(next)}`,
-          itemId: id,
-          ...(print === undefined ? {} : { print }),
-        })
-        // What the new step starts by itself (a review), now.
-        void deps.radar.flowPass()
-        return payload
+          if (isRefused(tested(was))) {
+            throw new CapabilityError(
+              'CONFLICT',
+              'nothing comes after Test: mark the item done when it is finished',
+            )
+          }
+          return changePath(item, was, tested, actor, (n) => `tested, on to ${stepTitle(n)}`)
+        }
+        if (skip !== undefined) {
+          return changePath(
+            item,
+            was,
+            (w) => skipStep(w, skip, now),
+            actor,
+            (n) =>
+              n.step === was.step
+                ? `skips ${title(was, skip)}`
+                : `skips ${title(was, skip)}, on to ${stepTitle(n)}`,
+          )
+        }
+        if (unskip !== undefined) {
+          return changePath(
+            item,
+            was,
+            (w) => unskipStep(w, unskip, now),
+            actor,
+            (n) =>
+              n.step === was.step
+                ? `${title(n, unskip)} is back in its path`
+                : `${title(n, unskip)} is back in its path, and it is there now`,
+          )
+        }
+        if (add !== undefined) {
+          return changePath(
+            item,
+            was,
+            (w) => addStep(w, add, before, now),
+            actor,
+            (n) => {
+              const own = n.extra?.find((x) => !(was.extra ?? []).some((y) => y.id === x.id))
+              return `put in a step of your own, ${own?.title ?? add}, before ${title(n, own?.before ?? before ?? 'build')}${n.step === own?.id ? ', and it is there now' : ''}`
+            },
+          )
+        }
+        if (done) {
+          return changePath(
+            item,
+            was,
+            (w) => doneStep(w, now),
+            actor,
+            (n) => `${stepTitle(was)} done${n.step === was.step ? '' : `, on to ${stepTitle(n)}`}`,
+          )
+        }
+        if (remove !== undefined) {
+          return changePath(
+            item,
+            was,
+            (w) => removeStep(w, remove, now),
+            actor,
+            () => `took out the step of your own ${title(was, remove as AnyStepId)}`,
+          )
+        }
+        const next = steer(was, to!, now)
+        if (next === was) {
+          if (to !== 'next' && to !== 'back' && was.skipped?.includes(to as StepId) === true) {
+            throw new CapabilityError(
+              'BAD_REQUEST',
+              `${title(was, to!)} is skipped for it`,
+              `Put it back with \`holi radar step ${id} --unskip ${to}\`.`,
+            )
+          }
+          if (to !== 'next' && to !== 'back' && title(was, to!) === to) {
+            throw new CapabilityError('BAD_REQUEST', `it has no step ${to}`)
+          }
+          throw new CapabilityError('BAD_REQUEST', `it is at ${stepTitle(was)} already`)
+        }
+        return changePath(
+          item,
+          was,
+          (w) => {
+            const moved = steer(w, to!, now)
+            return moved === w ? { refused: `it cannot go to ${to} now` } : moved
+          },
+          actor,
+          (n) => `moved to ${stepTitle(n)}`,
+        )
       },
-      text: () => 'moved',
+      text: () => 'changed',
     }),
 
     /** Another workflow for an item, at its first step. Undoable. */
@@ -2088,19 +2339,36 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         const item = await itemOf(id)
         const { state } = await deps.radar.workflowOf(item)
         if ((state?.workflow ?? workflowFor(item)) === workflow) {
+          // Radar's guess, chosen by the person: theirs now, where it is.
+          // It asks for no more than a Send would, so Radar starts nothing
+          // by itself for it (no review brief) until the person's own hand
+          // moves it, sends it or clicks its step's action (`held`).
+          if (state?.guessed === true) {
+            return changePath(
+              item,
+              state,
+              (w) =>
+                w.guessed === true
+                  ? confirmGuess(w, deps.now())
+                  : { refused: 'it is not a guess any more' },
+              actor,
+              () => `a ${WORKFLOWS[workflow].title.toLowerCase()}, by your choice`,
+              'workflow',
+              true,
+            )
+          }
+          // Plain by default and nothing stored: the person's word is kept,
+          // so Radar never guesses it is code work later.
+          if (state === undefined && workflow === 'plain') {
+            return setWorkflowTo(item, workflow, actor, (stored) => {
+              if (stored !== undefined && flowStateOf(item, stored) !== undefined) {
+                throw new CapabilityError('CONFLICT', 'its workflow changed since: look again')
+              }
+            })
+          }
           throw new CapabilityError('BAD_REQUEST', `it is ${WORKFLOWS[workflow].title} already`)
         }
-        const print =
-          actor.by === undefined ? undefined : await deps.radar.print(id, { workflow: true })
-        const payload = await deps.radar.setWorkflow(id, () => switchWorkflow(workflow, deps.now()))
-        await receipt(actor, {
-          verb: 'workflow',
-          text: `“${item.title}” is a ${WORKFLOWS[workflow].title.toLowerCase()} now`,
-          itemId: id,
-          ...(print === undefined ? {} : { print }),
-        })
-        void deps.radar.flowPass()
-        return payload
+        return setWorkflowTo(item, workflow, actor)
       },
       text: () => 'switched',
     }),
@@ -2126,15 +2394,11 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         ) {
           throw new CapabilityError('BAD_REQUEST', `action is one of ${ACTION_IDS.join(', ')}`)
         }
-        const step = optionalStringParam(p, 'step')?.trim()
-        const steps = WORKFLOWS['code-change'].steps.map((s) => s.id as string)
-        if (step !== undefined && step !== '' && !steps.includes(step)) {
-          throw new CapabilityError('BAD_REQUEST', `step is one of ${steps.join(', ')}`)
-        }
+        const step = stepParam(p, 'step', true)
         return {
           id: stringParam(p, 'id').trim(),
           ...(action === undefined || action === '' ? {} : { action: action as StepAction['id'] }),
-          ...(step === undefined || step === '' ? {} : { step: step as StepId }),
+          ...(step === undefined ? {} : { step }),
           ...actorParams(p),
         }
       },
@@ -2157,7 +2421,18 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
             `it is at ${stepTitle(state)} now, not ${meant}: look again`,
           )
         }
-        if (!ACTION_STEP[action].includes(state.step)) {
+        // Nothing follows the step: the ordinary close, undoable, is `done`.
+        if (action === 'close') {
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            `nothing follows its step: close it with \`holi radar done ${id} --why finished\``,
+          )
+        }
+        const fits =
+          action === 'done-step'
+            ? isExtraStep(state.step)
+            : !isExtraStep(state.step) && ACTION_STEP[action].includes(state.step)
+        if (!fits) {
           throw new CapabilityError(
             'CONFLICT',
             `it is at ${stepTitle(state)}: ${action} is not for this step`,
@@ -2168,6 +2443,20 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
             'CONFLICT',
             `its step does not offer ${action} now: ${offered.line}`,
           )
+        }
+        // A step of the person's own, done: a change of its path, undoable.
+        if (action === 'done-step') {
+          await changePath(
+            item,
+            state,
+            (w) => doneStep(w, deps.now()),
+            actor,
+            (n) =>
+              n.step === state.step
+                ? `${stepTitle(state)} done`
+                : `${stepTitle(state)} done, on to ${stepTitle(n)}`,
+          )
+          return { ok: true }
         }
         if (acting.has(id)) throw new CapabilityError('CONFLICT', 'that is under way already')
         acting.add(id)

@@ -6,10 +6,14 @@
  * the steps that stay on this machine (the code review, the dev preview);
  * anything outward (opening a pull request, merging) waits for the person's
  * click. The person can always steer: a step or workflow they chose holds,
- * and evidence only moves on from there.
+ * and evidence only moves on from there. One task's path is theirs to change
+ * too: a step skipped, a step of their own put in (only they mark it done).
+ * Work from no code source may get a workflow as Radar's guess, which starts
+ * nothing until the person answers it.
  *
- * The capabilities (`main/capabilities.ts`): `radar.step` (steer, or mark
- * tested), `radar.workflow` (switch), `radar.act` (do the step's action) and
+ * The capabilities (`main/capabilities.ts`): `radar.step` (steer, mark
+ * tested, or change the path), `radar.workflow` (switch, or confirm a guess),
+ * `radar.act` (do the step's action) and
  * `radar.where` (where the step happens; `radar.place` is taken: it moves an
  * item to a project).
  *
@@ -24,12 +28,29 @@ export type WorkflowId = 'code-change' | 'plain'
 /** Every step any workflow has; code-change's, in order. */
 export type StepId = 'build' | 'review' | 'test' | 'pr' | 'merge' | 'deploy'
 
+/** A step the person put into one task's path themselves ("Estimate"):
+ *  `x:` and a short id. */
+export type ExtraStepId = `x:${string}`
+
+/** Any step an item can be at: one of its workflow's, or one of its own. */
+export type AnyStepId = StepId | ExtraStepId
+
+/** A step the person put into one task's path: it sits immediately before
+ *  `before`, and only the person marks it done. */
+interface ExtraStep {
+  id: ExtraStepId
+  title: string
+  before: StepId
+  /** When the person marked it done. */
+  done?: string
+}
+
 /** Who does a step: an agent, the person, the person deciding whether to
  *  go on (opening or merging a pull request), or the world (a deploy). */
 type StepActor = 'agent' | 'you' | 'you-decide' | 'world'
 
 /** Where a step happens. */
-export type PlaceKind = 'dash' | 'preview' | 'github' | 'deploy' | 'source'
+type PlaceKind = 'dash' | 'preview' | 'github' | 'deploy' | 'source'
 
 interface StepDef {
   id: StepId
@@ -68,7 +89,23 @@ export const WORKFLOW_IDS: readonly WorkflowId[] = ['code-change', 'plain']
  *  `step` means nothing. */
 export interface WorkflowState {
   workflow: WorkflowId
-  step: StepId
+  step: AnyStepId
+  /** Steps this one task passes over, by the person's word. Radar never
+   *  performs a skipped step's action and never starts its internal work. */
+  skipped?: StepId[]
+  /** Steps the person put into this one task's path. Done by the person
+   *  ("Mark done"); nothing automatic. */
+  extra?: ExtraStep[]
+  /** The workflow is Radar's guess, not yet confirmed by the person (a Send
+   *  from Radar, a step change, or an explicit choice confirms it). */
+  guessed?: boolean
+  /** Radar starts nothing for this item by itself (no review brief, no
+   *  preview) until the person's own hand moves it, sends it from Radar or
+   *  clicks its step's action. Set when the chat moved it onto Review or put
+   *  Review back in its path (a review is a message to an agent, so the
+   *  person starts it), and when the person confirmed Radar's guess by
+   *  choosing it (Yes), which asks for no more than a Send would. */
+  held?: true
   /** Set when the person chose the step or workflow by hand: evidence may
    *  move it forward from there, never back before it. */
   steered?: { at: string }
@@ -86,11 +123,11 @@ export interface WorkflowState {
   /** The step's outcome when it came back needing the person: review
    *  findings, a review that never reported, a pull request closed
    *  unmerged. */
-  note?: { step: StepId; text: string; at: string; ok: boolean }
+  note?: { step: AnyStepId; text: string; at: string; ok: boolean }
   /** When Radar saw an agent at work on this step: a Dash task idle since
    *  has had its turn. A task idle from before the step began has not. */
   worked?: string
-  history: { step: StepId; at: string; by: 'radar' | 'you' }[]
+  history: { step: AnyStepId; at: string; by: 'radar' | 'you' }[]
 }
 
 /** A Dash task's state as evidence: Dash's own, or `starting` until Dash
@@ -133,6 +170,8 @@ export interface Evidence {
     mine?: boolean
     /** The commit it was read at: a merge goes through only at this one. */
     headOid?: string
+    /** Who merged it, once merged. */
+    mergedBy?: string
   }
   /** The code review's result, once it reported. */
   review?: { ok: boolean; text: string; at: string }
@@ -165,6 +204,10 @@ export interface StepAction {
     | 'review-again'
     | 'start-preview'
     | 'request-review'
+    | 'done-step'
+    /** Nothing follows the step: the item is closed as finished, the
+     *  ordinary close (`radar.done`). */
+    | 'close'
   label: string
 }
 
@@ -180,25 +223,35 @@ export type PlaceTarget =
   { kind: 'dash'; task: string } | { kind: 'url'; url: string } | { kind: 'source' }
 
 /** Whose turn a step is. */
-export type Ball = 'you' | 'agent' | 'world'
+type Ball = 'you' | 'agent' | 'world'
 
 /** An item's step, as the renderer draws it: `Item.flow`. */
 export interface FlowView {
   workflow: WorkflowId
-  step: StepId
+  step: AnyStepId
   /** The step's title, so the renderer needs no table. */
   title: string
-  /** Its place in the workflow, from 0, and how many steps there are. */
+  /** Its place in the task's path, from 0, and how many steps there are. */
   index: number
   total: number
-  /** Every step's id and title, in order, for the step line. */
-  steps: { id: StepId; title: string }[]
+  /** The task's actual path, in order, for the step line: its own steps in
+   *  place (`extra`), skipped ones left out. */
+  steps: { id: AnyStepId; title: string; extra?: true }[]
+  /** The workflow's steps this task passes over, by the person's word, in
+   *  the workflow's order: what can be put back (`radar.step --unskip`). */
+  skipped?: StepId[]
+  /** The workflow is Radar's guess, for the person to confirm or change. */
+  guessed?: boolean
+  /** Nothing in the task's path follows this step: marking it tested,
+   *  skipping or taking it out would be refused, and the way out is to
+   *  close the item. */
+  last?: true
   ball: Ball
   /** Why it is where it is, in words. */
   line: string
   action: StepAction | null
   place: Place | null
-  note?: { step: StepId; text: string; at: string; ok: boolean }
+  note?: { step: AnyStepId; text: string; at: string; ok: boolean }
   /** Who put it on this step, and when: Radar on evidence, or the
    *  person's hand. */
   movedBy?: 'radar' | 'you'
@@ -241,13 +294,164 @@ export function workflowFor(item: WorkItem): WorkflowId {
 
 /** The workflow state an item follows now: the stored one, unless Radar
  *  placed it there by default and the item follows another by default now
- *  (a rule that changed since). The person's own choice always stands. */
+ *  (a rule that changed since). The person's own choice always stands, and
+ *  so does Radar's guess until the person answers it. */
 export function flowStateOf(
   item: WorkItem,
   stored: WorkflowState | undefined,
 ): WorkflowState | undefined {
-  if (stored === undefined || stored.steered !== undefined) return stored
+  if (stored === undefined || stored.steered !== undefined || stored.guessed === true) {
+    return stored
+  }
   return workflowFor(item) === stored.workflow ? stored : undefined
+}
+
+/** Code work in words, English and Danish: whole words, any case. Words that
+ *  as often mean something else are left out: Danish "ret" (quite; right),
+ *  "kode" (a code, a password), and "pr." (per). */
+const CODE_WORDS = new Set([
+  'fix',
+  'fixes',
+  'bug',
+  'bugs',
+  'bugfix',
+  'implement',
+  'feature',
+  'refactor',
+  'deploy',
+  'endpoint',
+  'endpoints',
+  'ui',
+  'api',
+  'frontend',
+  'backend',
+  'crash',
+  'code',
+  'repo',
+  'migration',
+  'fejl',
+  'fejlen',
+  'implementer',
+  'implementere',
+  'byg',
+  'udvikl',
+  'udvikle',
+  'funktion',
+  'funktionen',
+])
+
+/** A first word that is code work only as the title's first word, an
+ *  imperative: "Ret rådgiveren, så den svarer én gang" (fix), never "det er
+ *  ret vigtigt" (quite). */
+const CODE_LEADS = new Set(['ret'])
+
+/** A first word that makes it something other than code work, whatever it is
+ *  about: a message to write, or somebody else's work to answer or review. */
+const NOT_CODE_LEADS = new Set([
+  'send',
+  'reply',
+  'respond',
+  'answer',
+  'svar',
+  'besvar',
+  'mail',
+  'email',
+  'e-mail',
+  'review',
+  'gennemgå',
+  'anmeld',
+])
+
+/** A first word that does so only with `to` after it ("write to", "skriv til"). */
+const MESSAGE_LEADS_TO: Readonly<Record<string, string>> = { write: 'to', skriv: 'til' }
+
+/** A pull request, said so: "PR #12", "PR 12" (capitals, with its number),
+ *  or "pull request". Lowercase "pr." is Danish for per. */
+const saysPullRequest = (text: string): boolean =>
+  /(?:^|[^\p{L}\p{N}])PR\s*#?\d+(?![\p{L}\p{N}])/u.test(text) || /\bpull[ -]requests?\b/i.test(text)
+
+const wordsOf = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}-]+/u)
+    .map((w) => w.replace(/^-+|-+$/g, ''))
+    .filter((w) => w !== '')
+
+const hasCodeWord = (words: readonly string[]): boolean =>
+  words.some((w) => w.split('-').some((part) => CODE_WORDS.has(part)) || CODE_WORDS.has(w))
+
+/**
+ * Whether a piece of work reads as code work: its title or description has a
+ * code word (fix, bug, implement, endpoint, UI; fejl, implementer, byg,
+ * udvikl, funktion …) as a whole word, or names a pull request ("PR #12",
+ * "pull request"), or its title begins with "Ret" (fix); and its title does
+ * not begin with something else to do (send, reply, answer, review, write to,
+ * mail; svar, besvar, gennemgå, anmeld, skriv til).
+ *
+ * @public kept for its test, which holds the word rule.
+ */
+export function readsAsCode(title: string, description = ''): boolean {
+  const lead = wordsOf(title)
+  const first = lead[0]
+  if (first === undefined) return false
+  if (NOT_CODE_LEADS.has(first) || MESSAGE_LEADS_TO[first] === lead[1]) return false
+  if (CODE_LEADS.has(first)) return true
+  return (
+    hasCodeWord([...lead, ...wordsOf(description)]) ||
+    saysPullRequest(title) ||
+    saysPullRequest(description)
+  )
+}
+
+/** The kinds of work Radar may guess a workflow for: what comes from no
+ *  code source (a vault task, a mail or meeting ask, a note), never what
+ *  somebody owes the person or an invite. */
+const GUESSED_SOURCES: readonly SourceId[] = [
+  'tasks',
+  'notes',
+  'meetings',
+  'mail',
+  'discord',
+  'mcp',
+]
+const UNGUESSED_KINDS: readonly SignalKind[] = ['follow-up', 'invite', 'conversation']
+
+/** Where an item is a message somebody wrote: what it asks is judged by the
+ *  ask's own title, never by the message's subject or text. */
+const MESSAGE_SOURCES: readonly SourceId[] = ['mail', 'discord', 'mcp']
+
+/**
+ * Radar's guess at an item's workflow, when it follows none by default:
+ * code change when it is not from GitHub, Dash or a coding conversation, its
+ * Radar project maps to a Dash project (`dashProject`, which main knows) and
+ * it reads as code work (`readsAsCode`); else none. A mail, a Discord message
+ * or a tool's report is judged by its title alone, and a message triage has
+ * not turned into an ask (its id has no `#n`, its title is the subject) is
+ * not guessed at all. A guess is shown as one and starts nothing.
+ */
+export function guessWorkflow(
+  item: WorkItem & { id: string; title: string; detail?: string },
+  dashProject: boolean,
+): WorkflowId | null {
+  if (!dashProject || workflowFor(item) !== 'plain') return null
+  if (!GUESSED_SOURCES.includes(item.source) || UNGUESSED_KINDS.includes(item.kind)) return null
+  const message = MESSAGE_SOURCES.includes(item.source)
+  if (message && item.kind === 'message' && !/#\d+$/.test(item.id)) return null
+  return readsAsCode(item.title, message ? '' : item.detail) ? 'code-change' : null
+}
+
+/** A guessed workflow's state: at Build, the person's, nothing started. */
+export function guessed(workflow: WorkflowId, now: number): WorkflowState {
+  const step = stepsOf(workflow)[0]?.id ?? 'build'
+  return {
+    workflow,
+    step,
+    guessed: true,
+    history:
+      stepsOf(workflow).length === 0
+        ? []
+        : [{ step, at: new Date(now).toISOString(), by: 'radar' }],
+  }
 }
 
 /** A pull request that stands for the work now: an open one. A merged or
@@ -260,8 +464,69 @@ const followed = (state: WorkflowState, ev: Evidence): Evidence['pr'] =>
 
 const stepsOf = (workflow: WorkflowId): readonly StepDef[] => WORKFLOWS[workflow].steps
 
-const indexOf = (state: WorkflowState): number =>
-  stepsOf(state.workflow).findIndex((s) => s.id === state.step)
+/** Whether a step is one the person put into the task's path. */
+export const isExtraStep = (id: string): id is ExtraStepId => id.startsWith('x:')
+
+/** One place in a task's path: a workflow step (`at` itself), or one of
+ *  the person's own, before `at`. */
+interface PathEntry {
+  id: AnyStepId
+  title: string
+  at: StepId
+  extra?: ExtraStep
+  skipped?: true
+}
+
+/** A task's whole path, in order: each of its workflow's steps with the
+ *  person's own before it (in the order they were put in), the skipped ones
+ *  marked. */
+function fullPath(state: WorkflowState): PathEntry[] {
+  const skipped = new Set(state.skipped ?? [])
+  return stepsOf(state.workflow).flatMap((s): PathEntry[] => [
+    ...(state.extra ?? [])
+      .filter((x) => x.before === s.id)
+      .map((x) => ({ id: x.id, title: x.title, at: s.id, extra: x })),
+    {
+      id: s.id,
+      title: s.title,
+      at: s.id,
+      ...(skipped.has(s.id) ? { skipped: true as const } : {}),
+    },
+  ])
+}
+
+/** The task's actual path, as the step line draws it: its own steps in
+ *  place, skipped ones left out.
+ *  @public kept for its test. */
+export function pathOf(state: WorkflowState): FlowView['steps'] {
+  return fullPath(state)
+    .filter((e) => e.skipped !== true)
+    .map((e) => ({ id: e.id, title: e.title, ...(e.extra === undefined ? {} : { extra: true }) }))
+}
+
+/** A step anything can move onto: not skipped, and not one of the person's
+ *  own they marked done. */
+const live = (e: PathEntry): boolean => e.skipped !== true && e.extra?.done === undefined
+
+/** The step after `from` that the work moves on to, or none at the end. */
+function nextLive(state: WorkflowState, from: AnyStepId): AnyStepId | undefined {
+  const full = fullPath(state)
+  const here = full.findIndex((e) => e.id === from)
+  return here < 0 ? undefined : full.slice(here + 1).find(live)?.id
+}
+
+/** A step's title, the person's own steps' included. */
+export function stepTitleOf(state: WorkflowState, id: AnyStepId = state.step): string {
+  return fullPath(state).find((e) => e.id === id)?.title ?? id
+}
+
+/** The workflow step a step of the task's path is, or sits before. */
+const anchorOf = (state: WorkflowState, id: AnyStepId): StepId | undefined =>
+  fullPath(state).find((e) => e.id === id)?.at
+
+/** Whether the person skipped `step` for this task. */
+const skips = (state: WorkflowState, step: StepId): boolean =>
+  state.skipped?.includes(step) === true
 
 /** Where an item starts: at Merge when it is a pull request (one of mine,
  *  or a review asked of me) or an open pull request stands for it already
@@ -287,7 +552,8 @@ export function initial(
 }
 
 /** How long a review, or a pull request asked for, may stay silent, its
- *  task no longer working, before the ball comes back to the person. */
+ *  task no longer working, before the ball comes back to the person.
+ *  @public kept for its test. */
 export const REVIEW_SILENT_MS = 30 * 60_000
 
 /** What a Dash task asks of the person, in words, or null. A task that
@@ -303,6 +569,15 @@ function dashAsks(dash: Evidence['dash']): string | null {
   if (dash.state === 'needs-trust') return 'Its Dash task needs you to trust the folder'
   return null
 }
+
+/** Whether Build's agent has had its turn: seen at work on the step (or
+ *  started for it by Radar), now idle or stopped, and its worktree not known
+ *  to be empty. */
+const turnedOver = (state: WorkflowState, d: Evidence['dash']): boolean =>
+  d !== undefined &&
+  (d.worked === true || state.worked !== undefined) &&
+  (d.state === 'idle' || d.state === 'stopped') &&
+  d.changes !== false
 
 const atWork = (dash: Evidence['dash']): boolean =>
   dash !== undefined && (dash.state === 'working' || dash.state === 'starting')
@@ -398,8 +673,12 @@ function previewAt(step: StepId, ev: Evidence): FlowView['preview'] {
   return { label: 'Open the preview', running: front.running, where: whereOf(front) }
 }
 
-/** Whether the person put the item on its step by hand. */
-const steeredHere = (state: WorkflowState): boolean => state.history.at(-1)?.by === 'you'
+/** Whether the person put the item on its step by hand: steered there,
+ *  not come there by marking a step of their own done. */
+const steeredHere = (state: WorkflowState): boolean => {
+  const last = state.history.at(-1)
+  return last?.by === 'you' && state.steered?.at === last.at
+}
 
 /** The verdict marker a review ends with, and the nonce that ties it to
  *  one review: the time it was started, hashed. */
@@ -456,9 +735,20 @@ export interface Advanced {
 }
 
 /** The state moved on to `step`, the last step's note done with. */
-function moved(state: WorkflowState, step: StepId, at: string, by: 'radar' | 'you'): WorkflowState {
+function moved(
+  state: WorkflowState,
+  step: AnyStepId,
+  at: string,
+  by: 'radar' | 'you',
+): WorkflowState {
   const { note: _done, worked: _was, ...rest } = state
   return { ...rest, step, history: [...state.history, { step, at, by }] }
+}
+
+/** On to the step after this one, or null when none follows. */
+function onward(state: WorkflowState, at: string, by: 'radar' | 'you'): WorkflowState | null {
+  const next = nextLive(state, state.step)
+  return next === undefined ? null : moved(state, next, at, by)
 }
 
 const startedAt = (state: WorkflowState, step: StepId | 'preview', at: string): WorkflowState => ({
@@ -474,37 +764,64 @@ function noted(state: WorkflowState, text: string, at: string): Advanced {
   return { state: { ...state, note: { step: state.step, text, at, ok: false } }, changed: true }
 }
 
-/** The person marked the preview tested: on to Pull request, by their hand,
- *  and no further. What follows is the next pass's, so anything it starts or
+/** The person marked the preview tested: on to the next step of its path
+ *  (Pull request, unless skipped), by their hand, and no further; the state
+ *  itself when nothing follows. What follows is the next pass's, so anything it starts or
  *  finishes is carried out there. */
 export function markTested(state: WorkflowState, now: number): WorkflowState {
-  return moved(state, 'pr', new Date(now).toISOString(), 'you')
+  const { guessed: _confirmed, ...rest } = state
+  return onward(rest, new Date(now).toISOString(), 'you') ?? state
+}
+
+/** The followed pull request merged, and the person's own: the work is
+ *  finished, closed once (the close marked started before it is made). */
+function finished(state: WorkflowState, ev: Evidence, at: string): Advanced | null {
+  const pr = followed(state, ev)
+  return pr?.state === 'merged' && pr.mine === true && state.started?.deploy === undefined
+    ? { state: startedAt(state, 'deploy', at), changed: true, done: true }
+    : null
+}
+
+/** Placed at a step before its pull request was read: it follows the first
+ *  open one seen, by number, and only that one finishes the work. */
+function follows(state: WorkflowState, ev: Evidence): Advanced | null {
+  if (state.pr !== undefined) return null
+  const open = openPr(ev)
+  return open === undefined ? null : { state: { ...state, pr: open.number }, changed: true }
 }
 
 /**
  * One step of the evidence rules, from the step the item is at: a step
- * completed moves to the next, an internal step not yet started is started,
- * a step that came back to the person gets its note. Never backwards, and a
- * step of the person's own completes only by its own evidence.
+ * completed moves to the next one of the task's path (skipped steps passed
+ * over), an internal step not yet started is started, a step that came back
+ * to the person gets its note. Never backwards, never past a step of the
+ * person's own (only they mark it done), and a step of the person's own
+ * completes only by its own evidence.
  */
 function stepOnce(state: WorkflowState, ev: Evidence, now: number): Advanced {
   const at = new Date(now).toISOString()
   const same: Advanced = { state, changed: false }
   if (state.workflow !== 'code-change') return same
+  const here = fullPath(state).find((e) => e.id === state.step)
+  // A step skipped since the item came to it: on to the next one.
+  if (here !== undefined && here.skipped === true) {
+    const on = onward(state, at, 'radar')
+    return on === null ? same : { state: on, changed: true }
+  }
+  // The person's own step: theirs to mark done, whatever evidence says.
+  if (isExtraStep(state.step)) return same
+  const on = (by: 'radar' | 'you' = 'radar'): Advanced => {
+    const next = onward(state, at, by)
+    return next === null ? same : { state: next, changed: true }
+  }
   switch (state.step) {
     case 'build': {
       const d = ev.dash
-      const turnOver =
-        d !== undefined &&
-        (d.worked === true || state.worked !== undefined) &&
-        (d.state === 'idle' || d.state === 'stopped') &&
-        d.changes !== false
+      const turnOver = turnedOver(state, d)
       // A pull request counts only while open, and not when the person put
       // the item back on Build by hand: the one there is what they undo.
       const pr = steeredHere(state) ? undefined : openPr(ev)
-      if (pr !== undefined || turnOver) {
-        return { state: moved(state, 'review', at, 'radar'), changed: true }
-      }
+      if (pr !== undefined || turnOver) return on()
       return atWork(d) && state.worked === undefined
         ? { state: { ...state, worked: at }, changed: true }
         : same
@@ -516,14 +833,22 @@ function stepOnce(state: WorkflowState, ev: Evidence, now: number): Advanced {
       // mid-turn may yet be followed by more work.
       const verdict = nonce === null || !atRest(d) ? undefined : ev.review
       if (verdict !== undefined) {
-        if (verdict.ok) return { state: moved(state, 'test', at, 'radar'), changed: true }
+        if (verdict.ok) return on()
         return noted(state, verdict.text, at)
       }
       if (state.started?.review === undefined) {
-        if (!autoReview(d)) return same
+        // Held: the person starts it (Start the review).
+        if (!autoReview(d) || state.held === true) return same
         return { state: startedAt(state, 'review', at), changed: true, start: 'review' }
       }
-      if (hasPreview(ev) === true && state.started.preview === undefined && d !== undefined) {
+      // The preview for Test, early: not when the person skipped Test.
+      if (
+        hasPreview(ev) === true &&
+        state.started.preview === undefined &&
+        d !== undefined &&
+        !skips(state, 'test') &&
+        state.held !== true
+      ) {
         return { state: startedAt(state, 'preview', at), changed: true, start: 'preview' }
       }
       // Silent: started long ago, and the task at rest since (one that waits
@@ -542,12 +867,15 @@ function stepOnce(state: WorkflowState, ev: Evidence, now: number): Advanced {
       )
     }
     case 'test': {
-      if (ev.tested !== undefined) return { state: moved(state, 'pr', at, 'you'), changed: true }
+      if (ev.tested !== undefined) return on('you')
       const preview = hasPreview(ev)
-      if (preview === false && !steeredHere(state)) {
-        return { state: moved(state, 'pr', at, 'radar'), changed: true }
-      }
-      if (preview === true && state.started?.preview === undefined && ev.dash !== undefined) {
+      if (preview === false && !steeredHere(state)) return on()
+      if (
+        preview === true &&
+        state.started?.preview === undefined &&
+        ev.dash !== undefined &&
+        state.held !== true
+      ) {
         return { state: startedAt(state, 'preview', at), changed: true, start: 'preview' }
       }
       return same
@@ -555,7 +883,14 @@ function stepOnce(state: WorkflowState, ev: Evidence, now: number): Advanced {
     case 'pr': {
       const pr = openPr(ev)
       if (pr !== undefined) {
-        return { state: { ...moved(state, 'merge', at, 'radar'), pr: pr.number }, changed: true }
+        const next = onward(state, at, 'radar')
+        if (next !== null) return { state: { ...next, pr: pr.number }, changed: true }
+      }
+      // The last step left (Merge and Deploy skipped): it follows the pull
+      // request opened, and that one merged finishes the work.
+      if (nextLive(state, 'pr') === undefined) {
+        const end = follows(state, ev) ?? finished(state, ev, at)
+        if (end !== null) return end
       }
       const asked = state.started?.pr
       const silent =
@@ -568,38 +903,37 @@ function stepOnce(state: WorkflowState, ev: Evidence, now: number): Advanced {
     case 'merge': {
       // Placed at Merge before its pull request was read: it follows the
       // first open one seen.
-      if (state.pr === undefined) {
-        const open = openPr(ev)
-        return open === undefined ? same : { state: { ...state, pr: open.number }, changed: true }
-      }
+      const first = follows(state, ev)
+      if (first !== null) return first
+      if (state.pr === undefined) return same
       const pr = followed(state, ev)
       if (pr?.state === 'merged' && pr.mine === true) {
-        return { state: moved(state, 'deploy', at, 'radar'), changed: true }
+        // Deploy skipped, nothing after: finished here.
+        return nextLive(state, 'merge') === undefined ? (finished(state, ev, at) ?? same) : on()
       }
       if (pr?.state === 'closed') return noted(state, 'Closed without merging', at)
       return same
     }
-    case 'deploy': {
+    case 'deploy':
       // Phase 1: deployed as soon as merged. Watching the deploy itself
-      // (phase 2) replaces this rule; the step stays. Finished once: the
-      // close is marked started before it is made.
-      const pr = followed(state, ev)
-      return pr?.state === 'merged' && pr.mine === true && state.started?.deploy === undefined
-        ? { state: startedAt(state, 'deploy', at), changed: true, done: true }
-        : same
-    }
+      // (phase 2) replaces this rule; the step stays. Come here with Merge
+      // skipped, it follows the first open pull request seen.
+      return (skips(state, 'merge') ? follows(state, ev) : null) ?? finished(state, ev, at) ?? same
   }
 }
 
 /**
  * The evidence rules, applied until nothing more follows: the state moved
  * as far as the evidence takes it, with at most one internal step to start
- * (call again once it is started for the next one).
+ * (call again once it is started for the next one). A guessed workflow
+ * does not move: nothing starts, closes or is told on Radar's guess.
  */
 export function advance(state: WorkflowState, evidence: Evidence, now: number): Advanced {
+  if (state.guessed === true) return { state, changed: false }
   let at = state
   let changed = false
-  for (let n = 0; n < WORKFLOWS[state.workflow].steps.length + 2; n++) {
+  const most = fullPath(state).length + 2
+  for (let n = 0; n < most; n++) {
     const r = stepOnce(at, evidence, now)
     at = r.state
     changed ||= r.changed
@@ -615,36 +949,27 @@ export function advance(state: WorkflowState, evidence: Evidence, now: number): 
   return { state: at, changed }
 }
 
+/** Why the person's hand cannot go there, in words. */
+export interface Refused {
+  refused: string
+}
+
+export const isRefused = (r: WorkflowState | Refused): r is Refused => 'refused' in r
+
 /**
- * The person's hand: the next step, the one before, or one by name. It
- * holds (`steered`), and evidence moves on only from there. Steering onto a
- * step does it again from there: onto Review a new review, with a new
- * verdict to wait for; back to Build, the review, preview and pull request
- * all again.
+ * The person's hand onto `step` of the task's path: it holds (`steered`),
+ * and the guess, if it was one, is theirs now. What was started for the step
+ * it lands on and every step after it is forgotten, so it is done again
+ * from there with nothing old reused (a verdict goes by the review's start;
+ * the pull request's number unless it lands past Pull request). The close
+ * stays marked: finished work is never closed twice. A step of their own
+ * landed on is not done any more.
  */
-export function steer(
-  state: WorkflowState,
-  to: StepId | 'next' | 'back',
-  now: number,
-): WorkflowState {
+function landOn(state: WorkflowState, step: AnyStepId, at: string): WorkflowState {
   const steps = stepsOf(state.workflow)
-  if (steps.length === 0) return state
-  const here = Math.max(0, indexOf(state))
-  const index =
-    to === 'next'
-      ? Math.min(steps.length - 1, here + 1)
-      : to === 'back'
-        ? Math.max(0, here - 1)
-        : steps.findIndex((s) => s.id === to)
-  const step = steps[index]?.id
-  if (step === undefined || step === state.step) return state
-  const at = new Date(now).toISOString()
-  const { note: _note, worked: _worked, started, pr, ...rest } = state
-  // What was started for the step it lands on and every step after it is
-  // forgotten, so it is done again from there with nothing old reused (a
-  // verdict goes by the review's start). The close stays marked: finished
-  // work is never closed twice.
-  const later = new Set(steps.slice(index).map((s) => s.id))
+  const index = steps.findIndex((s) => s.id === anchorOf(state, step))
+  const { note: _note, worked: _worked, guessed: _guessed, started, pr, extra, ...rest } = state
+  const later = new Set(steps.slice(Math.max(0, index)).map((s) => s.id))
   const kept = Object.fromEntries(
     Object.entries(started ?? {}).filter(
       ([k]) =>
@@ -652,14 +977,268 @@ export function steer(
     ),
   )
   const keepPr = pr !== undefined && !later.has('pr')
+  const undone = extra?.map((x) => {
+    if (x.id !== step || x.done === undefined) return x
+    const { done: _done, ...open } = x
+    return open
+  })
   return {
     ...rest,
     step,
     steered: { at },
+    ...(undone === undefined ? {} : { extra: undone }),
     ...(Object.keys(kept).length === 0 ? {} : { started: kept }),
     ...(keepPr ? { pr } : {}),
     history: [...state.history, { step, at, by: 'you' }],
   }
+}
+
+/** The state as the person's own, the guess (if it was one) confirmed. */
+function confirmed(state: WorkflowState, at: string): WorkflowState {
+  const { guessed: _guessed, ...rest } = state
+  return { ...rest, steered: { at } }
+}
+
+/** A pause, not a step back: the item goes to a step of the person's own
+ *  put in before the step it is at, by their hand (`steered`), and nothing
+ *  is forgotten. What was started for the step it left (a review told, a
+ *  preview started), its note and the pull request it follows stay, so
+ *  coming back to it tells nobody anything twice. */
+function paused(state: WorkflowState, step: ExtraStepId, at: string): WorkflowState {
+  const { guessed: _guessed, ...rest } = state
+  return { ...rest, step, steered: { at }, history: [...state.history, { step, at, by: 'you' }] }
+}
+
+/** On from a step of the person's own to `next`, by their hand but not
+ *  steered there, so evidence held back meanwhile counts from there. The end
+ *  of a pause: what was started stays started, and `next`'s own note and
+ *  the agent's turn seen there (`worked`) are kept. */
+function resumed(state: WorkflowState, next: AnyStepId, at: string): WorkflowState {
+  const { guessed: _guessed, note, ...rest } = state
+  return {
+    ...rest,
+    ...(note !== undefined && note.step === next ? { note } : {}),
+    step: next,
+    history: [...state.history, { step: next, at, by: 'you' }],
+  }
+}
+
+/**
+ * The person's hand: the next step, the one before, or one by name, of the
+ * task's path. It holds (`steered`), and evidence moves on only from there.
+ * Steering back onto a step does it again from there: back onto Review a new
+ * review, with a new verdict to wait for; back to Build, the review, preview
+ * and pull request all again. Next passes over the person's own steps they
+ * marked done; back and a name land on one, and it is not done any more.
+ * Only a move backwards forgets: steered forward (on from a step of their
+ * own put in before the one it was at, say), what was started there stays
+ * started, so nothing is told twice (`paused`).
+ * The state itself when it cannot go there (a skipped step, or where it is).
+ */
+export function steer(
+  state: WorkflowState,
+  to: AnyStepId | 'next' | 'back',
+  now: number,
+): WorkflowState {
+  const full = fullPath(state)
+  const path = full.filter((e) => e.skipped !== true)
+  if (path.length === 0) return state
+  const here = path.findIndex((e) => e.id === state.step)
+  const step =
+    to === 'next'
+      ? path.slice(here + 1).find(live)?.id
+      : to === 'back'
+        ? path[here - 1]?.id
+        : path.find((e) => e.id === to)?.id
+  if (step === undefined || step === state.step) return state
+  const at = new Date(now).toISOString()
+  const forward = full.findIndex((e) => e.id === step) > full.findIndex((e) => e.id === state.step)
+  return forward ? ahead(state, step, at) : landOn(state, step, at)
+}
+
+/** The person's hand onto a step ahead of where the item is: it holds
+ *  (`steered`), the guess is theirs, and what was started stays started,
+ *  the step's own note with it. A step of their own landed on is not done
+ *  any more. */
+function ahead(state: WorkflowState, step: AnyStepId, at: string): WorkflowState {
+  const { note, worked: _worked, guessed: _guessed, extra, ...rest } = state
+  const undone = extra?.map((x) => {
+    if (x.id !== step || x.done === undefined) return x
+    const { done: _done, ...open } = x
+    return open
+  })
+  return {
+    ...rest,
+    ...(note !== undefined && note.step === step ? { note } : {}),
+    step,
+    steered: { at },
+    ...(undone === undefined ? {} : { extra: undone }),
+    history: [...state.history, { step, at, by: 'you' }],
+  }
+}
+
+/** A short id for a step of the person's own, from its title: unique in
+ *  the task's path. */
+function extraId(state: WorkflowState, title: string): ExtraStepId {
+  const slug =
+    title
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24)
+      .replace(/-+$/, '') || 'step'
+  const taken = new Set((state.extra ?? []).map((x) => x.id))
+  for (let n = 1; ; n++) {
+    const id: ExtraStepId = n === 1 ? `x:${slug}` : `x:${slug}-${n}`
+    if (!taken.has(id)) return id
+  }
+}
+
+/** The workflow step the item is at, or sits before: where its path is. */
+const positionOf = (state: WorkflowState): number =>
+  stepsOf(state.workflow).findIndex((s) => s.id === anchorOf(state, state.step))
+
+const orderOf = (state: WorkflowState, step: StepId): number =>
+  stepsOf(state.workflow).findIndex((s) => s.id === step)
+
+/**
+ * The person passes over `step` for this one task: Radar never does its
+ * action or starts its work. The step the item is at, skipped, moves it on
+ * to the next one of its path, as steering there would. Never every step:
+ * work with no steps is plain.
+ */
+export function skipStep(state: WorkflowState, step: StepId, now: number): WorkflowState | Refused {
+  const steps = stepsOf(state.workflow)
+  if (steps.length === 0) return { refused: 'it follows no workflow' }
+  if (!steps.some((s) => s.id === step)) return { refused: `${step} is no step of its workflow` }
+  if (skips(state, step)) return { refused: `${stepTitleOf(state, step)} is skipped already` }
+  const skipped = [...(state.skipped ?? []), step]
+  if (steps.every((s) => skipped.includes(s.id))) {
+    return { refused: 'that would leave it no step: make it plain instead' }
+  }
+  const at = new Date(now).toISOString()
+  const base: WorkflowState = { ...state, skipped }
+  if (state.step !== step) return confirmed(base, at)
+  const next = nextLive(base, step)
+  if (next === undefined) {
+    return {
+      refused: `nothing comes after ${stepTitleOf(state, step)}: mark the item done instead`,
+    }
+  }
+  return landOn(base, next, at)
+}
+
+/**
+ * A skipped step back in the task's path. One the work is past already is
+ * done again: the item goes back to it, as steering there would, so nothing
+ * started before is reused.
+ */
+export function unskipStep(
+  state: WorkflowState,
+  step: StepId,
+  now: number,
+): WorkflowState | Refused {
+  if (!skips(state, step)) return { refused: `${stepTitleOf(state, step)} is not skipped` }
+  const at = new Date(now).toISOString()
+  const left = (state.skipped ?? []).filter((s) => s !== step)
+  const { skipped: _skipped, ...rest } = state
+  const base: WorkflowState = left.length === 0 ? rest : { ...rest, skipped: left }
+  return orderOf(state, step) < positionOf(state) ? landOn(base, step, at) : confirmed(base, at)
+}
+
+/** The longest title a step of the person's own has. */
+const EXTRA_TITLE_LIMIT = 80
+
+/**
+ * A step of the person's own put into the task's path, titled `title`,
+ * before `before`: by default before the step the item is at, and the item
+ * goes to it, a pause rather than a step back (`paused`: what was started
+ * stays started, so nothing is told twice when the work comes back to that
+ * step). Before a later step it waits there; evidence never moves the item
+ * past it. Never before a step the work is past.
+ */
+export function addStep(
+  state: WorkflowState,
+  title: string,
+  before: StepId | undefined,
+  now: number,
+): WorkflowState | Refused {
+  if (stepsOf(state.workflow).length === 0) return { refused: 'it follows no workflow' }
+  const named = title.trim().replace(/\s+/g, ' ').slice(0, EXTRA_TITLE_LIMIT)
+  if (named === '') return { refused: 'say what the step is' }
+  const anchor = anchorOf(state, state.step)
+  if (anchor === undefined) return { refused: 'its step is not in its path: look again' }
+  const where = before ?? anchor
+  if (orderOf(state, where) < 0) return { refused: `${where} is no step of its workflow` }
+  if (orderOf(state, where) < orderOf(state, anchor)) {
+    return {
+      refused: `the work is past ${stepTitleOf(state, where)} already: add it before the step it is at, or a later one`,
+    }
+  }
+  const step: ExtraStep = { id: extraId(state, named), title: named, before: where }
+  const list = state.extra ?? []
+  const at = new Date(now).toISOString()
+  // Before the step it is at (by default, or named): the item goes to it.
+  // At one of the person's own, the new one goes in just before that one.
+  const here = before === undefined && isExtraStep(state.step) ? state.step : null
+  const extra =
+    here === null ? [...list, step] : list.flatMap((x) => (x.id === here ? [step, x] : [x]))
+  const base: WorkflowState = { ...state, extra }
+  const goes = before === undefined || (where === state.step && !isExtraStep(state.step))
+  return goes ? paused(base, step.id, at) : confirmed(base, at)
+}
+
+/** The person's own step the item is at, marked done: on to the next step
+ *  of its path, by their hand, but not steered there, so evidence held
+ *  back meanwhile (a pull request opened) counts from there (`resumed`). */
+export function doneStep(state: WorkflowState, now: number): WorkflowState | Refused {
+  const x = isExtraStep(state.step) ? state.extra?.find((e) => e.id === state.step) : undefined
+  if (x === undefined) return { refused: 'the step it is at is not one of your own' }
+  if (x.done !== undefined) return { refused: `${x.title} is done already` }
+  const at = new Date(now).toISOString()
+  const { guessed: _guessed, ...rest } = state
+  const marked: WorkflowState = {
+    ...rest,
+    extra: (state.extra ?? []).map((e) => (e.id === x.id ? { ...e, done: at } : e)),
+  }
+  const next = nextLive(marked, x.id)
+  return next === undefined ? marked : resumed(marked, next, at)
+}
+
+/** A step of the person's own taken out of the task's path. The item at
+ *  it goes on to the next step as marking it done would (`resumed`: by the
+ *  person's hand, not steered there, nothing started forgotten). */
+export function removeStep(state: WorkflowState, id: string, now: number): WorkflowState | Refused {
+  const x = state.extra?.find((e) => e.id === id)
+  if (x === undefined) return { refused: `it has no step of your own ${id}` }
+  const at = new Date(now).toISOString()
+  const left = (state.extra ?? []).filter((e) => e.id !== id)
+  const { extra: _extra, ...rest } = state
+  const base: WorkflowState = left.length === 0 ? rest : { ...rest, extra: left }
+  if (state.step !== id) return confirmed(base, at)
+  const next = nextLive(state, id)
+  if (next === undefined) return { refused: `nothing comes after ${x.title}: mark it done instead` }
+  return resumed(base, next, at)
+}
+
+/** Radar's guess taken as the person's, where the item is: a Send from
+ *  Radar, or the same workflow chosen by hand. */
+export function confirmGuess(state: WorkflowState, now: number): WorkflowState {
+  return state.guessed === true ? confirmed(state, new Date(now).toISOString()) : state
+}
+
+/** The state with Radar free to start its steps by itself again: no hold. */
+export function released(state: WorkflowState): WorkflowState {
+  if (state.held !== true) return state
+  const { held: _held, ...rest } = state
+  return rest
+}
+
+/** Sent from Radar (the item linked to a Dash task): the person handed the
+ *  work on, so a guess is theirs now and a hold is let go. */
+export function handedOff(state: WorkflowState, now: number): WorkflowState {
+  return released(confirmGuess(state, now))
 }
 
 /** Another workflow, chosen by hand: at its first step. */
@@ -712,7 +1291,18 @@ const ACTIONS = {
   startReview: { id: 'start-review', label: 'Start the review' },
   reviewAgain: { id: 'review-again', label: 'Review again' },
   requestReview: { id: 'request-review', label: 'Request review' },
+  doneStep: { id: 'done-step', label: 'Mark done' },
+  close: { id: 'close', label: 'Done' },
 } as const satisfies Record<string, StepAction>
+
+/** A pull request merged that does not finish the work by itself (not the
+ *  person's own): theirs to close, saying who merged it when GitHub says. */
+const mergedElsewhere = (pr: NonNullable<Evidence['pr']>, place: PlaceKind): StepNow => ({
+  ball: 'you',
+  line: `${pr.mergedBy === undefined ? 'Merged' : `Merged by ${pr.mergedBy}`}: close it when done`,
+  action: ACTIONS.close,
+  place,
+})
 
 /** The pull request at Merge, whose turn it is and whether it can be merged
  *  now: never one of somebody else's, a review asked of me, a draft, one
@@ -738,7 +1328,13 @@ function atMerge(kind: SignalKind, state: WorkflowState, ev: Evidence): StepNow 
       place: 'github',
     }
   }
-  if (pr.state === 'merged') return { ball: 'world', line: 'Merged', action: null, place: 'github' }
+  if (pr.state === 'merged') {
+    // Deploy skipped, nothing after Merge: one the person's own merged
+    // finishes the work; anyone else's is theirs to close.
+    return pr.mine !== true && nextLive(state, 'merge') === undefined
+      ? mergedElsewhere(pr, 'github')
+      : { ball: 'world', line: 'Merged', action: null, place: 'github' }
+  }
   if (pr.mine !== true) {
     return {
       ball: 'world',
@@ -784,6 +1380,24 @@ function nowAt(item: { kind: SignalKind }, state: WorkflowState, ev: Evidence): 
   const d = ev.dash
   const asks = dashAsks(d)
   const note = state.note?.step === state.step ? state.note : undefined
+  if (isExtraStep(state.step)) {
+    // The person's own step: theirs, where the item's work is (its Dash
+    // task, else where it lives), done by their word.
+    const x = state.extra?.find((e) => e.id === state.step)
+    const title = x?.title ?? state.step
+    const place = d !== undefined && d.archived !== true ? 'dash' : 'source'
+    return x?.done === undefined
+      ? { ball: 'you', line: `${title} (your own step)`, action: ACTIONS.doneStep, place }
+      : {
+          ball: 'you',
+          line: `${title} is done and nothing follows it: close the item when the work is finished`,
+          action: ACTIONS.close,
+          place,
+        }
+  }
+  // Nothing in the path follows this step: moving on would be refused, so
+  // once the step's work is done the way out is to close the item.
+  const last = nextLive(state, state.step) === undefined
   switch (state.step) {
     case 'build':
       if (d === undefined)
@@ -804,6 +1418,14 @@ function nowAt(item: { kind: SignalKind }, state: WorkflowState, ev: Evidence): 
           action: null,
           place: 'dash',
         }
+      if (last && turnedOver(state, d)) {
+        return {
+          ball: 'you',
+          line: 'Built, and nothing follows Build: close it when the work is finished',
+          action: ACTIONS.close,
+          place: 'dash',
+        }
+      }
       return {
         ball: 'you',
         line:
@@ -826,6 +1448,14 @@ function nowAt(item: { kind: SignalKind }, state: WorkflowState, ev: Evidence): 
       }
       if (d === undefined)
         return { ball: 'you', line: 'No Dash task to review it in', action: null, place: null }
+      if (last && state.started?.review !== undefined && atRest(d) && ev.review?.ok === true) {
+        return {
+          ball: 'you',
+          line: 'The review passed, and nothing follows Review: close it when the work is finished',
+          action: ACTIONS.close,
+          place: 'dash',
+        }
+      }
       if (state.started?.review !== undefined) {
         return {
           ball: 'agent',
@@ -842,7 +1472,9 @@ function nowAt(item: { kind: SignalKind }, state: WorkflowState, ev: Evidence): 
           place: 'dash',
         }
       }
-      if (autoReview(d)) {
+      // Held (moved here from the chat, or a guess confirmed): the person
+      // starts it, as for a session of theirs.
+      if (autoReview(d) && state.held !== true) {
         return { ball: 'agent', line: 'The review starts in Dash', action: null, place: 'dash' }
       }
       return {
@@ -857,25 +1489,54 @@ function nowAt(item: { kind: SignalKind }, state: WorkflowState, ev: Evidence): 
         place: 'dash',
       }
     case 'test': {
+      // The last step: tested, the work is finished, so it is closed rather
+      // than marked tested (which would have nowhere to go).
+      const then = last ? ', then close it: nothing follows Test' : ''
+      const action = last ? ACTIONS.close : ACTIONS.tested
       const preview = previewOf(ev)
       if (preview === undefined) {
         return {
           ball: 'you',
-          line: 'Test it, then mark it tested',
-          action: ACTIONS.tested,
+          line: last ? `Test it${then}` : 'Test it, then mark it tested',
+          action,
           place: d === undefined ? null : 'dash',
         }
       }
       const where = whereOf(preview)
       return {
         ball: 'you',
-        line: preview.running ? `Test it at ${where}` : `Start the preview and test it at ${where}`,
-        action: ACTIONS.tested,
+        line: `${preview.running ? `Test it at ${where}` : `Start the preview and test it at ${where}`}${then}`,
+        action,
         place: 'preview',
       }
     }
-    case 'pr':
+    case 'pr': {
       if (asks !== null) return { ball: 'you', line: asks, action: null, place: 'dash' }
+      // The last step left, Merge and Deploy skipped: its pull request is
+      // open, and merged it finishes the work.
+      // Merged or closed, it never falls back to Open the PR.
+      const open = last ? followed(state, ev) : undefined
+      if (open !== undefined && open.state === 'open') {
+        return {
+          ball: 'world',
+          line: `${prLine(open)}: finished once it is merged`,
+          action: null,
+          place: 'github',
+        }
+      }
+      if (open !== undefined && open.state === 'merged') {
+        return open.mine === true
+          ? { ball: 'world', line: 'Merged', action: null, place: 'github' }
+          : mergedElsewhere(open, 'github')
+      }
+      if (open !== undefined && open.state === 'closed') {
+        return {
+          ball: 'you',
+          line: `#${open.number} was closed without merging`,
+          action: null,
+          place: 'github',
+        }
+      }
       if (note !== undefined) {
         return {
           ball: 'you',
@@ -898,11 +1559,38 @@ function nowAt(item: { kind: SignalKind }, state: WorkflowState, ev: Evidence): 
         action: d === undefined ? null : ACTIONS.openPr,
         place: d === undefined ? null : 'dash',
       }
+    }
     case 'merge':
       return atMerge(item.kind, state, ev)
     case 'deploy':
       // Finished, but the close did not go through: the person's.
       if (note !== undefined) return { ball: 'you', line: note.text, action: null, place: 'github' }
+      if (skips(state, 'merge')) {
+        // Merge skipped: the pull request is merged outside Radar's step.
+        const pr = followed(state, ev)
+        if (pr === undefined) {
+          return {
+            ball: 'you',
+            line: 'No pull request yet: it is finished once one is merged',
+            action: null,
+            place: null,
+          }
+        }
+        if (pr.state !== 'merged') {
+          return {
+            ball: pr.state === 'closed' ? 'you' : 'world',
+            line:
+              pr.state === 'closed'
+                ? `#${pr.number} was closed without merging`
+                : `${prLine(pr)}: finished once it is merged`,
+            action: null,
+            place: 'github',
+          }
+        }
+        // Merged, but not the person's own: it does not finish the work by
+        // itself.
+        if (pr.mine !== true) return mergedElsewhere(pr, 'github')
+      }
       return {
         ball: 'world',
         line: 'Merged: deploying',
@@ -920,27 +1608,35 @@ const PLACE_LABELS: Readonly<Record<PlaceKind, string>> = {
   source: 'Open it',
 }
 
-/** An item's step as the renderer draws it; null for plain work. */
+/** An item's step as the renderer draws it; null for plain work, or a
+ *  step that is not in its path (skipped since: the next pass moves on). */
 export function stepView(
   item: { kind: SignalKind },
   state: WorkflowState,
   evidence: Evidence,
 ): FlowView | null {
-  const steps = stepsOf(state.workflow)
-  const index = indexOf(state)
+  const steps = pathOf(state)
+  const index = steps.findIndex((s) => s.id === state.step)
   const step = steps[index]
   if (step === undefined) return null
   const at = nowAt(item, state, evidence)
   const note = state.note?.step === state.step ? state.note : undefined
   const moved = state.history.at(-1)
-  const preview = previewAt(step.id, evidence)
+  const preview = isExtraStep(state.step) ? undefined : previewAt(state.step, evidence)
+  const last = nextLive(state, state.step) === undefined
+  const skippedSteps = stepsOf(state.workflow)
+    .filter((s) => skips(state, s.id))
+    .map((s) => s.id)
   return {
     workflow: state.workflow,
     step: step.id,
     title: step.title,
     index,
     total: steps.length,
-    steps: steps.map((s) => ({ id: s.id, title: s.title })),
+    steps,
+    ...(skippedSteps.length === 0 ? {} : { skipped: skippedSteps }),
+    ...(state.guessed === true ? { guessed: true } : {}),
+    ...(last ? { last: true as const } : {}),
     ball: at.ball,
     line: at.line,
     action: at.action,
@@ -950,4 +1646,20 @@ export function stepView(
     ...(at.quiet === true ? { quiet: true as const } : {}),
     ...(preview === undefined ? {} : { preview }),
   }
+}
+
+/** An item's path in a few words, for a chat's brief: the step and how far
+ *  along the task's path it is, its own steps, what is skipped, and whether
+ *  the workflow is Radar's guess ("Review 2/6 · own: x:estimate · skipped:
+ *  test · guessed"). Null for plain work. */
+export function pathText(flow: FlowView | undefined): string | null {
+  if (flow === undefined || flow.workflow === 'plain') return null
+  const own = flow.steps.filter((s) => s.extra === true).map((s) => s.id)
+  const skipped = flow.skipped ?? []
+  return [
+    `${flow.title} ${flow.index + 1}/${flow.total}`,
+    ...(own.length === 0 ? [] : [`own: ${own.join(', ')}`]),
+    ...(skipped.length === 0 ? [] : [`skipped: ${skipped.join(', ')}`]),
+    ...(flow.guessed === true ? ['guessed'] : []),
+  ].join(' · ')
 }

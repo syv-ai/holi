@@ -10,12 +10,18 @@ import type { PortHolder } from '../main/ports'
 import type { RadarPayload } from '../main/radar'
 import { flowWorld } from '../main/workflows'
 import type { Item } from '../shared/rank'
-import { stepView, type Evidence, type StepId, type WorkflowState } from '../shared/workflow'
+import {
+  handedOff,
+  stepView,
+  type AnyStepId,
+  type Evidence,
+  type WorkflowState,
+} from '../shared/workflow'
 
 const NOW = Date.parse('2026-12-08T10:00:00Z')
 const iso = (ms: number) => new Date(ms).toISOString()
 
-const at = (step: StepId, over: Partial<WorkflowState> = {}): WorkflowState => ({
+const at = (step: AnyStepId, over: Partial<WorkflowState> = {}): WorkflowState => ({
   workflow: 'code-change',
   step,
   history: [{ step, at: iso(NOW - 60_000), by: 'radar' }],
@@ -35,6 +41,8 @@ function setup(
   others: Record<string, WorkflowState> = {},
   flows: Partial<RadarCapabilityDeps['flows']> = {},
   ports: RadarCapabilityDeps['ports'] = free,
+  /** What a pass writes between the capability's read and its write. */
+  between?: (w: WorkflowState | undefined) => WorkflowState | undefined,
 ) {
   const calls: unknown[][] = []
   // What the default Dash runs: a started service runs and answers.
@@ -68,13 +76,20 @@ function setup(
         followUps: [],
         later: [],
         blocked: [],
+        asks: [],
+        snoozed: 0,
       },
+      cases: [],
     }) as unknown as RadarPayload
   const caps = radarCapabilities({
     now: () => NOW,
     radar: {
       payload: async () => payload(),
-      workflowOf: async () => ({ state: stored, evidence }),
+      workflowOf: async () => {
+        const read = stored
+        if (between !== undefined) stored = between(stored)
+        return { state: read, evidence }
+      },
       setWorkflow: async (
         id: string,
         change: (
@@ -123,7 +138,10 @@ function setup(
     sleep: async () => undefined,
     openLink: async (url: string) => void calls.push(['open', url]),
   } as unknown as RadarCapabilityDeps)
-  const run = (name: 'radar.step' | 'radar.workflow' | 'radar.act' | 'radar.where', raw: unknown) =>
+  const run = (
+    name: 'radar.step' | 'radar.workflow' | 'radar.act' | 'radar.where' | 'radar.list',
+    raw: unknown,
+  ) =>
     (caps[name].run as (ctx: never, p: never) => Promise<unknown>)(
       {} as never,
       caps[name].params(raw) as never,
@@ -182,7 +200,240 @@ describe('radar.step', () => {
   })
 })
 
+describe('radar.step on the task’s path', () => {
+  it('skips the step it is at, on to the next, kept as a receipt whose undo puts it back', async () => {
+    const { run, calls, stored } = setup(at('review', { started: { review: iso(NOW - 1000) } }), {
+      dash,
+    })
+    const payload = await run('radar.step', { id: 'github:I1', skip: 'review', by: 'chat' })
+    expect(payload).toHaveProperty('view')
+    expect(stored()).toMatchObject({ step: 'test', skipped: ['review'] })
+    expect(calls.find((c) => c[0] === 'receipt')![1]).toMatchObject({
+      by: 'chat',
+      verb: 'step',
+      text: '“Fix the login”: skips Review, on to Test',
+      undoable: true,
+      print: { workflow: { step: 'review' } },
+    })
+    // Nothing is told or started by the click itself.
+    expect(calls.filter((c) => c[0] === 'ask' || c[0] === 'start')).toEqual([])
+  })
+
+  it('puts a skipped step back', async () => {
+    const { run, stored } = setup(at('build', { skipped: ['test'] }), { dash })
+    await run('radar.step', { id: 'github:I1', unskip: 'test' })
+    expect(stored()?.skipped).toBeUndefined()
+    expect(stored()?.step).toBe('build')
+  })
+
+  it('puts in a step of the person’s own, marks it done, and takes one out', async () => {
+    const { run, calls, stored } = setup(at('build'), {})
+    await run('radar.step', { id: 'github:I1', add: 'Estimate', by: 'chat' })
+    expect(stored()).toMatchObject({
+      step: 'x:estimate',
+      extra: [{ id: 'x:estimate', title: 'Estimate', before: 'build' }],
+    })
+    expect([...calls].reverse().find((c) => c[0] === 'receipt')![1]).toMatchObject({
+      text: '“Fix the login”: put in a step of your own, Estimate, before Build, and it is there now',
+      undoable: true,
+    })
+    await run('radar.step', { id: 'github:I1', add: 'Ask the client', before: 'pr' })
+    expect(stored()?.step).toBe('x:estimate')
+    await run('radar.step', { id: 'github:I1', done: true, by: 'chat' })
+    expect(stored()?.step).toBe('build')
+    expect([...calls].reverse().find((c) => c[0] === 'receipt')![1]).toMatchObject({
+      text: '“Fix the login”: Estimate done, on to Build',
+    })
+    await run('radar.step', { id: 'github:I1', remove: 'x:ask-the-client' })
+    expect(stored()?.extra?.map((x) => x.id)).toEqual(['x:estimate'])
+    // Done again: it is not at a step of its own.
+    await expect(run('radar.step', { id: 'github:I1', done: true })).rejects.toThrow(
+      'not one of your own',
+    )
+  })
+
+  it('marks a step of the person’s own done from its action too, undoably', async () => {
+    const own = at('x:estimate', {
+      extra: [{ id: 'x:estimate', title: 'Estimate', before: 'build' }],
+    })
+    const { run, calls, stored } = setup(own, {})
+    await run('radar.act', { id: 'github:I1', step: 'x:estimate', by: 'you' })
+    expect(stored()?.step).toBe('build')
+    expect(calls.find((c) => c[0] === 'receipt')![1]).toMatchObject({ undoable: true })
+  })
+
+  it('takes exactly one change per call, and says what it takes', () => {
+    const { run } = setup(at('build'), {})
+    expect(() => run('radar.step', { id: 'github:I1', skip: 'test', to: 'next' })).toThrow(
+      'say one',
+    )
+    expect(() => run('radar.step', { id: 'github:I1' })).toThrow('say one')
+    expect(() => run('radar.step', { id: 'github:I1', skip: 'later' })).toThrow('skip is one of')
+    expect(() => run('radar.step', { id: 'github:I1', remove: 'estimate' })).toThrow('x:')
+    expect(() => run('radar.step', { id: 'github:I1', to: 'next', before: 'pr' })).toThrow(
+      '--before goes with --add',
+    )
+  })
+
+  it('refuses in words: a skip twice, steering onto a skipped step', async () => {
+    const { run } = setup(at('build', { skipped: ['test'] }), {})
+    await expect(run('radar.step', { id: 'github:I1', skip: 'test' })).rejects.toThrow(
+      'skipped already',
+    )
+    await expect(run('radar.step', { id: 'github:I1', to: 'test' })).rejects.toThrow(
+      'Test is skipped for it',
+    )
+  })
+
+  it('lists the new flags in help, each with an example', async () => {
+    const { caps } = setup(at('build'), {})
+    const { text } = (await (caps['radar.help'].run as (c: never, p: never) => Promise<unknown>)(
+      {} as never,
+      {} as never,
+    )) as { text: string }
+    for (const example of [
+      'holi radar step <id> --skip test',
+      'holi radar step <id> --unskip test',
+      "holi radar step <id> --add 'Estimate' --before build",
+      'holi radar step <id> --done',
+      'holi radar step <id> --remove x:estimate',
+      'holi radar workflow <id> plain',
+    ]) {
+      expect(text).toContain(example)
+    }
+  })
+})
+
+describe('a path change and what a pass did meanwhile', () => {
+  const ready = { ...dash, changes: true } as const
+
+  it('is applied to the state as stored: a review a pass told meanwhile stays told', async () => {
+    const told = iso(NOW - 10)
+    const { run, stored } = setup(at('review'), { dash: ready }, {}, {}, {}, free, (w) =>
+      w === undefined ? w : { ...w, started: { review: told }, task: 'd1' },
+    )
+    await run('radar.step', { id: 'github:I1', add: 'Estimate', before: 'test', by: 'you' })
+    expect(stored()).toMatchObject({ step: 'review', started: { review: told }, task: 'd1' })
+    expect(stored()?.extra?.map((x) => x.id)).toEqual(['x:estimate'])
+  })
+
+  it('is refused when its step moved since, and when it no longer applies', async () => {
+    const moved = setup(at('review'), { dash }, {}, {}, {}, free, (w) =>
+      w === undefined ? w : { ...w, step: 'test' },
+    )
+    await expect(
+      moved.run('radar.step', { id: 'github:I1', skip: 'test', by: 'you' }),
+    ).rejects.toThrow('moved since')
+    expect(moved.stored()?.skipped).toBeUndefined()
+    // Sent from Radar meanwhile: no guess left to confirm.
+    const guess: WorkflowState = { ...at('build'), guessed: true }
+    const sent = setup(guess, {}, { source: 'tasks', kind: 'task' }, {}, {}, free, (w) =>
+      w === undefined ? w : handedOff(w, NOW - 5),
+    )
+    await expect(
+      sent.run('radar.workflow', { id: 'github:I1', workflow: 'code-change', by: 'you' }),
+    ).rejects.toThrow('not a guess any more')
+  })
+})
+
+describe('Review brought on by the chat', () => {
+  const ready = { ...dash, changes: true } as const
+
+  it('is held: Radar tells no review by itself, the person starts it', async () => {
+    const { run, stored } = setup(at('test'), { dash: ready })
+    await run('radar.step', { id: 'github:I1', to: 'review', by: 'chat', scope: 'all' })
+    expect(stored()).toMatchObject({ step: 'review', held: true })
+    expect(stepView({ kind: 'issue' }, stored()!, { dash: ready })).toMatchObject({
+      ball: 'you',
+      action: { id: 'start-review', label: 'Start the review' },
+    })
+  })
+
+  it('put back by the chat is held too; the person’s own move is not', async () => {
+    const chat = setup(at('build', { skipped: ['review'] }), { dash: ready })
+    await chat.run('radar.step', { id: 'github:I1', unskip: 'review', by: 'chat' })
+    expect(chat.stored()?.held).toBe(true)
+    const mine = setup(at('test'), { dash: ready })
+    await mine.run('radar.step', { id: 'github:I1', to: 'review', by: 'you' })
+    expect(mine.stored()?.held).toBeUndefined()
+    // Another chat change keeps the hold; the person's own lets go of it.
+    const held = setup(at('review', { held: true }), { dash: ready })
+    await held.run('radar.step', { id: 'github:I1', skip: 'test', by: 'chat' })
+    expect(held.stored()?.held).toBe(true)
+    await held.run('radar.step', { id: 'github:I1', unskip: 'test', by: 'you' })
+    expect(held.stored()?.held).toBeUndefined()
+  })
+
+  it('starts on the person’s click, which lets go of the hold', async () => {
+    const { run, calls, stored } = setup(at('review', { held: true }), { dash: ready })
+    await run('radar.act', { id: 'github:I1', action: 'start-review', step: 'review', by: 'you' })
+    expect(calls.filter((c) => c[0] === 'ask')).toHaveLength(1)
+    expect(stored()?.held).toBeUndefined()
+  })
+})
+
+describe('radar list --brief', () => {
+  it('says where an item’s path is', async () => {
+    const w = at('review', {
+      skipped: ['test'],
+      extra: [{ id: 'x:estimate', title: 'Estimate', before: 'review', done: iso(NOW) }],
+    })
+    const { caps } = setup(w, { dash })
+    const r = (await (caps['radar.list'].run as (c: never, p: never) => Promise<unknown>)(
+      {} as never,
+      { brief: true } as never,
+    )) as { brief: string }
+    expect(r.brief).toContain(
+      'github:I1\tFix the login\tr · Review 3/6 · own: x:estimate · skipped: test',
+    )
+  })
+})
+
 describe('radar.workflow', () => {
+  it('confirms Radar’s guess when the person chooses it, where it is', async () => {
+    const guess: WorkflowState = { ...at('build'), guessed: true }
+    const { run, calls, stored } = setup(guess, {}, { source: 'tasks', kind: 'task' })
+    await run('radar.workflow', { id: 'github:I1', workflow: 'code-change', by: 'chat' })
+    expect(stored()).toMatchObject({ step: 'build', steered: { at: iso(NOW) } })
+    expect(stored()?.guessed).toBeUndefined()
+    expect(calls.find((c) => c[0] === 'receipt')![1]).toMatchObject({
+      verb: 'workflow',
+      undoable: true,
+    })
+    await expect(
+      run('radar.workflow', { id: 'github:I1', workflow: 'code-change' }),
+    ).rejects.toThrow('already')
+  })
+
+  it('Yes asks for no more than a Send: Radar starts nothing by itself until the person does', async () => {
+    const guess: WorkflowState = { ...at('build'), guessed: true }
+    const { run, stored } = setup(guess, { dash }, { source: 'tasks', kind: 'task' })
+    await run('radar.workflow', { id: 'github:I1', workflow: 'code-change', by: 'you' })
+    expect(stored()).toMatchObject({ step: 'build', held: true })
+    expect(stored()?.guessed).toBeUndefined()
+  })
+
+  it('"not code work" before any guess is kept, so none is made later', async () => {
+    const { run, calls, stored } = setup(undefined, {}, { source: 'tasks', kind: 'task' })
+    await run('radar.workflow', { id: 'github:I1', workflow: 'plain', by: 'you' })
+    expect(stored()).toMatchObject({ workflow: 'plain', steered: { at: iso(NOW) } })
+    expect(calls.find((c) => c[0] === 'receipt')![1]).toMatchObject({
+      verb: 'workflow',
+      undoable: true,
+    })
+    await expect(run('radar.workflow', { id: 'github:I1', workflow: 'plain' })).rejects.toThrow(
+      'already',
+    )
+  })
+
+  it('"not code work" makes a guess plain, the person’s choice', async () => {
+    const guess: WorkflowState = { ...at('build'), guessed: true }
+    const { run, stored } = setup(guess, {}, { source: 'tasks', kind: 'task' })
+    await run('radar.workflow', { id: 'github:I1', workflow: 'plain' })
+    expect(stored()).toMatchObject({ workflow: 'plain', steered: { at: iso(NOW) } })
+    expect(stored()?.guessed).toBeUndefined()
+  })
+
   it('switches, undoably, and refuses the one it has', async () => {
     const { run, calls, stored } = setup(at('review'), { dash })
     await run('radar.workflow', { id: 'github:I1', workflow: 'plain', by: 'you' })

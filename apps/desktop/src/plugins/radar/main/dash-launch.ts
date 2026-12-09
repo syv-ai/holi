@@ -183,6 +183,19 @@ export function dashLauncher(deps: DashLaunchDeps) {
 
     tasks: (): Promise<DashTaskChoice[]> => listTasks(),
 
+    /** The Radar projects, of `projects`, that map to a Dash project: one
+     *  of the repositories the projects file names for it is a Dash
+     *  project's folder's, as Send finds the Dash project it starts in. */
+    async mapped(projects: readonly string[]): Promise<Set<string>> {
+      const dash = await listProjects()
+      const out = new Set<string>()
+      for (const project of projects) {
+        const repos = await deps.reposOf(project)
+        if (repos.some((r) => dash.some((d) => d.repo === r.toLowerCase()))) out.add(project)
+      }
+      return out
+    },
+
     /** Say `text` to a Dash task as its session's next turn, from Radar.
      *  Sent once: Dash warns that a message sent twice is a turn taken
      *  twice, so a failure is never retried here. */

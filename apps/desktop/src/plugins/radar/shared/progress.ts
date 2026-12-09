@@ -218,7 +218,7 @@ export function turnsOf(lines: readonly string[]): {
 }
 
 /** The newest turns that fit, oldest first, each cut to its useful end.
- *  @public exported for its test */
+ *  @public kept for its test. */
 export function excerpt(turns: readonly Turn[], limit = PROGRESS_TEXT_LIMIT): string {
   const out: string[] = []
   let used = 0

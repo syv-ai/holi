@@ -4,7 +4,11 @@
  * button, with its place beside it; Send going to the step's place; a step
  * that came back to the person standing as a return once, opening its
  * place; and steering the step, the workflow, and Needs more information
- * from the card's menu, each with Undo. Main's capabilities are faked.
+ * from the card's menu, each with Undo. A task's own path: skipped steps
+ * left out of the step line, a step of the person's own drawn in place and
+ * marked done, steps skipped, brought back, added and taken out from the
+ * menu and by slash commands in the chat; a workflow Radar guessed settled
+ * from the card. Main's capabilities are faked.
  */
 import { act, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
@@ -13,7 +17,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'
 import type { RadarPayload } from '../main/radar'
 import type { Item } from '../shared/rank'
-import type { Ball, FlowView, StepAction, StepId } from '../shared/workflow'
+import type { FlowView, StepAction, StepId } from '../shared/workflow'
 import { RadarView } from '../renderer/radar-view'
 import { radarAtom, radarTabAtom, type RadarTab } from '../renderer/state'
 
@@ -205,7 +209,7 @@ const PLACES = {
 /** A code-change step, as main draws it. */
 const flow = (
   step: StepId,
-  ball: Ball,
+  ball: FlowView['ball'],
   over: Partial<FlowView> & { at?: keyof typeof PLACES } = {},
 ): FlowView => {
   const index = STEPS.findIndex((s) => s.id === step)
@@ -297,9 +301,8 @@ test('the step’s action is the card’s one primary button; Mark tested is sai
   expect(within(card).queryByRole('button', { name: 'Send Fix a' })).toBeNull()
   await userEvent.click(within(card).getByRole('button', { name: 'Mark tested' }))
   await waitFor(() => expect(toasts.some((t) => t.text === 'Marked tested')).toBe(true))
-  expect(calls('radar.step')).toEqual([
-    { id: 'a', to: 'next', tested: true, by: 'you', scope: 'all' },
-  ])
+  // One change per call: tested alone moves Test on.
+  expect(calls('radar.step')).toEqual([{ id: 'a', tested: true, by: 'you', scope: 'all' }])
   expect(toasts.find((t) => t.text === 'Marked tested')!.action?.label).toBe('Undo')
 })
 
@@ -691,4 +694,321 @@ test('work Radar closed as merged comes back once, and its close can be undone f
   expect(toast.action?.label).toBe('Undo')
   toast.action!.onClick()
   await waitFor(() => expect(calls('radar.undo')).toEqual([{ id: 'r9' }]))
+})
+
+/** Main's answer to every change: the same task, so it stays on screen. */
+const answering = (p: RadarPayload, names: readonly string[]) =>
+  run.mockImplementation(async (input: unknown) => {
+    const { name } = input as { name: string }
+    if (name === 'radar.log') return undoable('a')
+    return names.includes(name) ? p : undefined
+  })
+
+const menuOf = async (title: string) =>
+  userEvent.click(screen.getByRole('button', { name: `More for ${title}` }))
+
+/** Code change with Review skipped and Estimate, the person's own step,
+ *  put before Test. */
+const OWN_PATH: FlowView['steps'] = [
+  { id: 'build', title: 'Build' },
+  { id: 'x:est', title: 'Estimate', extra: true },
+  { id: 'test', title: 'Test' },
+  { id: 'pr', title: 'Pull request' },
+  { id: 'merge', title: 'Merge' },
+  { id: 'deploy', title: 'Deploy' },
+]
+
+/** At Estimate, as main draws a step of the person's own. */
+const atEstimate = (): FlowView => ({
+  workflow: 'code-change',
+  step: 'x:est',
+  title: 'Estimate',
+  index: 1,
+  total: OWN_PATH.length,
+  steps: OWN_PATH,
+  skipped: ['review'],
+  ball: 'you',
+  line: 'Estimate (your own step)',
+  action: { id: 'done-step', label: 'Mark done' },
+  place: { kind: 'source', label: 'Open it' },
+})
+
+test('a task’s own path: skipped steps left out, its own step a dot in place, and Mark done its primary button', async () => {
+  const p = payload({ now: [issue('a', atEstimate())] })
+  answering(p, ['radar.step'])
+  show(p)
+  const card = screen.getByRole('listitem', { name: 'Fix a' })
+  expect(card).toHaveTextContent('Estimate · 2 of 6')
+  expect(card).toHaveTextContent('Estimate (your own step)')
+  const marks = [...card.querySelectorAll('[data-step]')]
+  expect(marks.map((m) => m.getAttribute('data-step'))).toEqual([
+    'done',
+    'now',
+    'ahead',
+    'ahead',
+    'ahead',
+    'ahead',
+  ])
+  expect(marks.map((m) => m.hasAttribute('data-own'))).toEqual([
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+  ])
+  expect(within(card).queryByRole('button', { name: 'Send Fix a' })).toBeNull()
+  await userEvent.click(within(card).getByRole('button', { name: 'Mark done' }))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Marked done'))
+  expect(calls('radar.step')).toEqual([{ id: 'a', done: true, by: 'you', scope: 'all' }])
+  expect(calls('radar.act')).toEqual([])
+  expect(toasts.find((t) => t.text === 'Marked done')!.action?.label).toBe('Undo')
+})
+
+test('on a step of the person’s own, the menu takes it out, and Go to step offers the task’s path', async () => {
+  const p = payload({ now: [issue('a', atEstimate())] })
+  answering(p, ['radar.step'])
+  show(p)
+  await menuOf('Fix a')
+  expect(screen.queryByRole('menuitem', { name: 'Skip this step' })).toBeNull()
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Go to step' }))
+  await screen.findByRole('menuitem', { name: 'Build' })
+  expect(screen.getByRole('menuitem', { name: 'Estimate' })).toHaveAttribute('data-disabled')
+  // Review is skipped: it is not on the path to go to.
+  expect(screen.queryByRole('menuitem', { name: 'Review' })).toBeNull()
+  await userEvent.keyboard('{Escape}{Escape}')
+
+  await menuOf('Fix a')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove this step' }))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Took out Estimate'))
+  expect(calls('radar.step')).toEqual([{ id: 'a', remove: 'x:est', by: 'you', scope: 'all' }])
+  expect(toasts.find((t) => t.text === 'Took out Estimate')!.action?.label).toBe('Undo')
+})
+
+test('skipping this step or a later one, and bringing a skipped one back, each with Undo', async () => {
+  const path = STEPS.filter((s) => s.id !== 'review')
+  const at = issue(
+    'a',
+    flow('test', 'you', {
+      action: TESTED,
+      at: 'preview',
+      steps: path,
+      index: 1,
+      total: path.length,
+      skipped: ['review'],
+    }),
+  )
+  const p = payload({ now: [at] })
+  answering(p, ['radar.step'])
+  show(p)
+  expect(screen.getByRole('listitem', { name: 'Fix a' })).toHaveTextContent('Test · 2 of 5')
+
+  await menuOf('Fix a')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Skip this step' }))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Skipping Test'))
+  expect(calls('radar.step')).toEqual([{ id: 'a', skip: 'test', by: 'you', scope: 'all' }])
+  expect(toasts.find((t) => t.text === 'Skipping Test')!.action?.label).toBe('Undo')
+
+  await menuOf('Fix a')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Skip step' }))
+  // Only the steps still ahead of it.
+  await screen.findByRole('menuitem', { name: 'Deploy' })
+  expect(screen.queryByRole('menuitem', { name: 'Build' })).toBeNull()
+  expect(screen.queryByRole('menuitem', { name: 'Test' })).toBeNull()
+  expect(screen.getByRole('menuitem', { name: 'Pull request' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Deploy' }))
+  await waitFor(() => expect(calls('radar.step')).toHaveLength(2))
+  expect(calls('radar.step')[1]).toEqual({ id: 'a', skip: 'deploy', by: 'you', scope: 'all' })
+
+  await menuOf('Fix a')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore skipped' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Review' }))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Review is back'))
+  expect(calls('radar.step')[2]).toEqual({ id: 'a', unskip: 'review', by: 'you', scope: 'all' })
+})
+
+test('nothing skipped offers nothing to restore', async () => {
+  answer()
+  show(payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] }))
+  await menuOf('Fix a')
+  await screen.findByRole('menuitem', { name: 'Skip this step' })
+  expect(screen.queryByRole('menuitem', { name: 'Restore skipped' })).toBeNull()
+})
+
+test('Add a step before this asks for its title, and puts it in as the person’s own', async () => {
+  const p = payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] })
+  answering(p, ['radar.step'])
+  show(p)
+  await menuOf('Fix a')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Add a step before this…' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByRole('button', { name: 'Add the step' })).toBeDisabled()
+  await userEvent.type(
+    within(dialog).getByRole('textbox', { name: 'What has to happen first?' }),
+    'Estimate{Enter}',
+  )
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Added Estimate'))
+  expect(calls('radar.step')).toEqual([{ id: 'a', add: 'Estimate', by: 'you', scope: 'all' }])
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('a guessed workflow says so in one quiet line: Yes keeps it, Not code makes it plain, one click at a time', async () => {
+  const guessed = item('a', {
+    title: 'Fix the login bug',
+    project: 'Holi',
+    flow: flow('build', 'you', { guessed: true, quiet: true, line: 'Not started' }),
+  })
+  let finish: (v: unknown) => void = () => undefined
+  run.mockImplementation(async (input: unknown) => {
+    const { name } = input as { name: string }
+    if (name === 'radar.log') return undoable('a')
+    if (name === 'radar.workflow') return new Promise((resolve) => (finish = resolve))
+    return undefined
+  })
+  show(payload({ now: [guessed, issue('b', flow('build', 'you'))] }))
+  const card = screen.getByRole('listitem', { name: 'Fix the login bug' })
+  const guess = within(card).getByRole('group', { name: 'Radar’s guess' })
+  expect(guess).toHaveTextContent('Radar’s guess: code work')
+  // A workflow Radar did not guess says nothing of the kind.
+  expect(
+    within(screen.getByRole('listitem', { name: 'Fix b' })).queryByRole('group', {
+      name: 'Radar’s guess',
+    }),
+  ).toBeNull()
+
+  await userEvent.click(within(guess).getByRole('button', { name: 'Not code' }))
+  await waitFor(() => expect(within(guess).getByRole('button', { name: 'Yes' })).toBeDisabled())
+  await userEvent.click(within(guess).getByRole('button', { name: 'Yes' }))
+  expect(calls('radar.workflow')).toEqual([
+    { id: 'a', workflow: 'plain', by: 'you', scope: 'project:Holi' },
+  ])
+  act(() => finish(payload({ now: [guessed] })))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Not code work'))
+  expect(toasts.find((t) => t.text === 'Not code work')!.action?.label).toBe('Undo')
+
+  await waitFor(() => expect(within(guess).getByRole('button', { name: 'Yes' })).toBeEnabled())
+  await userEvent.click(within(guess).getByRole('button', { name: 'Yes' }))
+  act(() => finish(payload({ now: [guessed] })))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Code work, as Radar guessed'))
+  expect(calls('radar.workflow')[1]).toEqual({
+    id: 'a',
+    workflow: 'code-change',
+    by: 'you',
+    scope: 'project:Holi',
+  })
+})
+
+test('the path’s slash commands act on the expanded task as the person’s, with no agent', async () => {
+  const p = payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] })
+  answering(p, ['radar.step', 'radar.workflow'])
+  show(p)
+  const input = screen.getByRole('textbox', { name: 'Ask Radar' })
+  await userEvent.type(input, '/skip test{Enter}')
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Skipping Test'))
+  expect(input).toHaveValue('')
+  await userEvent.type(input, '/step back{Enter}')
+  await waitFor(() => expect(calls('radar.step')).toHaveLength(2))
+  await userEvent.type(input, '/step merge{Enter}')
+  await waitFor(() => expect(calls('radar.step')).toHaveLength(3))
+  await userEvent.type(input, '/add Estimate{Enter}')
+  await waitFor(() => expect(calls('radar.step')).toHaveLength(4))
+  await userEvent.type(input, '/workflow plain{Enter}')
+  await waitFor(() => expect(calls('radar.workflow')).toHaveLength(1))
+  const by = { by: 'you', scope: 'all' }
+  expect(calls('radar.step')).toEqual([
+    { id: 'a', skip: 'test', ...by },
+    { id: 'a', to: 'back', ...by },
+    { id: 'a', to: 'merge', ...by },
+    { id: 'a', add: 'Estimate', ...by },
+  ])
+  expect(calls('radar.workflow')).toEqual([{ id: 'a', workflow: 'plain', ...by }])
+  expect(toasts.map((t) => t.text)).toEqual(
+    expect.arrayContaining(['Back a step', 'At Merge', 'Added Estimate', 'Now Plain']),
+  )
+  // A step that is none is said, and nothing runs.
+  await userEvent.type(input, '/skip the preview{Enter}')
+  expect(toasts.map((t) => t.text)).toContain(
+    'Say which step: /skip test. The steps are build, review, test, pr, merge, deploy',
+  )
+  expect(calls('radar.step')).toHaveLength(4)
+  expect(beginAgent).not.toHaveBeenCalled()
+})
+
+test('nothing after the step: no Skip this step, no Skip step, no Next step; Done closes it, with Undo', async () => {
+  const path = STEPS.filter((s) => s.id === 'build' || s.id === 'review' || s.id === 'test')
+  const last = issue(
+    'a',
+    flow('test', 'you', {
+      at: 'preview',
+      steps: path,
+      index: 2,
+      total: path.length,
+      skipped: ['pr', 'merge', 'deploy'],
+      last: true,
+      line: 'Test it, then close it: nothing follows Test',
+      action: { id: 'close', label: 'Done' },
+    }),
+  )
+  const p = payload({ now: [last] })
+  answering(p, ['radar.done'])
+  show(p)
+  await menuOf('Fix a')
+  await screen.findByRole('menuitem', { name: 'Restore skipped' })
+  expect(screen.queryByRole('menuitem', { name: 'Skip this step' })).toBeNull()
+  expect(screen.queryByRole('menuitem', { name: 'Skip step' })).toBeNull()
+  expect(screen.getByRole('menuitem', { name: 'Next step' })).toHaveAttribute('data-disabled')
+  await userEvent.keyboard('{Escape}')
+  const card = screen.getByRole('listitem', { name: 'Fix a' })
+  await userEvent.click(within(card).getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Done'))
+  expect(calls('radar.done')).toEqual([{ id: 'a', by: 'you', scope: 'all' }])
+  expect(calls('radar.act')).toEqual([])
+  expect(calls('radar.step')).toEqual([])
+})
+
+test('a step of the person’s own with nothing after it is not offered to be taken out', async () => {
+  const path: FlowView['steps'] = [
+    { id: 'build', title: 'Build' },
+    { id: 'x:est', title: 'Estimate', extra: true },
+  ]
+  const own = issue('a', {
+    ...atEstimate(),
+    steps: path,
+    total: 2,
+    skipped: ['review', 'test', 'pr', 'merge', 'deploy'],
+    last: true,
+  })
+  answer()
+  show(payload({ now: [own] }))
+  await menuOf('Fix a')
+  await screen.findByRole('menuitem', { name: 'Add a step before this…' })
+  expect(screen.queryByRole('menuitem', { name: 'Remove this step' })).toBeNull()
+  // Build is the workflow's one step left: skipping it would leave none.
+  expect(screen.queryByRole('menuitem', { name: 'Skip step' })).toBeNull()
+})
+
+test('one change at a time per task, whichever part asks: the menu and the chat share the guard', async () => {
+  const p = payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] })
+  let finish: (v: unknown) => void = () => undefined
+  run.mockImplementation(async (input: unknown) => {
+    const { name } = input as { name: string }
+    if (name === 'radar.log') return undoable('a')
+    if (name === 'radar.step') return new Promise((resolve) => (finish = resolve))
+    return undefined
+  })
+  show(p)
+  await menuOf('Fix a')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Skip this step' }))
+  await waitFor(() => expect(calls('radar.step')).toHaveLength(1))
+  // The chat's slash command, while the menu's change is under way: nothing.
+  const input = screen.getByRole('textbox', { name: 'Ask Radar' })
+  await userEvent.type(input, '/step back{Enter}')
+  expect(calls('radar.step')).toHaveLength(1)
+  act(() => finish(p))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Skipping Test'))
+  // Once it is through, the next change goes.
+  await userEvent.clear(input)
+  await userEvent.type(input, '/step back{Enter}')
+  await waitFor(() => expect(calls('radar.step')).toHaveLength(2))
+  act(() => finish(p))
 })

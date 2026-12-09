@@ -2,14 +2,17 @@
  * The chat's slash commands (docs/features/radar.md, Ask Radar): what needs
  * no interpretation goes straight to Radar's capabilities, with no agent run.
  * `/snooze`, `/wake`, `/done`, `/correct`, `/dash` and `/next`, each about
- * the item the input is on. Pure: whether a word names an item or a time
- * comes in.
+ * the item the input is on; and the item's path (docs/features/radar.md,
+ * Workflows): `/skip`, `/step`, `/add` and `/workflow`. Pure: whether a word
+ * names an item or a time comes in.
  */
 import { CLOSE_WHYS, type CloseWhy } from './done-log'
+import { WORKFLOW_IDS, WORKFLOWS, type StepId, type WorkflowId } from './workflow'
 
 /** One slash command, as the menu offers it. */
 export interface SlashCommand {
-  verb: 'snooze' | 'wake' | 'done' | 'correct' | 'dash' | 'next'
+  verb:
+    'snooze' | 'wake' | 'done' | 'correct' | 'dash' | 'next' | 'skip' | 'step' | 'add' | 'workflow'
   summary: string
 }
 
@@ -29,7 +32,47 @@ const SLASH_COMMANDS: readonly SlashCommand[] = [
   },
   { verb: 'dash', summary: 'Start or open its Dash task' },
   { verb: 'next', summary: 'Go on to the next one' },
+  { verb: 'skip', summary: 'Pass over a step for this task: /skip test' },
+  { verb: 'step', summary: 'Move its step: /step next, /step back, /step build' },
+  { verb: 'add', summary: 'Put a step of your own before this one: /add Estimate' },
+  { verb: 'workflow', summary: 'Say what work it is: /workflow code-change or /workflow plain' },
 ]
+
+/** Code change's steps: the only ones a slash command names. */
+const STEPS = WORKFLOWS['code-change'].steps
+
+/** A step named by its id or its title, whatever the case ("pr", "Pull
+ *  request"); undefined when it names none. */
+function stepNamed(said: string): StepId | undefined {
+  const s = said.trim().toLowerCase()
+  return STEPS.find((d) => d.id === s || d.title.toLowerCase() === s)?.id
+}
+
+/** A workflow named by its id or its title ("code-change", "Code change"). */
+function workflowNamed(said: string): WorkflowId | undefined {
+  const s = said.trim().toLowerCase()
+  return WORKFLOW_IDS.find((id) => id === s || WORKFLOWS[id].title.toLowerCase() === s)
+}
+
+const STEP_IDS = STEPS.map((d) => d.id).join(', ')
+
+/** The quotes a title may be typed in, each opening with its closing. */
+const QUOTES: Readonly<Record<string, string>> = {
+  '"': '"',
+  "'": "'",
+  '“': '”',
+  '‘': '’',
+  '«': '»',
+}
+
+/** What was typed without one pair of quotes around all of it, as a shell
+ *  habit types it (`/add "Estimate"`): the quotes are no part of the title. */
+function unquoted(said: string): string {
+  const close = QUOTES[said[0] ?? '']
+  return close !== undefined && said.length >= 2 && said.endsWith(close)
+    ? said.slice(1, -1).trim()
+    : said
+}
 
 /** A slash command as typed, read; or what is wrong with it. */
 export type Slash =
@@ -46,12 +89,16 @@ export type Slash =
   | { verb: 'correct'; next: string }
   | { verb: 'dash'; prompt?: string }
   | { verb: 'next' }
+  | { verb: 'skip'; step: StepId }
+  | { verb: 'step'; to: 'next' | 'back' | StepId }
+  | { verb: 'add'; title: string }
+  | { verb: 'workflow'; workflow: WorkflowId }
   | { verb: 'wrong'; message: string }
 
 /** The slash commands that take something after the verb: Enter on the
  *  bare verb completes it rather than running it. */
 export const takesMore = (verb: SlashCommand['verb']): boolean =>
-  verb === 'snooze' || verb === 'correct'
+  verb !== 'wake' && verb !== 'done' && verb !== 'dash' && verb !== 'next'
 
 /** The slash commands that start with what is typed after the `/`, while
  *  only the verb is typed; none once there is a space. */
@@ -119,6 +166,32 @@ export function parseSlash(
       return arg === '' ? { verb: 'dash' } : { verb: 'dash', prompt: arg }
     case 'next':
       return { verb: 'next' }
+    case 'skip': {
+      const step = stepNamed(arg)
+      return step === undefined
+        ? { verb: 'wrong', message: `Say which step: /skip test. The steps are ${STEP_IDS}` }
+        : { verb: 'skip', step }
+    }
+    case 'step': {
+      const to = arg.toLowerCase()
+      if (to === 'next' || to === 'back') return { verb: 'step', to }
+      const step = stepNamed(arg)
+      return step === undefined
+        ? { verb: 'wrong', message: `Say where to: /step next, /step back or one of ${STEP_IDS}` }
+        : { verb: 'step', to: step }
+    }
+    case 'add': {
+      const title = unquoted(arg)
+      return title === ''
+        ? { verb: 'wrong', message: 'Name the step: /add Estimate' }
+        : { verb: 'add', title }
+    }
+    case 'workflow': {
+      const workflow = workflowNamed(arg)
+      return workflow === undefined
+        ? { verb: 'wrong', message: `Say which: /workflow ${WORKFLOW_IDS.join(' or /workflow ')}` }
+        : { verb: 'workflow', workflow }
+    }
     default:
       return {
         verb: 'wrong',

@@ -212,7 +212,7 @@ function minutesText(minutes: string): string {
 }
 
 /** What the person said: the mic's turns in the transcript.
- *  @public exported for its test */
+ *  @public kept for its test. */
 export function micLines(transcript: string): string {
   const out: string[] = []
   let mine = false

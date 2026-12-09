@@ -195,7 +195,8 @@ export interface Command {
 /** How long a command may stand idle, or unlisted, before it counts as over
  *  unseen: a session is listed idle a moment before its first turn starts,
  *  and a turn that ran while no window watched (Radar closed, a reload) left
- *  no sign of having worked. */
+ *  no sign of having worked.
+ *  @public kept for its test. */
 export const COMMAND_GRACE_MS = 60_000
 
 /** The commands kept on this machine, by vault, as read back from storage:

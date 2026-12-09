@@ -566,7 +566,9 @@ with no branch) among it: there is no branch for a pull request to come from. Th
 an item the other one (`radar.workflow`, `holi radar workflow <id> code-change|plain`), and their
 choice stands; a placement Radar made by a default that has since changed does not
 (`flowStateOf`). A Dash task another item's work went to (Radar's link) is that item's work and
-has no workflow of its own, even while that item is out of sight.
+has no workflow of its own, even while that item is out of sight. Work from no code source can get
+code change as Radar's guess, shown as one (below). Real work is messy, so each task's own path can
+change too: a step skipped, a step of the person's own put in (below).
 
 This code acts on the person's real repositories and running agents, so every rule below follows
 one principle: when in doubt, Radar does nothing and shows the person the step.
@@ -602,14 +604,15 @@ Holi signed in with: a pull request or review item by its own number (never by a
 at Merge by the number it follows, anything else on its branch (its own or its Dash task's), where
 only a pull request from the repository's own owner counts (a fork's on a branch of the same name
 is somebody else's), an open one first, else the newest. Each says who opened it and whether that
-is the person signed in (`mine`), its review decision, checks, conflicts and head commit. A
+is the person signed in (`mine`), who merged it, its review decision, checks, conflicts and head commit. A
 repository GitHub cannot read leaves the others as read. Then `advance` moves every step as far as
 that takes it, forward only, and the result is written. A step the person put the item on by hand
 holds (`steered`): evidence moves on from there and never back, and a step of the person's own
-completes only by its own evidence. Steering onto a step does it again from there: what was started
-for it and every step after is forgotten (back to Build: the review, the preview and the pull
-request; the pull request's number unless it lands on Merge), so no old verdict is reused; only the
-close stays marked, so finished work is never closed twice.
+completes only by its own evidence. Steering back onto a step does it again from there: what was
+started for it and every step after is forgotten (back to Build: the review, the preview and the
+pull request; the pull request's number unless it lands on Merge), so no old verdict is reused; only
+the close stays marked, so finished work is never closed twice. Steered forward, what was started
+stays started, so nothing is told twice.
 
 **What Radar starts itself**, each once, written as started in the state before it is sent (a
 message sent twice is a turn taken twice, so a failure is never retried; the step says so and the
@@ -623,7 +626,12 @@ itself only when the work went to the task through Radar (Radar started the task
 sent the item to it from Radar: Radar's link), the task is idle or stopped (never mid-turn) and its
 worktree holds changes (unknown counts as none). A Dash session the person runs by hand is never
 taken over: Review shows with the ball on the person and Start the review, as it does for work
-Radar cannot see. One Dash task is told a brief once (`WorkflowState.task`): a second item on the
+Radar cannot see. So does an item Radar is **held** from starting anything for by itself
+(`WorkflowState.held`: no review brief, no preview): one the Radar chat moved onto Review or whose
+Review it put back in the path (a review is a message to an agent, so the person starts it), and a
+guess the person confirmed by choosing it (Yes asks for no more than a Send would). The hold goes
+when the person's own hand moves the item or changes its path, when they send it from Radar, and
+when they click its step's action; another change by the chat keeps it. One Dash task is told a brief once (`WorkflowState.task`): a second item on the
 same task follows the first's review, and its task is archived once. The nonce is the review's
 start time hashed, so an older review's verdict, or the brief echoed in the terminal, is never read
 as this one's (`readVerdict`, the last marker with the nonce, whatever surrounds it). A fail comes
@@ -681,19 +689,93 @@ finished work, reason Merged), its Dash task archived first (once: `started.depl
 receipt by Radar whose Undo brings the item back and restores the Dash task. A close that fails
 leaves the item open at Deploy, saying so, for the person.
 
+**One task's path.** The person changes one task's path by a click or a sentence in the Radar chat
+("skip the preview, it's backend only", "this needs an estimate first", "go back to build, the
+review missed the point"), the chat's agent calling the same capability through the CLI. A step
+can be **skipped** (`WorkflowState.skipped`): it leaves the path, and Radar never performs its
+action or starts its work. Review skipped is no review brief, and the ball goes to the next real
+step, never to an agent that was never asked; Test skipped is no preview started, not even early at
+Review. Pull request, Merge and Deploy may be skipped only by the person, and Radar then simply
+follows the evidence: with Merge skipped the item waits at Deploy for the first open pull request
+it sees and finishes when that one, by number, is merged; with Deploy skipped it finishes at Merge;
+with both skipped it finishes at Pull request. Only the person's own pull request merged finishes
+the work by itself: one somebody else opened, merged, is the person's to close ("Merged by anna:
+close it when done", Done), and a pull request merged or closed at Pull request never falls back
+to Open the PR. When nothing in the path follows the step the item is at (`FlowView.last`), moving
+on would be refused, so once the step's work is done its action is **Done**, the ordinary close
+(`radar.done`): at Test in place of Mark tested ("Test it, then close it: nothing follows Test"),
+at a step of the person's own once it is done, at Build once built, at Review once passed. `radar.act`
+refuses `close` and names `holi radar done`.
+Skipping the step the item is at moves it on to the next, as steering there would; every step at
+once is refused (that is plain work). Put back (`--unskip`), a step ahead is simply in the path
+again, and one the work is past is done again: the item goes back to it, steered, and what was
+started for it and after is forgotten. A **step of the person's own** (`WorkflowState.extra`, ids
+`x:…`, "Estimate") sits immediately before a workflow step, several before the same one in the
+order they were put in. By default it goes before the step the item is at, and the item goes to it
+(steered there): a pause, not a step back, so what was started for the step it left (a review told,
+a preview started), that step's note and the pull request it follows all stay, and coming back to
+it tells nobody anything twice. Only a real move backwards, steering or putting a skipped step back
+onto an earlier step, forgets what was started from there on. Before a later step it waits there,
+and before a step the work is past it is refused. It is the person's: the ball is theirs,
+its line is its title "(your own step)", Mark done is its action (`done-step`), and its place is the
+item's Dash task, else where the item lives. Nothing automatic marks it done, and evidence never
+moves the item past it while it is undone; what evidence says meanwhile is still read each pass and
+counts once it is done (a pull request opened while Estimate was open moves Build on after it). Done,
+the item goes on by the person's hand but not steered there, so that evidence counts, with what was
+started kept and the agent's turn seen at the step it goes back to still counting. Taken out, an
+item at it goes on to the next step the same way. Each of these is the person's word, so it confirms a guess, and
+each is an undoable receipt that puts the path back as it was while what Radar started since stays
+started (`restorePrint`), so nothing is told twice.
+
+**Radar's guess.** Work that comes from no code source (a vault task, a mail or meeting ask, a
+note; never a follow-up or an invite) and follows plain by default is guessed to be a code change
+(`guessWorkflow`) when both hold: its Radar project maps to a Dash project (one of the repositories
+the projects file names for it is a Dash project's folder's, as Send finds the Dash project it
+starts in: `dash-launch.ts`, read again at most every ten minutes), and it reads as code work
+(`readsAsCode`: a code word such as fix, bug, implement, feature, refactor, deploy, endpoint, UI,
+API; fejl, implementer, byg, udvikl, funktion, as a whole word in any case, in its title or
+description; a pull request named as one, "PR #12", "PR 12" in capitals or "pull request"; or a
+title that begins with "Ret", the imperative fix, as the person's meeting asks are phrased. Words
+as often meant otherwise are no code words: "ret" elsewhere (quite), "kode" (an access code),
+lowercase "pr." (per). A title that begins with something else to do is never code work: send,
+reply, respond, answer, review, write to, mail; svar, besvar, gennemgå, anmeld, skriv til, so
+"Review PR #12" is not guessed). A mail, a Discord message or a tool's report is judged by the ask's
+own title only, never by the message's subject or text, and a message triage has not turned into an
+ask (its title is the subject) is not guessed at all. Only work with no workflow stored is guessed:
+one the person placed, or Radar placed or guessed before, is left alone, so "not code work"
+(`radar.workflow <id> plain`) sticks, and said before any guess it is kept as the person's choice,
+so none is made later. A guess starts at Build with the ball on the person (`WorkflowState.guessed`,
+`FlowView.guessed`), and the pass that makes it does nothing else. While it is a guess nothing
+moves it (`advance` leaves it alone): nothing starts, closes or is told on Radar's guess. A Send
+from Radar (the item linked to a Dash task), a change of its step or path, or choosing its workflow
+by hand (`radar.workflow <id> code-change` confirms it where it is) makes it the person's; chosen
+by hand it is held (above), so a Dash task already there is told no review until the person starts
+it.
+
 **The payload** carries each item's step (`Item.flow`: the workflow, the step and its title, its
-place among the steps, whose turn it is, the line saying why, the action, the place, the note, and
-who moved it there and when), so the renderer holds no rules. A step an agent or the world is at
+place in the task's actual path, the path itself with the person's own steps in place and skipped
+ones left out, which steps are skipped, whether the workflow is a guess, whether nothing follows
+the step, whose turn it is, the line
+saying why, the action, the place, the note, and who moved it there and when), so the renderer
+holds no rules. A step an agent or the world is at
 waits, as a Dash task at work does, its reason the step's line, and Next up counts it as the
 agent's; a step past Build that is the person's is their work stopped (tier 3). A pull request
 another item's workflow follows is folded into that item, no card of its own. The person's
 correction of whose turn it is beats the step.
 
-**Capabilities**: `radar.step <id> [next|back|<step>] [--tested]` steers (or marks the preview
-tested at Test, which moves it on to Pull request and no further: the next pass does the rest),
-`radar.workflow <id> <workflow>` switches, both undoable receipts that put the step back (what
-Radar started since stays started); `radar.act <id> [--action …] [--step …]` does the action the
-step offers now, a receipt that cannot be undone; `radar.where <id>` says where the step happens:
+**Capabilities**: `radar.step <id> [next|back|<step>|x:…]` steers, and takes exactly one change
+per call instead: `--tested` marks the preview tested at Test, which moves it on to the next step
+and no further (the next pass does the rest); `--skip <step>` and `--unskip <step>`; `--add
+'<title>' [--before <step>]` (the title one shell word in single quotes); `--done` marks the step of the person's own it is at done; `--remove
+x:…` takes one out. A change is applied to the state as stored, inside the write, so whatever a
+pass started meanwhile stays started; it is refused (conflict) when the step or path moved since it
+was read, or when it no longer applies to what is stored. Moving onto Review or putting Review back
+by the chat (`--by chat`) holds the item (above).
+`radar.workflow <id> <workflow>` switches, or confirms a guess when it names the guessed one. Both
+are undoable receipts that put the step and path back (what Radar started since stays started), and
+`holi radar help` gives an example of each. `radar.act <id> [--action …] [--step …]` does the action
+the step offers now, a receipt that cannot be undone, except Mark done, which is the same undoable
+change as `--done`; `radar.where <id>` says where the step happens:
 its Dash task, an address (the preview, started on the way when it is not running; the pull
 request), or where the item lives; with `--preview`, the preview a Pull request or Merge step
 offers beside its place. It writes: it may start a service.
@@ -819,12 +901,14 @@ own.
   case. Send, an arrow at its top right, is the card's one primary button; snooze, Needs more
   information, Done, Close with a note, This is wrong, Everything about it, the steering below and
   Not mine are behind one menu. An item with a workflow has one line more under its title
-  (`step-line.tsx`): the workflow's steps as small segments, those behind it filled, its own strong
-  (destructive when it came back failed), and the step named with how far along it is ("Review ·
-  2 of 6"); its why is the step's (`flow.line`) instead of its reason, unless the line says nothing
+  (`step-line.tsx`): the task's own path (`flow.steps`: skipped steps left out, a step of the
+  person's own in its place, drawn as a dot rather than a segment) as small marks, those behind it
+  filled, its own strong (destructive when it came back failed), and the step named with how far
+  along that path it is ("Review · 2 of 6"); its why is the step's (`flow.line`) instead of its reason, unless the line says nothing
   of its own ("Not started", `flow.quiet`), when the card and the ranking keep the item's reason.
   When the step has an action for the person (`flow.action`: Mark tested, Open the PR, Merge, Start
-  the review, Review again, Request review),
+  the review, Review again, Request review, Mark done on a step of the person's own, and Done when
+  nothing follows the step),
   that action is the card's one primary button in place of Send, and a quiet button beside the
   project names the step's place ("Open the preview", "Open on GitHub", "Open in Dash") and opens it
   without sending the card. At Pull request and Merge a second quiet button beside it, Open the
@@ -832,9 +916,14 @@ own.
   `preview`, `useOpenPreview`), whether or not the step has an action; it is disabled while it
   starts, and a refusal is a toast that leaves the card as it is: one of several lines (a port
   somebody else holds, a service that did not start) has its first line as the title and the rest,
-  kept as lines, below, stays longer, and offers no action (`refusal-toast.tsx`). Mark tested is the person's own step (`radar.step` with `tested`, said
-  with Undo); the other actions are main's (`radar.act`, told the action and step the click meant),
-  and main opens a page one needs. The button is disabled while its action is under way. A plain item (no `flow`) looks as it always did. The first card
+  kept as lines, below, stays longer, and offers no action (`refusal-toast.tsx`). Mark tested and Mark done are the person's own steps (`radar.step` with `tested` or
+  `done`, said with Undo), and Done is the ordinary close (`radar.done`, said with Undo); the other actions are main's (`radar.act`, told the action and step the click meant),
+  and main opens a page one needs. The button is disabled while its action is under way. A workflow
+  Radar guessed (`flow.guessed`) says so in one quiet line on the card, "Radar’s guess: code work",
+  with two small buttons: Yes keeps it (`radar.workflow` with `code-change`, which confirms it) and
+  Not code makes the task plain (`radar.workflow` with `plain`); both are disabled while one is under
+  way, and say what they did with Undo. A guessed task is open like any other whose ball is on the
+  person. A plain item (no `flow`) looks as it always did. The first card
   is expanded with a field, "Add a word for it, optional"; clicking or tabbing to another card
   expands that one instead. Enter in the field sends. Nothing open says so in one line, with New
   task; loading is skeleton cards; Radar not read is an error with Retry.
@@ -891,14 +980,24 @@ own.
   cases. It stands folded to its header while the scope has no conversation, until the person
   opens it; a word with no item goes to the conversation, and a slash command acts on the task
   that is expanded. [Ask Radar](#ask-radar) describes both.
-- **Steering** (`use-flow.ts`), in a card's menu: Next step, Back a step, Go to step (each step
-  by name, where it is now not choosable) and Switch workflow (each workflow; a plain item has
-  only this) call `radar.step` and `radar.workflow`; the step it lands on is marked seen, so it does
-  not come back as a return. Needs more information… asks who has to tell the person more (the
+- **Steering** (`use-flow.ts`), in a card's menu: Next step, Back a step, Go to step (each step of
+  the task's path by name, the person's own steps among them, where it is now not choosable) and
+  Switch workflow (each workflow; a plain item has only this) call `radar.step` and
+  `radar.workflow`. The task's own path is changed there too, each a `radar.step` call: Skip this
+  step (`skip`), Skip step ▸ any step still ahead, Restore skipped ▸ each skipped step (`unskip`,
+  only while one is skipped), Add a step before this… (a dialog asking what has to happen first,
+  `add-step-dialog.tsx`, `add`), and on a step of the person's own, Remove this step (`remove`) in
+  place of Skip this step. Nothing main would refuse is offered: with nothing after the step
+  (`flow.last`) there is no Next step, no Skip this step or Remove this step (the card's Done is the
+  way out), and the workflow's last step left in the path is not under Skip step. One change at a
+  time per task, whichever part asks (this menu, the guess line, the add-step dialog, the chat's
+  slash commands share one guard per task): another while one is under way does nothing. The step
+  it lands on is marked seen, so it does not come back as a return. Needs more information… asks who has to tell the person more (the
   item's own person written in) and snoozes it until they write (`radar.snooze` with
   `untilPerson`, `needs-info-dialog.tsx`).
 - **Undo**: a change made from Focus (a snooze, Done or Not mine from a card's menu, a step or
-  workflow steered, Mark tested, a slash command in the chat) is the person's own (`by: 'you'`,
+  workflow steered, a step skipped, brought back, added or taken out, Mark tested, Mark done, an
+  answer to Radar's guess, a slash command in the chat) is the person's own (`by: 'you'`,
   with its scope), so it leaves a receipt;
   a toast says what happened and, while the receipt can be undone, offers Undo (`radar.undo`,
   `renderer/undo-toast.ts`).
@@ -945,9 +1044,12 @@ at, or a question Radar asked that came back. What is typed goes, first match wi
   run: `/snooze <when>` or `/snooze until <item id | @person | event>`, `/wake`,
   `/done [why | note]`, `/correct ball <me | name>` or `/correct next <step>` (`radar.correct`),
   `/dash [what it should know]` (with words, to the item's Dash task as its answer when it waits on
-  the person, as below), `/next` (`shared/slash.ts`). A menu (the stock `Command`) offers
-  them while only the verb is typed; Enter on a bare verb runs it, except `/snooze` and
-  `/correct`, which it completes for what follows. In Focus, with no item picked, it acts on the
+  the person, as below), `/next` (`shared/slash.ts`). The item's path has four more, each a
+  `radar.step` or `radar.workflow` call as the card's menu makes it (`useSteer`): `/skip <step>`,
+  `/step <next | back | step>`, `/add <title>` (a step of the person's own before the current one; one pair of quotes around the whole title is dropped)
+  and `/workflow <code-change | plain>`; a step is named by its id or its title. A menu (the stock
+  `Command`) offers them while only the verb is typed; Enter on a bare verb runs it, except
+  `/snooze`, `/correct` and the four about the path, which it completes for what follows. In Focus, with no item picked, it acts on the
   open task that is expanded. A toast says what it did, with Undo while it can be taken back.
 - With a question picked, its answer: to the conversation of the question's scope, as "Your
   question … My answer …", after which the question goes (`radar.answered`) and the input is
@@ -974,7 +1076,24 @@ message to a Dash task or anyone, anything outward). People leave "Should I run 
 and expect their word to be the yes. The briefs list the verbs with their arguments, the
 `--why` values (`finished`, `not-mine`, `not-a-task`, `elsewhere`, `instead`), the conditional
 snooze (`--until-item`, `--until-person`, `--until`), `wake`, `correct`, `undo`, `ask`, `help`, and
-say to read with `holi radar list --brief`, never the full list. Every change carries
+say to read with `holi radar list --brief`, never the full list. Each item with a workflow says
+where its path is, compactly, in the conversation's list, the command's facts and `radar list
+--brief` alike (`pathText`: "Review 3/6 · own: x:estimate · skipped: test · guessed"). They teach
+changing one task's path too: `holi radar step <id>` with `--to`, `--skip`, `--unskip`, `--add
+'<title>'` (`--before <step>`; the title one shell word in single quotes, as the scope is),
+`--remove`, `--done` or `--tested`, and `holi radar workflow <id> <code-change|plain>`, with a
+short table of what the person says and the command it means ("skip the preview, it's backend
+only" is `--skip test`; "this needs an estimate first" is `--add 'Estimate'`; "go back to
+build, the review missed X" is `--to build`, and the Dash task is told what was missed only when the
+person asked to send it; "this isn't code work" is `workflow <id> plain`; "it needs more
+information from Anna" is `snooze <id> --until-person "Anna"`). A path change is undoable, so it is
+made without asking, with one exception: moving a task onto Review or bringing Review back asks for
+a review, and Radar's review is a message to its Dash task, an agent, so the chat does it only when
+the person asked for a review, and Radar then waits for the person to start it (the hold, in
+[Workflows](#workflows)); it touches only the task the person named (in a command, that item; in a
+conversation, when it is unclear which task, the agent asks with `holi radar ask` and stops); and
+`holi radar act` (opening a pull request, merging) runs only when the person's message says so in
+plain words. Every change carries
 `--by chat --scope '<scope>'`, the scope one shell word in single quotes whatever a project is
 called, so it leaves a receipt the person can undo. A question only the person can answer is
 recorded with `holi radar ask '<scope>' "<question>" [--itemId <id>]`, which brings it back in

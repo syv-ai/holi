@@ -384,9 +384,8 @@ export function logLine(line: string): LogLine {
 }
 
 /** Whose turn it is, and how Radar knows: from an open item (`rule`), from
- *  the keeper's reading (`keeper`), or not at all.
- *  @public exported for its test */
-export interface Ball {
+ *  the keeper's reading (`keeper`), or not at all. */
+interface Ball {
   on: BallOn
   who?: string
   /** Who passed it here: a name, or `me`. */
@@ -415,7 +414,8 @@ const AGENT_SOURCES: ReadonlySet<Item['source']> = new Set(['chats', 'sessions',
  * and the rules would only guess meanwhile. Else the rules, on the open items,
  * most pressing first: one that waits on me puts the ball with me, else one I
  * wait on puts it with them. A case done is nobody's.
- * @public exported for its test
+ *
+ * @public kept for its test.
  */
 export function ballOf(
   c: CaseFile,

@@ -29,7 +29,7 @@ import { caseViews, withCaseFronts, type CaseFile, type CaseView } from '../shar
 import { finishedCloses } from '../shared/progress'
 import { EMPTY_CONFIG, projectOf, type RadarConfig } from '../shared/projects'
 import { rank, viewItems, withWakes, type Item, type RadarView } from '../shared/rank'
-import { flowStateOf, type Evidence, type WorkflowState } from '../shared/workflow'
+import { flowStateOf, handedOff, type Evidence, type WorkflowState } from '../shared/workflow'
 import {
   ACTIONS_KEPT,
   blockedText,
@@ -207,7 +207,9 @@ export interface Radar {
   after(itemId: string, on: string[] | null): Promise<RadarPayload>
   /** A suggestion answered: gone, and if declined, not made again. */
   settle(key: string, declined: boolean): Promise<RadarPayload>
-  /** Radar started a Dash task for an item: the item shows its state. */
+  /** Radar started a Dash task for an item, or sent it to one: the item
+   *  shows its state, a guessed workflow is confirmed, and a hold on
+   *  Radar's own starts is let go (`handedOff`). */
   linkDash(itemId: string, task: string): Promise<RadarPayload>
   /** Its Dash task is the item's no longer: the work went elsewhere. */
   unlinkDash(itemId: string): Promise<RadarPayload>
@@ -276,7 +278,9 @@ const localDate = (ms: number): string => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-/** @public exported for its test */
+/** A source's state from its health: not tried yet, off, failing, stale
+ *  or fine.
+ *  @public kept for its test. */
 export function stateOf(
   health: SourceHealth | undefined,
   everyMs: number,
@@ -752,10 +756,19 @@ export function createRadar(deps: RadarDeps): Radar {
     after: (itemId, on) => update((s) => applyAfter(s, itemId, on)),
     settle: (key, declined) => update((s) => answerProposal(s, key, declined)),
     linkDash: (itemId, task) =>
-      update((s) => ({
-        ...s,
-        dashLinks: { ...s.dashLinks, [itemId]: { task, at: new Date(deps.now()).toISOString() } },
-      })),
+      update((s) => {
+        // Sent from Radar: a guessed workflow is the person's now, and what
+        // was held is theirs to have go on.
+        const w = s.workflows[itemId]
+        const sent = w === undefined ? undefined : handedOff(w, deps.now())
+        return {
+          ...s,
+          dashLinks: { ...s.dashLinks, [itemId]: { task, at: new Date(deps.now()).toISOString() } },
+          ...(sent === undefined || sent === w
+            ? {}
+            : { workflows: { ...s.workflows, [itemId]: sent } }),
+        }
+      }),
     unlinkDash: (itemId) =>
       update((s) => {
         const { [itemId]: _gone, ...dashLinks } = s.dashLinks

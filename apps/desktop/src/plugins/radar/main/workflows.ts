@@ -20,6 +20,8 @@ import {
   backendsOf,
   branchTaskOf,
   flowStateOf,
+  guessed,
+  guessWorkflow,
   initial,
   previewOf,
   previewTaskOf,
@@ -65,6 +67,7 @@ interface PrNode {
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null
   reviewRequests: { totalCount: number } | null
   author: { login: string } | null
+  mergedBy?: { login: string } | null
   headRepositoryOwner: { login: string } | null
   commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
 }
@@ -72,6 +75,7 @@ interface PrNode {
 const PR_NODE = `number url state isDraft mergeable headRefOid reviewDecision
   reviewRequests(first: 1) { totalCount }
   author { login }
+  mergedBy { login }
   headRepositoryOwner { login }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`
 
@@ -89,6 +93,7 @@ const same = (a: string | undefined, b: string | undefined): boolean =>
 function prOf(node: PrNode, viewer: string | undefined): Pr {
   const checks = checksOf(node)
   const author = node.author?.login
+  const mergedBy = node.mergedBy?.login
   return {
     url: node.url,
     number: node.number,
@@ -101,6 +106,7 @@ function prOf(node: PrNode, viewer: string | undefined): Pr {
     ...(node.mergeable === 'CONFLICTING' ? { conflicting: true } : {}),
     ...(author === undefined ? {} : { author }),
     mine: same(author, viewer),
+    ...(mergedBy === undefined ? {} : { mergedBy }),
     ...(node.headRefOid === undefined ? {} : { headOid: node.headRefOid }),
   }
 }
@@ -479,6 +485,10 @@ export interface FlowsDeps {
    *  a port somebody else holds (`ports.ts`). */
   ports: PortProbe
   now(): number
+  /** The Radar projects, of those given, that map to a Dash project (the
+   *  one Send would start the work in): only work in one is guessed to be
+   *  code work. Without it nothing is guessed. */
+  dashProjects?(projects: readonly string[]): Promise<ReadonlySet<string>>
   /** Close an item whose work is finished (merged, and in phase 1 so
    *  deployed) as Radar's own close, its Dash task `task` archived first
    *  when given. Throws when it could not, nothing closed. */
@@ -510,6 +520,9 @@ function withNote(
   }
 }
 
+/** How long Radar trusts what it read of which projects map to Dash. */
+const MAPPED_MS = 10 * 60_000
+
 /** Another item's workflow that started the review on `task` already: its
  *  start, which the item takes over rather than telling the task twice. */
 function reviewOnTask(
@@ -530,6 +543,47 @@ export function createFlows(deps: FlowsDeps) {
   let running: Promise<boolean> | null = null
 
   const why = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+  /** Which Radar projects map to a Dash project, as last read. */
+  const mapped = new Map<string, { ok: boolean; at: number }>()
+
+  /** Those of `projects` that map to a Dash project, read again when what
+   *  was read is old. Unreadable (Dash not there) is none. */
+  async function mappedOf(projects: readonly string[]): Promise<Set<string>> {
+    const now = deps.now()
+    const old = projects.filter((p) => {
+      const was = mapped.get(p)
+      return was === undefined || now - was.at >= MAPPED_MS
+    })
+    if (old.length > 0 && deps.dashProjects !== undefined) {
+      try {
+        const got = await deps.dashProjects(old)
+        for (const p of old) mapped.set(p, { ok: got.has(p), at: now })
+      } catch (e) {
+        deps.log(`Radar: workflows: Dash projects: ${why(e)}`)
+      }
+    }
+    return new Set(projects.filter((p) => mapped.get(p)?.ok === true))
+  }
+
+  /**
+   * The items Radar guesses are code work (`guessWorkflow`): those with no
+   * workflow stored (none the person placed, none Radar placed or guessed
+   * before), not from a code source, reading as code work, in a project
+   * that maps to a Dash project.
+   */
+  async function guessesOf(items: readonly Item[], state: RadarState): Promise<Item[]> {
+    if (deps.dashProjects === undefined) return []
+    const candidates = items.filter(
+      (i) =>
+        state.workflows[i.id] === undefined &&
+        i.project !== undefined &&
+        guessWorkflow(i, true) === 'code-change',
+    )
+    if (candidates.length === 0) return []
+    const ok = await mappedOf([...new Set(candidates.map((i) => i.project!))])
+    return candidates.filter((i) => ok.has(i.project!))
+  }
 
   /** The evidence for an item now: its Dash task from the state (or the
    *  one on its pull request's branch, for the preview), the rest as the
@@ -668,14 +722,27 @@ export function createFlows(deps: FlowsDeps) {
         workflowOf(i, before) === 'code-change' &&
         !(i.kind === 'dash-task' && i.source === 'dash' && linked.has(i.signalId)),
     )
-    await gather(coded, before)
+    // A guess moves nothing until the person answers it: nothing to read.
+    await gather(
+      coded.filter((i) => stateOf(i, before)?.guessed !== true),
+      before,
+    )
+    const guesses = await guessesOf(items, before)
     const now = deps.now()
     const starts: Start[] = []
-    const done: { item: Item; task: string | undefined }[] = []
+    const done: { item: Item; task: string | undefined; step: WorkflowState['step'] }[] = []
     let changed = false
     await deps.store.update((s) => {
       let workflows = s.workflows
       const archived = new Set<string>()
+      // Radar's guess, at Build and the person's: the pass that makes it
+      // does nothing else with it, and none after it does until the person
+      // answers it (`advance` leaves a guess alone).
+      for (const item of guesses) {
+        if (workflows[item.id] !== undefined) continue
+        workflows = { ...workflows, [item.id]: guessed('code-change', now) }
+        changed = true
+      }
       for (const item of coded) {
         const ev = evidenceOf(item, s)
         const was = stateOf(item, { ...s, workflows })
@@ -721,20 +788,20 @@ export function createFlows(deps: FlowsDeps) {
           )
           const archive = own === undefined || earlier || archived.has(own) ? undefined : own
           if (archive !== undefined) archived.add(archive)
-          done.push({ item, task: archive })
+          done.push({ item, task: archive, step: next.step })
         }
       }
       return workflows === s.workflows ? s : { ...s, workflows }
     })
     // Marked started in the state above before anything is sent.
     for (const start of starts) await perform(start)
-    for (const { item, task } of done) {
+    for (const { item, task, step } of done) {
       await deps.finish(item, task).catch(async (e: unknown) => {
         deps.log(`Radar: could not close ${item.title}: ${why(e)}`)
         // Left open, saying so: the person closes it.
         const at = new Date(deps.now()).toISOString()
         await deps.store.update((s) =>
-          withNote(s, item.id, 'deploy', `Merged, but Radar could not close it: ${why(e)}`, at),
+          withNote(s, item.id, step, `Merged, but Radar could not close it: ${why(e)}`, at),
         )
       })
     }

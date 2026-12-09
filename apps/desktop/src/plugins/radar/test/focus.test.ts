@@ -17,7 +17,10 @@ import {
   type FocusSource,
 } from '../shared/focus'
 import type { Item, RadarView } from '../shared/rank'
-import type { Ball, FlowView, PlaceKind, StepId } from '../shared/workflow'
+import type { FlowView, StepId } from '../shared/workflow'
+
+type Ball = FlowView['ball']
+type PlaceKind = NonNullable<FlowView['place']>['kind']
 
 const item = (id: string, over: Partial<Item> = {}): Item => ({
   id,

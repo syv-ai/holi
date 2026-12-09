@@ -293,6 +293,7 @@ async function activate(ctx: PluginCtx) {
     world,
     ports,
     now: Date.now,
+    dashProjects: (projects) => dash.mapped(projects),
     // Merged, and so (until deploys are watched) deployed: closed as
     // Radar's own close, its Dash task archived first, both undone by the
     // receipt it leaves.

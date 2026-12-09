@@ -1,9 +1,11 @@
 /**
  * A task's workflow step on its card (docs/features/radar.md, Focus): the
- * workflow's steps as a row of small segments, the ones behind it filled,
- * its own strong (or in the destructive colour when it came back failed),
- * the rest empty; and the step named with how far along it is ("Review ·
- * 2 of 6"). Why it is there is the card's description.
+ * task's own path (`flow.steps`: skipped steps left out, a step of the
+ * person's own in place, drawn as a dot rather than a segment) as a row of
+ * small marks, the ones behind it filled, its own strong (or in the
+ * destructive colour when it came back failed), the rest empty; and the
+ * step named with how far along it is ("Review · 2 of 6"). Why it is there
+ * is the card's description.
  */
 import { cn } from '@/plugin-api'
 import type { FlowView } from '../../shared/workflow'
@@ -17,8 +19,10 @@ export function StepLine({ flow }: { flow: FlowView }): React.JSX.Element {
           <span
             key={s.id}
             data-step={n < flow.index ? 'done' : n === flow.index ? 'now' : 'ahead'}
+            data-own={s.extra === true ? '' : undefined}
             className={cn(
-              'h-1 w-3 rounded-full',
+              'rounded-full',
+              s.extra === true ? 'size-1' : 'h-1 w-3',
               n < flow.index && 'bg-primary/40',
               n === flow.index && (failed ? 'bg-destructive' : 'bg-primary'),
               n > flow.index && 'bg-muted',

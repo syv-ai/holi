@@ -144,7 +144,8 @@ const QUOTE_START = [
   /^>/m,
 ]
 
-/** A message's own words: its body up to the history it quotes. */
+/** A message's own words: its body up to the history it quotes.
+ *  @public kept for its test. */
 export function ownText(body: string): string {
   const cut = Math.min(...QUOTE_START.map((re) => re.exec(body)?.index ?? body.length))
   return body.slice(0, cut).trim()

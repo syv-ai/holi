@@ -19,7 +19,7 @@
 import { dashTaskToAnswer, nextQueue } from './next-up'
 import { viewItems, type Item, type RadarView } from './rank'
 import type { Closed, DashState, SignalKind } from './signal'
-import type { FlowView, StepId } from './workflow'
+import { WORKFLOWS, type FlowView, type StepId } from './workflow'
 
 /** The open tasks shown at once; the rest wait for a slot. */
 export const OPEN_SLOTS = 4
@@ -38,6 +38,15 @@ const AT_WORK: readonly string[] = ['working', 'starting']
  *  item has none, and is as it always was. */
 export function flowOf(i: Item): FlowView | null {
   return i.flow === undefined || i.flow.workflow === 'plain' ? null : i.flow
+}
+
+/** The workflow's steps a task passes over, by the person's word, in the
+ *  workflow's order, with their titles: what Restore skipped offers. */
+export function skippedOf(flow: FlowView): { id: StepId; title: string }[] {
+  const skipped = new Set<StepId>(flow.skipped ?? [])
+  return WORKFLOWS[flow.workflow].steps
+    .filter((s) => skipped.has(s.id))
+    .map((s) => ({ id: s.id, title: s.title }))
 }
 
 /** An item the person sent from Focus, as it was then: hidden until it

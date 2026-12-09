@@ -35,9 +35,8 @@ interface Author {
   bot?: boolean
 }
 
-/** The parts of a Discord message Radar reads.
- *  @public exported for its test */
-export interface DiscordMessage {
+/** The parts of a Discord message Radar reads. */
+interface DiscordMessage {
   id: string
   channel_id: string
   guild_id?: string
@@ -72,7 +71,7 @@ const later = (a: string, b: string): boolean => BigInt(a) > BigInt(b)
 const nameOf = (a: Author): string => a.global_name ?? a.username
 
 /** A message's words, a forward's included.
- *  @public exported for its test */
+ *  @public kept for its test. */
 export function messageText(m: DiscordMessage): string {
   const forwarded = (m.message_snapshots ?? [])
     .map((s) => s.message.content ?? '')

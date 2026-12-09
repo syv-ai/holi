@@ -77,6 +77,8 @@ function setup(
     finish?: (item: Item, task: string | undefined) => Promise<void>
     /** Who holds which port on this machine. */
     held?: Record<number, PortHolder>
+    /** The Radar projects that map to a Dash project. */
+    dashProjects?: readonly string[]
   } = {},
 ) {
   let now = NOW
@@ -145,6 +147,14 @@ function setup(
       answers: async (port) => over.held?.[port] !== undefined,
     },
     finish: over.finish ?? (async (item, task) => void calls.push(['finish', item.id, task])),
+    ...(over.dashProjects === undefined
+      ? {}
+      : {
+          dashProjects: async (projects: readonly string[]) => {
+            calls.push(['dashProjects', [...projects]])
+            return new Set(projects.filter((p) => over.dashProjects!.includes(p)))
+          },
+        }),
     log: (m) => calls.push(['log', m]),
   })
   return {
@@ -366,6 +376,139 @@ describe('a pass', () => {
     const working = { ...issue, dash: { task: 'd1', state: 'working' as const } }
     await flows.pass([working])
     expect(calls.filter((c) => c[0] === 'output')).toHaveLength(reads)
+  })
+})
+
+describe('a guessed workflow', () => {
+  const task: Item = {
+    id: 'tasks:t/export.md',
+    signalId: 'tasks:t/export.md',
+    source: 'tasks',
+    kind: 'task',
+    title: 'Fix the export endpoint',
+    path: 't/export.md',
+    reason: 'r',
+    tier: 5,
+    pinned: false,
+    version: 'v1',
+    at: iso(NOW - 86_400_000),
+    project: 'Acme',
+  }
+  /** Everything Radar acts on: none of it may happen on a guess. */
+  const acted = (calls: unknown[][]) =>
+    calls.filter((c) => c[0] === 'ask' || c[0] === 'start' || c[0] === 'finish')
+
+  it('is guessed at Build on the pass that makes it, and that pass does nothing else', async () => {
+    const { flows, store, calls } = setup({ dashProjects: ['Acme'] })
+    expect(await flows.pass([task])).toBe(true)
+    expect(store.value().workflows[task.id]).toEqual({
+      workflow: 'code-change',
+      step: 'build',
+      guessed: true,
+      history: [{ step: 'build', at: iso(NOW), by: 'radar' }],
+    })
+    // Nothing read for it, nothing done.
+    expect(calls.filter((c) => c[0] !== 'dashProjects')).toEqual([['prs', []]])
+    const view = flows.flows([task], store.value()).byItem.get(task.id)
+    expect(view).toMatchObject({ step: 'build', ball: 'you', guessed: true })
+  })
+
+  it('never starts, tells or closes anything after, even with a Dash task ready for review', async () => {
+    const { flows, store, calls, later, world } = setup({
+      dashProjects: ['Acme'],
+      services: [{ label: 'Frontend', running: false, live: false }],
+      state: { dashLinks: { 'tasks:t/export.md': { task: 'd1', at: iso(NOW + 1000) } } },
+    })
+    const sent: Item = { ...task, dash: { task: 'd1', state: 'idle' } }
+    await flows.pass([sent])
+    for (let n = 0; n < 4; n++) {
+      later(60 * 60_000)
+      world.pr = { ...openPr, state: n < 2 ? 'open' : 'merged' }
+      await flows.pass([sent])
+    }
+    expect(store.value().workflows[task.id]).toMatchObject({ step: 'build', guessed: true })
+    expect(acted(calls)).toEqual([])
+  })
+
+  it('is not guessed in a project with no Dash project, nor for work that is not code', async () => {
+    const { flows, store, calls, later } = setup({ dashProjects: ['Other'] })
+    const deck: Item = { ...task, id: 'tasks:t/deck.md', title: 'Prepare the board deck' }
+    expect(await flows.pass([task, deck])).toBe(false)
+    later(60_000)
+    await flows.pass([task, deck])
+    expect(store.value().workflows).toEqual({})
+    // Which projects map to Dash is read once in a while, not every pass.
+    expect(calls.filter((c) => c[0] === 'dashProjects')).toEqual([['dashProjects', ['Acme']]])
+  })
+
+  it('leaves alone work with a workflow stored: "not code work" sticks across sweeps', async () => {
+    const plain = { workflow: 'plain' as const, step: 'build' as const, steered: { at: iso(NOW) } }
+    const { flows, store, calls } = setup({
+      dashProjects: ['Acme'],
+      state: { workflows: { [task.id]: { ...plain, history: [] } } },
+    })
+    await flows.pass([task])
+    await flows.pass([task])
+    expect(store.value().workflows[task.id]).toMatchObject({ workflow: 'plain' })
+    expect(calls.filter((c) => c[0] === 'dashProjects')).toEqual([])
+  })
+
+  it('is confirmed by a Send from Radar, which lets go of a hold too', async () => {
+    const { flows, store } = setup({ dashProjects: ['Acme'] })
+    await flows.pass([task])
+    await store.update((s) => ({
+      ...s,
+      workflows: { ...s.workflows, [task.id]: { ...s.workflows[task.id]!, held: true } },
+    }))
+    const radar = createRadar({
+      store,
+      collectors: [],
+      triage: {
+        kick: () => undefined,
+        retry: () => undefined,
+        verdict: () => undefined,
+        turnEnded: () => undefined,
+        status: () => ({ state: 'idle' as const }),
+        dispose: () => undefined,
+      } as unknown as Triage,
+      now: () => NOW + 5000,
+      emit: () => undefined,
+      notify: () => undefined,
+      morningHour: async () => -1,
+      log: () => undefined,
+    })
+    await radar.linkDash(task.id, 'd1')
+    expect(store.value().workflows[task.id]).toMatchObject({
+      step: 'build',
+      steered: { at: iso(NOW + 5000) },
+    })
+    expect(store.value().workflows[task.id]?.guessed).toBeUndefined()
+    expect(store.value().workflows[task.id]?.held).toBeUndefined()
+    radar.dispose()
+  })
+
+  it('confirmed by Yes with a Dash task there, moves on but tells no review until the person starts it', async () => {
+    // As `radar.workflow` writes Yes: the person's, held.
+    const yes = {
+      workflow: 'code-change' as const,
+      step: 'build' as const,
+      steered: { at: iso(NOW - 120_000) },
+      held: true as const,
+      history: [{ step: 'build' as const, at: iso(NOW - 120_000), by: 'radar' as const }],
+    }
+    const { flows, store, calls, later } = setup({
+      services: [{ label: 'Frontend', running: false, live: false }],
+      state: { workflows: { 'github:I1': yes } },
+    })
+    for (let n = 0; n < 3; n++) {
+      await flows.pass([issue])
+      later(60_000)
+    }
+    const w = store.value().workflows['github:I1']!
+    expect(w.step).toBe('review')
+    expect(calls.filter((c) => c[0] === 'ask' || c[0] === 'start')).toEqual([])
+    const view = flows.flows([issue], store.value()).byItem.get('github:I1')
+    expect(view).toMatchObject({ ball: 'you', action: { id: 'start-review' } })
   })
 })
 

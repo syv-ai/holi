@@ -8,10 +8,11 @@
  *
  * What is typed goes, in this order:
  * - a slash command (`/snooze`, `/wake`, `/done`, `/correct`, `/dash`,
- *   `/next`) straight to Radar's capabilities, said to be the person's
- *   (`by: 'you'`), with no agent run, then a toast with Undo; a menu offers
- *   them while only the verb is typed. In Focus, with no item picked, one
- *   acts on the open task that is expanded;
+ *   `/next`, and the item's path: `/skip`, `/step`, `/add`, `/workflow`)
+ *   straight to Radar's capabilities, said to be the person's (`by:
+ *   'you'`), with no agent run, then a toast with Undo; a menu offers them
+ *   while only the verb is typed. In Focus, with no item picked, one acts on
+ *   the open task that is expanded;
  * - when a question Radar asked is picked, as its answer: to the
  *   conversation of the question's scope, and the question goes
  *   (`radar.answered`);
@@ -40,7 +41,9 @@ import { viewItems, type Item } from '../shared/rank'
 import type { Ask } from '../shared/receipts'
 import { parseSlash, slashMatches, takesMore, type Slash } from '../shared/slash'
 import { snoozeUntil } from '../shared/snooze'
+import { WORKFLOWS } from '../shared/workflow'
 import { useCommands } from './commands'
+import { useSteer, type Steer } from './focus/use-flow'
 import { radarCap } from './radar-cap'
 import { ScopeChip } from './scope-chip'
 import { chatPrefillAtom, chatTargetAtom, message, radarAtom } from './state'
@@ -107,6 +110,26 @@ function useAnswer(ask: Ask | undefined): (text: string) => Promise<boolean> {
 /** What a slash command did, said in its toast. */
 const SAID = { snooze: 'Snoozed', wake: 'Woken', correct: 'Corrected', done: 'Done' } as const
 
+/** A step's title, by its id. */
+const titleOf = (step: string): string =>
+  WORKFLOWS['code-change'].steps.find((s) => s.id === step)?.title ?? step
+
+/** A slash command about the item's path, as the change to it. */
+function steerOf(slash: Extract<Slash, { verb: 'skip' | 'step' | 'add' | 'workflow' }>): Steer {
+  switch (slash.verb) {
+    case 'skip':
+      return { to: 'skip', step: slash.step, title: titleOf(slash.step) }
+    case 'step':
+      return slash.to === 'next' || slash.to === 'back'
+        ? { to: slash.to }
+        : { to: 'step', step: slash.to, title: titleOf(slash.to) }
+    case 'add':
+      return { to: 'add', title: slash.title }
+    case 'workflow':
+      return { to: 'workflow', workflow: slash.workflow, title: WORKFLOWS[slash.workflow].title }
+  }
+}
+
 /** Run a slash command; true when it went through. */
 function useRunSlash(): (slash: Slash, item: Item | undefined) => Promise<boolean> {
   const remote = useAtomValue(activeRemoteAtom)
@@ -114,6 +137,7 @@ function useRunSlash(): (slash: Slash, item: Item | undefined) => Promise<boolea
   const next = useNextUp()
   const tellDash = useStartDash()
   const undoToast = useUndoToast()
+  const steer = useSteer()
   const { placeOf } = useScope()
   return async (slash, item) => {
     if (slash.verb === 'wrong') {
@@ -139,6 +163,14 @@ function useRunSlash(): (slash: Slash, item: Item | undefined) => Promise<boolea
       // rather than a second task starting beside it.
       const task = dashTaskToAnswer(item)
       return tellDash(item, { ...(task === null ? {} : { task }), prompt: slash.prompt })
+    }
+    if (
+      slash.verb === 'skip' ||
+      slash.verb === 'step' ||
+      slash.verb === 'add' ||
+      slash.verb === 'workflow'
+    ) {
+      return steer(item, steerOf(slash))
     }
     if (remote === null) return false
     const said = { id: item.id, by: 'you' as const, scope: placeOf(item.id) }
