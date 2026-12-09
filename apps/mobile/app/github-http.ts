@@ -3,7 +3,9 @@ import type { DeviceAuthHttp } from './device-auth'
 import type { GitHubRepositoriesHttp } from './github-repositories'
 
 type Signal = Parameters<DeviceAuthHttp>[1]['signal']
-type NativeResponse = Pick<HttpResponse, 'statusCode' | 'headers' | 'content'>
+type NativeResponse = Pick<HttpResponse, 'statusCode' | 'headers'> & {
+  content?: Pick<NonNullable<HttpResponse['content']>, 'toJSON'>
+}
 export type NativeRequest = (options: HttpRequestOptions) => Promise<NativeResponse>
 
 const API = 'https://api.github.com'

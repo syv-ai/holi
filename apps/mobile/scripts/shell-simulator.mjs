@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { buildCredentialApp } from './credential-build.mjs'
+import { validateCredentialBuildIdentity } from './credential-evidence.mjs'
+import { ownCredentialSimulator } from './credential-device.mjs'
+import { runCommand } from './host-checks.mjs'
+import { bootSimulator } from './simulator-boot.mjs'
+import { runIOSLifecycle } from './ios-run-lifecycle.mjs'
+
+const cwd = fileURLToPath(new URL('..', import.meta.url))
+const bundleId = 'ai.syv.holi.compatibility'
+
+async function runShellSimulator() {
+  assert.equal(process.platform, 'darwin', 'Shell acceptance requires macOS and Xcode')
+  const runId = randomUUID()
+  const repository = await realpath(
+    await runCommand('git', ['rev-parse', '--show-toplevel'], { cwd }),
+  )
+  const artifacts = await mkdtemp('/tmp/holi-shell-1034-evidence-')
+  assert.ok(resolve(artifacts).startsWith('/tmp/'))
+  const buildRoot = `/tmp/holi-shell-1034-build-${runId}`
+  const receipts = []
+  const signalController = new AbortController()
+  const interrupt = () => signalController.abort(new Error('Shell acceptance interrupted'))
+  process.on('SIGINT', interrupt)
+  process.on('SIGTERM', interrupt)
+  const receipt = (name, data) =>
+    writeFile(join(artifacts, name), JSON.stringify(data, null, 2), { mode: 0o600 })
+  let device
+  let simulator
+  let project
+  let projectRoot
+  let provenance
+  let completed = false
+  let cleanupResult
+  let finalizationCommand
+  try {
+    await runIOSLifecycle(
+      {
+        runId,
+        cwd,
+        signal: signalController.signal,
+        workBudgetMs: 60 * 60_000,
+        finalizationBudgetMs: 2 * 60_000,
+        artifacts,
+        writeReceipt: (value) => receipt('whole-run-cleanup.json', value),
+        finalize: async ({ cleanup, command }) => {
+          finalizationCommand = command
+          if (device) {
+            await cleanup('owned-simulator', async () => {
+              cleanupResult = await device.cleanup()
+              assert.equal(cleanupResult.simulatorRemoved, true)
+            })
+          }
+          await cleanup('owned-build-and-project', async () => {
+            await rm(buildRoot, { recursive: true, force: true })
+          })
+        },
+      },
+      async ({ command, signal }) => {
+        const sourceHead = await command('git', ['rev-parse', 'HEAD'], { drainProcessGroup: true })
+        assert.match(sourceHead, /^[0-9a-f]{40}$/)
+        assert.equal(
+          await command('git', ['status', '--porcelain'], { drainProcessGroup: true }),
+          '',
+        )
+        const xcode = await command('xcodebuild', ['-version'], { drainProcessGroup: true })
+        const runtimes = JSON.parse(
+          await command('xcrun', ['simctl', 'list', 'runtimes', '--json'], {
+            drainProcessGroup: true,
+          }),
+        ).runtimes
+        const deviceType =
+          process.env.HOLI_IOS_DEVICE_TYPE ?? 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'
+        const runtime = runtimes
+          .filter(
+            (item) =>
+              item.isAvailable &&
+              item.platform === 'iOS' &&
+              Number(item.version.split('.')[0]) >= 26 &&
+              item.supportedDeviceTypes.some((type) => type.identifier === deviceType),
+          )
+          .sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0]
+        assert.ok(runtime, 'No compatible available iOS 26+ runtime')
+        await mkdir(buildRoot, { mode: 0o700 })
+        const app = await buildCredentialApp({
+          root: buildRoot,
+          sourceHead,
+          command,
+          receipts,
+          signal,
+        })
+        const info = JSON.parse(
+          await command(
+            '/usr/bin/plutil',
+            ['-convert', 'json', '-o', '-', join(app, 'Info.plist')],
+            { drainProcessGroup: true },
+          ),
+        )
+        const build = validateCredentialBuildIdentity(info, bundleId)
+        const hash = async (path) =>
+          createHash('sha256')
+            .update(await readFile(join(app, path)))
+            .digest('hex')
+        provenance = {
+          sourceHead,
+          xcode,
+          runtime: runtime.identifier,
+          deviceType,
+          signing: 'xcode-simulator-adhoc',
+          provisioning: false,
+          buildIdentity: build.build,
+          builtApp: build,
+          binaryHash: await hash('mobile'),
+          bundleHash: await hash('app/bundle.mjs'),
+        }
+        await receipt('provenance.json', provenance)
+        device = ownCredentialSimulator({
+          name: `holi-shell-${runId}`,
+          runtime: runtime.identifier,
+          deviceType,
+          command,
+          cleanupCommand: (...args) => finalizationCommand(...args),
+        })
+        simulator = await device.create()
+        await receipt('simulator.json', { simulator, runId })
+        await bootSimulator({
+          simulator,
+          artifacts,
+          runId,
+          command,
+          signal,
+          metadata: { xcode, runtime: runtime.identifier, deviceType },
+        })
+        await command('xcrun', ['simctl', 'install', simulator, app], { drainProcessGroup: true })
+        const dataContainer = await command(
+          'xcrun',
+          ['simctl', 'get_app_container', simulator, bundleId, 'data'],
+          { drainProcessGroup: true },
+        )
+        const fixture = join(dataContainer, 'Documents', 'vaults', 'fixture', 'shell')
+        await mkdir(fixture, { recursive: true })
+        const gitHome = join(buildRoot, 'fixture-git-home')
+        const gitTemplates = join(buildRoot, 'fixture-git-templates')
+        await mkdir(gitHome, { mode: 0o700 })
+        await mkdir(gitTemplates, { mode: 0o700 })
+        const gitEnv = {
+          ...process.env,
+          HOME: gitHome,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_TEMPLATE_DIR: gitTemplates,
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_AUTHOR_NAME: 'Holi Shell Fixture',
+          GIT_AUTHOR_EMAIL: 'shell-fixture@invalid.example',
+          GIT_COMMITTER_NAME: 'Holi Shell Fixture',
+          GIT_COMMITTER_EMAIL: 'shell-fixture@invalid.example',
+          GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z',
+          GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
+        }
+        await writeFile(join(fixture, 'README.md'), 'Disposable offline shell fixture.\n')
+        await command('git', ['init', '--initial-branch=main'], { cwd: fixture, env: gitEnv })
+        await command(
+          'git',
+          ['remote', 'add', '-t', 'main', 'origin', 'https://github.com/fixture/shell.git'],
+          {
+            cwd: fixture,
+            env: gitEnv,
+          },
+        )
+        await command('git', ['add', 'README.md'], { cwd: fixture, env: gitEnv })
+        await command('git', ['commit', '-m', 'fixture checkout'], { cwd: fixture, env: gitEnv })
+        await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
+          cwd: fixture,
+          env: gitEnv,
+        })
+        await command('git', ['branch', '--set-upstream-to=origin/main', 'main'], {
+          cwd: fixture,
+          env: gitEnv,
+        })
+        projectRoot = join(buildRoot, 'ui-project')
+        project = join(projectRoot, 'ShellAcceptance.xcodeproj')
+        await mkdir(projectRoot)
+        const swift = (
+          await readFile(fileURLToPath(new URL('./shell-ui-tests.swift', import.meta.url)), 'utf8')
+        ).replace(
+          'ProcessInfo.processInfo.environment["HOLI_MOBILE_SHELL_FIXTURE_RUN_ID"] ?? ""',
+          `"${runId}"`,
+        )
+        await writeFile(join(projectRoot, 'ShellAcceptanceTests.swift'), swift)
+        const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.test_action.xml_element.attributes['systemAttachmentLifetime']='keepAlways'; s.test_action.xml_element.attributes['preferredScreenCaptureFormat']='video'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
+        await writeFile(join(projectRoot, 'generate.rb'), ruby)
+        await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
+        const resultBundle = join(artifacts, 'results.xcresult')
+        await command(
+          'xcodebuild',
+          [
+            '-project',
+            project,
+            '-scheme',
+            'ShellAcceptance',
+            '-destination',
+            `id=${simulator}`,
+            '-resultBundlePath',
+            resultBundle,
+            '-derivedDataPath',
+            join(buildRoot, 'ui-derived'),
+            'CODE_SIGNING_ALLOWED=YES',
+            'CODE_SIGNING_REQUIRED=YES',
+            'CODE_SIGN_IDENTITY=-',
+            'CODE_SIGN_STYLE=Manual',
+            'DEVELOPMENT_TEAM=',
+            'PROVISIONING_PROFILE=',
+            'test',
+          ],
+          {
+            cwd: repository,
+            drainProcessGroup: true,
+            timeout: 60 * 60_000,
+            outputLimit: 256 * 1024,
+          },
+        )
+        await command(
+          'xcrun',
+          [
+            'xcresulttool',
+            'export',
+            'attachments',
+            '--path',
+            resultBundle,
+            '--output-path',
+            join(artifacts, 'captures'),
+          ],
+          { drainProcessGroup: true },
+        )
+        completed = true
+      },
+    )
+  } finally {
+    process.removeListener('SIGINT', interrupt)
+    process.removeListener('SIGTERM', interrupt)
+    if (!completed)
+      await receipt('failure.json', { runId, provenance, cleanupResult, status: 'failed' })
+  }
+  await receipt('evidence.json', {
+    runId,
+    status: 'passed',
+    provenance,
+    buildCommands: receipts,
+    finalOwnedCleanup: cleanupResult,
+    artifacts,
+  })
+  process.stdout.write(`Shell acceptance evidence: ${artifacts}\n`)
+  return artifacts
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  runShellSimulator().catch((error) => {
+    console.error(error)
+    process.exitCode = 1
+  })
+}
