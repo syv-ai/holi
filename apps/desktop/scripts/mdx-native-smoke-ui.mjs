@@ -114,6 +114,22 @@ export function createMdxSmokeUi(signal) {
       await dispatch(type, { button: 'left', clickCount: 1 })
   }
 
+  async function clickPointerAtCurrentTarget(
+    page,
+    resolveTarget,
+    deadline = performance.now() + interactionMs,
+  ) {
+    for (;;) {
+      const target = await untilDeadline(resolveTarget, deadline, 'pointer target')
+      try {
+        await clickPointerAt(page, target.point, target.hitTest, deadline)
+        return
+      } catch (error) {
+        if (error?.code !== 'NATIVE_TARGET_MOVED') throw error
+      }
+    }
+  }
+
   async function findInFile(page, text, deadline = performance.now() + interactionMs) {
     const hitEditor = (point = null) =>
       page.evaluate(`(() => {
@@ -199,6 +215,7 @@ export function createMdxSmokeUi(signal) {
     untilDeadline,
     waitFor,
     clickPointerAt,
+    clickPointerAtCurrentTarget,
     findInFile,
     cleanDiagnostics,
     settledPaint,
