@@ -14,15 +14,38 @@ import { createManagedGitFixture } from './managed-git-fixture.mjs'
 const cwd = fileURLToPath(new URL('..', import.meta.url))
 const bundleId = 'ai.syv.holi.compatibility'
 
+export function validateRequestedTests(resultJson, requestedTests) {
+  const nodes = []
+  const collect = (value) => {
+    if (!value || typeof value !== 'object') return
+    if (Array.isArray(value)) return value.forEach(collect)
+    if (typeof value.name === 'string') nodes.push(value)
+    for (const child of Object.values(value)) collect(child)
+  }
+  collect(typeof resultJson === 'string' ? JSON.parse(resultJson) : resultJson)
+  const outcomes = requestedTests.map((test) => ({
+    test,
+    passed: nodes.some((node) => node.name === test && node.result === 'Passed'),
+  }))
+  const missing = outcomes.filter(({ passed }) => !passed).map(({ test }) => test)
+  assert.deepEqual(missing, [], `Requested XCTest selector did not pass: ${missing.join(', ')}`)
+  return outcomes
+}
+
 async function runShellSimulator() {
   assert.equal(process.platform, 'darwin', 'Shell acceptance requires macOS and Xcode')
   const runId = randomUUID()
   const repository = await realpath(
     await runCommand('git', ['rev-parse', '--show-toplevel'], { cwd }),
   )
-  const artifacts = await mkdtemp('/tmp/holi-shell-1034-evidence-')
+  const artifacts = process.env.HOLI_IOS_ARTIFACTS ?? (await mkdtemp('/tmp/holi-shell-evidence-'))
+  const privateArtifacts =
+    process.env.HOLI_IOS_PRIVATE ?? (await mkdtemp('/tmp/holi-shell-private-'))
+  await mkdir(artifacts, { recursive: true, mode: 0o700 })
+  await mkdir(privateArtifacts, { recursive: true, mode: 0o700 })
   assert.ok(resolve(artifacts).startsWith('/tmp/'))
-  const buildRoot = `/tmp/holi-shell-1034-build-${runId}`
+  assert.ok(resolve(privateArtifacts).startsWith('/tmp/'))
+  const buildRoot = `/tmp/holi-shell-build-${runId}`
   const receipts = []
   const signalController = new AbortController()
   const interrupt = () => signalController.abort(new Error('Shell acceptance interrupted'))
@@ -46,11 +69,11 @@ async function runShellSimulator() {
         runId,
         cwd,
         signal: signalController.signal,
-        workBudgetMs: 60 * 60_000,
-        finalizationBudgetMs: 2 * 60_000,
+        workBudgetMs: Number(process.env.HOLI_IOS_WORK_BUDGET_MS ?? 60 * 60_000),
+        finalizationBudgetMs: Number(process.env.HOLI_IOS_FINALIZATION_BUDGET_MS ?? 2 * 60_000),
         artifacts,
         writeReceipt: (value) => receipt('whole-run-cleanup.json', value),
-        finalize: async ({ cleanup, command }) => {
+        finalize: async ({ cleanup, command, resources }) => {
           finalizationCommand = command
           if (device) {
             await cleanup('owned-simulator', async () => {
@@ -64,6 +87,8 @@ async function runShellSimulator() {
             })
           }
           await cleanup('owned-build-and-project', async () => {
+            if (resources.some(({ status }) => status !== 'confirmed'))
+              throw new Error('Owned build retained because process drainage is unconfirmed')
             await rm(buildRoot, { recursive: true, force: true })
           })
         },
@@ -83,12 +108,14 @@ async function runShellSimulator() {
         ).runtimes
         const deviceType =
           process.env.HOLI_IOS_DEVICE_TYPE ?? 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'
+        const requestedRuntime = process.env.HOLI_IOS_RUNTIME
         const runtime = runtimes
           .filter(
             (item) =>
               item.isAvailable &&
               item.platform === 'iOS' &&
               Number(item.version.split('.')[0]) >= 26 &&
+              (!requestedRuntime || item.identifier === requestedRuntime) &&
               item.supportedDeviceTypes.some((type) => type.identifier === deviceType),
           )
           .sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0]
@@ -97,6 +124,7 @@ async function runShellSimulator() {
         fixture = await createManagedGitFixture(buildRoot)
         const missingEndpoint = await fixture.addRemote('fixture/missing')
         const cancelEndpoint = await fixture.addRemote('fixture/cancel')
+        const partialEndpoint = await fixture.addRemote('fixture/partial', { partial: true })
         const app = await buildCredentialApp({
           root: buildRoot,
           sourceHead,
@@ -166,6 +194,7 @@ async function runShellSimulator() {
               'fixture/vault': fixture.endpoint,
               'fixture/missing': missingEndpoint,
               'fixture/cancel': cancelEndpoint,
+              'fixture/partial': partialEndpoint,
             },
           }),
           { mode: 0o600 },
@@ -275,7 +304,34 @@ async function runShellSimulator() {
             },
           },
           {
-            name: 'phase-3-missing-branch',
+            name: 'phase-3-partial-pack-recovery',
+            tests: ['testPartialPackFailurePreservesSavedVault'],
+            after: async () => {
+              const failedRequest = fixture.requests.find(
+                (item) =>
+                  item.path === '/fixture/partial.git/git-upload-pack' && item.authenticated,
+              )
+              assert.ok(failedRequest, 'Truncated pack did not reach native clone transport')
+              const target = join(appData, 'vaults', 'fixture', 'partial')
+              await assert.rejects(realpath(target), { code: 'ENOENT' })
+              await receipt('partial-pack-failure.json', {
+                authenticatedUploadPack: true,
+                checkoutPublished: false,
+              })
+              fixture.setTransport('fixture/partial', 'normal')
+            },
+          },
+          {
+            name: 'phase-3b-partial-pack-retry',
+            tests: ['testPartialPackAcquisitionSucceedsAfterRetry'],
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'partial')
+              assert.equal(await realpath(checkout), checkout)
+              assert.equal(await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'), 'main')
+            },
+          },
+          {
+            name: 'phase-4-missing-branch',
             tests: ['testMissingBranchAcquisitionPreservesSavedVault'],
             after: async () => {
               const checkout = join(appData, 'vaults', 'fixture', 'missing')
@@ -350,57 +406,90 @@ async function runShellSimulator() {
         ]
         for (const phase of phases) {
           await phase.before?.()
-          const resultBundle = join(artifacts, `${phase.name}.xcresult`)
-          await command(
-            'xcodebuild',
-            [
-              '-project',
-              project,
-              '-scheme',
-              'ShellAcceptance',
-              '-destination',
-              `id=${simulator}`,
-              '-resultBundlePath',
-              resultBundle,
-              '-derivedDataPath',
-              join(buildRoot, 'ui-derived'),
-              'CODE_SIGNING_ALLOWED=YES',
-              'CODE_SIGNING_REQUIRED=YES',
-              'CODE_SIGN_IDENTITY=-',
-              'CODE_SIGN_STYLE=Manual',
-              'DEVELOPMENT_TEAM=',
-              'PROVISIONING_PROFILE=',
-              'test',
-              ...phase.tests.flatMap((test) => [
-                '-only-testing:ShellAcceptance/HoliShellAcceptance/' + test,
-              ]),
-            ],
-            {
-              cwd: repository,
-              drainProcessGroup: true,
-              timeout: 60 * 60_000,
-              outputLimit: 256 * 1024,
-            },
-          )
-          await phase.after?.()
+          const resultBundle = join(privateArtifacts, `${phase.name}.xcresult`)
+          let phaseError
+          try {
+            await command(
+              'xcodebuild',
+              [
+                '-project',
+                project,
+                '-scheme',
+                'ShellAcceptance',
+                '-destination',
+                `id=${simulator}`,
+                '-resultBundlePath',
+                resultBundle,
+                '-derivedDataPath',
+                join(buildRoot, 'ui-derived'),
+                'CODE_SIGNING_ALLOWED=YES',
+                'CODE_SIGNING_REQUIRED=YES',
+                'CODE_SIGN_IDENTITY=-',
+                'CODE_SIGN_STYLE=Manual',
+                'DEVELOPMENT_TEAM=',
+                'PROVISIONING_PROFILE=',
+                'test',
+                ...phase.tests.flatMap((test) => [
+                  '-only-testing:ShellAcceptance/HoliShellAcceptance/' + test,
+                ]),
+              ],
+              {
+                cwd: repository,
+                drainProcessGroup: true,
+                timeout: Number(process.env.HOLI_IOS_PHASE_TIMEOUT_MS ?? 60 * 60_000),
+                outputLimit: 256 * 1024,
+              },
+            )
+          } catch (error) {
+            phaseError = error
+          }
           const captures = join(artifacts, `${phase.name}-captures`)
-          await command(
+          try {
+            await command(
+              'xcrun',
+              [
+                'xcresulttool',
+                'export',
+                'attachments',
+                '--path',
+                resultBundle,
+                '--output-path',
+                captures,
+              ],
+              { drainProcessGroup: true },
+            )
+          } catch (error) {
+            if (!phaseError) phaseError = error
+          }
+          if (phaseError) {
+            await receipt(`${phase.name}-outcome.json`, {
+              phase: phase.name,
+              status: 'failed',
+              requestedTests: phase.tests,
+              captures,
+            })
+            throw phaseError
+          }
+          const testsJson = await command(
             'xcrun',
             [
               'xcresulttool',
-              'export',
-              'attachments',
+              'get',
+              'test-results',
+              'tests',
               '--path',
               resultBundle,
-              '--output-path',
-              captures,
+              '--format',
+              'json',
             ],
             { drainProcessGroup: true },
           )
+          const requestedTests = validateRequestedTests(testsJson, phase.tests)
+          await phase.after?.()
           await receipt(`${phase.name}-outcome.json`, {
             phase: phase.name,
             status: 'passed',
-            resultBundle,
+            requestedTests,
             captures,
           })
         }
@@ -410,8 +499,13 @@ async function runShellSimulator() {
   } finally {
     process.removeListener('SIGINT', interrupt)
     process.removeListener('SIGTERM', interrupt)
-    if (!completed)
-      await receipt('failure.json', { runId, provenance, cleanupResult, status: 'failed' })
+    if (!completed) {
+      try {
+        await receipt('failure.json', { runId, provenance, cleanupResult, status: 'failed' })
+      } catch (error) {
+        process.stderr.write(`Could not persist shell failure receipt: ${String(error)}\n`)
+      }
+    }
   }
   await receipt('evidence.json', {
     runId,
