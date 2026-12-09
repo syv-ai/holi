@@ -55,6 +55,39 @@ function shellFor(store: CredentialStore, fetch: DeviceAuthHttp, overrides = {})
 }
 
 describe('mobile shell model', () => {
+  it('discovers pushable repositories, requires a returned branch, and activates only after acquisition', async () => {
+    const store = memoryStore('token')
+    const repository = {
+      remote: 'owner/private',
+      owner: { login: 'owner', kind: 'user' as const },
+      private: true,
+      defaultBranch: 'missing',
+      canPush: true,
+    }
+    let activated: { remote: string; branch: string } | undefined
+    const { shell } = shellFor(store, async () => response(async () => deviceReply), {
+      listRepositories: async () => [
+        repository,
+        { ...repository, remote: 'owner/readonly', canPush: false },
+      ],
+      listBranches: async () => ['main'],
+      acquireVault: async (selection: { remote: string; branch: string }) => {
+        activated = selection
+        return selection
+      },
+    })
+    await shell.showRepositories()
+    await shell.chooseRepository('owner/readonly')
+    expect(shell.getState().screen).toBe('repositories')
+    await shell.chooseRepository('owner/private')
+    expect(shell.getState().branch).toBeUndefined()
+    await shell.acquireVault()
+    expect(activated).toBeUndefined()
+    shell.chooseBranch('main')
+    await shell.acquireVault()
+    expect(shell.getState().vault).toEqual({ remote: 'owner/private', branch: 'main' })
+  })
+
   it('finishes local reopening and reports its failure even when GitHub is cancelled', async () => {
     const reopened = deferred<{ remote: string; branch: string }>()
     const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {

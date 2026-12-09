@@ -10,6 +10,12 @@ export function createShellView(dependencies: ShellDependencies) {
         auth: 'idle',
         vault: null,
         vaultLoading: true,
+        screen: 'vaults',
+        remembered: [],
+        repositories: [],
+        branches: [],
+        discoveryLoading: false,
+        acquisitionLoading: false,
       })
       const model = createMobileShell(dependencies, (next) => {
         state.value = next
@@ -85,6 +91,99 @@ export function createShellView(dependencies: ShellDependencies) {
                     'vault-open',
                     () => void model.openVault?.(state.value.vault!),
                   )
+                : null,
+              ...state.value.remembered
+                .filter((selection) => selection.remote !== state.value.vault?.remote)
+                .map((selection) =>
+                  button(
+                    `Open ${selection.remote} (${selection.branch}) offline`,
+                    `vault-open-${selection.remote.replace('/', '-')}`,
+                    () => void model.openVault?.(selection),
+                  ),
+                ),
+              state.value.screen === 'vaults'
+                ? button('Add vault', 'vault-add', () => void model.showRepositories())
+                : null,
+              state.value.screen !== 'vaults'
+                ? button('Close picker', 'vault-picker-close', model.closePicker)
+                : null,
+              state.value.screen === 'repositories'
+                ? h('StackLayout', null, [
+                    label('GitHub repositories', 'repository-heading'),
+                    state.value.discoveryLoading
+                      ? h('ActivityIndicator', { busy: true, automationText: 'repository-loading' })
+                      : null,
+                    state.value.discoveryError
+                      ? label(state.value.discoveryError, 'repository-error')
+                      : null,
+                    state.value.discoveryError
+                      ? button(
+                          'Refresh repositories',
+                          'repository-refresh',
+                          () => void model.showRepositories(),
+                        )
+                      : null,
+                    ...state.value.repositories.map((repo) =>
+                      button(
+                        `${repo.remote} · ${repo.private ? 'Private' : 'Public'}${repo.canPush ? '' : ' · Read only'}`,
+                        `repository-${repo.remote.replace('/', '-')}`,
+                        () => void model.chooseRepository(repo.remote),
+                      ),
+                    ),
+                    !state.value.discoveryLoading &&
+                    !state.value.discoveryError &&
+                    state.value.repositories.length === 0
+                      ? label('No repositories found. Refresh to try again.', 'repository-empty')
+                      : null,
+                  ])
+                : null,
+              state.value.screen === 'branches'
+                ? h('StackLayout', null, [
+                    button('Back to repositories', 'branch-back', model.backToRepositories),
+                    label(`Branches for ${state.value.repository?.remote ?? ''}`, 'branch-heading'),
+                    state.value.discoveryLoading
+                      ? h('ActivityIndicator', { busy: true, automationText: 'branch-loading' })
+                      : null,
+                    state.value.discoveryError
+                      ? label(state.value.discoveryError, 'branch-error')
+                      : null,
+                    state.value.discoveryError
+                      ? button(
+                          'Refresh branches',
+                          'branch-refresh',
+                          () =>
+                            state.value.repository &&
+                            void model.chooseRepository(state.value.repository.remote),
+                        )
+                      : null,
+                    ...state.value.branches.map((branch) =>
+                      button(
+                        `${branch}${state.value.branch === branch ? ' ✓' : ''}`,
+                        `branch-${branch}`,
+                        () => model.chooseBranch(branch),
+                      ),
+                    ),
+                    !state.value.discoveryLoading && state.value.branches.length === 0
+                      ? label('No branches found. Refresh to try again.', 'branch-empty')
+                      : null,
+                    state.value.acquisitionError
+                      ? label(state.value.acquisitionError, 'acquisition-error')
+                      : null,
+                    state.value.acquisitionLoading
+                      ? button('Cancel acquisition', 'acquisition-cancel', model.cancelAcquisition)
+                      : h('Button', {
+                          text: 'Acquire vault',
+                          automationText: 'acquisition-start',
+                          isEnabled: Boolean(state.value.branch) && !state.value.discoveryLoading,
+                          onTap: () => void model.acquireVault(),
+                        }),
+                    state.value.acquisitionLoading
+                      ? h('ActivityIndicator', {
+                          busy: true,
+                          automationText: 'acquisition-loading',
+                        })
+                      : null,
+                  ])
                 : null,
             ]),
           ]),
