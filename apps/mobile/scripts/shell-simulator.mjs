@@ -228,6 +228,10 @@ async function runShellSimulator() {
         await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
         const phases = [
           {
+            name: 'phase-0-picker-recovery-states',
+            tests: ['testPickerRecoveryStates'],
+          },
+          {
             name: 'phase-1-shell-and-picker',
             tests: [
               'testDefaultLaunchIsShell',

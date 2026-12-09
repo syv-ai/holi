@@ -83,6 +83,61 @@ final class HoliShellAcceptance: XCTestCase {
         capture("native-sign-out-survives-relaunch")
     }
 
+    func testPickerRecoveryStates() {
+        let modes = ["empty", "empty-branches", "error-once", "forbidden", "rate-limited", "expired", "delayed"]
+        for mode in modes {
+            app.terminate()
+            app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = mode
+            app.launch()
+            XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
+            signIn()
+            app.buttons["vault-add"].tap()
+            let heading = app.staticTexts["repository-heading"]
+            XCTAssertTrue(heading.waitForExistence(timeout: 30))
+
+            switch mode {
+            case "empty":
+                XCTAssertTrue(app.staticTexts["repository-empty"].waitForExistence(timeout: 30))
+                XCTAssertTrue(app.buttons["repository-refresh"].isEnabled)
+                capture("picker-recovery-empty-repositories")
+            case "empty-branches":
+                let repository = app.buttons["repository-fixture-vault"]
+                XCTAssertTrue(repository.waitForExistence(timeout: 30))
+                swipeUntilHittable(repository)
+                repository.tap()
+                XCTAssertTrue(app.staticTexts["branch-empty"].waitForExistence(timeout: 30))
+                XCTAssertTrue(app.buttons["branch-refresh"].isEnabled)
+                XCTAssertFalse(app.buttons["acquisition-start"].isEnabled)
+                capture("picker-recovery-empty-branches")
+            case "error-once":
+                XCTAssertTrue(app.staticTexts["repository-error"].waitForExistence(timeout: 30))
+                app.buttons["repository-refresh"].tap()
+                XCTAssertTrue(app.buttons["repository-fixture-vault"].waitForExistence(timeout: 30))
+                capture("picker-recovery-repository-retry")
+            case "forbidden", "rate-limited", "expired":
+                XCTAssertTrue(app.staticTexts["repository-error"].waitForExistence(timeout: 30))
+                XCTAssertTrue(app.buttons["repository-refresh"].isEnabled)
+                XCTAssertTrue(app.buttons["github-sign-out"].exists)
+                capture("picker-recovery-\\(mode)")
+            case "delayed":
+                XCTAssertTrue(app.otherElements["repository-loading"].waitForExistence(timeout: 10))
+                app.buttons["vault-picker-close"].tap()
+                let headingReturns = XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "exists == true"),
+                    object: heading,
+                )
+                headingReturns.isInverted = true
+                XCTAssertEqual(XCTWaiter.wait(for: [headingReturns], timeout: 3), .completed)
+                XCTAssertTrue(app.buttons["vault-add"].exists)
+                capture("picker-recovery-delayed-closed")
+            default:
+                XCTFail("Unexpected picker fixture mode")
+            }
+        }
+        if app.buttons["vault-picker-close"].exists { app.buttons["vault-picker-close"].tap() }
+        if app.buttons["github-sign-out"].exists { app.buttons["github-sign-out"].tap() }
+    }
+
     func testPickerAcquiresPagedRepositoryAndBranch() {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "picker"
         app.launch()
