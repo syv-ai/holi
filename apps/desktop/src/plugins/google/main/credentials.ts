@@ -121,32 +121,40 @@ export function createClientStore(path: string, storage: SafeStorageLike): Googl
   }
 
   async function payload(): Promise<StoredClients> {
-    const text = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return null
-      throw error
-    })
-    if (text === null) return { legacy: null, vaults: {} }
-    const envelope: unknown = JSON.parse(text)
-    if (!isEnvelope(envelope)) throw new Error('Unreadable Google client store')
-    const raw = JSON.parse(storage.decryptString(Buffer.from(envelope.data, 'base64')))
-    if (envelope.v === 1) return { legacy: parseClient(raw), vaults: {} }
-    if (envelope.v !== CLIENT_VERSION || raw === null || typeof raw !== 'object') {
-      throw new Error('Unreadable Google client store')
-    }
-    const value = raw as Record<string, unknown>
-    const vaults: Record<string, GoogleClient | null> = {}
-    if (value.vaults === null || typeof value.vaults !== 'object' || Array.isArray(value.vaults)) {
-      throw new Error('Unreadable Google client store')
-    }
-    for (const [remote, client] of Object.entries(value.vaults)) {
-      if (client === null) vaults[remote] = null
-      else {
-        const parsed = parseClient(client)
-        if (!parsed) throw new Error('Unreadable Google client store')
-        vaults[remote] = parsed
+    try {
+      const text = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      if (text === null) return { legacy: null, vaults: {} }
+      const envelope: unknown = JSON.parse(text)
+      if (!isEnvelope(envelope)) throw new Error('Unreadable Google client store')
+      const raw = JSON.parse(storage.decryptString(Buffer.from(envelope.data, 'base64')))
+      if (envelope.v === 1) return { legacy: parseClient(raw), vaults: {} }
+      if (envelope.v !== CLIENT_VERSION || raw === null || typeof raw !== 'object') {
+        throw new Error('Unreadable Google client store')
       }
+      const value = raw as Record<string, unknown>
+      const vaults: Record<string, GoogleClient | null> = {}
+      if (
+        value.vaults === null ||
+        typeof value.vaults !== 'object' ||
+        Array.isArray(value.vaults)
+      ) {
+        throw new Error('Unreadable Google client store')
+      }
+      for (const [remote, client] of Object.entries(value.vaults)) {
+        if (client === null) vaults[remote] = null
+        else {
+          const parsed = parseClient(client)
+          if (!parsed) throw new Error('Unreadable Google client store')
+          vaults[remote] = parsed
+        }
+      }
+      return { legacy: parseClient(value.legacy), vaults }
+    } catch {
+      throw new Error('the Google client store could not be read, decrypted, or parsed')
     }
-    return { legacy: parseClient(value.legacy), vaults }
   }
 
   async function save(value: StoredClients): Promise<void> {

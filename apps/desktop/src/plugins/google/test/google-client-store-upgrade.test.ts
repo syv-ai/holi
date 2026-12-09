@@ -54,6 +54,30 @@ it('restores a historical v1 encrypted own client and keeps it selected for its 
   expect(resolveClient(restored).source).toBe('own')
 })
 
+it.each(['read', 'readVault', 'hasVault'] as const)(
+  'keeps decrypted client payloads out of %s failures',
+  async (operation) => {
+    const directory = await mkdtemp(join(tmpdir(), 'holi-client-private-error-'))
+    directories.push(directory)
+    const path = join(directory, 'google-client.enc')
+    const privateText = 'S3cr3t'
+    await writeFile(
+      path,
+      JSON.stringify({
+        v: 1,
+        data: storage.encryptString(privateText).toString('base64'),
+      }),
+    )
+    const before = await readFile(path, 'utf8')
+    const store = createClientStore(path, storage)
+    const failure = await store[operation]('synthetic/vault').catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).not.toContain(privateText)
+    expect((failure as Error).cause).toBeUndefined()
+    expect(await readFile(path, 'utf8')).toBe(before)
+  },
+)
+
 it('preserves a legacy grant when the own-client store is temporarily unreadable', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'holi-client-recovery-'))
   directories.push(directory)
