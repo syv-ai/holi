@@ -10,6 +10,10 @@
  * - code work with no task: a new Dash task in the item's own project, told
  *   the person's word and Radar's brief; with no project to suggest, the
  *   start dialog asks which, and the task stays until it starts;
+ * - a workflow step that happens away from Dash (the dev preview, the pull
+ *   request, the deploy): that place, as main resolves it (`radar.where`,
+ *   which starts the preview's service when it is not running), in the
+ *   system's browser; a word runs as a background command;
  * - anything else: it opens where it lives (a mail in Mail, a note in its
  *   tab, a chase as a message to whom it waits on), and a word runs as a
  *   background command so an agent acts on it.
@@ -21,7 +25,7 @@
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useRef } from 'react'
 import { toast } from 'sonner'
-import { activeRemoteAtom } from '@/plugin-api'
+import { activeRemoteAtom, openExternal } from '@/plugin-api'
 import { briefOf } from '../../shared/brief'
 import { dashReturnKey, sendRouteOf } from '../../shared/focus'
 import type { Item } from '../../shared/rank'
@@ -36,6 +40,32 @@ import { useDismissed, useSent } from './state'
 function briefed(word: string, item: Item): string {
   const brief = briefOf(item).trim()
   return word === '' ? brief : `${word}\n\n${brief}`
+}
+
+/** Go to where the item's step happens; false when it could not be opened. */
+export function useGoToPlace(): (item: Item) => Promise<boolean> {
+  const remote = useAtomValue(activeRemoteAtom)
+  const startDash = useStartDash()
+  const openTask = useOpenTask()
+  return async (item) => {
+    const place = item.flow?.place ?? null
+    if (place === null || place.kind === 'source') {
+      openTask(item)
+      return true
+    }
+    if (place.kind === 'dash') return startDash(item)
+    if (remote === null) return false
+    try {
+      const where = await radarCap.where(remote, { id: item.id })
+      if (where.kind === 'url') openExternal(where.url)
+      else if (where.kind === 'dash') return await startDash(item)
+      else openTask(item)
+      return true
+    } catch (e) {
+      toast(`Could not open where its step happens: ${message(e)}`, { description: item.title })
+      return false
+    }
+  }
 }
 
 /** Open a task where it lives without sending it: its place, its Dash task,
@@ -61,6 +91,7 @@ export function useSendTask(): (item: Item, word: string) => Promise<void> {
   const clarify = useSetAtom(clarifyAtom)
   const { mark, unmark } = useSent()
   const { dismiss } = useDismissed()
+  const goTo = useGoToPlace()
   // The tasks being sent now: a second press waits for the first.
   const sending = useRef(new Set<string>())
 
@@ -75,6 +106,18 @@ export function useSendTask(): (item: Item, word: string) => Promise<void> {
     const ran = word === '' ? true : await commands.run(item, word)
     if (ran) {
       toast(word === '' ? 'Opened where it lives' : 'Radar is on it', {
+        description: item.title,
+        action: { label: 'Show it again', onClick: () => unmark(item.id) },
+      })
+    }
+    return ran
+  }
+
+  const toPlace = async (item: Item, word: string): Promise<boolean> => {
+    if (!(await goTo(item))) return false
+    const ran = word === '' ? true : await commands.run(item, word)
+    if (ran) {
+      toast(word === '' ? 'Opened where its step happens' : 'Radar is on it', {
         description: item.title,
         action: { label: 'Show it again', onClick: () => unmark(item.id) },
       })
@@ -120,11 +163,13 @@ export function useSendTask(): (item: Item, word: string) => Promise<void> {
       const ok =
         route.to === 'source'
           ? await toSource(item, said)
-          : route.to === 'dash-new'
-            ? await toNewDash(item, said)
-            : said !== '' && task !== undefined
-              ? await startDash(item, { task, prompt: said })
-              : await startDash(item)
+          : route.to === 'place'
+            ? await toPlace(item, said)
+            : route.to === 'dash-new'
+              ? await toNewDash(item, said)
+              : said !== '' && task !== undefined
+                ? await startDash(item, { task, prompt: said })
+                : await startDash(item)
       if (!ok) unmark(item.id)
     } finally {
       sending.current.delete(item.id)

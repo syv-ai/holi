@@ -53,9 +53,10 @@ export function ballCounts(view: RadarView, keep: (i: Item) => boolean = () => t
   const later = only(view.later)
   const open = [...now, ...next, ...followUps, ...waiting, ...later]
   const state = (i: Item): string => dashStateOf(i) ?? ''
-  const withAgent = (i: Item): boolean => AT_WORK.includes(state(i))
+  // A workflow step an agent is at is the agent's, whatever Dash says.
+  const withAgent = (i: Item): boolean => i.flow?.ball === 'agent' || AT_WORK.includes(state(i))
   return {
-    onMe: [...now, ...next].filter((i) => !withAgent(i)).length,
+    onMe: [...now, ...next].filter((i) => !withAgent(i) && i.flow?.ball !== 'world').length,
     asked: open.filter((i) => ASKS.includes(state(i))).length,
     agents: open.filter(withAgent).length,
     others: [...waiting, ...followUps].filter((i) => !withAgent(i)).length,

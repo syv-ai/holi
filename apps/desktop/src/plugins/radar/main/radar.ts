@@ -29,6 +29,7 @@ import { caseViews, withCaseFronts, type CaseFile, type CaseView } from '../shar
 import { finishedCloses } from '../shared/progress'
 import { EMPTY_CONFIG, projectOf, type RadarConfig } from '../shared/projects'
 import { rank, viewItems, withWakes, type Item, type RadarView } from '../shared/rank'
+import { flowStateOf, type Evidence, type WorkflowState } from '../shared/workflow'
 import {
   ACTIONS_KEPT,
   blockedText,
@@ -70,6 +71,7 @@ import { mergeAttention } from './attention'
 import type { Collector } from './collectors/types'
 import type { Writing } from './task-writer'
 import type { Triage, TriageStatus } from './triage'
+import type { Flows } from './workflows'
 
 /** How many sweeps a source may miss before it reads as stale. */
 const STALE_AFTER = 3
@@ -178,6 +180,9 @@ export interface RadarDeps {
   done?(itemId: string, reason: string): Promise<void>
   /** Adds lines to the vault's record of finished work (`shared/done-log.ts`). */
   logDone?(lines: DoneLine[]): Promise<void>
+  /** The workflows: what Radar sees of each item's work, and its steps
+   *  moved on after each sweep (`workflows.ts`). */
+  flows?: Flows
   log(message: string): void
 }
 
@@ -212,8 +217,33 @@ export interface Radar {
   /** Close items of Radar's own reading that later work settled (the
    *  tidy-up), each with its evidence and the item it goes on as. */
   overtaken(closes: readonly { item: Item; reason: string; into?: string }[]): Promise<RadarPayload>
-  /** What an item is in Radar's own state now, to put back on undo. */
-  print(itemId: string): Promise<ItemPrint>
+  /** What an item is in Radar's own state now, to put back on undo; with
+   *  its workflow step for a change to that. */
+  print(itemId: string, keep?: { workflow?: boolean }): Promise<ItemPrint>
+  /** The workflow step an item is at, as stored, and what Radar sees of
+   *  its work now. */
+  workflowOf(item: Item): Promise<{ state: WorkflowState | undefined; evidence: Evidence }>
+  /** Change an item's workflow step: null takes it back to its default.
+   *  `change` sees every item's workflow as stored, and may throw to write
+   *  nothing (a step already started by an earlier click). */
+  setWorkflow(
+    itemId: string,
+    change: (
+      was: WorkflowState | undefined,
+      all: Readonly<Record<string, WorkflowState>>,
+    ) => WorkflowState | null,
+  ): Promise<RadarPayload>
+  /** Work Radar saw merged, closed as Radar's own close (reason Merged, the
+   *  record saying by Radar), its Dash task `task` archived first when
+   *  given; a receipt by Radar undoes both. Throws, nothing closed, when
+   *  Dash refused. */
+  finishFlow(
+    item: Item,
+    task: string | undefined,
+    archive: (task: string) => Promise<void>,
+  ): Promise<void>
+  /** Move every item's step on now, as after a sweep. */
+  flowPass(): Promise<void>
   /** An item's title as Radar would show it, snoozed or not. */
   titleOf(itemId: string): Promise<string | undefined>
   /** The person's correction of an item, or null to take it back. */
@@ -280,10 +310,17 @@ export function createRadar(deps: RadarDeps): Radar {
   const config = async (): Promise<RadarConfig> =>
     deps.config === undefined ? EMPTY_CONFIG : deps.config().catch(() => EMPTY_CONFIG)
 
+  /** The ranked view, each item with its workflow step. */
+  function ranking(state: RadarState, now: number, cfg: RadarConfig): RadarView {
+    const plain = rank(state, now, cfg)
+    if (deps.flows === undefined) return plain
+    return rank(state, now, cfg, deps.flows.flows(allItems(plain), state))
+  }
+
   async function payloadOf(state: RadarState): Promise<RadarPayload> {
     const now = deps.now()
     const cfg = await config()
-    const ranked = rank(state, now, cfg)
+    const ranked = ranking(state, now, cfg)
     const items = allItems(ranked)
     const byItem = new Map(items.map((i) => [i.id, i]))
     const files = deps.cases === undefined ? [] : await deps.cases()
@@ -476,6 +513,19 @@ export function createRadar(deps: RadarDeps): Radar {
         )
       changed()
     }
+    await flowPass()
+  }
+
+  /** Every item's workflow step moved on as far as what Radar sees takes
+   *  it, and what it starts itself started (`workflows.ts`). */
+  async function flowPass(): Promise<void> {
+    if (deps.flows === undefined || disposed) return
+    try {
+      const state = await deps.store.read()
+      if (await deps.flows.pass(allItems(rank(state, deps.now(), await config())))) changed()
+    } catch (e) {
+      deps.log(`Radar: workflows: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   /** An item whose Dash task was archived in Dash is done here too: closed
@@ -603,6 +653,13 @@ export function createRadar(deps: RadarDeps): Radar {
     await logged(change)
     changed()
     return payloadOf(await deps.store.read())
+  }
+
+  async function record(action: Omit<Action, 'id' | 'at'>): Promise<Receipt> {
+    const kept: Action = { ...action, id: shortId(), at: new Date(deps.now()).toISOString() }
+    await deps.store.update((s) => ({ ...s, actions: [...s.actions, kept].slice(-ACTIONS_KEPT) }))
+    changed()
+    return receiptOf(kept)
   }
 
   return {
@@ -745,7 +802,21 @@ export function createRadar(deps: RadarDeps): Radar {
         )
       })
     },
-    print: async (itemId) => printOf(await deps.store.read(), itemId),
+    print: async (itemId, keep) => printOf(await deps.store.read(), itemId, keep),
+    async workflowOf(item) {
+      const state = await deps.store.read()
+      return {
+        state: flowStateOf(item, state.workflows[item.id]),
+        evidence: deps.flows === undefined ? {} : deps.flows.evidence(item, state),
+      }
+    },
+    setWorkflow: (itemId, change) =>
+      update((s) => {
+        const { [itemId]: was, ...rest } = s.workflows
+        const next = change(was, s.workflows)
+        return { ...s, workflows: next === null ? rest : { ...rest, [itemId]: next } }
+      }),
+    flowPass,
     async titleOf(itemId) {
       const state = await deps.store.read()
       // Unsnoozed for the look: a snoozed item is not in the view.
@@ -758,11 +829,60 @@ export function createRadar(deps: RadarDeps): Radar {
         const { [itemId]: _old, ...rest } = s.corrections
         return { ...s, corrections: correction === null ? rest : { ...rest, [itemId]: correction } }
       }),
-    async record(action) {
-      const kept: Action = { ...action, id: shortId(), at: new Date(deps.now()).toISOString() }
-      await deps.store.update((s) => ({ ...s, actions: [...s.actions, kept].slice(-ACTIONS_KEPT) }))
-      changed()
-      return receiptOf(kept)
+    record,
+    async finishFlow(item, task, archive) {
+      const print = printOf(await deps.store.read(), item.id)
+      const at = new Date(deps.now()).toISOString()
+      const markLink = (closed: string | undefined) => (s: RadarState) => {
+        const link = s.dashLinks[item.id]
+        if (link === undefined) return s
+        const { closed: _was, ...rest } = link
+        return {
+          ...s,
+          dashLinks: {
+            ...s.dashLinks,
+            [item.id]: closed === undefined ? rest : { ...rest, closed },
+          },
+        }
+      }
+      if (task !== undefined) {
+        // Marked first, so the task gone from Dash is not read as the
+        // person archiving it there (`closeArchived`).
+        const was = (await deps.store.read()).dashLinks[item.id]?.closed
+        await deps.store.update(markLink(at))
+        try {
+          await archive(task)
+        } catch (e) {
+          await deps.store.update(markLink(was))
+          throw e
+        }
+      }
+      await logged((s) =>
+        applyOverride(
+          s,
+          item.id,
+          {
+            kind: 'done',
+            version: item.version,
+            title: item.title,
+            source: item.source,
+            reason: 'Merged',
+            settled: {},
+          },
+          deps.now(),
+        ),
+      )
+      await record({
+        by: 'radar',
+        verb: 'done',
+        text: `Closed “${item.title}”: its pull request merged`,
+        itemId: item.id,
+        undoable: true,
+        print,
+        ...(task === undefined
+          ? {}
+          : { file: { kind: 'dash-restore' as const, itemId: item.id, task } }),
+      })
     },
     receipts: async (limit) => receiptsOf((await deps.store.read()).actions, limit),
     action: async (id) => (await deps.store.read()).actions.find((a) => a.id === id),

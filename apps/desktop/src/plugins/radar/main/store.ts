@@ -69,6 +69,7 @@ function parseState(raw: unknown): RadarState {
     corrections: pick('corrections'),
     asks: list('asks'),
     actions: list('actions'),
+    workflows: pick('workflows'),
     ...(typeof raw['keptAt'] === 'string' ? { keptAt: raw['keptAt'] } : {}),
   }
 }

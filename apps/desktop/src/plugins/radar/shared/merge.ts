@@ -89,7 +89,13 @@ function prune(state: RadarState, now: number): RadarState {
   )
   // A question about no one item stands until it is answered.
   const asks = state.asks.filter((a) => a.itemId === undefined || kept(a.itemId, a.at))
-  return { ...state, verdicts, triageTries, overrides, corrections, asks }
+  // A step outlives its item as the person's word does: it may come back.
+  const workflows = Object.fromEntries(
+    Object.entries(state.workflows).filter(([id, w]) =>
+      kept(id, w.history.at(-1)?.at ?? w.steered?.at ?? new Date(0).toISOString()),
+    ),
+  )
+  return { ...state, verdicts, triageTries, overrides, corrections, asks, workflows }
 }
 
 /** A message's text is kept only until triage has read that version. */

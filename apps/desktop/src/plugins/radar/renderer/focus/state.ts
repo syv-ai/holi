@@ -2,12 +2,15 @@
  * What Focus itself keeps (docs/features/radar.md, Focus): the tasks the
  * person sent this run, which stay out of the open slots until they come
  * back; the returns they dismissed, kept on this machine per vault so the
- * same return does not stand again; and which open task is expanded.
+ * same return does not stand again; the workflow step each item was last
+ * seen at, so a step that moves comes back once; and which open task is
+ * expanded.
  */
 import { atom, useAtom, useAtomValue } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
+import { useCallback } from 'react'
 import { activeRemoteAtom } from '@/plugin-api'
-import type { Sent } from '../../shared/focus'
+import { flowKey, sameSeen, type SeenSteps, type Sent } from '../../shared/focus'
 import type { Item } from '../../shared/rank'
 
 /** The tasks sent from Focus, per vault by remote, then by item id. Not
@@ -79,6 +82,61 @@ export function useDismissed(): {
         return { ...(typeof s === 'object' && s !== null ? s : {}), [remote]: next }
       })
     },
+  }
+}
+
+/** As kept: read only through `useSeenSteps`, which checks it. */
+const storedStepsAtom = atomWithStorage<unknown>('holi:radar:focusSteps', {})
+
+const NO_STEPS: SeenSteps = {}
+
+/** The open vault's seen steps, as kept: whatever is not a map of keys
+ *  reads as none. */
+function stepsOf(stored: unknown, remote: string | null): SeenSteps {
+  if (remote === null || typeof stored !== 'object' || stored === null) return NO_STEPS
+  const map = (stored as Record<string, unknown>)[remote]
+  if (typeof map !== 'object' || map === null) return NO_STEPS
+  return Object.fromEntries(
+    Object.entries(map).filter((e): e is [string, string] => typeof e[1] === 'string'),
+  )
+}
+
+/** The workflow steps last seen in the open vault (`shared/focus.ts`,
+ *  `seenStepsOf`); keeping a new set, and marking items seen at the step
+ *  they are at, as after the person's own steering. */
+export function useSeenSteps(): {
+  seen: SeenSteps
+  keep: (next: SeenSteps) => void
+  see: (items: readonly Item[]) => void
+} {
+  const remote = useAtomValue(activeRemoteAtom)
+  const [stored, setStored] = useAtom(storedStepsAtom)
+  // Stable, so an effect can keep what it saw without running again.
+  const update = useCallback(
+    (f: (had: SeenSteps) => SeenSteps): void => {
+      if (remote === null) return
+      setStored((s: unknown) => {
+        const had = stepsOf(s, remote)
+        const next = f(had)
+        if (sameSeen(had, next)) return s
+        return { ...(typeof s === 'object' && s !== null ? s : {}), [remote]: next }
+      })
+    },
+    [remote, setStored],
+  )
+  const keep = useCallback((next: SeenSteps) => update(() => next), [update])
+  return {
+    seen: stepsOf(stored, remote),
+    keep,
+    see: (items) =>
+      update((had) => {
+        const next = { ...had }
+        for (const i of items) {
+          const key = flowKey(i)
+          if (key !== null) next[i.id] = key
+        }
+        return next
+      }),
   }
 }
 

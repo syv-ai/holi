@@ -1,19 +1,23 @@
 /**
  * Focus (shared/focus.ts): which tasks are open and in what order, the slot
- * limit, the scope, what an agent is at or the person sent staying out;
- * where a task goes when sent; and what came back, newest first, less what
- * was dismissed.
+ * limit, the scope, what an agent is at or the person sent staying out, a
+ * workflow step open only while it is the person's; where a task goes when
+ * sent; and what came back, newest first, less what was dismissed, a
+ * workflow step that came back to the person among it, once.
  */
 import { describe, expect, it } from 'vitest'
 import {
   OPEN_SLOTS,
   dashReturnKey,
+  flowKey,
   openTasksOf,
   returnsOf,
+  seenStepsOf,
   sendRouteOf,
   type FocusSource,
 } from '../shared/focus'
 import type { Item, RadarView } from '../shared/rank'
+import type { Ball, FlowView, PlaceKind, StepId } from '../shared/workflow'
 
 const item = (id: string, over: Partial<Item> = {}): Item => ({
   id,
@@ -52,6 +56,34 @@ const radar = (over: Partial<RadarView> = {}, today: Item[] | null = null): Focu
   view: view(over),
   today,
 })
+
+const STEPS: { id: StepId; title: string }[] = [
+  { id: 'build', title: 'Build' },
+  { id: 'review', title: 'Review' },
+  { id: 'test', title: 'Test' },
+  { id: 'pr', title: 'Pull request' },
+  { id: 'merge', title: 'Merge' },
+  { id: 'deploy', title: 'Deploy' },
+]
+
+/** A code-change step, as main draws it. */
+const flow = (step: StepId, ball: Ball, over: Partial<FlowView> = {}): FlowView => {
+  const index = STEPS.findIndex((s) => s.id === step)
+  const place: PlaceKind = step === 'test' ? 'preview' : step === 'merge' ? 'github' : 'dash'
+  return {
+    workflow: 'code-change',
+    step,
+    title: STEPS[index]!.title,
+    index,
+    total: STEPS.length,
+    steps: STEPS,
+    ball,
+    line: `At ${step}`,
+    action: null,
+    place: { kind: place, label: 'Open it' },
+    ...over,
+  }
+}
 
 const NONE = new Set<string>()
 const all = { shows: () => true, sent: {}, returned: NONE, busy: NONE }
@@ -110,6 +142,24 @@ describe('openTasksOf', () => {
     expect(ids(tasks.shown)).toEqual(['free'])
   })
 
+  it('shows a workflow step only while the ball is on the person, whatever its Dash task does', () => {
+    const tasks = openTasksOf(
+      radar({
+        now: [
+          item('review', { flow: flow('review', 'agent') }),
+          item('deploy', { flow: flow('deploy', 'world') }),
+          item('test', { flow: flow('test', 'you'), dash: { task: 'd1', state: 'working' } }),
+          item('plain', {
+            flow: { ...flow('build', 'agent'), workflow: 'plain' },
+            dash: { task: 'd2', state: 'idle' },
+          }),
+        ],
+      }),
+      all,
+    )
+    expect(ids(tasks.shown)).toEqual(['test', 'plain'])
+  })
+
   it('hides what was sent until something new happens to it, and what came back', () => {
     const sent = { a: { version: 'v1', at: '2026-12-08T09:00:00Z' } }
     const r = radar({ now: [item('a'), item('b'), item('c')] })
@@ -141,6 +191,18 @@ describe('sendRouteOf', () => {
     expect(
       sendRouteOf(item('a', { kind: 'review', dash: { task: 'd1', state: 'finished' } })),
     ).toEqual({ to: 'dash-new' })
+  })
+
+  it('goes to where a workflow step happens away from Dash, and to Dash as before', () => {
+    expect(sendRouteOf(item('a', { kind: 'issue', flow: flow('test', 'you') }))).toEqual({
+      to: 'place',
+    })
+    expect(sendRouteOf(item('a', { kind: 'issue', flow: flow('merge', 'you') }))).toEqual({
+      to: 'place',
+    })
+    expect(sendRouteOf(item('a', { kind: 'issue', flow: flow('build', 'you') }))).toEqual({
+      to: 'dash-new',
+    })
   })
 
   it('opens anything else where it lives', () => {
@@ -213,5 +275,114 @@ describe('returnsOf', () => {
     const again = item('a', { dash: { task: 'd1', state: 'idle', since: at(10) } })
     expect(dashReturnKey(again)).not.toBe(key)
     expect(returnsOf(radar({ now: [again] }), [], new Set([key]))).toHaveLength(1)
+  })
+
+  describe('a workflow step', () => {
+    const atTest = item('a', { title: 'Fix login', flow: flow('test', 'you'), at: at(9) })
+    /** A step's key as `flowKey` writes it. */
+    const k = (id: string, step: string, ball: string, note = '') =>
+      `flow:${id}:${step}@${note}#${ball}`
+
+    it('comes back when it moved to the person since it was seen, once', () => {
+      const r = radar({ now: [atTest] })
+      const seen = { a: k('a', 'review', 'agent') }
+      const back = returnsOf(r, [], NONE, seen)
+      expect(back.map((b) => [b.kind, b.key, b.title, b.line])).toEqual([
+        ['flow', k('a', 'test', 'you'), 'Fix login', 'Test: At test'],
+      ])
+      expect(returnsOf(r, [], new Set([k('a', 'test', 'you')]), seen)).toEqual([])
+    })
+
+    it('comes back when its step turns to the person: the pull request ready to merge', () => {
+      const ready = item('a', { title: 'Fix login', flow: flow('merge', 'you') })
+      const back = returnsOf(radar({ now: [ready] }), [], NONE, { a: k('a', 'merge', 'world') })
+      expect(back.map((b) => b.key)).toEqual([k('a', 'merge', 'you')])
+    })
+
+    it('is no return the first time it is seen, at the step it was seen at, or with an agent', () => {
+      expect(returnsOf(radar({ now: [atTest] }), [], NONE, {})).toEqual([])
+      expect(returnsOf(radar({ now: [atTest] }), [], NONE, { a: flowKey(atTest)! })).toEqual([])
+      const reviewing = item('a', { flow: flow('review', 'agent') })
+      expect(
+        returnsOf(radar({ now: [reviewing] }), [], NONE, { a: k('a', 'build', 'you') }),
+      ).toEqual([])
+      // Seen under a key of an earlier form: as good as not seen.
+      expect(returnsOf(radar({ now: [atTest] }), [], NONE, { a: 'flow:a:review:' })).toEqual([])
+    })
+
+    it('comes back again at the same step with a new outcome', () => {
+      const note = { step: 'review' as const, text: 'Two findings', at: at(11), ok: false }
+      const failed = item('a', {
+        flow: flow('review', 'you', { note, line: 'Review: Two findings' }),
+      })
+      const back = returnsOf(radar({ now: [failed] }), [], NONE, { a: k('a', 'review', 'you') })
+      expect(back.map((b) => [b.key, b.line, b.at])).toEqual([
+        [k('a', 'review', 'you', at(11)), 'Review: Two findings', at(11)],
+      ])
+    })
+
+    it('says merged and done only of Radar’s own close of merged work', () => {
+      const closed = [
+        {
+          id: 'a',
+          title: 'Fix login',
+          source: 'github' as const,
+          at: at(12),
+          byRadar: true as const,
+          reason: 'Merged',
+        },
+      ]
+      const seen = { a: k('a', 'merge', 'you') }
+      const back = returnsOf({ view: view(), closed }, [], NONE, seen)
+      expect(back.map((b) => [b.key, b.line])).toEqual([['flow:a:done', 'Merged, and done']])
+      // Closed by its source, the person, Radar for another reason, or
+      // before its merge: no such return.
+      const { byRadar: _r, reason: _w, ...bySource } = closed[0]!
+      for (const c of [
+        bySource,
+        { ...bySource, byPerson: true as const },
+        { ...closed[0]!, reason: 'Done in another item' },
+      ]) {
+        expect(returnsOf({ view: view(), closed: [c] }, [], NONE, seen)).toEqual([])
+      }
+      expect(returnsOf({ view: view(), closed }, [], NONE, { a: k('a', 'test', 'you') })).toEqual(
+        [],
+      )
+    })
+
+    it('says a pull request closed without merging so', () => {
+      const note = { step: 'merge' as const, text: 'Closed without merging', at: at(12), ok: false }
+      const closed = item('a', {
+        title: 'Fix login',
+        flow: flow('merge', 'you', { note, line: 'Closed without merging' }),
+      })
+      const back = returnsOf(radar({ now: [closed] }), [], NONE, { a: k('a', 'merge', 'world') })
+      expect(back.map((b) => b.line)).toEqual(['Merge: Closed without merging'])
+    })
+
+    it('stands instead of its Dash task finishing, but not of its Dash task asking', () => {
+      const idle = item('a', { flow: flow('review', 'agent'), dash: { task: 'd1', state: 'idle' } })
+      expect(dashReturnKey(idle)).toBeNull()
+      const asks = item('b', { flow: flow('build', 'you'), dash: { task: 'd2', state: 'waiting' } })
+      expect(returnsOf(radar({ now: [idle, asks] }), [], NONE).map((b) => b.itemId)).toEqual(['b'])
+    })
+
+    it('is seen where it is once drawn, unless it stands as a return', () => {
+      const other = item('b', { flow: flow('review', 'agent') })
+      const seen = {
+        a: k('a', 'review', 'agent'),
+        b: k('b', 'build', 'you'),
+        gone: k('gone', 'test', 'you'),
+      }
+      expect(seenStepsOf([atTest, other, item('c')], seen, new Set(['a']))).toEqual({
+        a: k('a', 'review', 'agent'),
+        b: k('b', 'review', 'agent'),
+      })
+      expect(seenStepsOf([atTest], seen, NONE)).toEqual({ a: k('a', 'test', 'you') })
+      // A closed item whose return stands is kept until it is put away.
+      expect(seenStepsOf([], { a: k('a', 'merge', 'you') }, new Set(['a']))).toEqual({
+        a: k('a', 'merge', 'you'),
+      })
+    })
   })
 })

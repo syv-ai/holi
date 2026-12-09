@@ -40,6 +40,7 @@ import {
 } from './signal'
 import { EMPTY_CONFIG, personOf, projectOf, type RadarConfig } from './projects'
 import type { Ask, WaitingOn } from './receipts'
+import type { FlowView } from './workflow'
 
 const NOW_SIZE = 3
 export const NEXT_SIZE = 7
@@ -131,6 +132,29 @@ export interface Item {
   origin?: string
   /** Why it waits, and since when: set on every item of the `waiting` band. */
   waitingOn?: WaitingOn
+  /** The workflow step it is at (`workflow.ts`), drawn as Radar gives it:
+   *  whose turn it is, why, what to do and where. None for plain work. */
+  flow?: FlowView
+}
+
+/** The workflow step of each item, as main worked it out from what it saw
+ *  (`workflow.ts`), and the items folded into another: a pull request the
+ *  workflow of the item it was made for follows, which is no card of its
+ *  own. */
+export interface RankFlows {
+  byItem: ReadonlyMap<string, FlowView>
+  folded: ReadonlySet<string>
+}
+
+/** An item as its workflow step has it: a step an agent or the world is at
+ *  waits, as a Dash task at work does; a step past the first that is mine
+ *  is my work stopped. The first step on me is the work not begun, ranked as
+ *  it always was. */
+function flowed<T extends Draft>(d: T, flow: FlowView): T {
+  if (flow.ball !== 'you') return { ...d, waiting: true, stuck: false, chatStep: undefined }
+  return flow.index > 0 || flow.note !== undefined
+    ? { ...d, stuck: true, waiting: false, chatStep: undefined }
+    : d
 }
 
 /** Another item, named. */
@@ -759,6 +783,7 @@ export function rank(
   state: RadarState,
   now: number,
   config: RadarConfig = EMPTY_CONFIG,
+  flows?: RankFlows,
 ): RadarView {
   const {
     drafts: all,
@@ -778,6 +803,7 @@ export function rank(
   const live: (Item & Draft)[] = []
   for (const told of all) {
     if (told.kind === 'dash-task' && folded.has(told.id)) continue
+    if (flows?.folded.has(told.id) === true) continue
     const linked = state.dashLinks[told.id]
     const o = state.overrides[told.id]
     const why = hidden(o, told.version, now)
@@ -790,7 +816,10 @@ export function rank(
     // new happened there since they gave it.
     const fix = state.corrections[told.id]
     const word = fix !== undefined && fix.version === told.version ? fix : undefined
-    const d = word === undefined ? told : corrected(told, word)
+    // Its workflow step says whose turn it is, unless the person said so.
+    const flow = flows?.byItem.get(told.id)
+    const stepped = flow === undefined || word?.ball !== undefined ? told : flowed(told, flow)
+    const d = word === undefined ? stepped : corrected(stepped, word)
     const wait = o?.waitFor
     const woke = wait === undefined ? null : (o!.woke ?? wokeBy(wait, o!.at, state, open, heard))
     const onHold =
@@ -846,10 +875,18 @@ export function rank(
       (d.source === 'chats' || d.chatStep === true)
     const stale =
       ranked.tier === 5 && d.due === undefined && now - Date.parse(d.at) > STALE_MS && !d.waiting
+    // Past the pressing tiers, the step says why it stands where it does,
+    // unless its line says nothing the item's own reason does not.
+    const stepWhy =
+      flow !== undefined && flow.quiet !== true && word?.ball === undefined && ranked.tier >= 3
+        ? { reason: flow.line }
+        : {}
     live.push({
       ...d,
       pinned,
       ...ranked,
+      ...stepWhy,
+      ...(flow === undefined ? {} : { flow }),
       ...(onHold === undefined ? {} : { onHold, reason: onHold.reason }),
       origin:
         word === undefined

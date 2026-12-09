@@ -6,18 +6,20 @@
  * - The open tasks (`openTasksOf`): the queue Next up works down (today's
  *   plan, Now, every case's step that is the person's turn, Next), then
  *   what waited on somebody long enough to chase, narrowed to a scope. Not
- *   what an agent is at, what the person sent and has not had back, or what
- *   came back and stands as a return. At most `OPEN_SLOTS` show; the rest
- *   wait for a slot.
+ *   what an agent is at, a workflow step that is not the person's, what
+ *   the person sent and has not had back, or what came back and stands as
+ *   a return. At most `OPEN_SLOTS` show; the rest wait for a slot.
  * - Where a task goes when sent (`sendRouteOf`): its Dash task, a new one,
- *   or where it lives.
+ *   the place its workflow step happens, or where it lives.
  * - What came back (`returnsOf`): a Dash task that finished, stopped or
- *   asks, a command that finished or asks a permission, a question Radar
- *   asked, newest first, less what the person dismissed.
+ *   asks, a workflow step that came back to the person, a command that
+ *   finished or asks a permission, a question Radar asked, newest first,
+ *   less what the person dismissed.
  */
 import { dashTaskToAnswer, nextQueue } from './next-up'
 import { viewItems, type Item, type RadarView } from './rank'
-import type { DashState, SignalKind } from './signal'
+import type { Closed, DashState, SignalKind } from './signal'
+import type { FlowView, StepId } from './workflow'
 
 /** The open tasks shown at once; the rest wait for a slot. */
 export const OPEN_SLOTS = 4
@@ -31,6 +33,12 @@ type DashNow = DashState | 'starting' | 'finished'
 const dashStateOf = (i: Item): DashNow | undefined => i.dashState ?? i.dash?.state
 
 const AT_WORK: readonly string[] = ['working', 'starting']
+
+/** The workflow step an item is at, when its workflow has steps: a plain
+ *  item has none, and is as it always was. */
+export function flowOf(i: Item): FlowView | null {
+  return i.flow === undefined || i.flow.workflow === 'plain' ? null : i.flow
+}
 
 /** An item the person sent from Focus, as it was then: hidden until it
  *  comes back, or until something new happens to it (its version moves). */
@@ -57,8 +65,10 @@ export interface OpenTasks {
  * the chosen scope (`shows`). Left out: what an agent is at (a Dash task at
  * work, a command running on it, `busy`), what the person sent and has not
  * had back (`sent`, while its version is the one sent), and what stands as
- * a return (`returned`). Nothing on hold or waiting for another item is in
- * the queue to begin with.
+ * a return (`returned`). An item with a workflow is open only while its
+ * step's ball is on the person: its step, not its Dash task, says whose
+ * turn it is. Nothing on hold or waiting for another item is in the queue
+ * to begin with.
  */
 export function openTasksOf(
   radar: FocusSource,
@@ -76,8 +86,13 @@ export function openTasksOf(
   const open = [...queue, ...view.followUps].filter((i) => {
     if (seen.has(i.id)) return false
     seen.add(i.id)
-    const state = dashStateOf(i)
-    if (state !== undefined && AT_WORK.includes(state)) return false
+    const flow = flowOf(i)
+    if (flow !== null) {
+      if (flow.ball !== 'you') return false
+    } else {
+      const state = dashStateOf(i)
+      if (state !== undefined && AT_WORK.includes(state)) return false
+    }
     if (at.busy.has(i.id) || at.returned.has(i.id)) return false
     if (at.sent[i.id]?.version === i.version) return false
     return at.shows(i.id)
@@ -96,10 +111,20 @@ export type SendRoute =
   | { to: 'dash-open' }
   /** Code work with no task yet: a new Dash task in its project. */
   | { to: 'dash-new' }
+  /** Its workflow step happens away from Dash and its source (the dev
+   *  preview, the pull request, the deploy): open that place; a word runs
+   *  as a command. */
+  | { to: 'place' }
   /** Anything else: open it where it lives; a word runs as a command. */
   | { to: 'source' }
 
+/** Where a step's place sends an item: Dash and the source go the ways
+ *  below, as they always did. */
+const AWAY: readonly string[] = ['preview', 'github', 'deploy']
+
 export function sendRouteOf(item: Item): SendRoute {
+  const place = flowOf(item)?.place
+  if (place != null && AWAY.includes(place.kind)) return { to: 'place' }
   const task = dashTaskToAnswer(item)
   if (task !== null) return { to: 'dash-answer', task }
   if (item.kind === 'dash-task' || (item.dash !== undefined && item.dash.state !== 'finished')) {
@@ -126,7 +151,7 @@ export interface Return {
    *  same return does not stand again, while a new one for the same item
    *  does. */
   key: string
-  kind: 'dash' | 'command' | 'ask'
+  kind: 'dash' | 'flow' | 'command' | 'ask'
   title: string
   /** What happened, in one line. */
   line: string
@@ -140,7 +165,9 @@ export interface Return {
   askId?: string
 }
 
-/** A Dash task that came back for its item, and why, in words. */
+/** A Dash task that came back for its item, and why, in words. An item
+ *  with a workflow comes back by its step instead (`flowReturnsOf`), except
+ *  when its Dash task asks or is stuck. */
 function dashLine(i: Item, state: DashNow): string | null {
   if (state === 'waiting') {
     return i.dash?.question !== undefined
@@ -150,7 +177,7 @@ function dashLine(i: Item, state: DashNow): string | null {
   if (state === 'error') return 'Its Dash task stopped on an error'
   if (state === 'needs-trust') return 'Its Dash task needs you to trust the folder'
   // An item's own task that finished its turn or ended: what came of it.
-  if (i.dash === undefined) return null
+  if (i.dash === undefined || flowOf(i) !== null) return null
   if (state === 'idle') return 'Its Dash task finished its turn'
   if (state === 'finished') return 'Its Dash task is done: look it over'
   if (state === 'stopped') return 'Its Dash task stopped'
@@ -165,23 +192,126 @@ export function dashReturnKey(i: Item): string | null {
   return `dash:${i.id}:${state}:${i.dash?.since ?? i.version}`
 }
 
+/** The steps the person last saw each item at (`flowKey`), by item id:
+ *  what tells a step that moved from one that was always there. */
+export type SeenSteps = Readonly<Record<string, string>>
+
+/** An item's step as it stands, with when its note was written and whose
+ *  turn it is: a return goes by it, so each step that comes back shows
+ *  once, a step that comes back again with a new outcome shows again, and a
+ *  step that turns to the person (the pull request opened: Merge was the
+ *  world's while its checks ran) comes back then. */
+export function flowKey(i: Item): string | null {
+  const flow = flowOf(i)
+  return flow === null ? null : `flow:${i.id}:${flow.step}@${flow.note?.at ?? ''}#${flow.ball}`
+}
+
+/** The step a key names; undefined for a key of another form (one kept by
+ *  an earlier version of Radar), which counts as not seen. */
+const stepOfKey = (key: string): string | undefined => /:([a-z]+)@[^@#]*#[a-z]+$/.exec(key)?.[1]
+
+/** The reason Radar closes work it saw merged with (`main/radar.ts`). */
+const MERGED = 'Merged'
+
+/** The steps after which an item that closes was merged and is done. */
+const LAST: readonly StepId[] = ['merge', 'deploy']
+
+/**
+ * The workflow steps that came back to the person: an item whose step
+ * moved since it was last seen (`seen`) to one whose ball is on them (the
+ * review failed or passed, the pull request opened or closed), and an item
+ * last seen at its merge or deploy step that Radar closed (merged, so
+ * done). An item seen for the first time, or moved by the person's own
+ * steering (which marks it seen), is no return: it is simply an open task.
+ */
+function flowReturnsOf(items: readonly Item[], closed: readonly Closed[], seen: SeenSteps) {
+  const out: Return[] = []
+  for (const i of items) {
+    const flow = flowOf(i)
+    const key = flowKey(i)
+    const was = seen[i.id]
+    if (flow === null || key === null || was === undefined || was === key) continue
+    if (stepOfKey(was) === undefined || flow.ball !== 'you') continue
+    out.push({
+      key,
+      kind: 'flow',
+      title: i.title,
+      // The step named once: a line may name it already ("Review: ...").
+      line: flow.line.startsWith(`${flow.title}:`) ? flow.line : `${flow.title}: ${flow.line}`,
+      at: flow.note?.at ?? i.at,
+      itemId: i.id,
+    })
+  }
+  const open = new Set(items.map((i) => i.id))
+  for (const c of closed) {
+    const was = seen[c.id]
+    if (was === undefined || open.has(c.id)) continue
+    // Only Radar's own close of work it saw merged: anything else that
+    // closed (its source, the person) is not said to be merged.
+    if (c.byRadar !== true || c.reason !== MERGED) continue
+    if (!LAST.includes(stepOfKey(was) as StepId)) continue
+    out.push({
+      key: `flow:${c.id}:done`,
+      kind: 'flow',
+      title: c.title,
+      line: 'Merged, and done',
+      at: c.at,
+      itemId: c.id,
+    })
+  }
+  return out
+}
+
+/**
+ * The steps seen once what stands is drawn: each item with a workflow at
+ * its step now, except one whose step stands as a return (`standing`, by
+ * item id), which keeps what it was until the return is opened or
+ * dismissed. What is no longer open and stands as nothing is forgotten.
+ */
+export function seenStepsOf(
+  items: readonly Item[],
+  seen: SeenSteps,
+  standing: ReadonlySet<string>,
+): SeenSteps {
+  const next: Record<string, string> = {}
+  for (const i of items) {
+    const key = flowKey(i)
+    if (key === null) continue
+    const was = seen[i.id]
+    next[i.id] = standing.has(i.id) && was !== undefined ? was : key
+  }
+  for (const id of standing) {
+    const was = seen[id]
+    if (next[id] === undefined && was !== undefined) next[id] = was
+  }
+  return next
+}
+
+/** Whether two sets of seen steps say the same. */
+export function sameSeen(a: SeenSteps, b: SeenSteps): boolean {
+  const ak = Object.keys(a)
+  return ak.length === Object.keys(b).length && ak.every((k) => a[k] === b[k])
+}
+
 /**
  * What came back, newest first, less what was dismissed: each open item
  * whose Dash task finished its turn, ended, stopped or asks (a Dash task of
- * its own only when it asks), each command that finished or asks a
- * permission, and each question Radar asked.
+ * its own only when it asks), each workflow step that came back to the
+ * person since it was last seen (`seen`), each command that finished or
+ * asks a permission, and each question Radar asked.
  */
 export function returnsOf(
-  radar: { view: RadarView },
+  radar: { view: RadarView; closed?: readonly Closed[] },
   commands: readonly CommandBack[],
   dismissed: ReadonlySet<string>,
+  seen: SeenSteps = {},
 ): Return[] {
   const out: Return[] = []
-  const seen = new Set<string>()
+  const met = new Set<string>()
   const items = viewItems(radar.view)
   for (const i of items) {
-    if (seen.has(i.id)) continue
-    seen.add(i.id)
+    if (met.has(i.id)) continue
+    met.add(i.id)
     const state = dashStateOf(i)
     const key = dashReturnKey(i)
     if (state === undefined || key === null) continue
@@ -194,6 +324,7 @@ export function returnsOf(
       itemId: i.id,
     })
   }
+  out.push(...flowReturnsOf(items, radar.closed ?? [], seen))
   const titleOf = (id: string | undefined): string | undefined =>
     id === undefined ? undefined : items.find((i) => i.id === id)?.title
   for (const c of commands) {

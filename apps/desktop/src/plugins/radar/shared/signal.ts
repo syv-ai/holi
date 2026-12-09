@@ -15,6 +15,7 @@
 import type { CloseNote } from './done-log'
 import type { Progress } from './progress'
 import type { Action, Ask as RadarAsk } from './receipts'
+import type { WorkflowState } from './workflow'
 
 /** Where a signal came from. */
 export type SourceId =
@@ -409,6 +410,8 @@ export interface RadarState {
   /** What Radar changed, oldest first, with how to undo it
    *  (`shared/receipts.ts`). */
   actions: Action[]
+  /** The workflow step each item is at, by item id (`shared/workflow.ts`). */
+  workflows: Record<string, WorkflowState>
 }
 
 export const EMPTY_STATE: RadarState = {
@@ -437,6 +440,7 @@ export const EMPTY_STATE: RadarState = {
   corrections: {},
   asks: [],
   actions: [],
+  workflows: {},
 }
 
 /** A short, stable hash of text, for a signal's id or version. FNV-1a, so it

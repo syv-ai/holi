@@ -272,8 +272,9 @@ Every change a capability makes when called with `by` (`you` or `chat`) is kept 
 (`shared/receipts.ts`, the `actions` in the state, the newest two hundred): who asked, the verb,
 what happened in words ("Snoozed “Svar Simon” until monday"), the item and the scope it was asked
 in (`--scope all|project:<name>|case:<file>`). A call without `by` keeps none, so the board's own
-buttons, which have Undo of their own, add nothing. `radar.log` (`holi radar log`) reads them
-back, newest first, each with its id.
+buttons, which have Undo of their own, add nothing. Radar keeps one of its own (`by: 'radar'`)
+when it closes work it saw merged ([Workflows](#workflows)), so that close can be undone too.
+`radar.log` (`holi radar log`) reads them back, newest first, each with its id.
 
 `radar.undo` (`holi radar undo <id>`) puts the item back exactly as it was before the change:
 Radar's whole record of it (its override, closes, link, placement and correction) is taken before
@@ -289,7 +290,7 @@ older change would revert a later one to the same item or file; so while a later
 be undone touches the same item or file and is not undone, the older one waits (`blockerOf`):
 `radar.log` gives it `blockedBy` ("Undo the later change first: …", naming the newest such
 change), and `radar.undo` refuses with it. Undoable: snooze and wake, done, drop, pin, restore, after (`link`), place, add, correct,
-caseItem and caseDone. The rest (focus, focusEnd, plan, dash, addProject, accept and decline) are
+caseItem, caseDone, step and workflow. The rest (focus, focusEnd, plan, dash, act, addProject, accept and decline) are
 kept and say they cannot be undone; accept and decline keep theirs only once the yes or the no
 happened.
 
@@ -552,6 +553,115 @@ as starting one gives back no session to tie to the item.
   (`tasks restore`) when Dash has it archived. Archiving it in Dash closes it here on the next
   sweep. Done on a pull request a Dash task is folded into leaves the Dash task alone.
 
+## Workflows
+
+A piece of code work goes through the same steps every time, and Radar keeps each item at its
+step so the person always knows the next logical place: Dash, then the dev preview, then the pull
+request on GitHub, then the deploy (`shared/workflow.ts`, pure; `main/workflows.ts`, what Radar
+reads and does on this machine). Workflows are built into Radar, not vault files. A GitHub issue,
+pull request or review, a branch, a Dash task in a worktree of its own and a conversation with a
+coding agent in a repository follow **code change** (`workflowFor`); everything else is **plain**,
+which has no steps and looks as it always did, a Dash task on its repository's default branch (or
+with no branch) among it: there is no branch for a pull request to come from. The person can give
+an item the other one (`radar.workflow`, `holi radar workflow <id> code-change|plain`), and their
+choice stands; a placement Radar made by a default that has since changed does not
+(`flowStateOf`). A Dash task another item's work went to (Radar's link) is that item's work and
+has no workflow of its own, even while that item is out of sight.
+
+This code acts on the person's real repositories and running agents, so every rule below follows
+one principle: when in doubt, Radar does nothing and shows the person the step.
+
+Code change has six steps, each with who does it and where it happens:
+
+| Step         | Whose      | Where   | Done when                                                                                                                                                                                                                       |
+| ------------ | ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Build        | an agent   | Dash    | its Dash task, having had a turn for this step, is idle or stopped with work in its worktree (commits its default branch lacks, or uncommitted changes); or an open pull request exists, unless the person put it back on Build |
+| Review       | an agent   | Dash    | the review reports pass, read once its task finished its turn                                                                                                                                                                   |
+| Test         | you        | preview | you mark it tested; skipped when the task has no preview                                                                                                                                                                        |
+| Pull request | you decide | Dash    | an open pull request exists for the task's branch                                                                                                                                                                               |
+| Merge        | you decide | GitHub  | the pull request it follows (by number) is merged, and it is the person's own                                                                                                                                                   |
+| Deploy       | the world  | deploy  | merged (for now; watching the deploy itself replaces this rule, the step stays)                                                                                                                                                 |
+
+Only an **open** pull request is evidence: a merged or closed one on the same branch is old work
+and moves nothing. An item is placed at first sight (`initial`): at Merge when it is a pull request
+itself (one of mine, or a review asked of me) or an open pull request stands for it already (one
+opened elsewhere), else at Build. A newly assigned issue is not started: at Build with no Dash task
+it is the person's, and Send starts it. Nothing is started, closed or archived on first sight; the
+next pass moves it on. Coming to Merge, the item keeps the pull request's number (`WorkflowState.pr`),
+and from then on that pull request, by number, is the one it follows: only that one merged finishes
+the work, only that one closed comes back as "Closed without merging".
+
+**After each sweep** Radar reads what each step needs (`gather`): the Dash task's state (from the
+state), the item's pull request, the task's services (`dashctl services list`, those with a run
+command), whether its worktree holds work, and at Review, once the task has finished its turn, its
+terminal (`dashctl tasks output`). The pull requests are one GitHub GraphQL request with the token
+Holi signed in with: a pull request or review item by its own number (never by a branch), an item
+at Merge by the number it follows, anything else on its branch (its own or its Dash task's), where
+only a pull request from the repository's own owner counts (a fork's on a branch of the same name
+is somebody else's), an open one first, else the newest. Each says who opened it and whether that
+is the person signed in (`mine`), its review decision, checks, conflicts and head commit. A
+repository GitHub cannot read leaves the others as read. Then `advance` moves every step as far as
+that takes it, forward only, and the result is written. A step the person put the item on by hand
+holds (`steered`): evidence moves on from there and never back, and a step of the person's own
+completes only by its own evidence. Steering onto a step does it again from there: what was started
+for it and every step after is forgotten (back to Build: the review, the preview and the pull
+request; the pull request's number unless it lands on Merge), so no old verdict is reused; only the
+close stays marked, so finished work is never closed twice.
+
+**What Radar starts itself**, each once, written as started in the state before it is sent (a
+message sent twice is a turn taken twice, so a failure is never retried; the step says so and the
+person starts it again): on Review, the review, by telling the Dash task the review brief
+(`reviewBrief`: run the /conventions review on the diff, fix what it finds, commit, push nothing,
+and end with `RADAR-REVIEW <nonce>: <verdict> — <summary>`); and the dev preview when the task has
+one, its frontend service started (`dashctl services start`). Radar tells the review brief by
+itself only when the work went to the task through Radar (Radar started the task, or the person
+sent the item to it from Radar: Radar's link), the task is idle or stopped (never mid-turn) and its
+worktree holds changes (unknown counts as none). A Dash session the person runs by hand is never
+taken over: Review shows with the ball on the person and Start the review, as it does for work
+Radar cannot see. One Dash task is told a brief once (`WorkflowState.task`): a second item on the
+same task follows the first's review, and its task is archived once. The nonce is the review's
+start time hashed, so an older review's verdict, or the brief echoed in the terminal, is never read
+as this one's (`readVerdict`, the last marker with the nonce, whatever surrounds it). A fail comes
+back to the person with the findings, and Review again; a review silent for thirty minutes while its
+task is idle or stopped comes back too, saying so, and the terminal is still read after, so a late
+verdict counts. A task that waits on a permission prompt or a question is not silent: the ball is
+the person's, in Dash ("Its Dash task waits for your permission"). A terminal Dash cannot read (a
+sleeping task has none) is no verdict; the silence then says Radar could not read the review.
+
+**Anything outward waits for the person's click** (`radar.act`), and only the action the step
+offers now: the window says which action and step the click meant, and main refuses one the step no
+longer offers, a second click while the first is under way, and (checked in the same write as the
+mark) a turn already asked for. Open the PR tells the Dash task to push the branch and open it with
+`gh pr create` following the repository's rules (`PR_BRIEF`; the task may refuse a relayed outward
+action, in which case the person asks it in Dash, and a task silent for thirty minutes comes back
+to them); Merge merges through GitHub's API with the repository's default method at the head
+commit the person saw (`expectedHeadOid`: anything pushed since is not merged unseen). Merge is
+offered only on the person's own pull request that is open, ready, not conflicting, with no checks
+failing or still running and no changes requested; the line says what holds it ("checks running",
+"changes requested"), and main checks all of it again before it merges. A review asked of me sits at
+Merge on GitHub with no Merge ("Review requested from you"), and someone else's pull request is
+theirs to merge. Request review opens the pull request's page (main opens it; the window does not
+open it again). Merged, the item is closed as Radar's own close (`by: 'radar'` in the record of
+finished work, reason Merged), its Dash task archived first (once: `started.deploy`), with a
+receipt by Radar whose Undo brings the item back and restores the Dash task. A close that fails
+leaves the item open at Deploy, saying so, for the person.
+
+**The payload** carries each item's step (`Item.flow`: the workflow, the step and its title, its
+place among the steps, whose turn it is, the line saying why, the action, the place, the note, and
+who moved it there and when), so the renderer holds no rules. A step an agent or the world is at
+waits, as a Dash task at work does, its reason the step's line, and Next up counts it as the
+agent's; a step past Build that is the person's is their work stopped (tier 3). A pull request
+another item's workflow follows is folded into that item, no card of its own. The person's
+correction of whose turn it is beats the step.
+
+**Capabilities**: `radar.step <id> [next|back|<step>] [--tested]` steers (or marks the preview
+tested at Test, which moves it on to Pull request and no further: the next pass does the rest),
+`radar.workflow <id> <workflow>` switches, both undoable receipts that put the step back (what
+Radar started since stays started); `radar.act <id> [--action …] [--step …]` does the action the
+step offers now, a receipt that cannot be undone; `radar.where <id>` says where the step happens:
+its Dash task, an address (the preview, started on the way when it is not running; the pull
+request), or where the item lives. It writes: it may start a service.
+
 ## Adding work
 
 Most work arrives by itself; what someone asked in person does not, and neither does a project
@@ -661,26 +771,44 @@ own.
   plan, Now, then Next, which starts with every case's step that is the person's turn), then what
   waited on somebody long enough to chase (Follow up, two days), each once, in that order, in the
   chosen scope. Left out: what an agent is at (a Dash task working or starting, a command running
-  on it), what the person sent and has not had back, and what stands as a return (below). What is
-  on hold or waits for another item is not in the queue to begin with. At most four show
+  on it), what the person sent and has not had back, and what stands as a return (below). An item
+  with a [workflow](#workflows) is open only while its step's ball is on the person
+  (`flow.ball`): its step, not its Dash task, says whose turn it is, so a step an agent or the
+  world is at (the review running, checks pending, the deploy) takes no slot. What is on hold or
+  waits for another item is not in the queue to begin with. At most four show
   (`OPEN_SLOTS`), and one quiet line says how many more wait for a slot; a task leaving frees its
   slot, and the next rises into it (`motion-in-rise`, the view's one entrance). A card
   (`task-card.tsx`) shows the title, which opens the task where it lives without sending it, one
   line of why it is open (its reason: whose turn, who waits, for how long), and its project and
-  case. Send, an arrow at its top right, is the card's one primary button; snooze, Done, Close
-  with a note, This is wrong, Everything about it and Not mine are behind one menu. The first card
+  case. Send, an arrow at its top right, is the card's one primary button; snooze, Needs more
+  information, Done, Close with a note, This is wrong, Everything about it, the steering below and
+  Not mine are behind one menu. An item with a workflow has one line more under its title
+  (`step-line.tsx`): the workflow's steps as small segments, those behind it filled, its own strong
+  (destructive when it came back failed), and the step named with how far along it is ("Review ·
+  2 of 6"); its why is the step's (`flow.line`) instead of its reason, unless the line says nothing
+  of its own ("Not started", `flow.quiet`), when the card and the ranking keep the item's reason.
+  When the step has an action for the person (`flow.action`: Mark tested, Open the PR, Merge, Start
+  the review, Review again, Request review),
+  that action is the card's one primary button in place of Send, and a quiet button beside the
+  project names the step's place ("Open the preview", "Open on GitHub", "Open in Dash") and opens it
+  without sending the card. Mark tested is the person's own step (`radar.step` with `tested`, said
+  with Undo); the other actions are main's (`radar.act`, told the action and step the click meant),
+  and main opens a page one needs. The button is disabled while its action is under way. A plain item (no `flow`) looks as it always did. The first card
   is expanded with a field, "Add a word for it, optional"; clicking or tabbing to another card
   expands that one instead. Enter in the field sends. Nothing open says so in one line, with New
   task; loading is skeleton cards; Radar not read is an error with Retry.
 - **Send** (`use-send.ts`, `sendRouteOf`) hands the task to the program it belongs in, with the
   person's word, and the card leaves its slot at once; it comes back if the send fails, and until
-  then is hidden while its version is the one sent (`useSent`, this run only). Where it goes:
+  then is hidden while its version is the one sent (`useSent`, this run only). For an item with a
+  workflow, Send goes to where its step happens (`flow.place`): Dash and the item's source the ways
+  below, the rest the row for them. Where it goes:
 
   | The task                                                           | Send                                                                                                                                                    |
   | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
   | Its Dash task waits on the person (`dashTaskToAnswer`)             | The word is that task's answer (`radar.dash` with `task`); with no word, Dash opens on the task                                                         |
   | It has a Dash task, or is one                                      | Dash opens on it; a word goes to that task as its next turn                                                                                             |
   | A review, pull request, issue, branch or coding conversation       | A new Dash task in the project Dash suggests for it, told the word and Radar's brief; with none suggested, the start dialog asks, and the card stays    |
+  | Its workflow step happens in the preview, on GitHub or at a deploy | That place, as main resolves it (`radar.where`, which starts the preview's service first), in the browser; a word runs as a command about it            |
   | Anything else: a mail, a task, a checkbox, a meeting, a chase, ... | It opens where it lives (`useOpenItem`: a mail in Mail, a note in its tab, a chase as a message to whom it waits on); a word runs as a command about it |
 
   Radar has no reply-draft path of its own, so a mail opens on its thread and a word ("say yes to
@@ -691,14 +819,28 @@ own.
 - **What came back** (`returns.tsx`, `returnsOf`), at the top right: small cards, newest first,
   for what needs the person: an item's Dash task that finished its turn, is done in Dash, stopped,
   stopped on an error, needs the folder trusted or asks (a Dash task of its own only when it asks
-  or is stuck), a command that finished or asks a permission, and a question Radar asked
-  (`view.asks`). Each says what happened in one line, with an arrow that opens it in its program
-  (Dash on the task, or the item's sheet once Dash no longer lists it; the command's terminal in
-  the chat; the question in the chat's input, focused to answer) and a dismiss. Three show
+  or is stuck), a workflow step that came back to the person, a command that finished or asks a
+  permission, and a question Radar asked (`view.asks`). Each says what happened in one line, with
+  an arrow that opens it in its program (Dash on the task, or the item's sheet once Dash no longer
+  lists it; where the step happens; the command's terminal in the chat; the question in the chat's
+  input, focused to answer) and a dismiss. An item with a workflow comes back by its step, not by
+  its Dash task finishing a turn (Radar moves the step on itself), except when its Dash task asks
+  or is stuck. A step comes back when it moved, since the item was last seen, to one whose ball is
+  on the person: the review failed or passed, the pull request opened or ready to merge, or closed
+  unmerged ("Merge: Closed without merging"); "Title — Test: Test it at localhost:5173". An item
+  last seen at its merge or deploy step that Radar closed as merged (its own close, reason Merged;
+  nothing another close did) comes back once as merged and done, and opening it offers Undo of that
+  close. Which step each item was last seen at is kept per
+  vault on this machine (`holi:radar:focusSteps`, `seenStepsOf`): an item seen for the first time,
+  or moved by the person's own steering, is no return, only an open task; a step that stands as a
+  return keeps what it was until the return is opened or dismissed, and an item no longer open is
+  forgotten (a snoozed one too, so a step it moved to while snoozed is not a return). Three show
   (`RETURN_SLOTS`), the rest counted under them, shown on asking. A returned task takes no open
   slot until its card is opened or dismissed; then it is an ordinary open task again if the ball
   is on the person. Each return has a key (the item, its Dash task's state and since when; the
-  command's session and state; the question), and what is opened or dismissed is kept per vault
+  item, its step and when the step's note was written, so a review that fails again comes back
+  again; whose turn the step is, so a step that turns to the person comes back then; the command's
+  session and state; the question), and what is opened or dismissed is kept per vault
   on this machine (`holi:radar:focusDismissed`, the newest three hundred), so the same return does
   not stand again while the next one for the same item does. A command that came back is known
   to this run only (`commandsDoneAtom`); what it did is a receipt.
@@ -708,8 +850,15 @@ own.
   cases. It stands folded to its header while the scope has no conversation, until the person
   opens it; a word with no item goes to the conversation, and a slash command acts on the task
   that is expanded. [Ask Radar](#ask-radar) describes both.
-- **Undo**: a change made from Focus (a snooze, Done or Not mine from a card's menu, a slash
-  command in the chat) is the person's own (`by: 'you'`, with its scope), so it leaves a receipt;
+- **Steering** (`use-flow.ts`), in a card's menu: Next step, Back a step, Go to step (each step
+  by name, where it is now not choosable) and Switch workflow (each workflow; a plain item has
+  only this) call `radar.step` and `radar.workflow`; the step it lands on is marked seen, so it does
+  not come back as a return. Needs more information… asks who has to tell the person more (the
+  item's own person written in) and snoozes it until they write (`radar.snooze` with
+  `untilPerson`, `needs-info-dialog.tsx`).
+- **Undo**: a change made from Focus (a snooze, Done or Not mine from a card's menu, a step or
+  workflow steered, Mark tested, a slash command in the chat) is the person's own (`by: 'you'`,
+  with its scope), so it leaves a receipt;
   a toast says what happened and, while the receipt can be undone, offers Undo (`radar.undo`,
   `renderer/undo-toast.ts`).
 
@@ -899,7 +1048,7 @@ month's closed items (the record of everything closed is in the vault, under Fin
 curator's placements, the order it gave items (After), waiting suggestions and the ones declined (a declined case with its items), the
 person's own placements and their word on what an item waits for, their corrections, the questions
 asked of them (a correction, and a question about one item, kept a month after the item went, as
-an override is), the receipts of what Radar changed with how to undo each (Receipts), and what each case's items were when the keeper last read it. Local by its name and inside machine
+an override is), the receipts of what Radar changed with how to undo each (Receipts), what each case's items were when the keeper last read it, and the workflow step each item is at (Workflows; kept a month after the item went, as an override is). Local by its name and inside machine
 state, where no vault app may read it, since it holds message text until triage has read it. A
 broken file reads as empty: every source sweeps again within minutes, so it costs only snoozes and
 pins. The newest notes the person left as they closed items stay for the tidy-up. Conversations keep their last reading by session and how far each transcript was read, in

@@ -2,7 +2,9 @@
  * A change the person made said in a toast, with Undo while Radar can take
  * it back (docs/features/radar.md, Receipts): the change made with `by`
  * leaves a receipt, the newest for its item is read back (`radar.log`), and
- * Undo is `radar.undo` on it.
+ * Undo is `radar.undo` on it. Radar's own close of merged work leaves one
+ * too (`by: 'radar'`), said the same way when its return is opened, from
+ * further back (`lookBack`).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { toast } from 'sonner'
@@ -13,13 +15,18 @@ import { message, radarAtom } from './state'
 /** Receipts read back to find the change's own. */
 const LOOK_BACK = 5
 
-export function useUndoToast(): (said: string, itemId: string, title: string) => Promise<void> {
+export function useUndoToast(): (
+  said: string,
+  itemId: string,
+  title: string,
+  lookBack?: number,
+) => Promise<void> {
   const remote = useAtomValue(activeRemoteAtom)
   const setRadar = useSetAtom(radarAtom)
-  return async (said, itemId, title) => {
+  return async (said, itemId, title, lookBack = LOOK_BACK) => {
     if (remote === null) return
     const receipt = await radarCap
-      .log(remote, { limit: LOOK_BACK })
+      .log(remote, { limit: lookBack })
       .then((r) => r?.entries.find((e) => e.itemId === itemId))
       .catch(() => undefined)
     const undoable = receipt !== undefined && receipt.undoable && receipt.undone !== true

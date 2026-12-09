@@ -1,22 +1,32 @@
 /**
  * Focus's top right (docs/features/radar.md, Focus): what came back and
  * needs the person, as small cards, newest first: a Dash task that finished,
- * stopped or asks; a command that finished or asks a permission; a question
- * Radar asked. At most `RETURN_SLOTS` show, the rest counted, shown on
- * asking. Each opens in its program (the Dash task, the command's terminal,
+ * stopped or asks; a workflow step that came back to the person (the review
+ * failed or passed, the pull request opened, closed or merged); a command
+ * that finished or asks a permission; a question Radar asked. At most
+ * `RETURN_SLOTS` show, the rest counted, shown on asking. Each opens in its
+ * program (the Dash task, where the step happens, the command's terminal,
  * the question in the chat) or is dismissed; either way it is not shown
  * again for the same return, and its task, if any, is an ordinary open task
  * again.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ArrowUpRight, XIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { activeRemoteAtom } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { IconButton } from '@/composites/icon-button'
-import { returnsOf, RETURN_SLOTS, type CommandBack, type Return } from '../../shared/focus'
+import {
+  returnsOf,
+  RETURN_SLOTS,
+  sameSeen,
+  seenStepsOf,
+  type CommandBack,
+  type Return,
+  type SeenSteps,
+} from '../../shared/focus'
 import { viewItems } from '../../shared/rank'
 import {
   chatPrefillAtom,
@@ -28,11 +38,17 @@ import {
   shownItemAtom,
   shownSessionAtom,
 } from '../state'
+import { useUndoToast } from '../undo-toast'
 import { useScope } from '../use-scope'
 import { useStartDash } from '../work-on'
-import { focusChatOpenAtom, useDismissed, useSent } from './state'
+import { focusChatOpenAtom, useDismissed, useSeenSteps, useSent } from './state'
+import { useGoToPlace } from './use-send'
 
 const NO_DONE: readonly CommandBack[] = []
+
+/** Receipts read back to find Radar's close of merged work: it may be some
+ *  changes old by the time its return is opened. */
+const CLOSE_LOOK_BACK = 50
 
 /** What came back in the open vault, less what was dismissed. */
 export function useReturns(): readonly Return[] {
@@ -41,7 +57,7 @@ export function useReturns(): readonly Return[] {
   const running = useAtomValue(commandsAtom)
   const done = useAtomValue(commandsDoneAtom)
   const { dismissed } = useDismissed()
-  if (radar === null) return []
+  const { seen, keep } = useSeenSteps()
   const commands: CommandBack[] = [
     ...running.flatMap((c): CommandBack[] =>
       c.seen === 'needs-you'
@@ -61,7 +77,18 @@ export function useReturns(): readonly Return[] {
       state: 'done',
     })),
   ]
-  return returnsOf(radar, commands, dismissed)
+  const returns = radar === null ? [] : returnsOf(radar, commands, dismissed, seen)
+  // Once drawn, each workflow step is seen where it is, except one that
+  // stands as a return, which waits for it to be opened or dismissed.
+  const standing = new Set(
+    returns.flatMap((r) => (r.kind === 'flow' && r.itemId !== undefined ? [r.itemId] : [])),
+  )
+  const next = radar === null ? null : seenStepsOf(viewItems(radar.view), seen, standing)
+  const nextKey = next === null || sameSeen(next, seen) ? null : JSON.stringify(next)
+  useEffect(() => {
+    if (nextKey !== null) keep(JSON.parse(nextKey) as SeenSteps)
+  }, [nextKey, keep])
+  return returns
 }
 
 /** Open what came back in its program, or put it away. */
@@ -77,6 +104,8 @@ function useActOnReturn(): { open: (r: Return) => void; dismiss: (r: Return) => 
   const setChatOpen = useSetAtom(focusChatOpenAtom)
   const { dismiss: dismissKeys } = useDismissed()
   const { unmark } = useSent()
+  const goTo = useGoToPlace()
+  const undoToast = useUndoToast()
 
   const dismiss = (r: Return): void => {
     dismissKeys([r.key])
@@ -94,6 +123,12 @@ function useActOnReturn(): { open: (r: Return) => void; dismiss: (r: Return) => 
         // A task Dash no longer lists is looked over here.
         else if (item.dash?.state === 'finished') showItem(item.id)
         else void startDash(item)
+        break
+      case 'flow':
+        // Merged and closed by Radar: nothing is left to open, and the
+        // close can be undone from here.
+        if (item === undefined) void undoToast(r.line, r.itemId ?? '', r.title, CLOSE_LOOK_BACK)
+        else void goTo(item)
         break
       case 'command':
         if (r.session !== undefined) {

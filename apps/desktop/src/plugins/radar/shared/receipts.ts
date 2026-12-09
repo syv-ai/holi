@@ -7,6 +7,7 @@
  */
 import type { CaseChange } from './cases'
 import type { Closed, Correction, Override, RadarState } from './signal'
+import type { WorkflowState } from './workflow'
 
 /** Everything, one project (by name) or one case (by its id). */
 export type ScopeId = 'all' | `project:${string}` | `case:${string}`
@@ -15,8 +16,9 @@ export type ScopeId = 'all' | `project:${string}` | `case:${string}`
 export interface Receipt {
   id: string
   at: string
-  /** Who asked for it: the person, or a chat acting on their word. */
-  by: 'you' | 'chat'
+  /** Who asked for it: the person, a chat acting on their word, or Radar
+   *  itself (work it saw merged, closed). */
+  by: 'you' | 'chat' | 'radar'
   /** The capability's verb: `snooze`, `done`, `link`, `add`, `correct`, ... */
   verb: string
   /** What happened, in words: "Snoozed 'Reply to Simon' until Monday". */
@@ -59,21 +61,25 @@ export interface ItemPrint {
   linked?: string[]
   placed?: string
   correction?: Correction
+  /** Its workflow step, kept only by a change to it (`radar.step`,
+   *  `radar.workflow`): null when it had none. Another change's undo leaves
+   *  the step where evidence has moved it since. */
+  workflow?: WorkflowState | null
 }
 
 /** What else a change did, outside the state file, and how it is taken
  *  back, each only while the file is as Radar left it: a task's status set
  *  again (while it is still the status Radar `set`), a note's checkbox
  *  unticked (line `line` put back to `was` while the note hashes to `hash`),
- *  a task made removed (while it hashes to `hash`), a Dash task restored or
- *  archived again, a case edited back. A checkbox kept with the whole note
+ *  a task made removed (while it hashes to `hash`), a Dash task restored
+ *  (the item's own, or `task`, the one linked to it) or archived again, a case edited back. A checkbox kept with the whole note
  *  `before` and `after` is the older form, still undone. */
 export type FileUndo =
   | { kind: 'task-status'; path: string; status: string; set?: string }
   | { kind: 'checkbox'; path: string; hash: string; line: number; was: string }
   | { kind: 'checkbox'; path: string; before: string; after: string }
   | { kind: 'task-added'; path: string; hash?: string }
-  | { kind: 'dash-restore'; itemId: string }
+  | { kind: 'dash-restore'; itemId: string; task?: string }
   | { kind: 'dash-archive'; itemId: string }
   | { kind: 'case'; path: string; change: CaseChange }
 
@@ -86,7 +92,11 @@ export interface Action extends Receipt {
 /** How many actions the log keeps. */
 export const ACTIONS_KEPT = 200
 
-export function printOf(state: RadarState, id: string): ItemPrint {
+export function printOf(
+  state: RadarState,
+  id: string,
+  keep: { workflow?: boolean } = {},
+): ItemPrint {
   const override = state.overrides[id]
   const linked = state.linked[id]
   const placed = state.placed[id]
@@ -98,6 +108,23 @@ export function printOf(state: RadarState, id: string): ItemPrint {
     ...(linked === undefined ? {} : { linked }),
     ...(placed === undefined ? {} : { placed }),
     ...(correction === undefined ? {} : { correction }),
+    ...(keep.workflow === true ? { workflow: state.workflows[id] ?? null } : {}),
+  }
+}
+
+/** The workflow put back as it was, but with everything Radar started
+ *  since still marked started: an undo never sends a review twice. */
+function restoreWorkflow(
+  workflows: Record<string, WorkflowState>,
+  id: string,
+  was: WorkflowState | null,
+): Record<string, WorkflowState> {
+  const { [id]: now, ...rest } = workflows
+  if (was === null) return rest
+  const started = { ...was.started, ...now?.started }
+  return {
+    ...rest,
+    [id]: { ...was, ...(Object.keys(started).length === 0 ? {} : { started }) },
   }
 }
 
@@ -117,6 +144,9 @@ export function restorePrint(state: RadarState, print: ItemPrint): RadarState {
     placed: setOrDrop(state.placed, id, print.placed),
     corrections: setOrDrop(state.corrections, id, print.correction),
     closed: [...state.closed.filter((c) => c.id !== id), ...print.closed],
+    ...(print.workflow === undefined
+      ? {}
+      : { workflows: restoreWorkflow(state.workflows, id, print.workflow) }),
   }
 }
 

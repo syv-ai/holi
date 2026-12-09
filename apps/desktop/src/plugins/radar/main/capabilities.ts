@@ -63,6 +63,28 @@ import { DashRefusal, type DashProjectChoice, type DashTaskChoice } from './dash
 import type { TaskDraft } from '../shared/task-note'
 import type { TaskWriter } from './task-writer'
 import type { Triage } from './triage'
+import {
+  flowStateOf,
+  initial,
+  markTested,
+  previewOf,
+  PR_BRIEF,
+  reviewBrief,
+  reviewNonce,
+  steer,
+  stepView,
+  switchWorkflow,
+  WORKFLOW_IDS,
+  WORKFLOWS,
+  workflowFor,
+  type Evidence,
+  type PlaceTarget,
+  type StepAction,
+  type StepId,
+  type WorkflowId,
+  type WorkflowState,
+} from '../shared/workflow'
+import { FlowRefusal, type FlowWorld } from './workflows'
 
 export const RADAR_NAMESPACES = ['radar'] as const
 
@@ -137,9 +159,52 @@ export interface RadarCapabilityDeps {
     hasToken(): Promise<boolean>
     setToken(token: string | null): Promise<void>
   }
+  /** What the workflows do outside Radar's state (`workflows.ts`): tell a
+   *  Dash task, merge, the dev preview. */
+  flows: Pick<FlowWorld, 'ask' | 'merge' | 'services' | 'startService'>
 }
 
 const allItems = (p: RadarPayload): Item[] => viewItems(p.view)
+
+const STEP_TO: readonly string[] = [
+  'next',
+  'back',
+  ...WORKFLOWS['code-change'].steps.map((s) => s.id),
+]
+
+const ACTION_IDS: readonly StepAction['id'][] = [
+  'open-pr',
+  'merge',
+  'tested',
+  'start-review',
+  'review-again',
+  'start-preview',
+  'request-review',
+]
+
+/** The step each action belongs to. */
+const ACTION_STEP: Readonly<Record<StepAction['id'], readonly StepId[]>> = {
+  'open-pr': ['pr'],
+  merge: ['merge'],
+  'request-review': ['merge'],
+  tested: ['test'],
+  'start-review': ['review'],
+  'review-again': ['review'],
+  'start-preview': ['review', 'test'],
+}
+
+const stepTitle = (w: WorkflowState): string =>
+  WORKFLOWS[w.workflow].steps.find((s) => s.id === w.step)?.title ?? w.step
+
+/** What the workflow capabilities answer when something outside refused. */
+async function outside<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (e) {
+    if (e instanceof FlowRefusal) throw new CapabilityError('BAD_REQUEST', e.message)
+    throw new CapabilityError('BAD_REQUEST', (e as Error).message)
+  }
+}
 
 /** The longest prompt a Dash task is started with. */
 const MAX_PROMPT = 20_000
@@ -609,7 +674,7 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         return
       }
       case 'dash-restore':
-        await inDash(() => deps.dash.restore(file.itemId))
+        await inDash(() => deps.dash.restore(file.task ?? file.itemId))
         return
       case 'dash-archive':
         await inDash(() => deps.dash.archive(file.itemId.replace(/^dash:/, '')))
@@ -707,6 +772,191 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
     const started = await inDash(() => deps.dash.start(item, project, prompt))
     if (started.created) await deps.radar.linkDash(item.id, started.taskId)
     return started
+  }
+
+  /** The dev preview of a Dash task, started when it is not running: its
+   *  address, or undefined when the task has none. */
+  async function previewUrl(task: string): Promise<string | undefined> {
+    const services = await outside(() => deps.flows.services(task))
+    const preview = previewOf({ services })
+    if (preview === undefined) return undefined
+    if (!preview.running) await outside(() => deps.flows.startService(task, preview.label))
+    return (
+      preview.url ?? (preview.port === undefined ? undefined : `http://localhost:${preview.port}`)
+    )
+  }
+
+  /** Items whose step's action is under way: a second click while one
+   *  runs is refused, so nothing is done twice. */
+  const acting = new Set<string>()
+
+  /** Mark an item's step in Radar's state, checked in the same write: the
+   *  step is still `step`, and `mark` may refuse (CONFLICT) what an earlier
+   *  click marked already. Only the call that wrote the mark goes on. */
+  async function markStep(
+    item: Item,
+    step: StepId,
+    mark: (w: WorkflowState, all: Readonly<Record<string, WorkflowState>>) => WorkflowState,
+  ): Promise<WorkflowState> {
+    let marked: WorkflowState | undefined
+    await deps.radar.setWorkflow(item.id, (was, all) => {
+      const w = was === undefined ? undefined : flowStateOf(item, was)
+      if (w === undefined || w.step !== step) {
+        throw new CapabilityError('CONFLICT', 'its step moved since: look again')
+      }
+      marked = mark(w, all)
+      return marked
+    })
+    return marked!
+  }
+
+  /** Tell an item's Dash task something as Radar, its step marked first:
+   *  sent once, so a turn is never taken twice. */
+  async function tellStep(
+    item: Item,
+    evidence: Evidence,
+    step: StepId,
+    mark: (
+      w: WorkflowState,
+      task: string,
+      all: Readonly<Record<string, WorkflowState>>,
+    ) => WorkflowState,
+    text: (w: WorkflowState) => string,
+  ): Promise<void> {
+    const task = evidence.dash?.archived === true ? undefined : evidence.dash?.task
+    if (task === undefined) {
+      throw new CapabilityError('BAD_REQUEST', 'no Dash task is on this', 'Send it to Dash first.')
+    }
+    const marked = await markStep(item, step, (w, all) => ({ ...mark(w, task, all), task }))
+    try {
+      await outside(() => deps.flows.ask(task, text(marked)))
+    } catch (e) {
+      const at = new Date(deps.now()).toISOString()
+      await deps.radar.setWorkflow(item.id, (was) =>
+        was === undefined
+          ? null
+          : {
+              ...was,
+              note: {
+                step: was.step,
+                text: `Dash did not take it: ${(e as Error).message}`,
+                at,
+                ok: false,
+              },
+            },
+      )
+      throw e
+    }
+  }
+
+  /** Whether another item's workflow on the same Dash task asked it to open
+   *  the pull request already, and it has not come back. */
+  const prAskedOnTask = (
+    all: Readonly<Record<string, WorkflowState>>,
+    id: string,
+    task: string,
+  ): boolean =>
+    Object.entries(all).some(
+      ([other, w]) =>
+        other !== id &&
+        w.task === task &&
+        w.step === 'pr' &&
+        w.started?.pr !== undefined &&
+        w.note === undefined,
+    )
+
+  /** One step's action, done: what it did in words, and what main opened
+   *  for it (main opens it: the window does not open it again). */
+  async function act(
+    item: Item,
+    evidence: Evidence,
+    action: StepAction['id'],
+  ): Promise<{ text: string; opened?: string }> {
+    const at = new Date(deps.now()).toISOString()
+    switch (action) {
+      case 'open-pr': {
+        await tellStep(
+          item,
+          evidence,
+          'pr',
+          ({ note, ...w }, task, all) => {
+            const asked = w.started?.pr !== undefined && note === undefined
+            if (asked || prAskedOnTask(all, item.id, task)) {
+              throw new CapabilityError(
+                'CONFLICT',
+                'its Dash task was asked to open it already',
+                'See Dash.',
+              )
+            }
+            return { ...w, started: { ...w.started, pr: at } }
+          },
+          () => PR_BRIEF,
+        )
+        return { text: 'its Dash task was asked to open the pull request' }
+      }
+      case 'start-review':
+      case 'review-again':
+        await tellStep(
+          item,
+          evidence,
+          'review',
+          ({ note, ...w }) => {
+            // Started and not come back: a review runs already.
+            if (w.started?.review !== undefined && note === undefined) {
+              throw new CapabilityError('CONFLICT', 'the review runs already', 'See Dash.')
+            }
+            return { ...w, started: { ...w.started, review: at } }
+          },
+          (w) => reviewBrief(reviewNonce(w)!),
+        )
+        return {
+          text:
+            action === 'start-review'
+              ? 'its Dash task was asked to review it'
+              : 'its Dash task was asked to review it again',
+        }
+      case 'merge': {
+        const pr = evidence.pr
+        if (pr === undefined)
+          throw new CapabilityError('NOT_FOUND', 'no pull request is on this yet')
+        if (item.kind === 'review' || pr.mine !== true) {
+          throw new CapabilityError('CONFLICT', 'it is not your pull request: its author merges it')
+        }
+        if (pr.state !== 'open') throw new CapabilityError('CONFLICT', `it is ${pr.state}`)
+        if (pr.draft === true)
+          throw new CapabilityError('CONFLICT', 'it is a draft: mark it ready first')
+        if (pr.checks === 'failing') throw new CapabilityError('CONFLICT', 'its checks fail')
+        if (pr.checks === 'pending') throw new CapabilityError('CONFLICT', 'its checks still run')
+        if (pr.changesRequested === true)
+          throw new CapabilityError('CONFLICT', 'a reviewer requested changes')
+        if (pr.conflicting === true) throw new CapabilityError('CONFLICT', 'it has merge conflicts')
+        const oid = pr.headOid
+        if (oid === undefined) {
+          throw new CapabilityError('CONFLICT', 'Radar has not read its commit yet: look again')
+        }
+        await outside(() => deps.flows.merge(pr.url, oid))
+        void deps.radar.sweep('github')
+        return { text: `merged #${pr.number}` }
+      }
+      case 'request-review': {
+        const url = evidence.pr?.url
+        if (url === undefined)
+          throw new CapabilityError('NOT_FOUND', 'no pull request is on this yet')
+        await deps.openLink(url)
+        return { text: 'opened the pull request to ask for a review', opened: url }
+      }
+      case 'tested': {
+        const next = await markStep(item, 'test', (w) => markTested(w, deps.now()))
+        return { text: `tested, on to ${stepTitle(next)}` }
+      }
+      case 'start-preview': {
+        const task = evidence.dash?.archived === true ? undefined : evidence.dash?.task
+        const url = task === undefined ? undefined : await previewUrl(task)
+        if (url === undefined) throw new CapabilityError('NOT_FOUND', 'it has no preview to start')
+        await deps.openLink(url)
+        return { text: 'started the preview', opened: url }
+      }
+    }
   }
 
   const keyParams = (raw: unknown): { key: string } => ({
@@ -1689,6 +1939,238 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
         void deps.radar.sweep('dash')
         return payload
       },
+    }),
+
+    /** The person's hand on an item's workflow: the next step, the one
+     *  before, one by name, or the preview marked tested. Undoable: the
+     *  step goes back to where it was. */
+    'radar.step': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id', 'to?'],
+        flags: ['tested'],
+        summary: `move an item's workflow step: to next, back, or a step (${WORKFLOWS['code-change'].steps.map((s) => s.id).join(', ')}); --tested says its preview is tested, which moves Test on`,
+      },
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const to = optionalStringParam(p, 'to')?.trim()
+        const tested = flagParam(p, 'tested')
+        if (to !== undefined && to !== '' && !STEP_TO.includes(to)) {
+          throw new CapabilityError('BAD_REQUEST', `to is one of ${STEP_TO.join(', ')}`)
+        }
+        if ((to === undefined || to === '') && !tested) {
+          throw new CapabilityError('BAD_REQUEST', 'say where to (next, back, a step) or --tested')
+        }
+        return {
+          id: stringParam(p, 'id').trim(),
+          ...(to === undefined || to === '' ? {} : { to: to as StepId | 'next' | 'back' }),
+          ...(tested ? { tested: true as const } : {}),
+          ...actorParams(p),
+        }
+      },
+      run: async (_ctx, { id, to, tested, ...actor }) => {
+        const item = await itemOf(id)
+        const { state, evidence } = await deps.radar.workflowOf(item)
+        const now = deps.now()
+        const was =
+          state ??
+          (workflowFor(item) === 'code-change'
+            ? initial('code-change', evidence, now, item.kind)
+            : undefined)
+        if (was === undefined || was.workflow === 'plain') {
+          throw new CapabilityError(
+            'BAD_REQUEST',
+            'this item follows no workflow',
+            'Give it one with `holi radar workflow <id> code-change`.',
+          )
+        }
+        let next: WorkflowState
+        if (tested) {
+          if (was.step !== 'test') {
+            throw new CapabilityError('CONFLICT', `it is at ${stepTitle(was)}, not Test`)
+          }
+          // On to Pull request and no further: the pass carries out what
+          // follows (a pull request already open, a merge, the close).
+          next = markTested(was, now)
+        } else {
+          next = steer(was, to!, now)
+          if (next === was)
+            throw new CapabilityError('BAD_REQUEST', `it is at ${stepTitle(was)} already`)
+        }
+        const print =
+          actor.by === undefined ? undefined : await deps.radar.print(id, { workflow: true })
+        const payload = await deps.radar.setWorkflow(id, (stored) => {
+          // Checked in the write: a step that moved since is not overwritten.
+          if (stored !== undefined && stored.step !== was.step) {
+            throw new CapabilityError('CONFLICT', 'its step moved since: look again')
+          }
+          return next
+        })
+        await receipt(actor, {
+          verb: 'step',
+          text: tested
+            ? `“${item.title}”: tested, on to ${stepTitle(next)}`
+            : `“${item.title}”: moved to ${stepTitle(next)}`,
+          itemId: id,
+          ...(print === undefined ? {} : { print }),
+        })
+        // What the new step starts by itself (a review), now.
+        void deps.radar.flowPass()
+        return payload
+      },
+      text: () => 'moved',
+    }),
+
+    /** Another workflow for an item, at its first step. Undoable. */
+    'radar.workflow': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id', 'workflow'],
+        summary: `give an item another workflow, from its first step: ${WORKFLOW_IDS.join(' or ')}`,
+      },
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const workflow = stringParam(p, 'workflow').trim()
+        if (!(WORKFLOW_IDS as readonly string[]).includes(workflow)) {
+          throw new CapabilityError('BAD_REQUEST', `workflow is one of ${WORKFLOW_IDS.join(', ')}`)
+        }
+        return {
+          id: stringParam(p, 'id').trim(),
+          workflow: workflow as WorkflowId,
+          ...actorParams(p),
+        }
+      },
+      run: async (_ctx, { id, workflow, ...actor }) => {
+        const item = await itemOf(id)
+        const { state } = await deps.radar.workflowOf(item)
+        if ((state?.workflow ?? workflowFor(item)) === workflow) {
+          throw new CapabilityError('BAD_REQUEST', `it is ${WORKFLOWS[workflow].title} already`)
+        }
+        const print =
+          actor.by === undefined ? undefined : await deps.radar.print(id, { workflow: true })
+        const payload = await deps.radar.setWorkflow(id, () => switchWorkflow(workflow, deps.now()))
+        await receipt(actor, {
+          verb: 'workflow',
+          text: `“${item.title}” is a ${WORKFLOWS[workflow].title.toLowerCase()} now`,
+          itemId: id,
+          ...(print === undefined ? {} : { print }),
+        })
+        void deps.radar.flowPass()
+        return payload
+      },
+      text: () => 'switched',
+    }),
+
+    /** The current step's action, on the person's click: open the pull
+     *  request (its Dash task is told to), merge it, ask for a review (its
+     *  page opened), mark the preview tested, review again, start the
+     *  preview. Kept as a receipt, but it cannot be undone. */
+    'radar.act': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id'],
+        summary: `do what an item's workflow step offers now: its action, or --action ${ACTION_IDS.join('|')} when that is the one it offers (--step <step> says which step it is meant for). Opening and merging a pull request leave this machine`,
+      },
+      writes: true,
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const action = optionalStringParam(p, 'action')?.trim()
+        if (
+          action !== undefined &&
+          action !== '' &&
+          !(ACTION_IDS as readonly string[]).includes(action)
+        ) {
+          throw new CapabilityError('BAD_REQUEST', `action is one of ${ACTION_IDS.join(', ')}`)
+        }
+        const step = optionalStringParam(p, 'step')?.trim()
+        const steps = WORKFLOWS['code-change'].steps.map((s) => s.id as string)
+        if (step !== undefined && step !== '' && !steps.includes(step)) {
+          throw new CapabilityError('BAD_REQUEST', `step is one of ${steps.join(', ')}`)
+        }
+        return {
+          id: stringParam(p, 'id').trim(),
+          ...(action === undefined || action === '' ? {} : { action: action as StepAction['id'] }),
+          ...(step === undefined || step === '' ? {} : { step: step as StepId }),
+          ...actorParams(p),
+        }
+      },
+      run: async (
+        _ctx,
+        { id, action: asked, step: meant, ...actor },
+      ): Promise<{ ok: true; opened?: string }> => {
+        const item = await itemOf(id)
+        const { state, evidence } = await deps.radar.workflowOf(item)
+        // Only what the step offers now, read now: a click meant for a step
+        // or an action that is no longer there does nothing.
+        const offered = state === undefined ? null : stepView(item, state, evidence)
+        const action = asked ?? offered?.action?.id
+        if (state === undefined || offered === null || action === undefined) {
+          throw new CapabilityError('BAD_REQUEST', 'its step has nothing to do here')
+        }
+        if (meant !== undefined && meant !== state.step) {
+          throw new CapabilityError(
+            'CONFLICT',
+            `it is at ${stepTitle(state)} now, not ${meant}: look again`,
+          )
+        }
+        if (!ACTION_STEP[action].includes(state.step)) {
+          throw new CapabilityError(
+            'CONFLICT',
+            `it is at ${stepTitle(state)}: ${action} is not for this step`,
+          )
+        }
+        if (offered.action?.id !== action) {
+          throw new CapabilityError(
+            'CONFLICT',
+            `its step does not offer ${action} now: ${offered.line}`,
+          )
+        }
+        if (acting.has(id)) throw new CapabilityError('CONFLICT', 'that is under way already')
+        acting.add(id)
+        try {
+          const done = await act(item, evidence, action)
+          await receipt(actor, { verb: 'act', text: `“${item.title}”: ${done.text}`, itemId: id })
+          void deps.radar.flowPass()
+          return done.opened === undefined ? { ok: true } : { ok: true, opened: done.opened }
+        } finally {
+          acting.delete(id)
+        }
+      },
+      text: (r) => (r.opened === undefined ? 'done' : `opened ${r.opened}`),
+    }),
+
+    /** Where an item's step happens: its Dash task, a web address (the dev
+     *  preview, started first when it is not running; the pull request),
+     *  or where the item lives. */
+    'radar.where': cap({
+      doors: ['ui', 'cli'],
+      cli: {
+        args: ['id'],
+        summary:
+          "where an item's workflow step happens: its Dash task, or an address (the dev preview, started if it is not running; the pull request)",
+      },
+      // It may start the preview's service.
+      writes: true,
+      params: idParams,
+      run: async (_ctx, { id }): Promise<PlaceTarget> => {
+        const item = await itemOf(id)
+        const kind = item.flow?.place?.kind
+        if (kind === undefined || kind === 'source') return { kind: 'source' }
+        const { evidence } = await deps.radar.workflowOf(item)
+        const task = evidence.dash?.archived === true ? undefined : evidence.dash?.task
+        if (kind === 'dash') return task === undefined ? { kind: 'source' } : { kind: 'dash', task }
+        if (kind === 'preview') {
+          const url = task === undefined ? undefined : await previewUrl(task)
+          if (url !== undefined) return { kind: 'url', url }
+          return task === undefined ? { kind: 'source' } : { kind: 'dash', task }
+        }
+        const url = evidence.pr?.url ?? item.url
+        return url === undefined ? { kind: 'source' } : { kind: 'url', url }
+      },
+      text: (r) =>
+        r.kind === 'dash' ? `Dash task ${r.task}` : r.kind === 'url' ? r.url : 'where it lives',
     }),
 
     /** An item's whole text, for the person who opened it. */

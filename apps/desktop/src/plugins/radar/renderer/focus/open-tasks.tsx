@@ -15,7 +15,8 @@ import { commandsAtom, loadRadarAtom, newTaskAtom, radarAtom, radarErrorAtom } f
 import { useScope } from '../use-scope'
 import { expandedTaskAtom, useSent } from './state'
 import { TaskCard } from './task-card'
-import { useOpenTask, useSendTask } from './use-send'
+import { useStepAction } from './use-flow'
+import { useGoToPlace, useOpenTask, useSendTask } from './use-send'
 
 /** The open tasks in the chosen scope, less what came back (`returned`). */
 export function useOpenTasks(returned: ReadonlySet<string>): OpenTasks | null {
@@ -83,6 +84,8 @@ export function OpenTasksColumn({
   const where = useWhere()
   const send = useSendTask()
   const open = useOpenTask()
+  const act = useStepAction()
+  const goTo = useGoToPlace()
   const arrived = useArrived(tasks?.shown.map((i) => i.id) ?? [])
 
   if (radar === null && error !== null) {
@@ -116,6 +119,8 @@ export function OpenTasksColumn({
             onExpand={() => setExpanded(item.id)}
             onOpen={() => open(item)}
             onSend={(word) => void send(item, word)}
+            onAct={() => act(item)}
+            onPlace={() => void goTo(item)}
           />
         ))}
       </div>

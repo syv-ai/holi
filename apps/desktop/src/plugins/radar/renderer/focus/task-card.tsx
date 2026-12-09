@@ -1,10 +1,14 @@
 /**
  * One open task in Focus (docs/features/radar.md, Focus): its title, which
- * opens it where it lives; one line of why it is open (whose turn, who
- * waits, how long); its project and case; Send, the card's one primary
- * button, at its top right; and the rest behind one menu. Expanded, it has
- * a field for a word to send with it, where Enter sends. A collapsed card
- * expands when it is clicked or reached by the keyboard.
+ * opens it where it lives; with a workflow, the step it is at
+ * (`step-line.tsx`); one line of why it is open (whose turn, who waits, how
+ * long; with a workflow, why it is at its step); its project and case; the
+ * card's one primary button at its top right, which is the step's action
+ * when it has one ("Mark tested", "Open the PR", "Merge"), with a quiet
+ * button beside the project naming the step's place, else Send, which goes
+ * to the place; and the rest behind one menu, steering the step among it.
+ * Expanded, it has a field for a word to send with it, where Enter sends.
+ * A collapsed card expands when it is clicked or reached by the keyboard.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ArrowUpRight, MoreHorizontal } from 'lucide-react'
@@ -32,12 +36,17 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { InputGroup, InputGroupInput } from '@/components/ui/input-group'
 import { IconButton } from '@/composites/icon-button'
+import { flowOf } from '../../shared/focus'
 import type { Item } from '../../shared/rank'
+import { WORKFLOW_IDS, WORKFLOWS } from '../../shared/workflow'
 import { radarCap } from '../radar-cap'
 import { useSayWrong } from '../radar-row'
 import { doneNoteAtom, message, radarAtom, shownItemAtom } from '../state'
 import { useUndoToast } from '../undo-toast'
 import { useScope } from '../use-scope'
+import { NeedsInfoDialog } from './needs-info-dialog'
+import { StepLine } from './step-line'
+import { useSteer } from './use-flow'
 
 const SNOOZES = [
   { label: 'For 3 hours', until: '3h' },
@@ -79,8 +88,72 @@ function useAct(): (item: Item, act: Act) => Promise<void> {
   }
 }
 
+/** Steering the task's workflow by hand: on, back, to a step by name, or
+ *  into another workflow. A task with no steps can only be put into one. */
+function SteerItems({ item }: { item: Item }): React.JSX.Element {
+  const steer = useSteer()
+  const flow = flowOf(item)
+  const current = item.flow?.workflow ?? 'plain'
+  return (
+    <>
+      {flow !== null && (
+        <>
+          <DropdownMenuItem
+            disabled={flow.index >= flow.total - 1}
+            onSelect={() => void steer(item, { to: 'next' })}
+          >
+            Next step
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={flow.index === 0}
+            onSelect={() => void steer(item, { to: 'back' })}
+          >
+            Back a step
+          </DropdownMenuItem>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>Go to step</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              {flow.steps.map((s) => (
+                <DropdownMenuItem
+                  key={s.id}
+                  disabled={s.id === flow.step}
+                  onSelect={() => void steer(item, { to: 'step', step: s.id, title: s.title })}
+                >
+                  {s.title}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </>
+      )}
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger>Switch workflow</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent>
+          {WORKFLOW_IDS.map((id) => (
+            <DropdownMenuItem
+              key={id}
+              disabled={id === current}
+              onSelect={() =>
+                void steer(item, { to: 'workflow', workflow: id, title: WORKFLOWS[id].title })
+              }
+            >
+              {WORKFLOWS[id].title}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    </>
+  )
+}
+
 /** Everything else that can be done to a task, quietly, in one menu. */
-function MoreMenu({ item }: { item: Item }): React.JSX.Element {
+function MoreMenu({
+  item,
+  onNeedsInfo,
+}: {
+  item: Item
+  onNeedsInfo: () => void
+}): React.JSX.Element {
   const act = useAct()
   const sayWrong = useSayWrong()
   const doneNote = useSetAtom(doneNoteAtom)
@@ -106,10 +179,13 @@ function MoreMenu({ item }: { item: Item }): React.JSX.Element {
             ))}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        <DropdownMenuItem onSelect={onNeedsInfo}>Needs more information…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void act(item, { verb: 'done' })}>Done</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => doneNote(item)}>Close with a note…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => sayWrong(item)}>This is wrong…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => show(item.id)}>Everything about it</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <SteerItems item={item} />
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => void act(item, { verb: 'drop' })}>
           Not mine: never show it
@@ -127,6 +203,8 @@ export function TaskCard({
   onExpand,
   onOpen,
   onSend,
+  onAct,
+  onPlace,
 }: {
   item: Item
   /** Its project, and its case when it is in one. */
@@ -139,9 +217,23 @@ export function TaskCard({
   onOpen: () => void
   /** Send it, with the person's word (maybe empty). */
   onSend: (word: string) => void
+  /** Do its workflow step's action; the button waits until it is done. */
+  onAct: () => Promise<void>
+  /** Open where its workflow step happens, without sending it. */
+  onPlace: () => void
 }): React.JSX.Element {
   const [word, setWord] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [acting, setActing] = useState(false)
   const send = () => onSend(word)
+  const doAct = () => {
+    if (acting) return
+    setActing(true)
+    void onAct().finally(() => setActing(false))
+  }
+  const flow = flowOf(item)
+  const action = flow?.action ?? null
+  const place = flow?.place ?? null
   return (
     <div
       role="listitem"
@@ -164,19 +256,35 @@ export function TaskCard({
               <span className="line-clamp-2">{item.title}</span>
             </Button>
           </CardTitle>
-          <CardDescription>{item.reason}</CardDescription>
+          {flow !== null && <StepLine flow={flow} />}
+          <CardDescription>
+            {flow === null || flow.quiet === true ? item.reason : flow.line}
+          </CardDescription>
           <CardAction>
             <div className="flex items-center gap-1">
-              <MoreMenu item={item} />
-              <IconButton label={`Send ${item.title}`} variant="default" onClick={send}>
-                <ArrowUpRight aria-hidden />
-              </IconButton>
+              <MoreMenu item={item} onNeedsInfo={() => setAsking(true)} />
+              {action !== null ? (
+                <Button size="sm" disabled={acting} onClick={doAct}>
+                  {action.label}
+                </Button>
+              ) : (
+                <IconButton label={`Send ${item.title}`} variant="default" onClick={send}>
+                  <ArrowUpRight aria-hidden />
+                </IconButton>
+              )}
             </div>
           </CardAction>
         </CardHeader>
         <CardContent>
           <div className="flex flex-col gap-3">
-            <p className="truncate text-xs text-muted-foreground">{where}</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="min-w-0 truncate text-xs text-muted-foreground">{where}</p>
+              {action !== null && place !== null && (
+                <Button variant="section" size="inline" className="shrink-0" onClick={onPlace}>
+                  {place.label}
+                </Button>
+              )}
+            </div>
             {expanded && (
               <InputGroup>
                 <InputGroupInput
@@ -195,6 +303,7 @@ export function TaskCard({
           </div>
         </CardContent>
       </Card>
+      <NeedsInfoDialog item={asking ? item : null} onClose={() => setAsking(false)} />
     </div>
   )
 }

@@ -57,6 +57,7 @@ import { secretFile } from './secret-file'
 import { radarStore } from './store'
 import { createTaskWriter } from './task-writer'
 import { createTriage, type Launched } from './triage'
+import { createFlows, flowWorld } from './workflows'
 
 const exists = (path: string): Promise<boolean> =>
   access(path).then(
@@ -273,8 +274,36 @@ async function activate(ctx: PluginCtx) {
     log,
   })
 
+  const dash = dashLauncher({
+    run: runDashctl,
+    git: (cwd, args) => runGit(cwd, args),
+    reposOf: async (project) =>
+      (await config()).projects.find((p) => p.name === project)?.repos ?? [],
+  })
+  const world = flowWorld({
+    run: runDashctl,
+    git: (cwd, args) => runGit(cwd, args),
+    token: () => ctx.githubToken(),
+    fetch: (url, init) => fetch(url, init),
+  })
+  const flows = createFlows({
+    store,
+    world,
+    now: Date.now,
+    // Merged, and so (until deploys are watched) deployed: closed as
+    // Radar's own close, its Dash task archived first, both undone by the
+    // receipt it leaves.
+    async finish(item, task) {
+      if (radar === null) throw new Error('Radar is not running')
+      await radar.finishFlow(item, task, (t) => dash.archive(t))
+      if (task !== undefined) void radar.sweep('dash')
+    },
+    log,
+  })
+
   radar = createRadar({
     store,
+    flows,
     triage,
     curator,
     keeper,
@@ -358,12 +387,8 @@ async function activate(ctx: PluginCtx) {
       mcp,
       conversations,
       hook: heard,
-      dash: dashLauncher({
-        run: runDashctl,
-        git: (cwd, args) => runGit(cwd, args),
-        reposOf: async (project) =>
-          (await config()).projects.find((p) => p.name === project)?.repos ?? [],
-      }),
+      dash,
+      flows: world,
       now: Date.now,
       addTask,
       writer,
