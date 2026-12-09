@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createGitHubCredentials, type CredentialStore } from '../app/github-credentials'
 import { createMobileShell } from '../app/shell-model'
 import type { DeviceAuthHttp } from '../app/device-auth'
+import { AcquisitionCancelled } from '../app/working-copy'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -223,6 +224,138 @@ describe('mobile shell model', () => {
       vault: { remote: 'owner/repo', branch: 'main' },
       vaultLoading: false,
       auth: 'idle',
+    })
+  })
+
+  it('discards delayed discovery after leaving the picker and isolates published selections', async () => {
+    const repositories = deferred<
+      {
+        remote: string
+        owner: { login: string; kind: 'user' }
+        private: boolean
+        defaultBranch: string
+        canPush: boolean
+      }[]
+    >()
+    const selection = { remote: 'owner/repo', branch: 'main' }
+    const { shell, publish } = shellFor(
+      memoryStore('token'),
+      async () => response(async () => deviceReply),
+      {
+        listVaults: () => [selection],
+        listRepositories: () => repositories.promise,
+      },
+    )
+    await shell.restore()
+    const opening = shell.showRepositories()
+    shell.closePicker()
+    repositories.resolve([
+      {
+        remote: 'owner/new',
+        owner: { login: 'owner', kind: 'user' },
+        private: true,
+        defaultBranch: 'main',
+        canPush: true,
+      },
+    ])
+    await opening
+    expect(shell.getState().screen).toBe('vaults')
+    const exposed = shell.getState()
+    exposed.remembered[0].remote = 'changed/repo'
+    expect(shell.getState().remembered[0].remote).toBe('owner/repo')
+    expect(publish.mock.calls.at(-1)?.[0].screen).toBe('vaults')
+  })
+
+  it('holds acquisition ownership until drained and honors the native commit result after abort', async () => {
+    const acquired = deferred<{ remote: string; branch: string }>()
+    const remembered = { remote: 'owner/old', branch: 'main' }
+    const { shell } = shellFor(
+      memoryStore('token'),
+      async () => response(async () => deviceReply),
+      {
+        listVaults: () => [remembered],
+        listRepositories: async () => [
+          {
+            remote: 'owner/new',
+            owner: { login: 'owner', kind: 'user' },
+            private: true,
+            defaultBranch: 'main',
+            canPush: true,
+          },
+        ],
+        listBranches: async () => ['main'],
+        acquireVault: () => acquired.promise,
+      },
+    )
+    await shell.restore()
+    await shell.showRepositories()
+    await shell.chooseRepository('owner/new')
+    shell.chooseBranch('main')
+    const acquisition = shell.acquireVault()
+    shell.cancelAcquisition()
+    await shell.openVault({ remote: 'owner/other', branch: 'main' })
+    shell.closePicker()
+    expect(shell.getState()).toMatchObject({
+      acquisitionLoading: true,
+      acquisitionCancelling: true,
+      vault: { remote: 'owner/repo', branch: 'main' },
+    })
+    acquired.resolve({ remote: 'owner/new', branch: 'main' })
+    await acquisition
+    expect(shell.getState()).toMatchObject({
+      acquisitionLoading: false,
+      vault: { remote: 'owner/new', branch: 'main' },
+      remembered: [remembered],
+    })
+  })
+
+  it('keeps saved-list retry visible after restore and sanitizes discovery failures', async () => {
+    const store = memoryStore('token')
+    const secretError = new Error('native secret token')
+    const { shell } = shellFor(store, async () => response(async () => deviceReply), {
+      listVaults: () => {
+        throw secretError
+      },
+      listRepositories: async () => {
+        throw secretError
+      },
+    })
+    await shell.restore()
+    expect(shell.getState().vaultError).toBeTruthy()
+    await shell.showRepositories()
+    expect(shell.getState().discoveryError).not.toContain('native secret token')
+    expect(store.read()).toBe('token')
+  })
+
+  it('classifies drained acquisition cancellation separately from native failures', async () => {
+    const failure = deferred<{ remote: string; branch: string }>()
+    const { shell } = shellFor(
+      memoryStore('token'),
+      async () => response(async () => deviceReply),
+      {
+        listRepositories: async () => [
+          {
+            remote: 'owner/new',
+            owner: { login: 'owner', kind: 'user' },
+            private: true,
+            defaultBranch: 'main',
+            canPush: true,
+          },
+        ],
+        listBranches: async () => ['main'],
+        acquireVault: () => failure.promise,
+      },
+    )
+    await shell.showRepositories()
+    await shell.chooseRepository('owner/new')
+    shell.chooseBranch('main')
+    const acquisition = shell.acquireVault()
+    shell.cancelAcquisition()
+    failure.reject(new AcquisitionCancelled())
+    await acquisition
+    expect(shell.getState()).toMatchObject({
+      acquisitionLoading: false,
+      acquisitionError: undefined,
     })
   })
 

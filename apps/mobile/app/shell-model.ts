@@ -3,6 +3,7 @@ type ShellSignal = ReturnType<typeof createCancellation>['signal']
 import type { createGitHubCredentials } from './github-credentials'
 import type { VaultSelection } from './vault-selection-registry'
 import type { GitHubRepository } from './github-repositories'
+import { isAcquisitionCancelled } from './working-copy'
 
 type Credentials = ReturnType<typeof createGitHubCredentials>
 export type ShellState = {
@@ -65,8 +66,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     if (!disposed)
       publish({
         ...state,
-        remembered: [...state.remembered],
-        repositories: [...state.repositories],
+        remembered: state.remembered.map((selection) => ({ ...selection })),
+        repositories: state.repositories.map((repository) => ({
+          ...repository,
+          owner: { ...repository.owner },
+        })),
         branches: [...state.branches],
         repository: state.repository
           ? { ...state.repository, owner: { ...state.repository.owner } }
@@ -105,8 +109,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
     try {
       const vault = await deps.restoreVault()
-      if (request === restoreGeneration)
-        state = { ...state, vault, vaultLoading: false, vaultError: undefined }
+      if (request === restoreGeneration) state = { ...state, vault, vaultLoading: false }
     } catch {
       if (request === restoreGeneration)
         state = {
@@ -334,10 +337,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
           discoveryError: undefined,
         }
       })
-      .catch(() => {
+      .catch((error) => {
         state = {
           ...state,
-          acquisitionError: controller.signal.aborted
+          acquisitionError: isAcquisitionCancelled(error)
             ? undefined
             : 'Vault could not be acquired. Check access and retry.',
         }
@@ -416,7 +419,19 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     openVerification,
     signOut,
     openVault,
-    getState: () => ({ ...state }),
+    getState: () => ({
+      ...state,
+      remembered: state.remembered.map((selection) => ({ ...selection })),
+      repositories: state.repositories.map((repository) => ({
+        ...repository,
+        owner: { ...repository.owner },
+      })),
+      branches: [...state.branches],
+      repository: state.repository
+        ? { ...state.repository, owner: { ...state.repository.owner } }
+        : undefined,
+      vault: state.vault ? { ...state.vault } : null,
+    }),
     dispose() {
       invalidateDiscovery()
       if (acquisitionController) acquisitionController.abort()
