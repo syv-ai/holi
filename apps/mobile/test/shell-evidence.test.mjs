@@ -1,50 +1,115 @@
-import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { publishShellEvidence } from '../scripts/shell-evidence.mjs'
 
 const roots = []
-const temporary = async () => {
-  const root = await mkdtemp(join(tmpdir(), 'holi-shell-evidence-test-'))
-  roots.push(root)
-  return root
-}
 afterEach(async () =>
   Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))),
 )
 
+async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), 'holi-shell-evidence-test-'))
+  roots.push(root)
+  const staging = join(root, 'private')
+  const destination = join(root, 'public')
+  await mkdir(staging)
+  const terminal = {
+    runId: 'run',
+    primaryOutcome: 'completed',
+    cleanupOutcome: 'completed',
+    resources: [{ resource: 'owned-simulator', status: 'confirmed' }],
+  }
+  const json = (name, value) => writeFile(join(staging, name), JSON.stringify(value))
+  await json('whole-run-cleanup.json', terminal)
+  await json('phase-1-outcome.json', {
+    phase: 'phase-1',
+    status: 'passed',
+    requestedTests: [{ test: 'testLaunch', passed: true }],
+  })
+  await mkdir(join(staging, 'phase-1-captures'))
+  await writeFile(
+    join(staging, 'phase-1-captures', 'screen.png'),
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+      'base64',
+    ),
+  )
+  return {
+    staging,
+    destination,
+    evidence: { runId: 'run', status: 'passed' },
+    expectedTests: ['testLaunch'],
+    terminal,
+    json,
+  }
+}
+
 describe('public shell evidence', () => {
-  it('publishes the projection and selected media only', async () => {
-    const root = await temporary()
-    const staging = join(root, 'private')
-    const output = join(root, 'public')
-    await mkdir(staging)
-    await writeFile(join(staging, 'internal.json'), '{"status":"passed"}')
-    await mkdir(join(staging, 'captures'))
-    await writeFile(join(staging, 'captures', 'screen.png'), 'image')
-    await publishShellEvidence({ staging, destination: output, evidence: { status: 'passed' } })
-    expect(JSON.parse(await readFile(join(output, 'evidence.json'), 'utf8'))).toEqual({
-      status: 'passed',
-    })
-    expect((await readFile(join(output, 'captures', '1-screen.png'))).toString()).toBe('image')
+  it('publishes native captures and checked outcomes without raw private artifacts', async () => {
+    const f = await fixture()
+    await mkdir(join(f.staging, 'phase-1.xcresult'))
+    await writeFile(join(f.staging, 'phase-1.xcresult', 'private.log'), 'access_token=not-public')
+    await f.json('internal.json', { internalPath: '/private/location' })
+    await publishShellEvidence(f)
+    const output = JSON.parse(await readFile(join(f.destination, 'evidence.json'), 'utf8'))
+    expect(output.status).toBe('passed')
+    expect(output.tokenFree).toBe(true)
+    expect(output.phases[0].tests).toEqual([{ test: 'testLaunch', passed: true }])
+    expect(await readdir(f.destination)).toEqual(['captures', 'evidence.json'])
   })
 
-  it('withholds publication when secrets or symlinks are present', async () => {
-    const root = await temporary()
-    const staging = join(root, 'private')
-    const output = join(root, 'public')
-    await mkdir(staging)
-    await writeFile(join(staging, 'receipt.json'), '{"access_token":"secret-value"}')
+  it.each([
+    'access_token=secret',
+    'Bearer secret',
+    'Basic c2VjcmV0',
+    'device_code=secret',
+    '-----BEGIN PRIVATE KEY-----',
+    'random-fixture-value',
+  ])('withholds secret-bearing artifact %s', async (value) => {
+    const f = await fixture()
+    await f.json('receipt.json', { value })
     await expect(
-      publishShellEvidence({ staging, destination: output, evidence: { status: 'passed' } }),
+      publishShellEvidence({ ...f, secrets: ['random-fixture-value'] }),
     ).rejects.toThrow()
-    await rm(join(staging, 'receipt.json'))
-    await symlink(join(root, 'absent'), join(staging, 'link'))
+    await expect(readFile(join(f.destination, 'evidence.json'))).rejects.toThrow()
+  })
+
+  it('rejects symlinks and unexpected capture files without touching unrelated data', async () => {
+    const f = await fixture()
+    await symlink('/unrelated', join(f.staging, 'foreign'))
+    await expect(publishShellEvidence(f)).rejects.toThrow()
+    await rm(join(f.staging, 'foreign'))
+    await writeFile(join(f.staging, 'phase-1-captures', 'console.log'), 'private')
+    await expect(publishShellEvidence(f)).rejects.toThrow()
+  })
+
+  it.each(['failed', 'interrupted', 'timed-out'])(
+    'never publishes success after %s work',
+    async (primaryOutcome) => {
+      const f = await fixture()
+      await f.json('whole-run-cleanup.json', { ...f.terminal, primaryOutcome })
+      await expect(publishShellEvidence(f)).rejects.toThrow()
+      await publishShellEvidence({ ...f, evidence: { ...f.evidence, status: 'failed' } })
+      expect(JSON.parse(await readFile(join(f.destination, 'evidence.json'), 'utf8')).status).toBe(
+        'failed',
+      )
+    },
+  )
+
+  it('requires confirmed resource drainage and a complete native test inventory', async () => {
+    const f = await fixture()
     await expect(
-      publishShellEvidence({ staging, destination: output, evidence: { status: 'passed' } }),
+      publishShellEvidence({ ...f, expectedTests: ['testLaunch', 'testClone'] }),
     ).rejects.toThrow()
-    await assert.rejects(readFile(join(output, 'evidence.json')))
+    await f.json('whole-run-cleanup.json', {
+      ...f.terminal,
+      cleanupOutcome: 'incomplete',
+      resources: [{ resource: 'owned-simulator', status: 'unconfirmed' }],
+    })
+    await expect(publishShellEvidence(f)).rejects.toThrow()
+    await rm(join(f.staging, 'whole-run-cleanup.json'))
+    await expect(publishShellEvidence(f)).rejects.toThrow()
   })
 })
