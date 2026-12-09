@@ -45,6 +45,7 @@ interface MailAttentionSubscription {
 
 interface MailAttentionLease {
   snapshot(): MailAttentionSnapshot
+  refreshAfterWrite(session: MailAttentionSession): Promise<void>
   stop(): Promise<void>
 }
 
@@ -166,6 +167,19 @@ export function createMailAttention<S extends MailAttentionSession>(
       if (subscriber.state !== null) void pollAccount(subscriber.state)
       return {
         snapshot: () => ({ ...subscriber.snapshotValue }),
+        refreshAfterWrite: async (session) => {
+          const state = subscriber.state
+          if (state === null || subscriber.session !== session || !isLive(subscriber)) return
+          await state.polling
+          if (
+            state.retired ||
+            subscriber.state !== state ||
+            subscriber.session !== session ||
+            !isLive(subscriber)
+          )
+            return
+          await pollAccount(state)
+        },
         stop: () => stopSubscriber(subscriber),
       }
     },

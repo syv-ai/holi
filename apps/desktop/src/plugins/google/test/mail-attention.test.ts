@@ -3,6 +3,13 @@ import { GoogleApi } from '../main/api'
 import { createMailAttention, type MailAttentionSession } from '../main/mail-attention'
 import type { MailAttentionSnapshot } from '../shared/types'
 import type { Notice } from '../../../main/plugin-api'
+import { emptyVaultSnapshot } from '@holi/shared'
+import { createCapabilityRegistry } from '../../../main/capabilities/registry'
+import { noCoreServices } from '../../../main/capabilities/services'
+import { googleCapabilities, GOOGLE_NAMESPACES } from '../main/capabilities'
+import type { GoogleAccountsManager } from '../main/accounts'
+import type { GoogleData } from '../main/data'
+import { setThreadRead } from '../main/gmail'
 
 interface Session extends MailAttentionSession {
   id: string
@@ -27,6 +34,7 @@ function gmail() {
   let unread = 0
   let historyId = '10'
   let countStatus = 200
+  let writeStatus = 200
   let historyPages: Record<string, HistoryPage> = { '': { historyId } }
   let messages: Record<string, string[]> = {}
   let headers: Record<string, { From?: string; Subject?: string }> = {}
@@ -37,7 +45,7 @@ function gmail() {
   let historyStarted: ReturnType<typeof deferred<void>> | null = null
   const seen: string[] = []
 
-  const fetch = vi.fn(async (input: string | URL | Request) => {
+  const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
     seen.push(url)
     const parsed = new URL(url)
@@ -48,6 +56,15 @@ function gmail() {
       json: async () => body,
       text: async () => JSON.stringify(body),
     })
+    if (path.endsWith('/threads/thread/modify') && init?.method === 'POST') {
+      if (writeStatus !== 200) return ok({}, writeStatus)
+      const body = JSON.parse(String(init.body)) as {
+        removeLabelIds?: string[]
+        addLabelIds?: string[]
+      }
+      unread = body.removeLabelIds?.includes('UNREAD') ? 0 : 1
+      return ok({ id: 'thread', messages: [] })
+    }
     if (path.endsWith('/labels/INBOX')) {
       return countStatus === 200
         ? ok({ threadsUnread: unread, threadsTotal: unread + 20 })
@@ -91,6 +108,9 @@ function gmail() {
     seen,
     setUnread(value: number) {
       unread = value
+    },
+    setWriteStatus(status: number) {
+      writeStatus = status
     },
     setCountStatus(status: number) {
       countStatus = status
@@ -183,6 +203,105 @@ function rig() {
 }
 
 describe('mail attention', () => {
+  it('updates the shared sidebar count after read and unread writes without a timer poll', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    server.setUnread(1)
+    r.connect('vault/a', session, server)
+    r.connect('vault/b', session, server)
+    const lease = await r.subscribe('vault/a')
+    const shared = await r.subscribe('vault/b')
+    const registry = createCapabilityRegistry()
+    const data = {
+      setRead: (id: string, read: boolean) => setThreadRead(server.api, id, read),
+    } as GoogleData
+    registry.register(
+      GOOGLE_NAMESPACES,
+      googleCapabilities({
+        accounts: { sessionFor: async () => session } as unknown as GoogleAccountsManager,
+        dataFor: async () => data,
+        dataForSession: () => data,
+        mailAttention: lease,
+        settings: {
+          read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
+          write: async () => {},
+        },
+      }),
+    )
+    const mark = (unread: boolean) =>
+      registry.run(
+        'google.mark-read',
+        'ui',
+        {
+          remote: 'vault/a',
+          root: 'vault/a',
+          bundle: null,
+          snapshot: async () => emptyVaultSnapshot(),
+          claims: async () => [],
+          core: noCoreServices(),
+        },
+        { id: 'thread', unread, expectedAccountSub: session.accountSub },
+      )
+    try {
+      await r.attention.refresh()
+      expect(lease.snapshot().unreadThreads).toBe(1)
+      await mark(false)
+      await vi.waitFor(() => expect(lease.snapshot().unreadThreads).toBe(0))
+      expect(shared.snapshot().unreadThreads).toBe(0)
+      await mark(true)
+      await vi.waitFor(() => expect(lease.snapshot().unreadThreads).toBe(1))
+      server.setWriteStatus(403)
+      await expect(mark(false)).rejects.toThrow()
+      expect(lease.snapshot().unreadThreads).toBe(1)
+    } finally {
+      await lease.stop()
+      await shared.stop()
+    }
+  })
+
+  it('refreshes after an older in-flight count instead of leaving its stale result', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    server.setUnread(1)
+    r.connect('vault/a', session, server)
+    const lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    const gate = server.holdHistory()
+    const oldPoll = r.attention.refresh()
+    await gate.started
+    server.setUnread(0)
+    const refreshed = lease.refreshAfterWrite(session)
+    gate.release()
+    await oldPoll
+    await refreshed
+    expect(lease.snapshot()).toMatchObject({ status: 'fresh', unreadThreads: 0 })
+    await lease.stop()
+  })
+
+  it('ignores a write from a replaced session and a stopped lease', async () => {
+    const r = rig()
+    const first = { id: 'first', accountSub: 'sub-one' }
+    const second = { id: 'second', accountSub: 'sub-two' }
+    const server = gmail()
+    const replacement = gmail()
+    server.setUnread(3)
+    replacement.setUnread(9)
+    r.connect('vault/a', first, server)
+    const lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    r.connect('vault/a', second, replacement)
+    await r.attention.refresh()
+    const before = lease.snapshot()
+    replacement.setUnread(8)
+    await lease.refreshAfterWrite(first)
+    expect(lease.snapshot()).toEqual(before)
+    await lease.stop()
+    await lease.refreshAfterWrite(second)
+    expect(lease.snapshot()).toEqual(before)
+  })
+
   it('returns an unknown subscription while the initial poll remains teardown-owned', async () => {
     const r = rig()
     const server = gmail()
