@@ -87,7 +87,12 @@ async function runShellSimulator() {
             })
           }
           await cleanup('owned-build-and-project', async () => {
-            if (resources.some(({ status }) => status !== 'confirmed'))
+            if (
+              resources.some(
+                ({ resource, status }) =>
+                  resource.startsWith('work-command-drain:') && status !== 'confirmed',
+              )
+            )
               throw new Error('Owned build retained because process drainage is unconfirmed')
             await rm(buildRoot, { recursive: true, force: true })
           })
@@ -305,7 +310,7 @@ async function runShellSimulator() {
           },
           {
             name: 'phase-3-partial-pack-recovery',
-            tests: ['testPartialPackFailurePreservesSavedVault'],
+            tests: ['testPartialPackFailurePreservesSavedVaultForRetry'],
             after: async () => {
               const failedRequest = fixture.requests.find(
                 (item) =>

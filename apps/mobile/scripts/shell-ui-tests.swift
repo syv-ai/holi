@@ -176,7 +176,7 @@ final class HoliShellAcceptance: XCTestCase {
         branch.tap()
         app.buttons["acquisition-start"].tap()
         XCTAssertTrue(app.staticTexts["acquisition-error"].waitForExistence(timeout: 60))
-        XCTAssertTrue(app.staticTexts["vault-status"].label.contains("fixture/shell"))
+        XCTAssertTrue(app.staticTexts["vault-status"].label.contains("fixture/vault"))
         capture("partial-pack-failure-keeps-previous-vault")
     }
 
