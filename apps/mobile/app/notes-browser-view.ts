@@ -29,7 +29,7 @@ export function createNotesBrowserView() {
     },
     setup(props) {
       const text = ref<string | null>(null)
-      const loading = ref(false)
+      const loading = ref(true)
       const error = ref(false)
       let active = false
       let generation = 0
@@ -99,7 +99,7 @@ export function createNotesBrowserView() {
     },
     setup(props) {
       const rows = ref<Row[]>([])
-      const loading = ref(false)
+      const loading = ref(true)
       const error = ref(false)
       let initialized = false
       let active = false
