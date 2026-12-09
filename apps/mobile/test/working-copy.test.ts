@@ -463,3 +463,28 @@ describe('working copy status', () => {
     expect(() => createWorkingCopy(native, { ...vault, remote: 'not-a-remote' })).toThrow()
   })
 })
+
+it('keeps the acquisition signal with the native preparation until it settles', async () => {
+  let finish: (() => void) | undefined
+  let receivedSignal: AbortSignal | undefined
+  const native: ManagedWorkingCopyNative = {
+    ...adapter().native,
+    recover: async () => {},
+    prepare: (_root, _remote, _branch, _token, signal) => {
+      receivedSignal = signal as AbortSignal
+      return new Promise((resolve) => {
+        finish = () =>
+          resolve({ remote: vault.remote, branch: vault.branch, nativeId: 'checkout-1' })
+      })
+    },
+  }
+  const controller = new AbortController()
+  const acquire = createManagedWorkingCopy(native, vault, 'token').acquire({
+    signal: controller.signal,
+  })
+  while (!finish) await new Promise((resolve) => setTimeout(resolve, 0))
+  controller.abort()
+  expect(receivedSignal?.aborted).toBe(true)
+  finish?.()
+  await expect(acquire).resolves.toMatchObject({ remote: vault.remote })
+})

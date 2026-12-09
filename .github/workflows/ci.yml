@@ -102,6 +102,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: node apps/desktop/node_modules/electron/install.js
       - run: pnpm --filter @holi/desktop run rebuild:natives
+      - name: Capture real native mail notification grouping
+        run: node apps/desktop/scripts/run-mail-notification-smoke.mjs "$RUNNER_TEMP/holi-mail-notification-evidence"
       - name: Verify native containment outcomes
         run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-linux-desktop.test.mjs scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/production-app-pi.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-native-processes.test.mjs
       - name: Run contained production application
@@ -132,6 +134,12 @@ jobs:
         with:
           name: production-app-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/holi-production-evidence/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: production-mail-notification-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/holi-mail-notification-evidence/
           if-no-files-found: warn
       - uses: actions/upload-artifact@v6
         if: always()
@@ -708,6 +716,12 @@ jobs:
           HOLI_MDX_SMOKE_FIXTURE_SHA: ${{ github.sha }}
           HOLI_MDX_SMOKE_VIDEO: '1'
         run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --external-execution-only "$RUNNER_TEMP/holi-1022-evidence"
+      - name: Render packaged consent-gated mdx css resources
+        if: always() && (steps.execution.outcome == 'success' || steps.execution.outcome == 'failure')
+        env:
+          HOLI_MDX_SMOKE_FIXTURE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HOLI_MDX_SMOKE_VIDEO: '1'
+        run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --css-resources-only "$RUNNER_TEMP/holi-1023-evidence"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -717,6 +731,7 @@ jobs:
             ${{ runner.temp }}/holi-971-evidence/
             ${{ runner.temp }}/holi-972-evidence/
             ${{ runner.temp }}/holi-1022-evidence/
+            ${{ runner.temp }}/holi-1023-evidence/
           if-no-files-found: error
 
   test:

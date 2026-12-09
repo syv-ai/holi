@@ -1,4 +1,5 @@
 #import "HoliNativeGit.h"
+#import "HoliGitCancellation.h"
 #import "HoliGitSnapshot.h"
 #import "HoliManagedIdentity.h"
 #import "HoliGitIntegrationFiles.h"
@@ -6,6 +7,7 @@
 #import "HoliGitSafety.h"
 #import <git2.h>
 #import <git2/sys/repository.h>
+#import <git2/sys/stream.h>
 #import <sys/stat.h>
 #import <errno.h>
 #import <fcntl.h>
@@ -13,6 +15,11 @@
 #import <dirent.h>
 
 static NSString *const HoliNativeGitErrorDomain = @"HoliNativeGitErrorDomain";
+static __thread void *HNGActiveCancellation;
+static int HNGObserveCancellation(void *payload, int cleanup) {
+  HoliGitCancellation *token = (__bridge HoliGitCancellation *)payload;
+  return (cleanup ? [token isCancelled] : [token observeCancellation]) ? 1 : 0;
+}
 NSError *HNGPathError(int code, NSString *message);
 static void HNGInitializeLibgit2(void) {
   static dispatch_once_t onceToken;
@@ -65,7 +72,7 @@ static int HNGSelectedRemote(git_remote **out, git_repository *repo, const char 
   if (result < 0) { git_remote_free(*out); *out = NULL; }
   return result;
 }
-static int HNGTransferProgress(const git_indexer_progress *stats, void *payload) { return 0; }
+static int HNGTransferProgress(const git_indexer_progress *stats, void *payload) { return HNGObserveCancellation(HNGActiveCancellation, 0) ? GIT_EUSER : 0; }
 static int HNGPushUpdate(const char *refname, const char *status, void *payload) { return status ? GIT_ERROR : 0; }
 typedef struct { BOOL hooks; BOOL filters; BOOL helpers; } HNGUnsafeConfig;
 static int HNGInspectConfig(const git_config_entry *entry, void *payload);
@@ -517,6 +524,37 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
     return nil;
   }
   return [self runNativeOperation:operation root:root remote:remote username:username password:password selectedBranch:branch plan:nil error:error];
+}
+
+- (void)acquireAtRoot:(NSString *)root branch:(NSString *)branch username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary<NSString *, id> *, NSError *))completion {
+  NSString *rootCopy = [root copy];
+  NSString *branchCopy = [branch copy];
+  NSString *usernameCopy = [username copy];
+  NSString *passwordCopy = [password copy];
+  HoliGitCancellation *token = cancellation;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    @autoreleasepool {
+      NSError *error = nil;
+      NSDictionary *result = nil;
+      if ([token isCancelled]) {
+        error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git acquisition cancelled", @"HoliGitCancelled": @YES}];
+      } else {
+        NSString *remote = [self->_configuredEndpoint copy];
+        HNGActiveCancellation = (__bridge void *)token;
+        git_socket_stream_set_holi_cancellation(HNGObserveCancellation, HNGActiveCancellation);
+        @try {
+          result = [self runSelectedBranchOperation:@"clone" root:rootCopy remote:remote owner:self->_configuredOwner repositoryName:self->_configuredRepositoryName branch:branchCopy username:usernameCopy password:passwordCopy error:&error];
+        } @finally {
+          git_socket_stream_set_holi_cancellation(NULL, NULL);
+          HNGActiveCancellation = NULL;
+        }
+        if (!result && [token wasObserved]) {
+          error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git acquisition cancelled", @"HoliGitCancelled": @YES}];
+        }
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
+    }
+  });
 }
 
 - (NSString *)embeddedVersion {

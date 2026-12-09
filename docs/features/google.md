@@ -156,13 +156,22 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
 - **Unread attention:** the Mail sidebar badge is Gmail's exact unread `INBOX`
   thread count, available before Mail opens and shown only while its last count is
   fresh. Main polls once a minute per connected account session; vaults sharing
-  that session share the poll. Initial connection and every reconnect,
+  that session share the poll. Successful read/unread writes request a fresh count
+  immediately for that account, after any older in-flight poll; refused writes
+  leave attention unchanged. Initial connection and every reconnect,
   expired-history recovery or history overflow establish a silent baseline, so
-  old mail cannot raise a banner. The generic **New mail** desktop banner has
-  only an aggregate arrival count and is opt-in through `mailNotifications`,
-  which defaults to `false` in each vault's local plugin settings. A shared
-  account raises at most one banner, choosing the first opted-in vault by remote,
-  and `ctx.notify` suppresses it while any Holi window is focused. A click uses
+  old mail cannot raise a banner. The generic **New mail** desktop banner
+  is opt-in through `mailNotifications`, which defaults to `false` in each
+  vault's local plugin settings. A single newly delivered unread message shows
+  its plain-text sender and subject by default, using **Unknown sender** or
+  **(no subject)** when either header is absent. The machine/vault-local **Hide
+  email details in notifications** setting suppresses both; multi-message
+  notifications always show only an aggregate count. Later arrivals update the
+  same pending account banner and add to its count until it is opened or dismissed;
+  the next arrival then starts a fresh banner. A click revalidates the captured
+  account session before navigation.
+  A shared account raises at most one banner, choosing the first opted-in vault
+  by remote, and `ctx.notify` suppresses it while any Holi window is focused. A click uses
   the composed plugin navigation target: it brings the originating vault forward
   and opens its Inbox through the normal plugin and vault event guards. Holi must
   be running with that vault activated; this is not closed-app delivery.
@@ -198,6 +207,8 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   direction and the view slides in from that side; one swipe is one period, however long
   its momentum runs, and vertical scrolling stays the grid's (`use-wheel-swipe.ts`, on
   the calendar's own `api.next`/`api.prev`, so the stock ReUI files stay as installed).
+  After the calendar has been hidden or the app unfocused for at least 30 seconds, it
+  returns showing today; shorter absences preserve the viewed date.
   The slide starts once the next period is drawn, and a page's own fetch never dims the
   view: only a first load, with nothing yet to show, does, and the Refresh button says a
   fetch is in flight. It asks `google.agenda` for whatever range the calendar shows (at

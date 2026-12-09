@@ -450,14 +450,13 @@ async function main(): Promise<void> {
    * cover Holi. A click brings the window forward before `onClick` acts. The
    * plugins' `notify` and the sync alert both come through here.
    */
-  const notifyUnfocused = ({ title, body, onClick }: NativeNotice): boolean => {
+  const notifyUnfocused = (notice: NativeNotice): boolean => {
     if (BrowserWindow.getFocusedWindow() !== null) return false
     showNotification({
-      title,
-      body,
+      ...notice,
       onClick: () => {
         openWindow()
-        onClick?.()
+        notice.onClick?.()
       },
     })
     return true

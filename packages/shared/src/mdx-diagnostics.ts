@@ -10,12 +10,25 @@ export interface MdxArtifactGraph {
   generation: number
   entry: string
   modules: MdxArtifactModule[]
+  resources?: MdxArtifactResource[]
 }
+
+export type MdxArtifactResource =
+  | {
+      path: string
+      kind: 'stylesheet'
+      source: string
+      imports: Record<string, { path: string }>
+    }
+  | { path: string; kind: 'binary'; mime: string; base64: string }
 
 export interface MdxArtifactModule {
   path: string
   code: string
-  imports: Record<string, { path: string } | { runtime: 'react' | 'react/jsx-runtime' }>
+  imports: Record<
+    string,
+    { path: string } | { resource: string } | { runtime: 'react' | 'react/jsx-runtime' }
+  >
 }
 
 export interface MdxArtifactPublication {

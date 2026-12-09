@@ -164,6 +164,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
             disableDialogs: true,
             navigateOnDragDrop: false,
             spellcheck: false,
+            autoplayPolicy: 'user-gesture-required',
             disableBlinkFeatures: 'FileSystemAccessLocal',
             additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
           },
@@ -234,10 +235,9 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
                 documentState = 'admitted'
                 allow = true
               } else {
+                const resource = program.resources.get(details.url)
                 allow =
-                  documentState === 'served' &&
-                  details.resourceType === 'script' &&
-                  program.resources.has(details.url)
+                  documentState === 'served' && resource?.requestClass === details.resourceType
               }
             }
           } catch {
@@ -261,16 +261,59 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
             })
           }
           const resource = documentState === 'served' && program.resources.get(incoming.url)
-          return resource
-            ? new Response(new Uint8Array(resource.bytes), {
-                headers: {
-                  'content-type': resource.mime,
-                  'access-control-allow-origin': 'null',
-                  'cache-control': 'no-store',
-                  'x-content-type-options': 'nosniff',
-                },
-              })
-            : new Response(null, { status: 404 })
+          if (!resource) return new Response(null, { status: 404 })
+          const headers = {
+            'content-type': resource.mime,
+            'access-control-allow-origin': 'null',
+            'cache-control': 'no-store',
+            'x-content-type-options': 'nosniff',
+          }
+          if (resource.requestClass !== 'media')
+            return new Response(new Uint8Array(resource.bytes), { headers })
+          const bytes = resource.bytes
+          const range = incoming.headers.get('range')
+          const common = { ...headers, 'accept-ranges': 'bytes' }
+          if (!range) {
+            return new Response(new Uint8Array(bytes), {
+              headers: { ...common, 'content-length': String(bytes.length) },
+            })
+          }
+          const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
+          const start = match?.[1] ? Number(match[1]) : undefined
+          const end = match?.[2] ? Number(match[2]) : undefined
+          let first: number | undefined
+          let last: number | undefined
+          if (match && (start !== undefined || end !== undefined) && bytes.length) {
+            if (start === undefined) {
+              const suffix = end!
+              if (suffix > 0) {
+                first = Math.max(0, bytes.length - suffix)
+                last = bytes.length - 1
+              }
+            } else if (start < bytes.length && (end === undefined || end >= start)) {
+              first = start
+              last = Math.min(end ?? bytes.length - 1, bytes.length - 1)
+            }
+          }
+          if (first === undefined || last === undefined) {
+            return new Response(null, {
+              status: 416,
+              headers: {
+                ...common,
+                'content-range': `bytes */${bytes.length}`,
+                'content-length': '0',
+              },
+            })
+          }
+          const body = bytes.subarray(first, last + 1)
+          return new Response(new Uint8Array(body), {
+            status: 206,
+            headers: {
+              ...common,
+              'content-length': String(body.length),
+              'content-range': `bytes ${first}-${last}/${bytes.length}`,
+            },
+          })
         })
         protocolInstalled = true
 

@@ -123,7 +123,9 @@ export async function createManagedGitFixture(parent) {
   const requests = [],
     listenerSockets = new Set(),
     collectorSockets = new Set(),
-    children = new Set()
+    children = new Set(),
+    stalledResponses = new Set(),
+    transports = new Map()
   let collectorRequests = 0,
     backendFailures = 0
   let collectorConnections = 0
@@ -151,7 +153,11 @@ export async function createManagedGitFixture(parent) {
     )
     const additionalRemote = additionalRemotes.get(repositoryPath)
     const authenticated = request.headers.authorization === authorization
-    requests.push({ path: url.pathname, method: request.method, authenticated })
+    const observed = { path: url.pathname, method: request.method, authenticated, closed: false }
+    requests.push(observed)
+    request.socket.once('close', () => {
+      observed.closed = true
+    })
     if (url.pathname.startsWith('/fixture/redirect.git/')) {
       response.writeHead(302, {
         Location: `https://127.0.0.1:${collector.address().port}/fixture/collector.git/info/refs${url.search}`,
@@ -162,6 +168,20 @@ export async function createManagedGitFixture(parent) {
     if (!authenticated) {
       response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="disposable Git fixture"' })
       response.end()
+      return
+    }
+    const transport = additionalRemote?.transport ?? transports.get(repositoryPath) ?? 'normal'
+    const stalled =
+      (transport === 'stall-advertisement' && url.pathname.endsWith('/info/refs')) ||
+      (transport === 'stall-pack' && url.pathname.endsWith('/git-upload-pack'))
+    if (transport === 'drop') {
+      request.socket.destroy()
+      return
+    }
+    if (stalled) {
+      stalledResponses.add(response)
+      response.once('close', () => stalledResponses.delete(response))
+      request.resume()
       return
     }
     if (url.pathname.startsWith('/fixture/forbidden.git/')) {
@@ -196,7 +216,9 @@ export async function createManagedGitFixture(parent) {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     children.add(child)
-    const truncate = additionalRemote?.partial && url.pathname.endsWith('/git-upload-pack')
+    const truncate =
+      (transport === 'partial' || additionalRemote?.partial) &&
+      url.pathname.endsWith('/git-upload-pack')
     let truncated = false
     const send = (chunk) => {
       if (!truncate) {
@@ -325,8 +347,21 @@ export async function createManagedGitFixture(parent) {
       const target = join(root, 'repos', `${remote}.git`)
       await mkdir(dirname(target), { recursive: true })
       await symlink(bare, target)
-      additionalRemotes.set(`/${remote}.git`, { partial })
+      additionalRemotes.set(`/${remote}.git`, {
+        partial,
+        transport: partial ? 'partial' : 'normal',
+      })
       return `${origin}/${remote}.git`
+    },
+    setTransport(remote, mode) {
+      if (!['normal', 'partial', 'drop', 'stall-advertisement', 'stall-pack'].includes(mode))
+        throw new Error('Invalid disposable Git transport mode')
+      const repositoryPath = remote === 'fixture/vault' ? '/fixture/vault.git' : `/${remote}.git`
+      if (repositoryPath !== '/fixture/vault.git' && !additionalRemotes.has(repositoryPath))
+        throw new Error('Unknown disposable remote alias')
+      transports.set(repositoryPath, mode)
+      const additionalRemote = additionalRemotes.get(repositoryPath)
+      if (additionalRemote) additionalRemote.transport = mode
     },
     async withCanonicalOrigin({ root: checkout, remote }, action) {
       const expectedEndpoint = additionalRemotes.has(`/${remote}.git`)
@@ -673,6 +708,8 @@ export async function createManagedGitFixture(parent) {
       while (owned.some(groupAlive) && Date.now() < drainDeadline)
         await new Promise((resolve) => setTimeout(resolve, 25))
       if (owned.some(groupAlive)) throw new Error('Managed Git backend process group did not drain')
+      for (const response of stalledResponses) response.destroy()
+      stalledResponses.clear()
       for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
       await Promise.all(
         [...(available ? [server] : []), collector].map(

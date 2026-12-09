@@ -398,6 +398,7 @@ export function createMdxDiagnostics(options: {
           generation: input.generation,
           entry: lease.path,
           modules: compiled.modules,
+          resources: compiled.resources,
         }
         if (Buffer.byteLength(JSON.stringify(graph), 'utf8') > MAX_MDX_ARTIFACT_GRAPH_BYTES)
           fail('MDX artifact graph exceeds its transport limit')
@@ -838,16 +839,15 @@ export function createMdxDiagnostics(options: {
         )
           acquisition.invalidated = true
       }
+      const localDependencyChanged = ({ path }: { path: string }) =>
+        !/^https:\/\//i.test(path) && sameOrDescendant(path.toLowerCase(), normalized)
       for (const lease of [...leases.values()]) {
         if (
           lease.identity.remote === canonicalRemote &&
           (sameOrDescendant(lease.path.toLowerCase(), normalized) ||
             lease.controller?.emitArtifacts === true ||
-            lease.publication?.graph.modules.some(
-              (module) =>
-                !/^https:\/\//i.test(module.path) &&
-                sameOrDescendant(module.path.toLowerCase(), normalized),
-            ))
+            lease.publication?.graph.modules.some(localDependencyChanged) ||
+            lease.publication?.graph.resources?.some(localDependencyChanged))
         )
           drop(lease)
       }

@@ -174,7 +174,10 @@ export interface GoogleCapabilityDeps {
    *  the agenda view, an app and the agent all read through them. */
   settings: GoogleSettingsStore
   /** Account-owned unread state, maintained before the Mail view mounts. */
-  mailAttention?: { snapshot(): MailAttentionSnapshot }
+  mailAttention?: {
+    snapshot(): MailAttentionSnapshot
+    refreshAfterWrite(session: GoogleSession): Promise<void>
+  }
 }
 
 /** The Google plugin's own settings in a vault, read and written by root. */
@@ -1547,8 +1550,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         return { ...idParams(p), unread: flagParam(p, 'unread') }
       },
       run: async (ctx, { id, unread, expectedAccountSub }) => {
-        const { data } = await accountOf(ctx, expectedAccountSub)
+        const { data, session } = await accountOf(ctx, expectedAccountSub)
         await google(() => data.setRead(id, !unread))
+        void deps.mailAttention?.refreshAfterWrite(session).catch(() => undefined)
         return ok
       },
     }),

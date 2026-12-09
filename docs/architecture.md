@@ -100,6 +100,18 @@ if preference persistence fails, the published clone remains available for a lat
 offline open. Roots are derived by the iOS adapter under Documents, not supplied
 by a screen. Existing diagnostic UI remains unchanged.
 
+Acquisition accepts an optional cancellation signal. Clone transport runs on a
+native worker; libgit2 progress and operation-local socket polling observe a
+thread-safe native token without calling JavaScript off the main thread. The
+canonical-root hold lasts until native completion, including cancellation.
+Publication uses the existing acquisition receipt on a native worker: cancellation
+before its exclusive rename retains the stage, while cancellation after rename
+cannot interrupt durable publication. Before selection activation, cancellation
+leaves the previous selection and any published clone intact. Successful selection
+persistence is the commit point; later cancellation does not change its success.
+DNS resolution remains OS-bounded on the worker. See the
+[cancellation decision](adr/0006-cancellable-mobile-vault-acquisition.md).
+
 ## 2. Build only what Claude Code does not do
 
 The agent is a coding agent's own CLI, unmodified: Claude Code or Codex, one **provider** each
@@ -422,11 +434,17 @@ See [agent-sessions](features/agent-sessions.md), [agent-config](features/agent-
   and takes its diagnostics and generated module text as data. Resource consent is scoped to the
   exact vault, GitHub remote, signed-in account and origin. Its purpose now names executable
   external modules; version-1 diagnostics-data grants are ignored, never upgraded, and require
-  fresh approval. Approved external ESM modules may be fetched into the inert compiled graph; their canonical URLs remain module identities and are published only after the complete graph passes policy and ownership checks. `mdx-execution` runs a
+  fresh approval. Approved external ESM modules, stylesheets, font and image dependencies, and supported document media
+  may be fetched into the inert compiled graph. Every declared media candidate must be approved and fetched
+  before publication; only rewritten in-memory URLs are available to native selection. Canonical URLs remain graph identities; publication
+  requires the complete graph to pass policy and ownership checks. `mdx-execution` runs a
   current, published graph, in a sandboxed child view with an opaque HTTPS document and no Node,
   preload, or IPC bridge. It serves the graph, a production React bundle and a trusted launcher
-  from memory, uses a hashed import map with importer-scoped mappings, and attaches the view only
-  after module linking and the first React commit. Readiness comes from the host, not a document
+  from memory, uses a hashed import map with importer-scoped mappings, and rewrites CSS references
+  to exact in-memory URLs. A module that imports CSS waits for the stylesheet link to load; the
+  browser applies nested imports and their qualifiers. CSP and the offline session admit only the
+  current publication’s exact URLs for their designated request classes. The host attaches the view
+  only after module linking and the first React commit. Readiness comes from the host, not a document
   marker or message from vault code. The diagnostics lease owns `presentExecution` and
   `executionState` for the exact publication. Epochs increase across the lease; revisions order
   intents in one epoch. A hidden intent retires that epoch even during startup, and retrying an

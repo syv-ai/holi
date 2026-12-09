@@ -805,6 +805,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       notify: (notice) => {
         if (!valid() && !draining()) return false
         const click = notice.onClick
+        const guard = notice.navigate?.guard
         const target =
           notice.navigate === undefined
             ? null
@@ -817,10 +818,21 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         return deps.notify({
           title: notice.title,
           body: notice.body,
+          ...(notice.replaceKey === undefined ? {} : { replaceKey: notice.replaceKey }),
+          ...(notice.onRetire === undefined ? {} : { onRetire: notice.onRetire }),
           onClick: () => {
-            if (target !== null)
-              deps.navigate?.(target.plugin, target.remote, target.name, target.payload)
-            click?.()
+            if (guard === undefined) {
+              if (target !== null)
+                deps.navigate?.(target.plugin, target.remote, target.name, target.payload)
+              click?.()
+              return
+            }
+            void (async () => {
+              if ((!valid() && !draining()) || !(await guard()) || (!valid() && !draining())) return
+              if (target !== null)
+                deps.navigate?.(target.plugin, target.remote, target.name, target.payload)
+              click?.()
+            })().catch(() => {})
           },
         })
       },

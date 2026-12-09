@@ -1,0 +1,19 @@
+@font-face {
+  font-family: 'Native fixture Geist';
+  src: url('https://cdn.jsdelivr.net/gh/syv-ai/holi@b467768688045660bcaa62d4dcd876b92668ce15/apps/desktop/scripts/fixtures/mdx-external/tiny.woff2')
+    format('woff2');
+}
+
+#css-glyphs {
+  font:
+    40px 'Native fixture Geist',
+    monospace;
+}
+
+#css-image {
+  width: 220px;
+  height: 110px;
+  margin-bottom: 12px;
+  background-image: image-set('./density-one.png' 1x, url('./density-two.png') 2x);
+  background-size: 100% 100%;
+}
