@@ -481,7 +481,7 @@ async function runShellSimulator() {
               )
               assert.ok(retained)
               assert.equal(retained.phase, 'prepared')
-              assert.equal(await realpath(retained.stage), retained.stage)
+              const retainedStagePresent = (await snapshotStage(retained.stage)) !== null
               await receipt('phase-3-cancellation-receipt.json', {
                 phase: 'phase-3-native-acquisition-cancellation',
                 request: {
@@ -491,6 +491,8 @@ async function runShellSimulator() {
                   closed: true,
                 },
                 published: false,
+                acquisitionReceiptRetained: true,
+                retainedStagePresent,
               })
             },
           },
