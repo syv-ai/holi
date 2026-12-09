@@ -84,6 +84,8 @@ retired only after durable publication and cleanup. See the
 [retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
 [acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
+The mobile production shell is the default iOS root. Its model composes the existing GitHub device authorization and Keychain credential handle with native vault acquisition, and exposes only credential availability and the remembered offline vault, never a token. The code is presented before device-flow polling; the verification link is restricted to GitHub's exact HTTPS device endpoint. Compatibility remains an explicit simulator launch mode, while fixture acceptance is reserved for the native diagnostics entitlement and a valid run identifier. OAuth client configuration is a public iOS bundle value and is never a secret.
+
 The mobile vault-acquisition module composes this managed working copy with the
 existing versioned selection preferences. Restore, open and acquire are serialized
 in request order; inputs are snapshotted at invocation. Restore and open validate

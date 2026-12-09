@@ -92,39 +92,38 @@ test('lists the entries, reads them, and keeps the unread marked', async () => {
   expect(within(rows[2]!).getByText('Mail checked')).not.toHaveClass('font-semibold')
 })
 
-test('the inbox-open event opens its actual session handler target', async () => {
-  const store = createStore()
-  store.set(activeRemoteAtom, 'syv/vault')
-  store.set(agentSessionsAtom, [
-    { id: 'j0123456789ab', provider: 'codex', name: 'Review', state: 'idle' } as AgentSession,
-  ])
-  agentCap.open.mockResolvedValueOnce({ ok: true, terminalId: 'codex-terminal' })
-  inboxEvents['inbox-open']!(
-    {
-      remote: 'syv/vault',
-      payload: {
-        id: 'job-entry',
-        at: new Date().toISOString(),
-        title: 'Review is ready',
-        line: 'Open the result.',
-        session: 'j0123456789ab',
+test.each([
+  { id: 'p0123456789ab', provider: 'codex', terminalId: 'codex-terminal' },
+  { id: 'pabcdef012345', provider: 'claude', terminalId: 'claude-terminal' },
+] as const)(
+  'the inbox-open event reopens the $provider session',
+  async ({ id, provider, terminalId }) => {
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv/vault')
+    store.set(agentSessionsAtom, [{ id, provider, name: 'Review', state: 'idle' } as AgentSession])
+    agentCap.open.mockResolvedValueOnce({ ok: true, terminalId })
+    inboxEvents['inbox-open']!(
+      {
+        remote: 'syv/vault',
+        payload: {
+          id: 'job-entry',
+          at: new Date().toISOString(),
+          title: 'Review is ready',
+          line: 'Open the result.',
+          session: id,
+        },
       },
-    },
-    store,
-  )
+      store,
+    )
 
-  await vi.waitFor(() =>
-    expect(store.get(agentsViewAtom)).toEqual({
-      kind: 'session',
-      id: 'j0123456789ab',
-    }),
-  )
-  expect(agentCap.open).toHaveBeenCalledWith('syv/vault', {
-    attach: 'j0123456789ab',
-    cols: 80,
-    rows: 24,
-  })
-})
+    await vi.waitFor(() => expect(store.get(agentsViewAtom)).toEqual({ kind: 'session', id }))
+    expect(agentCap.open).toHaveBeenCalledWith('syv/vault', {
+      attach: id,
+      cols: 80,
+      rows: 24,
+    })
+  },
+)
 
 test('X dismisses an entry', async () => {
   const user = userEvent.setup()

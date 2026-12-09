@@ -105,7 +105,7 @@ jobs:
       - name: Capture real native mail notification grouping
         run: node apps/desktop/scripts/run-mail-notification-smoke.mjs "$RUNNER_TEMP/holi-mail-notification-evidence"
       - name: Verify native containment outcomes
-        run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-linux-desktop.test.mjs scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/production-app-pi.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-native-processes.test.mjs
+        run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-claude.test.mjs apps/desktop/scripts/production-app-linux-desktop.test.mjs scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/production-app-pi.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/run-production-app-acceptance.test.mjs apps/desktop/scripts/production-model-transport.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-native-processes.test.mjs
       - name: Run contained production application
         id: production-notes
         run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"

@@ -32,6 +32,9 @@ test('records bounded, sanitized attempts and refuses generations', async () => 
   try {
     const response = await send(transport.port, { body: '{"secret":"never-log"}' })
     assert.equal(response.status, 503)
+    const claude = await send(transport.port, { path: '/v1/messages', body: '{"model":"fixture"}' })
+    assert.equal(claude.status, 503)
+    assert.equal(transport.requests[1].path, '/v1/messages')
     await send(transport.port, {
       path: '/private/path?token=hidden',
       body: 'x'.repeat(65537),
@@ -39,8 +42,8 @@ test('records bounded, sanitized attempts and refuses generations', async () => 
     await new Promise((resolve) => setTimeout(resolve, 20))
     assert.equal(transport.requests[0].path, '/v1/responses')
     assert.equal(transport.requests[0].completion, 'complete')
-    assert.equal(transport.requests[1].path, '<other>')
-    assert.equal(transport.requests[1].completion, 'oversized')
+    assert.equal(transport.requests[2].path, '<other>')
+    assert.equal(transport.requests[2].completion, 'oversized')
     assert.equal(JSON.stringify(transport.requests).includes('secret'), false)
     assert.equal(JSON.stringify(transport.requests).includes('hidden'), false)
     assert.equal(JSON.stringify(transport.requests).includes('never-log'), false)
