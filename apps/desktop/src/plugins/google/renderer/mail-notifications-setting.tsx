@@ -82,6 +82,8 @@ export function MailNotificationsSetting(): React.JSX.Element {
       setRetry(null)
     } catch (cause) {
       if (!current(attempt, origin, revision)) return
+      if (key === 'mailNotifications') setOptimistic(null)
+      else setOptimisticAnonymize(null)
       setError(
         cause instanceof Error
           ? `Could not save desktop mail notifications. ${cause.message}`

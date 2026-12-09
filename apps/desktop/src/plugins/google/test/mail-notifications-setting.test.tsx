@@ -77,6 +77,22 @@ describe('mail notification settings', () => {
     ).toBeChecked()
   })
 
+  it('does not show unsaved privacy as enabled after notifications are enabled', async () => {
+    const user = userEvent.setup()
+    await mount()
+    write.mockRejectedValueOnce(new Error('write failed'))
+    await user.click(
+      screen.getByRole('switch', { name: 'Hide sender and subject in email notifications' }),
+    )
+    await screen.findByRole('alert')
+    await user.click(screen.getByRole('switch', { name: 'Show desktop mail notifications' }))
+    await waitFor(() => expect(readState.pluginValues.google.mailNotifications).toBe(true))
+    expect(
+      screen.getByRole('switch', { name: 'Hide sender and subject in email notifications' }),
+    ).not.toBeChecked()
+    expect(readState.pluginValues.google.anonymizeMailNotifications).toBe(false)
+  })
+
   it('retries a failed privacy write as privacy without changing opt-in', async () => {
     const user = userEvent.setup()
     await mount()
