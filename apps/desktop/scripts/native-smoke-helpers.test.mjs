@@ -129,10 +129,7 @@ test('native mdx click reacquires a moved target before pressing within one dead
     { x: 30, y: 40 },
   ]
   let resolved = 0
-  let moved = false
-  const { page, events } = pointerPage(({ type }) => {
-    if (type === 'mouseMoved' && !moved) moved = true
-  })
+  const { page, events } = pointerPage()
   await clickPointerAtCurrentTarget(
     page,
     async () => {
@@ -151,6 +148,50 @@ test('native mdx click reacquires a moved target before pressing within one dead
     button: 'left',
     clickCount: 1,
   })
+})
+
+test('native mdx target reacquisition retains its deadline and stops on cancellation', async () => {
+  const controller = new AbortController()
+  const { clickPointerAtCurrentTarget } = createMdxSmokeUi(controller.signal)
+  const { page, events } = pointerPage()
+  const deadline = performance.now() + 1000
+  const cancelled = new Error('cancelled moved target')
+  await assert.rejects(
+    clickPointerAtCurrentTarget(
+      page,
+      async (receivedDeadline) => {
+        assert.equal(receivedDeadline, deadline)
+        return {
+          point: { x: 10, y: 20 },
+          hitTest: () => {
+            controller.abort(cancelled)
+            return false
+          },
+        }
+      },
+      deadline,
+    ),
+    (error) => error === cancelled,
+  )
+  assert.deepEqual(
+    events.map(({ type }) => type),
+    ['mouseMoved'],
+  )
+})
+
+test('native mdx target reacquisition stops when the original deadline expires', async () => {
+  const { clickPointerAtCurrentTarget } = createMdxSmokeUi(new AbortController().signal)
+  const { page, events } = pointerPage()
+  await assert.rejects(
+    clickPointerAtCurrentTarget(
+      page,
+      async () => ({ point: { x: 10, y: 20 }, hitTest: () => false }),
+      performance.now() + 30,
+    ),
+    /Timed out waiting for/,
+  )
+  assert(events.length > 0)
+  assert(events.every(({ type }) => type === 'mouseMoved'))
 })
 
 test('native mdx click presses only if movement leaves the same target under the pointer', async () => {

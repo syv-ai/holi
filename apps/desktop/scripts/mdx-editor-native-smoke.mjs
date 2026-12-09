@@ -20,8 +20,8 @@ export async function runEditorNativeAcceptance(page, { checks, ui, saveImage, s
       JSON.stringify(label) +
       '); if (!target) return null; const r=target.getBoundingClientRect(); return r.width && r.height ? {x:r.x+r.width/2,y:r.y+r.height/2} : null })()'
     const selector = role === 'tab' ? '[role="tab"]' : 'button'
-    await ui.clickPointerAtCurrentTarget(page, async () => {
-      const point = await waitFor(() => evaluate(expression), 'visible ' + label)
+    await ui.clickPointerAtCurrentTarget(page, async (deadline) => {
+      const point = await waitFor(() => evaluate(expression), 'visible ' + label, { deadline })
       return {
         point,
         hitTest: (p) =>

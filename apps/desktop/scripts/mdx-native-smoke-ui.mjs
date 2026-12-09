@@ -120,7 +120,7 @@ export function createMdxSmokeUi(signal) {
     deadline = performance.now() + interactionMs,
   ) {
     for (;;) {
-      const target = await untilDeadline(resolveTarget, deadline, 'pointer target')
+      const target = await untilDeadline(() => resolveTarget(deadline), deadline, 'pointer target')
       try {
         await clickPointerAt(page, target.point, target.hitTest, deadline)
         return
