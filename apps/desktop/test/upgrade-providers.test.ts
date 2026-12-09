@@ -27,7 +27,9 @@ it.skipIf(process.platform === 'win32')(
         method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', client_id: 'synthetic-test.apps.googleusercontent.com', refresh_token: 'holi-upgrade-fixture-refresh-never-valid' })
       });
       const write = await fetch('https://api.github.com/user/repos', { method: 'POST', body: '{}' });
-      console.log(JSON.stringify({ viewer: (await viewer.json()).id, revoked: revoked.status, error: (await revoked.json()).error, refresh: refresh.status, write: write.status }));
+      const calendars = await fetch('https://www.googleapis.com/calendar/v3/users/me/calendarList');
+      const events = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events');
+      console.log(JSON.stringify({ viewer: (await viewer.json()).id, revoked: revoked.status, error: (await revoked.json()).error, refresh: refresh.status, expiresIn: (await refresh.json()).expires_in, write: write.status, calendars: (await calendars.json()).items.length, eventStatus: events.status, events: (await events.json()).items?.length ?? null }));
     `,
         ],
         {
@@ -40,7 +42,11 @@ it.skipIf(process.platform === 'win32')(
         revoked: 400,
         error: 'invalid_grant',
         refresh: 200,
+        expiresIn: 1,
         write: 405,
+        calendars: 1,
+        eventStatus: 200,
+        events: 0,
       })
     } finally {
       try {

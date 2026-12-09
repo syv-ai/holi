@@ -1,12 +1,24 @@
 name: Historical connection upgrade fixture
 
 on:
+  workflow_dispatch:
+    inputs:
+      released-tag:
+        description: Published dev release tag (requires source-sha; omit both for historical regression)
+        type: string
+        required: false
+      source-sha:
+        description: Exact 40-hex source commit for released-tag
+        type: string
+        required: false
   pull_request:
     paths:
       - .github/workflows/connection-upgrade.yml
       - apps/desktop/scripts/inspect-upgrade-connections.mjs
       - apps/desktop/scripts/upgrade-connection-fixture.ts
       - apps/desktop/scripts/run-connection-upgrade.mjs
+      - apps/desktop/scripts/connection-upgrade-release.mjs
+      - apps/desktop/test/connection-upgrade-release.test.mjs
       - apps/desktop/scripts/connection-upgrade-candidate.mjs
       - apps/desktop/test/connection-upgrade-candidate.test.mjs
       - apps/desktop/scripts/tsconfig.upgrade-connections.json
@@ -51,6 +63,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Validate release target resolver
+        run: node --test apps/desktop/test/connection-upgrade-release.test.mjs
+
       - name: Check fixture types
         run: pnpm --filter @holi/desktop exec tsc --noEmit --project scripts/tsconfig.upgrade-connections.json
 
@@ -65,7 +80,17 @@ jobs:
         timeout-minutes: 20
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node apps/desktop/scripts/run-connection-upgrade.mjs
+          RELEASED_TAG: ${{ inputs.released-tag }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: |
+          set -euo pipefail
+          set --
+          if [[ -n "$RELEASED_TAG" || -n "$SOURCE_SHA" ]]; then
+            [[ -n "$RELEASED_TAG" && -n "$SOURCE_SHA" ]] || exit 1
+            [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$GITHUB_REPOSITORY" == 'syv-ai/holi' ]] || exit 1
+            set -- --released-tag "$RELEASED_TAG" --source-sha "$SOURCE_SHA"
+          fi
+          node apps/desktop/scripts/run-connection-upgrade.mjs "$@"
 
       - name: Upload connection upgrade evidence
         if: always()
