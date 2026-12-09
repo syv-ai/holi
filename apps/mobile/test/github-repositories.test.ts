@@ -18,6 +18,17 @@ const errorCode = async (promise: Promise<unknown>, code: string) =>
   expect(promise).rejects.toMatchObject({ code })
 
 describe('listGitHubRepositories', () => {
+  it('lists validated branch names preserving case and slash while deduplicating', async () => {
+    const { listGitHubBranches } = await import('../app/github-repositories')
+    const result = await listGitHubBranches({
+      remote: 'Owner/Repo',
+      token: 'token',
+      fetch: async () =>
+        response([{ name: 'feature/topic' }, { name: 'Main' }, { name: 'feature/topic' }]),
+    })
+    expect(result).toEqual(['feature/topic', 'Main'])
+  })
+
   it('returns a genuine empty result and does not request without a valid token', async () => {
     await expect(
       listGitHubRepositories({ token: 'token', fetch: async () => response([]) }),

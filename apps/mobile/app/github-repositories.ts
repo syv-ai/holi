@@ -1,4 +1,4 @@
-import { isRemote } from '@holi/shared/mobile-path-safety'
+import { isRemote, isValidWorkingCopyBranch } from '@holi/shared/mobile-path-safety'
 import type { Repo } from '@holi/shared/repo'
 import { createCancellation } from './device-auth'
 
@@ -25,6 +25,7 @@ export type GitHubRepositoriesErrorCode =
   | 'cancelled'
   | 'unauthorized'
   | 'forbidden'
+  | 'not-found'
   | 'rate-limited'
   | 'network'
   | 'http'
@@ -38,6 +39,13 @@ export class GitHubRepositoriesError extends Error {
 }
 
 export type ListGitHubRepositoriesOptions = {
+  token: string
+  fetch: GitHubRepositoriesHttp
+  signal?: Signal
+}
+
+export type ListGitHubBranchesOptions = {
+  remote: string
   token: string
   fetch: GitHubRepositoriesHttp
   signal?: Signal
@@ -135,6 +143,102 @@ function parsePage(value: unknown): GitHubRepository[] {
   })
 }
 
+export function validateGitHubBranchesUrl(raw: string, remote: string): string {
+  if (!isRemote(remote)) fail('invalid-response')
+  const [owner, repository] = remote.split('/')
+  let url: URL
+  try {
+    url = new URL(raw, 'https://api.github.com')
+  } catch {
+    return fail('invalid-response')
+  }
+  const pageValues = url.searchParams.getAll('page')
+  const keys = [...url.searchParams.keys()]
+  if (
+    url.protocol !== 'https:' ||
+    url.origin !== 'https://api.github.com' ||
+    url.username ||
+    url.password ||
+    url.port ||
+    url.hash ||
+    url.pathname !== `/repos/${owner}/${repository}/branches` ||
+    keys.some((key) => key !== 'per_page' && key !== 'page') ||
+    url.searchParams.getAll('per_page').length !== 1 ||
+    url.searchParams.get('per_page') !== '100' ||
+    pageValues.length > 1 ||
+    (pageValues.length === 1 &&
+      (!/^[1-9]\\d*$/.test(pageValues[0] ?? '') || Number(pageValues[0]) < 2))
+  )
+    return fail('invalid-response')
+  return url.href
+}
+
+export async function listGitHubBranches(options: ListGitHubBranchesOptions): Promise<string[]> {
+  if (!isRemote(options.remote)) fail('invalid-response')
+  if (typeof options.token !== 'string' || !/^[^\s\r\n]{1,8192}$/.test(options.token))
+    fail('unauthorized')
+  const cancellation = createCancellation()
+  const abort = () => cancellation.abort()
+  options.signal?.addEventListener('abort', abort, { once: true })
+  if (options.signal?.aborted) cancellation.abort()
+  const signal = cancellation.signal
+  const [owner, repository] = options.remote.split('/')
+  const url = `https://api.github.com/repos/${owner}/${repository}/branches?per_page=100`
+  try {
+    if (signal.aborted) fail('cancelled')
+    let response: GitHubResponse
+    try {
+      response = await options.fetch(url, {
+        method: 'GET',
+        redirect: 'error',
+        signal,
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${options.token}`,
+        },
+      })
+    } catch {
+      return fail(signal.aborted ? 'cancelled' : 'network')
+    }
+    if (!response.ok) {
+      if (response.status === 401) fail('unauthorized')
+      if (
+        response.status === 403 &&
+        (response.headers.get('x-ratelimit-remaining') === '0' ||
+          response.headers.has('retry-after'))
+      )
+        fail('rate-limited')
+      if (response.status === 403) fail('forbidden')
+      if (response.status === 404) fail('not-found')
+      if (response.status === 429) fail('rate-limited')
+      fail('http')
+    }
+    let body: unknown
+    try {
+      body = await response.json()
+    } catch {
+      return fail(signal.aborted ? 'cancelled' : 'invalid-response')
+    }
+    if (signal.aborted || !Array.isArray(body))
+      fail(signal.aborted ? 'cancelled' : 'invalid-response')
+    const names: string[] = []
+    const seen = new Set<string>()
+    for (const item of body) {
+      if (!item || typeof item !== 'object') fail('invalid-response')
+      const name = (item as Record<string, unknown>).name
+      if (typeof name !== 'string' || !isValidWorkingCopyBranch(name)) fail('invalid-response')
+      if (!seen.has(name)) {
+        seen.add(name)
+        names.push(name)
+      }
+    }
+    if (signal.aborted) fail('cancelled')
+    return names
+  } finally {
+    options.signal?.removeEventListener('abort', abort)
+  }
+}
+
 export async function listGitHubRepositories(
   options: ListGitHubRepositoriesOptions,
 ): Promise<GitHubRepository[]> {
@@ -198,6 +302,7 @@ export async function listGitHubRepositories(
         if (response.status === 403 && (remaining === '0' || response.headers.has('retry-after')))
           fail('rate-limited')
         if (response.status === 403) fail('forbidden')
+        if (response.status === 404) fail('not-found')
         if (response.status === 429) fail('rate-limited')
         fail('http')
       }
