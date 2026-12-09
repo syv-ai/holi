@@ -24,9 +24,16 @@ export function createShellView(dependencies: ShellDependencies) {
       void model.restore()
       onUnmounted(() => model.dispose())
       const button = (text: string, id: string, action: () => void, enabled = true) =>
-        h('Button', { text, automationText: id, onTap: action, isEnabled: enabled, marginTop: 12 })
+        h('Button', {
+          key: id,
+          text,
+          automationText: id,
+          onTap: action,
+          isEnabled: enabled,
+          marginTop: 12,
+        })
       const label = (text: string, id: string) =>
-        h('Label', { text, automationText: id, textWrap: true, marginTop: 8 })
+        h('Label', { key: id, text, automationText: id, textWrap: true, marginTop: 8 })
       return () =>
         h('Frame', { automationText: 'shell-root' }, [
           h('Page', null, [
@@ -112,7 +119,7 @@ export function createShellView(dependencies: ShellDependencies) {
                   ? button('Close picker', 'vault-picker-close', model.closePicker)
                   : null,
                 state.value.screen === 'repositories'
-                  ? h('StackLayout', null, [
+                  ? h('StackLayout', { key: 'repository-picker' }, [
                       label('GitHub repositories', 'repository-heading'),
                       state.value.discoveryLoading
                         ? h('ActivityIndicator', {
@@ -146,7 +153,7 @@ export function createShellView(dependencies: ShellDependencies) {
                     ])
                   : null,
                 state.value.screen === 'branches'
-                  ? h('StackLayout', null, [
+                  ? h('StackLayout', { key: 'branch-picker' }, [
                       button('Back to repositories', 'branch-back', model.backToRepositories),
                       label(
                         `Branches for ${state.value.repository?.remote ?? ''}`,
@@ -191,6 +198,7 @@ export function createShellView(dependencies: ShellDependencies) {
                             model.cancelAcquisition,
                           )
                         : h('Button', {
+                            key: 'acquisition-start',
                             text: 'Acquire vault',
                             automationText: 'acquisition-start',
                             isEnabled: Boolean(state.value.branch) && !state.value.discoveryLoading,
