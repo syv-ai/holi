@@ -53,6 +53,7 @@ export function useSidebarFold(app: string | null) {
   const widthRef = useRef(defaultWidth)
   const settling = useRef(false)
   const settleTimer = useRef<number | null>(null)
+  const saveTimer = useRef<number | null>(null)
   const foldForApps = useAtomValue(foldSidebarForAppsAtom)
   const settingsReady = useAtomValue(activeVaultSettingsAtom) !== null
   /** Whether the files sidebar was open when an app came forward, so leaving
@@ -65,6 +66,7 @@ export function useSidebarFold(app: string | null) {
   useEffect(() => {
     return () => {
       if (settleTimer.current) window.clearTimeout(settleTimer.current)
+      if (saveTimer.current) window.clearTimeout(saveTimer.current)
     }
   }, [])
 
@@ -132,7 +134,12 @@ export function useSidebarFold(app: string | null) {
    *  is saved: mounting and the animated toggle report too, and would
    *  overwrite the width they chose. */
   function onLayoutChanged(_layout: unknown, meta: { isUserInteraction: boolean }) {
-    if (meta.isUserInteraction) writeStoredSize(WIDTH_KEY, widthRef.current)
+    if (!meta.isUserInteraction) return
+    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = null
+      writeStoredSize(WIDTH_KEY, widthRef.current)
+    }, 0)
   }
 
   useEffect(() => {
