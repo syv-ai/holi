@@ -51,6 +51,7 @@ export function useSidebarFold(app: string | null) {
   /** The title band's sidebar half, kept to the sidebar's width the same way. */
   const leadRef = useRef<HTMLDivElement>(null)
   const widthRef = useRef(defaultWidth)
+  const groupExtent = useRef<number | null>(null)
   const settling = useRef(false)
   const settleTimer = useRef<number | null>(null)
   const foldForApps = useAtomValue(foldSidebarForAppsAtom)
@@ -105,7 +106,10 @@ export function useSidebarFold(app: string | null) {
   }
 
   /** The panel's `onResize`, every frame of a drag or of the animated toggle. */
-  function onPanelResize(size: { inPixels: number }) {
+  function onPanelResize(size: { asPercentage: number; inPixels: number }) {
+    if (size.asPercentage > 0) {
+      groupExtent.current = (size.inPixels / size.asPercentage) * 100
+    }
     // The band's divider follows the panel every frame, the animated toggle
     // included, so the two never part.
     const lead = leadRef.current
@@ -132,7 +136,17 @@ export function useSidebarFold(app: string | null) {
    *  is saved: mounting and the animated toggle report too, and would
    *  overwrite the width they chose. */
   function onLayoutChanged(_layout: unknown, meta: { isUserInteraction: boolean }) {
-    if (meta.isUserInteraction) writeStoredSize(WIDTH_KEY, widthRef.current)
+    if (!meta.isUserInteraction) return
+    const percentage = sidebarPanel.current?.getSize().asPercentage
+    if (
+      percentage === undefined ||
+      groupExtent.current === null ||
+      percentage <= (RAIL_THRESHOLD / groupExtent.current) * 100
+    ) {
+      return
+    }
+    widthRef.current = (percentage / 100) * groupExtent.current
+    writeStoredSize(WIDTH_KEY, widthRef.current)
   }
 
   useEffect(() => {
