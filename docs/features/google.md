@@ -164,7 +164,10 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   its plain-text sender and subject by default, using **Unknown sender** or
   **(no subject)** when either header is absent. The machine/vault-local **Hide
   email details in notifications** setting suppresses both; multi-message
-  notifications always show only an aggregate count.
+  notifications always show only an aggregate count. Later arrivals update the
+  same pending account banner and add to its count until it is opened or dismissed;
+  the next arrival then starts a fresh banner. A click revalidates the captured
+  account session before navigation.
   A shared account raises at most one banner, choosing the first opted-in vault
   by remote, and `ctx.notify` suppresses it while any Holi window is focused. A click uses
   the composed plugin navigation target: it brings the originating vault forward

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { GoogleApi } from '../main/api'
 import { createMailAttention, type MailAttentionSession } from '../main/mail-attention'
 import type { MailAttentionSnapshot } from '../shared/types'
+import type { Notice } from '../../../main/plugin-api'
 
 interface Session extends MailAttentionSession {
   id: string
@@ -139,9 +140,10 @@ function gmail() {
 function rig() {
   const sessions = new Map<string, Session | null>()
   const servers = new Map<Session, ReturnType<typeof gmail>>()
-  const notices = new Map<string, { title: string; body: string; navigate?: unknown }[]>()
+  const notices = new Map<string, Notice[]>()
   const snapshots = new Map<string, MailAttentionSnapshot[]>()
   const preferences = new Map<string, { enabled: boolean; anonymize: boolean }>()
+  const notifyAccepted = new Map<string, boolean>()
   const attention = createMailAttention<Session>({
     grantFor: (session) => session,
     sessionFor: async (remote) => sessions.get(remote) ?? null,
@@ -164,11 +166,20 @@ function rig() {
       changed: (snapshot) => snapshots.get(remote)!.push(snapshot),
       notify: (notice) => {
         notices.get(remote)!.push(notice)
-        return true
+        return notifyAccepted.get(remote) ?? true
       },
     })
   }
-  return { attention, sessions, notices, snapshots, preferences, connect, subscribe }
+  return {
+    attention,
+    sessions,
+    notices,
+    snapshots,
+    preferences,
+    notifyAccepted,
+    connect,
+    subscribe,
+  }
 }
 
 describe('mail attention', () => {
@@ -232,6 +243,204 @@ describe('mail attention', () => {
     await lease.stop()
   })
 
+  it('accumulates separate arrivals while an aggregate notification is pending', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    r.connect('vault/a', session, server)
+    const lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    server.setMessages({ first: ['INBOX', 'UNREAD'], second: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': { historyId: '11', history: [{ messagesAdded: [{ message: { id: 'first' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    server.setHistory({
+      pages: {
+        '': { historyId: '12', history: [{ messagesAdded: [{ message: { id: 'second' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('2 unread messages arrived.')
+    await lease.stop()
+  })
+
+  it('replaces retired aggregate notices without carrying their count forward', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    r.connect('vault/a', session, server)
+    const lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    server.setMessages({ first: ['INBOX', 'UNREAD'], second: ['INBOX', 'UNREAD'] })
+    server.setHeaders({
+      first: { From: 'Ada Holm <ada@example.com>', Subject: 'First message' },
+      second: { From: 'Grace Hopper <grace@example.com>', Subject: 'Second message' },
+    })
+    server.setHistory({
+      pages: {
+        '': { historyId: '11', history: [{ messagesAdded: [{ message: { id: 'first' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    const first = r.notices.get('vault/a')![0]!
+    expect(first.body).toBe('Ada Holm — First message')
+
+    server.setHistory({
+      pages: {
+        '': { historyId: '12', history: [{ messagesAdded: [{ message: { id: 'second' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    const second = r.notices.get('vault/a')![1]!
+    expect(second.replaceKey).toBe(first.replaceKey)
+    expect(second.body).toBe('2 unread messages arrived.')
+
+    first.onRetire?.()
+    second.onRetire?.()
+    server.setHistory({
+      pages: {
+        '': { historyId: '13', history: [{ messagesAdded: [{ message: { id: 'third' } }] }] },
+      },
+    })
+    server.setMessages({
+      first: ['INBOX', 'UNREAD'],
+      second: ['INBOX', 'UNREAD'],
+      third: ['INBOX', 'UNREAD'],
+    })
+    server.setHeaders({
+      third: { From: 'Katherine Johnson <kj@example.com>', Subject: 'Third message' },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')![2]?.body).toBe('Katherine Johnson — Third message')
+    await lease.stop()
+  })
+
+  it('keeps a pending notice group across subscription recreation for the same grant', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    r.connect('vault/a', session, server)
+    let lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    server.setMessages({ first: ['INBOX', 'UNREAD'], second: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': { historyId: '11', history: [{ messagesAdded: [{ message: { id: 'first' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    const original = r.notices.get('vault/a')![0]!
+    const key = original.replaceKey
+    await lease.stop()
+
+    server.setHistory({ profile: '11', pages: { '': { historyId: '11' } } })
+    lease = await r.subscribe('vault/a')
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')).toEqual([])
+
+    server.setHistory({
+      pages: {
+        '': { historyId: '12', history: [{ messagesAdded: [{ message: { id: 'second' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    const replacement = r.notices.get('vault/a')![0]!
+    expect(replacement.body).toBe('2 unread messages arrived.')
+    expect(replacement.replaceKey).toBe(key)
+
+    original.onRetire?.()
+    server.setMessages({
+      first: ['INBOX', 'UNREAD'],
+      second: ['INBOX', 'UNREAD'],
+      third: ['INBOX', 'UNREAD'],
+    })
+    server.setHistory({
+      pages: {
+        '': { historyId: '13', history: [{ messagesAdded: [{ message: { id: 'third' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')![1]?.body).toBe('3 unread messages arrived.')
+
+    r.notices.get('vault/a')![1]!.onRetire?.()
+    server.setMessages({
+      first: ['INBOX', 'UNREAD'],
+      second: ['INBOX', 'UNREAD'],
+      third: ['INBOX', 'UNREAD'],
+      fourth: ['INBOX', 'UNREAD'],
+    })
+    server.setHistory({
+      pages: {
+        '': { historyId: '14', history: [{ messagesAdded: [{ message: { id: 'fourth' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')![2]?.body).toBe('Unknown sender — (no subject)')
+    await lease.stop()
+  })
+
+  it('does not count a refused notification in later arrivals', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    r.connect('vault/a', session, server)
+    const lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    r.notifyAccepted.set('vault/a', false)
+    server.setMessages({ refused: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': { historyId: '11', history: [{ messagesAdded: [{ message: { id: 'refused' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')).toHaveLength(1)
+
+    r.notifyAccepted.set('vault/a', true)
+    server.setMessages({ accepted: ['INBOX', 'UNREAD'] })
+    server.setHeaders({ accepted: { From: 'Ada Holm <ada@example.com>', Subject: 'Accepted' } })
+    server.setHistory({
+      pages: {
+        '': { historyId: '12', history: [{ messagesAdded: [{ message: { id: 'accepted' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')![1]?.body).toBe('Ada Holm — Accepted')
+    await lease.stop()
+  })
+
+  it('guards navigation by the current session and activation', async () => {
+    const r = rig()
+    const server = gmail()
+    const session = { id: 'one', accountSub: 'sub-one' }
+    r.connect('vault/a', session, server)
+    const lease = await r.subscribe('vault/a')
+    await r.attention.refresh()
+    r.preferences.set('vault/a', { enabled: true, anonymize: false })
+    server.setMessages({ message: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': { historyId: '11', history: [{ messagesAdded: [{ message: { id: 'message' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    const guard = r.notices.get('vault/a')![0]!.navigate!.guard!
+    expect(await guard()).toBe(true)
+
+    r.sessions.set('vault/a', { id: 'replacement', accountSub: 'sub-two' })
+    expect(await guard()).toBe(false)
+    await lease.stop()
+    expect(await guard()).toBe(false)
+  })
+
   it('notifies one aggregate for delivered unread mail including a reply', async () => {
     const r = rig()
     const server = gmail()
@@ -270,13 +479,12 @@ describe('mail attention', () => {
     await r.attention.refresh()
 
     expect(lease.snapshot()).toMatchObject({ unreadThreads: 2, status: 'fresh' })
-    expect(r.notices.get('vault/a')).toEqual([
-      {
-        title: 'New mail',
-        body: '2 unread messages arrived.',
-        navigate: { name: 'open-mail', payload: { mailbox: 'inbox' } },
-      },
-    ])
+    expect(r.notices.get('vault/a')).toHaveLength(1)
+    expect(r.notices.get('vault/a')?.[0]).toMatchObject({
+      title: 'New mail',
+      body: '2 unread messages arrived.',
+      navigate: { name: 'open-mail', payload: { mailbox: 'inbox' } },
+    })
 
     server.setHistory({
       pages: {
@@ -313,6 +521,7 @@ describe('mail attention', () => {
     })
     await r.attention.refresh()
     expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('Ada Holm — Plain text subject')
+    r.notices.get('vault/a')?.at(-1)?.onRetire?.()
 
     server.setHeaders({ missingSubject: { From: 'Ada Holm <ada@example.com>' } })
     server.setMessages({ missingSubject: ['INBOX', 'UNREAD'] })
@@ -326,6 +535,7 @@ describe('mail attention', () => {
     })
     await r.attention.refresh()
     expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('Ada Holm — (no subject)')
+    r.notices.get('vault/a')?.at(-1)?.onRetire?.()
 
     server.setMessages({ missingBoth: ['INBOX', 'UNREAD'] })
     server.setHistory({
@@ -342,6 +552,7 @@ describe('mail attention', () => {
       },
     })
     r.preferences.set('vault/a', { enabled: true, anonymize: true })
+    r.notices.get('vault/a')?.at(-1)?.onRetire?.()
     server.setHistory({
       pages: {
         '': { historyId: '12', history: [{ messagesAdded: [{ message: { id: 'private' } }] }] },

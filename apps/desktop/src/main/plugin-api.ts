@@ -27,6 +27,7 @@ import type { Route } from './bridge/server'
 import type { UiReport } from './capabilities/services'
 import type { Transform } from './vault/hooks/runner'
 import type { ActivityLevel } from './activity/log'
+import type { NativeNotice } from './notifications'
 
 /** Undoes what an activation started, when the plugin stops: turned off,
  *  the vault left, or Holi quitting. */
@@ -318,11 +319,9 @@ export interface TaskMention extends TaskMentioned {
 }
 
 /** A native notification (`PluginCtx.notify`). */
-export interface Notice {
-  title: string
-  body: string
+export interface Notice extends NativeNotice {
   /** A plugin-owned event, captured against this live plugin and vault when admitted. */
-  navigate?: { name: string; payload: unknown }
+  navigate?: { name: string; payload: unknown; guard?: () => boolean | Promise<boolean> }
   onClick?: () => void
 }
 
