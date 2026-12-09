@@ -1,6 +1,7 @@
 import {
   $navigateBack,
   $navigateTo,
+  ActionBar,
   ListView,
   defineComponent,
   h,
@@ -15,7 +16,7 @@ type Row = { path: VaultRelPath; kind: 'folder' | 'note' }
 const name = (path: string) => path.split('/').at(-1) ?? path
 const back = () => void $navigateBack()
 const navigation = (title: string) =>
-  h('ActionBar', { title }, [
+  h(ActionBar, { title }, [
     h('NavigationButton', { text: 'Back', automationText: 'notes-back', onTap: back }),
   ])
 
