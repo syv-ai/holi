@@ -332,18 +332,16 @@ export function createMailAttention<S extends MailAttentionSession>(
       if (!isLive(subscriber) || subscriber.state !== state || !preference.enabled) continue
       const single = arrivals.length === 1 ? (arrivals[0] ?? null) : null
       const details =
-        single === null || preference.anonymize || result.kind !== 'arrivals'
-          ? null
-          : (result.details.get(single) ?? null)
+        single === null || preference.anonymize ? null : (result.details.get(single) ?? null)
       if (!isLive(subscriber) || subscriber.state !== state) continue
       subscriber.notify({
         title: 'New mail',
         body:
           arrivals.length !== 1
             ? `${arrivals.length} unread messages arrived.`
-            : preference.anonymize || details === null
+            : preference.anonymize
               ? `1 unread message arrived.`
-              : `${details.sender} — ${details.subject}`,
+              : `${details?.sender ?? 'Unknown sender'} — ${details?.subject ?? '(no subject)'}`,
         navigate: { name: OPEN_MAIL_EVENT, payload: { mailbox: 'inbox' } },
       })
       break
@@ -457,15 +455,12 @@ async function historySince(api: GoogleApi, cursor: string): Promise<HistoryResu
           const headers = message.payload?.headers ?? []
           const from = headers.find((header) => header.name?.toLowerCase() === 'from')?.value
           const subject = headers.find((header) => header.name?.toLowerCase() === 'subject')?.value
-          if (
-            id === undefined ||
-            from === undefined ||
-            subject === undefined ||
-            subject.trim() === ''
-          )
-            continue
-          const sender = parseAddress(from).name
-          if (sender.trim() !== '') details.set(id, { sender, subject })
+          if (id === undefined) continue
+          const sender = from === undefined ? '' : parseAddress(from).name
+          details.set(id, {
+            sender: sender.trim() === '' ? 'Unknown sender' : sender,
+            subject: subject?.trim() || '(no subject)',
+          })
         }
         return { kind: 'arrivals', cursor: latest, messageIds: [...new Set(delivered)], details }
       }

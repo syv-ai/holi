@@ -30,7 +30,10 @@ export function MailNotificationsSetting(): React.JSX.Element {
   const [optimisticAnonymize, setOptimisticAnonymize] = useState<boolean | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [retry, setRetry] = useState<boolean | null>(null)
+  const [retry, setRetry] = useState<{
+    key: 'mailNotifications' | 'anonymizeMailNotifications'
+    enabled: boolean
+  } | null>(null)
   const generation = useRef(0)
 
   useEffect(() => {
@@ -63,7 +66,7 @@ export function MailNotificationsSetting(): React.JSX.Element {
     else setOptimisticAnonymize(enabled)
     setPending(true)
     setError(null)
-    setRetry(enabled)
+    setRetry({ key, enabled })
     try {
       const patch = JSON.stringify({ [GOOGLE_INFO.id]: { [key]: enabled } })
       const result = await trpc.settings.write.mutate({ remote: origin, localJson: patch })
@@ -155,7 +158,7 @@ export function MailNotificationsSetting(): React.JSX.Element {
               size="sm"
               aria-label="Retry desktop mail notifications"
               disabled={pending}
-              onClick={() => void (retry === null ? retryRead() : save('mailNotifications', retry))}
+              onClick={() => void (retry === null ? retryRead() : save(retry.key, retry.enabled))}
             >
               Retry
             </Button>

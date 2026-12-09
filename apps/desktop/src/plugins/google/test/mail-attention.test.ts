@@ -314,6 +314,33 @@ describe('mail attention', () => {
     await r.attention.refresh()
     expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('Ada Holm — Plain text subject')
 
+    server.setHeaders({ missingSubject: { From: 'Ada Holm <ada@example.com>' } })
+    server.setMessages({ missingSubject: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': {
+          historyId: '12',
+          history: [{ messagesAdded: [{ message: { id: 'missingSubject' } }] }],
+        },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('Ada Holm — (no subject)')
+
+    server.setMessages({ missingBoth: ['INBOX', 'UNREAD'] })
+    server.setHistory({
+      pages: {
+        '': { historyId: '13', history: [{ messagesAdded: [{ message: { id: 'missingBoth' } }] }] },
+      },
+    })
+    await r.attention.refresh()
+    expect(r.notices.get('vault/a')?.at(-1)?.body).toBe('Unknown sender — (no subject)')
+
+    server.setHistory({
+      pages: {
+        '': { historyId: '14', history: [{ messagesAdded: [{ message: { id: 'private' } }] }] },
+      },
+    })
     r.preferences.set('vault/a', { enabled: true, anonymize: true })
     server.setHistory({
       pages: {
