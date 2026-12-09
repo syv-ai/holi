@@ -32,6 +32,7 @@ export async function snapshotCredentialSource({ root, sourceHead, run }) {
     'apps/mobile/app',
     'apps/mobile/App_Resources',
     'apps/mobile/scripts/build-libgit2-ios.mjs',
+    'apps/mobile/scripts/libgit2-cancellation-patch.mjs',
     'apps/mobile/scripts/shared-graph.cjs',
   ])
   await run('extract', 'tar', ['-xf', archive, '-C', source], { cwd: root })

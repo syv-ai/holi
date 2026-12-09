@@ -1,6 +1,6 @@
 import type { HttpRequestOptions, HttpResponse } from '@nativescript/core'
 import type { DeviceAuthHttp } from './device-auth'
-import type { GitHubRepositoriesHttp } from './github-repositories'
+import { validateGitHubBranchesUrl, type GitHubRepositoriesHttp } from './github-repositories'
 
 type Signal = Parameters<DeviceAuthHttp>[1]['signal']
 type NativeResponse = Pick<HttpResponse, 'statusCode' | 'headers'> & {
@@ -32,6 +32,18 @@ function permitted(raw: string, method: 'GET' | 'POST'): string {
   if (
     method === 'GET' &&
     url.origin === API &&
+    /^\/repos\/[^/]+\/[^/]+\/branches$/.test(url.pathname)
+  ) {
+    const remote = url.pathname.slice('/repos/'.length, -'/branches'.length)
+    try {
+      return validateGitHubBranchesUrl(url.href, remote)
+    } catch {
+      throw rejected()
+    }
+  }
+  if (
+    method === 'GET' &&
+    url.origin === API &&
     url.pathname === '/user/repos' &&
     [...url.searchParams.entries()].every(([key]) => ['per_page', 'sort', 'page'].includes(key)) &&
     url.searchParams.get('per_page') === '100' &&
@@ -48,6 +60,7 @@ function permitted(raw: string, method: 'GET' | 'POST'): string {
 export function createGitHubHttp(request: NativeRequest): {
   deviceAuth: DeviceAuthHttp
   repositories: GitHubRepositoriesHttp
+  branches: GitHubRepositoriesHttp
 } {
   const send = async (
     url: string,
@@ -120,5 +133,6 @@ export function createGitHubHttp(request: NativeRequest): {
   return {
     deviceAuth: (url, init) => send(url, 'POST', init.headers, init.body, init.signal),
     repositories: (url, init) => send(url, 'GET', init.headers, undefined, init.signal),
+    branches: (url, init) => send(url, 'GET', init.headers, undefined, init.signal),
   }
 }

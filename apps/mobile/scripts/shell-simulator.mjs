@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildCredentialApp } from './credential-build.mjs'
@@ -9,6 +9,7 @@ import { ownCredentialSimulator } from './credential-device.mjs'
 import { runCommand } from './host-checks.mjs'
 import { bootSimulator } from './simulator-boot.mjs'
 import { runIOSLifecycle } from './ios-run-lifecycle.mjs'
+import { createManagedGitFixture } from './managed-git-fixture.mjs'
 
 const cwd = fileURLToPath(new URL('..', import.meta.url))
 const bundleId = 'ai.syv.holi.compatibility'
@@ -31,8 +32,10 @@ async function runShellSimulator() {
     writeFile(join(artifacts, name), JSON.stringify(data, null, 2), { mode: 0o600 })
   let device
   let simulator
+  let fixture
   let project
   let projectRoot
+  let appData
   let provenance
   let completed = false
   let cleanupResult
@@ -53,6 +56,11 @@ async function runShellSimulator() {
             await cleanup('owned-simulator', async () => {
               cleanupResult = await device.cleanup()
               assert.equal(cleanupResult.simulatorRemoved, true)
+            })
+          }
+          if (fixture) {
+            await cleanup('managed-git-fixture', async () => {
+              await fixture.close()
             })
           }
           await cleanup('owned-build-and-project', async () => {
@@ -86,6 +94,9 @@ async function runShellSimulator() {
           .sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0]
         assert.ok(runtime, 'No compatible available iOS 26+ runtime')
         await mkdir(buildRoot, { mode: 0o700 })
+        fixture = await createManagedGitFixture(buildRoot)
+        const missingEndpoint = await fixture.addRemote('fixture/missing')
+        const cancelEndpoint = await fixture.addRemote('fixture/cancel')
         const app = await buildCredentialApp({
           root: buildRoot,
           sourceHead,
@@ -135,14 +146,32 @@ async function runShellSimulator() {
           signal,
           metadata: { xcode, runtime: runtime.identifier, deviceType },
         })
+        await command('xcrun', ['simctl', 'keychain', simulator, 'add-root-cert', fixture.cert], {
+          drainProcessGroup: true,
+        })
         await command('xcrun', ['simctl', 'install', simulator, app], { drainProcessGroup: true })
         const dataContainer = await command(
           'xcrun',
           ['simctl', 'get_app_container', simulator, bundleId, 'data'],
           { drainProcessGroup: true },
         )
-        const fixture = join(dataContainer, 'Documents', 'vaults', 'fixture', 'shell')
-        await mkdir(fixture, { recursive: true })
+        appData = join(dataContainer, 'Documents')
+        await writeFile(
+          join(appData, `shell-fixture-${runId}.json`),
+          JSON.stringify({
+            runId,
+            username: fixture.username,
+            password: fixture.password,
+            endpoints: {
+              'fixture/vault': fixture.endpoint,
+              'fixture/missing': missingEndpoint,
+              'fixture/cancel': cancelEndpoint,
+            },
+          }),
+          { mode: 0o600 },
+        )
+        const shellFixture = join(appData, 'vaults', 'fixture', 'shell')
+        await mkdir(shellFixture, { recursive: true })
         const gitHome = join(buildRoot, 'fixture-git-home')
         const gitTemplates = join(buildRoot, 'fixture-git-templates')
         await mkdir(gitHome, { mode: 0o700 })
@@ -161,24 +190,27 @@ async function runShellSimulator() {
           GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z',
           GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
         }
-        await writeFile(join(fixture, 'README.md'), 'Disposable offline shell fixture.\n')
-        await command('git', ['init', '--initial-branch=main'], { cwd: fixture, env: gitEnv })
+        await writeFile(join(shellFixture, 'README.md'), 'Disposable offline shell fixture.\n')
+        await command('git', ['init', '--initial-branch=main'], { cwd: shellFixture, env: gitEnv })
         await command(
           'git',
           ['remote', 'add', '-t', 'main', 'origin', 'https://github.com/fixture/shell.git'],
           {
-            cwd: fixture,
+            cwd: shellFixture,
             env: gitEnv,
           },
         )
-        await command('git', ['add', 'README.md'], { cwd: fixture, env: gitEnv })
-        await command('git', ['commit', '-m', 'fixture checkout'], { cwd: fixture, env: gitEnv })
+        await command('git', ['add', 'README.md'], { cwd: shellFixture, env: gitEnv })
+        await command('git', ['commit', '-m', 'fixture checkout'], {
+          cwd: shellFixture,
+          env: gitEnv,
+        })
         await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
-          cwd: fixture,
+          cwd: shellFixture,
           env: gitEnv,
         })
         await command('git', ['branch', '--set-upstream-to=origin/main', 'main'], {
-          cwd: fixture,
+          cwd: shellFixture,
           env: gitEnv,
         })
         projectRoot = join(buildRoot, 'ui-project')
@@ -194,48 +226,184 @@ async function runShellSimulator() {
         const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.test_action.xml_element.attributes['systemAttachmentLifetime']='keepAlways'; s.test_action.xml_element.attributes['preferredScreenCaptureFormat']='video'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
         await writeFile(join(projectRoot, 'generate.rb'), ruby)
         await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
-        const resultBundle = join(artifacts, 'results.xcresult')
-        await command(
-          'xcodebuild',
-          [
-            '-project',
-            project,
-            '-scheme',
-            'ShellAcceptance',
-            '-destination',
-            `id=${simulator}`,
-            '-resultBundlePath',
-            resultBundle,
-            '-derivedDataPath',
-            join(buildRoot, 'ui-derived'),
-            'CODE_SIGNING_ALLOWED=YES',
-            'CODE_SIGNING_REQUIRED=YES',
-            'CODE_SIGN_IDENTITY=-',
-            'CODE_SIGN_STYLE=Manual',
-            'DEVELOPMENT_TEAM=',
-            'PROVISIONING_PROFILE=',
-            'test',
-          ],
+        const phases = [
           {
-            cwd: repository,
-            drainProcessGroup: true,
-            timeout: 60 * 60_000,
-            outputLimit: 256 * 1024,
+            name: 'phase-0-picker-recovery-states',
+            tests: ['testPickerRecoveryStates'],
           },
-        )
-        await command(
-          'xcrun',
-          [
-            'xcresulttool',
-            'export',
-            'attachments',
-            '--path',
+          {
+            name: 'phase-1-shell-and-picker',
+            tests: [
+              'testDefaultLaunchIsShell',
+              'testWaitingAndCancel',
+              'testTransientErrorCanRetryAndCredentialPersists',
+              'testOfflineVaultStatusRemainsVisible',
+            ],
+          },
+          {
+            name: 'phase-2-picker-acquisition',
+            tests: ['testPickerAcquiresPagedRepositoryAndBranch'],
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await realpath(checkout), checkout)
+              assert.equal(
+                await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'),
+                'review/mobile',
+              )
+              assert.equal(
+                await readFile(join(checkout, 'selected.md'), 'utf8'),
+                'selected branch bytes\n',
+              )
+              assert.equal(
+                await fixture.git(checkout, 'config', '--get', 'remote.origin.url'),
+                fixture.endpoint,
+              )
+              const identity = JSON.parse(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+              )
+              assert.equal(identity.remote, 'fixture/vault')
+              assert.equal(identity.branch, 'review/mobile')
+              assert.equal(identity.endpoint, fixture.endpoint)
+              assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
+              await receipt('acquired-checkout.json', {
+                remote: identity.remote,
+                branch: identity.branch,
+                nativeId: identity.nativeId,
+                branchContentVerified: true,
+                sandboxVerified: true,
+              })
+            },
+          },
+          {
+            name: 'phase-3-missing-branch',
+            tests: ['testMissingBranchAcquisitionPreservesSavedVault'],
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'missing')
+              assert.equal(await realpath(checkout), checkout)
+              assert.equal(await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'), 'main')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'main branch bytes\n')
+              assert.equal(
+                await fixture.git(checkout, 'config', '--get', 'remote.origin.url'),
+                missingEndpoint,
+              )
+              const identity = JSON.parse(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+              )
+              assert.equal(identity.remote, 'fixture/missing')
+              assert.equal(identity.branch, 'main')
+              assert.equal(identity.endpoint, missingEndpoint)
+              assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
+              const parent = join(appData, 'vaults', 'fixture')
+              const receipts = (await readdir(parent)).filter((name) =>
+                name.startsWith('.holi-acquire-'),
+              )
+              const receiptRecords = await Promise.all(
+                receipts.map(async (name) =>
+                  JSON.parse(await readFile(join(parent, name, '.holi-acquisition.json'), 'utf8')),
+                ),
+              )
+              const retained = receiptRecords.find(
+                (record) =>
+                  record.remote === 'fixture/missing' && record.branch === 'missing/mobile',
+              )
+              assert.ok(retained, 'Missing-branch acquisition receipt was not preserved')
+              assert.equal(retained.phase, 'prepared')
+              assert.equal(await realpath(retained.stage), retained.stage)
+              await receipt('missing-branch-recovery.json', {
+                remote: identity.remote,
+                branch: identity.branch,
+                nativeId: identity.nativeId,
+                branchContentVerified: true,
+                sandboxVerified: true,
+              })
+            },
+          },
+          {
+            name: 'phase-4-native-acquisition-cancellation',
+            tests: ['testCancelsNativeAcquisitionAndReopensSavedVault'],
+            before: async () => fixture.setTransport('fixture/cancel', 'stall-advertisement'),
+            after: async () => {
+              const request = fixture.requests.find(
+                (item) => item.path === '/fixture/cancel.git/info/refs' && item.authenticated,
+              )
+              assert.ok(request, 'Cancellation did not reach the authenticated fixture endpoint')
+              assert.equal(request.closed, true, 'Cancelled fixture request remained open')
+              const publication = join(appData, 'vaults', 'fixture', 'cancel')
+              await assert.rejects(realpath(publication), { code: 'ENOENT' })
+              await receipt('phase-3-cancellation-receipt.json', {
+                phase: 'phase-3-native-acquisition-cancellation',
+                request: {
+                  path: request.path,
+                  method: request.method,
+                  authenticated: true,
+                  closed: true,
+                },
+                published: false,
+              })
+            },
+          },
+          {
+            name: 'phase-5-offline-remembered-vaults',
+            tests: ['testReopensAndSwitchesRememberedVaultsOffline'],
+            before: async () => fixture.offline(),
+          },
+        ]
+        for (const phase of phases) {
+          await phase.before?.()
+          const resultBundle = join(artifacts, `${phase.name}.xcresult`)
+          await command(
+            'xcodebuild',
+            [
+              '-project',
+              project,
+              '-scheme',
+              'ShellAcceptance',
+              '-destination',
+              `id=${simulator}`,
+              '-resultBundlePath',
+              resultBundle,
+              '-derivedDataPath',
+              join(buildRoot, 'ui-derived'),
+              'CODE_SIGNING_ALLOWED=YES',
+              'CODE_SIGNING_REQUIRED=YES',
+              'CODE_SIGN_IDENTITY=-',
+              'CODE_SIGN_STYLE=Manual',
+              'DEVELOPMENT_TEAM=',
+              'PROVISIONING_PROFILE=',
+              'test',
+              ...phase.tests.flatMap((test) => [
+                '-only-testing:ShellAcceptance/HoliShellAcceptance/' + test,
+              ]),
+            ],
+            {
+              cwd: repository,
+              drainProcessGroup: true,
+              timeout: 60 * 60_000,
+              outputLimit: 256 * 1024,
+            },
+          )
+          await phase.after?.()
+          const captures = join(artifacts, `${phase.name}-captures`)
+          await command(
+            'xcrun',
+            [
+              'xcresulttool',
+              'export',
+              'attachments',
+              '--path',
+              resultBundle,
+              '--output-path',
+              captures,
+            ],
+            { drainProcessGroup: true },
+          )
+          await receipt(`${phase.name}-outcome.json`, {
+            phase: phase.name,
+            status: 'passed',
             resultBundle,
-            '--output-path',
-            join(artifacts, 'captures'),
-          ],
-          { drainProcessGroup: true },
-        )
+            captures,
+          })
+        }
         completed = true
       },
     )
