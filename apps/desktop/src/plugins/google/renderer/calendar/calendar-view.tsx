@@ -228,6 +228,30 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const [date, setDate] = useState<Date>(() => new Date())
   const [railCollapsed, setRailCollapsed] = useState(false)
 
+  const absentSince = useRef<number | null>(null)
+  useEffect(() => {
+    const isAway = () => !visible || !document.hasFocus() || document.visibilityState === 'hidden'
+    const updateAbsence = () => {
+      const away = isAway()
+      if (away) {
+        absentSince.current ??= Date.now()
+        return
+      }
+      if (absentSince.current !== null && Date.now() - absentSince.current >= 30_000)
+        setDate(new Date())
+      absentSince.current = null
+    }
+    updateAbsence()
+    window.addEventListener('blur', updateAbsence)
+    window.addEventListener('focus', updateAbsence)
+    document.addEventListener('visibilitychange', updateAbsence)
+    return () => {
+      window.removeEventListener('blur', updateAbsence)
+      window.removeEventListener('focus', updateAbsence)
+      document.removeEventListener('visibilitychange', updateAbsence)
+    }
+  }, [visible])
+
   // The primary calendar is the account's address: the one Holi writes to.
   const ownCalendarId = account?.email ?? null
   const ownCalendar = calendar.calendars.find((c) => c.id === ownCalendarId)

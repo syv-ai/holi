@@ -207,6 +207,8 @@ A vault can connect a Google account to read and triage Gmail, read its calendar
   direction and the view slides in from that side; one swipe is one period, however long
   its momentum runs, and vertical scrolling stays the grid's (`use-wheel-swipe.ts`, on
   the calendar's own `api.next`/`api.prev`, so the stock ReUI files stay as installed).
+  After the calendar has been hidden or the app unfocused for at least 30 seconds, it
+  returns showing today; shorter absences preserve the viewed date.
   The slide starts once the next period is drawn, and a page's own fetch never dims the
   view: only a first load, with nothing yet to show, does, and the Refresh button says a
   fetch is in flight. It asks `google.agenda` for whatever range the calendar shows (at
