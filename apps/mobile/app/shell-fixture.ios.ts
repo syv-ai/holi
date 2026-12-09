@@ -1,15 +1,80 @@
-import { knownFolders, Utils } from '@nativescript/core'
+import { File, knownFolders, Utils } from '@nativescript/core'
 import { createGitHubCredentials } from './github-credentials'
 import { createGitHubHttp, type NativeRequest } from './github-http'
+import { listGitHubBranches, listGitHubRepositories } from './github-repositories'
 import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
+import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
 import type { ShellDependencies } from './shell-model'
+
+const runIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+type FixtureConfig = {
+  runId: string
+  username: string
+  password: string
+  endpoints: Record<string, string>
+}
+
+function readFixtureConfig(runId: string): FixtureConfig | null {
+  if (!runIdPattern.test(runId)) throw new Error('Invalid shell fixture runId')
+  const file = `${knownFolders.documents().path}/shell-fixture-${runId}.json`
+  if (!File.exists(file)) return null
+  let value: unknown
+  try {
+    value = JSON.parse(File.fromPath(file).readTextSync())
+  } catch {
+    throw new Error('Invalid shell fixture configuration')
+  }
+  if (!value || typeof value !== 'object') throw new Error('Invalid shell fixture configuration')
+  const config = value as Record<string, unknown>
+  if (
+    config.runId !== runId ||
+    typeof config.username !== 'string' ||
+    !config.username ||
+    typeof config.password !== 'string' ||
+    !config.password ||
+    !config.endpoints ||
+    typeof config.endpoints !== 'object' ||
+    Array.isArray(config.endpoints)
+  )
+    throw new Error('Invalid shell fixture configuration')
+  const endpoints: Record<string, string> = {}
+  for (const [remote, endpoint] of Object.entries(config.endpoints)) {
+    if (!['fixture/vault', 'fixture/missing', 'fixture/cancel'].includes(remote))
+      throw new Error('Invalid shell fixture configuration')
+    if (typeof endpoint !== 'string') throw new Error('Invalid shell fixture configuration')
+    let url: URL
+    try {
+      url = new URL(endpoint)
+    } catch {
+      throw new Error('Invalid shell fixture configuration')
+    }
+    if (
+      url.protocol !== 'https:' ||
+      url.hostname !== '127.0.0.1' ||
+      !url.port ||
+      !/^\d{1,5}$/.test(url.port) ||
+      Number(url.port) > 65535 ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.pathname !== `/${remote}.git`
+    )
+      throw new Error('Invalid shell fixture configuration')
+    endpoints[remote] = endpoint
+  }
+  return { runId, username: config.username, password: config.password, endpoints }
+}
 
 export function createFixtureMobileShell() {
   const environment = NSProcessInfo.processInfo.environment
   const runId = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RUN_ID') as string
+  const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as string | undefined
+  const config = readFixtureConfig(runId)
   const credentials = () =>
     createGitHubCredentials(createNativeCredentialStore({ runId, slot: 'primary' }))
   const fixtureRoot = `${knownFolders.documents().path}/vaults/fixture/shell`
@@ -36,15 +101,126 @@ export function createFixtureMobileShell() {
   )
     throw new Error('Could not bind the shell checkout identity')
   const registry = createNativeVaultSelectionRegistry()
-  registry.activate({ remote: 'fixture/shell', branch: 'main' })
-  const acquisition = createNativeVaultAcquisition({ registry })
-  let requestCount = 0
+  const remembered = registry.list()
+  if (!remembered.length || !registry.selected())
+    registry.activate({ remote: 'fixture/shell', branch: 'main' })
+  const acquisition = createNativeVaultAcquisition({
+    registry,
+    credential: () => credentials().readToken(),
+    workingCopy: (selection, token) => {
+      if (selection.remote === 'fixture/shell') return createManagedWorkingCopyIOS(selection, token)
+      const endpoint = config?.endpoints[selection.remote]
+      if (!config || !endpoint) throw new Error('Fixture acquisition endpoint is unavailable')
+      return createManagedWorkingCopyIOS(selection, token, {
+        endpoint,
+        username: config.username,
+        runId,
+      })
+    },
+  })
+  let authRequestCount = 0
+  let repositoryRequestCount = 0
   const request: NativeRequest = async (options) => {
-    const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as
-      string | undefined
-    requestCount += 1
     if (mode === 'offline') throw new Error('Disposable GitHub response failure')
-    if (mode === 'error-once' && requestCount === 1)
+    if (options.url.startsWith('https://api.github.com/')) {
+      repositoryRequestCount += 1
+      if (mode === 'error-once' && repositoryRequestCount === 1)
+        throw new Error('Disposable GitHub response failure')
+      if (mode === 'delayed') await new Promise((resolve) => setTimeout(resolve, 1500))
+      const failure =
+        mode === 'forbidden' ? 403 : mode === 'rate-limited' ? 429 : mode === 'expired' ? 401 : 0
+      if (failure)
+        return {
+          statusCode: failure,
+          headers: mode === 'rate-limited' ? { 'retry-after': '1' } : {},
+          content: { toJSON: () => ({}) },
+        } as Awaited<ReturnType<NativeRequest>>
+      const branchRequest = options.url.includes('/branches')
+      if (branchRequest) {
+        const remote = options.url.match(/\/repos\/([^/]+\/[^/?]+)\/branches/)?.[1] ?? ''
+        if (mode === 'empty-branches')
+          return { statusCode: 200, headers: {}, content: { toJSON: () => [] } } as Awaited<
+            ReturnType<NativeRequest>
+          >
+        const names = remote === 'fixture/missing' ? ['main', 'missing/mobile'] : ['main']
+        const page = new URL(options.url).searchParams.get('page')
+        const body = page === '2' ? ['review/mobile'] : names
+        const headers =
+          page === '2' || remote === 'fixture/missing'
+            ? {}
+            : {
+                link: `<https://api.github.com/repos/${remote}/branches?per_page=100&page=2>; rel="next"`,
+              }
+        return {
+          statusCode: 200,
+          headers,
+          content: { toJSON: () => body.map((name) => ({ name })) },
+        } as Awaited<ReturnType<NativeRequest>>
+      }
+      if (mode === 'empty')
+        return { statusCode: 200, headers: {}, content: { toJSON: () => [] } } as Awaited<
+          ReturnType<NativeRequest>
+        >
+      const remote = mode === 'missing-branch' ? 'missing' : mode === 'cancel' ? 'cancel' : 'vault'
+      const page = new URL(options.url).searchParams.get('page')
+      const body =
+        page === '2'
+          ? [
+              {
+                name: 'vault',
+                full_name: 'fixture/vault',
+                owner: { login: 'fixture', type: 'User' },
+                private: true,
+                default_branch: 'main',
+                permissions: { push: true },
+              },
+            ]
+          : [
+              {
+                name: 'readonly',
+                full_name: 'fixture/readonly',
+                owner: { login: 'fixture', type: 'User' },
+                private: true,
+                default_branch: 'main',
+                permissions: { push: false },
+              },
+              {
+                name: 'shell',
+                full_name: 'fixture/shell',
+                owner: { login: 'fixture', type: 'User' },
+                private: true,
+                default_branch: 'main',
+                permissions: { push: true },
+              },
+            ]
+      if (mode === 'missing-branch' || mode === 'cancel') {
+        const repository = remote
+        return {
+          statusCode: 200,
+          headers: {},
+          content: {
+            toJSON: () => [
+              {
+                name: repository,
+                full_name: `fixture/${repository}`,
+                owner: { login: 'fixture', type: 'User' },
+                private: true,
+                default_branch: 'main',
+                permissions: { push: true },
+              },
+            ],
+          },
+        } as Awaited<ReturnType<NativeRequest>>
+      }
+      const next = 'https://api.github.com/user/repos?per_page=100&sort=pushed&page=2'
+      return {
+        statusCode: 200,
+        headers: page === '2' ? {} : { link: `<${next}>; rel="next"` },
+        content: { toJSON: () => body },
+      } as Awaited<ReturnType<NativeRequest>>
+    }
+    authRequestCount += 1
+    if (mode === 'error-once' && authRequestCount === 1)
       throw new Error('Disposable GitHub response failure')
     const payload = options.url.endsWith('/login/device/code')
       ? {
@@ -56,7 +232,11 @@ export function createFixtureMobileShell() {
         }
       : mode === 'waiting'
         ? { error: 'authorization_pending' }
-        : { access_token: 'fixture-acceptance-token', token_type: 'bearer', scope: 'repo' }
+        : {
+            access_token: config?.password ?? 'fixture-acceptance-token',
+            token_type: 'bearer',
+            scope: 'repo',
+          }
     return {
       statusCode: 200,
       headers: { 'content-type': 'application/json' },
@@ -70,6 +250,18 @@ export function createFixtureMobileShell() {
     openUrl: async (url) => await Utils.openUrlAsync(url),
     restoreVault: () => acquisition.restore(),
     openVault: (selection) => acquisition.open(selection),
+    listVaults: () => acquisition.list(),
+    listRepositories: async (signal) => {
+      const token = credentials().readToken()
+      if (!token) throw new Error('Sign in required')
+      return listGitHubRepositories({ token, fetch: http.repositories, signal })
+    },
+    listBranches: async (remote, signal) => {
+      const token = credentials().readToken()
+      if (!token) throw new Error('Sign in required')
+      return listGitHubBranches({ remote, token, fetch: http.branches, signal })
+    },
+    acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
   }
   return createShellView(dependencies)
 }
