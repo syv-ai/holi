@@ -78,7 +78,10 @@ opens files or folders.
 Code skill (`SKILL.md` and what it references). Turning the plugin on in a vault copies each to
 `.claude/skills/<folder name>/` (with the pin for a release, as it is for a folder install), and a
 newer pin writes them again. Links inside a skill folder are followed when they stay inside the
-plugin's folder, so it can share references with its own skills, and refused when they leave it. `holi community path <id>` prints a running plugin's folder on this machine, so a skill can
+plugin's folder, so it can share references with its own skills, and refused when they leave it.
+Where git checks a link out as a small file holding its path (Windows by default, or
+`core.symlinks=false`), a release's links are still followed, read against the release's own git
+objects; a folder install's are not yet, and reach the vault as those small files. `holi community path <id>` prints a running plugin's folder on this machine, so a skill can
 run the plugin's own tools; it only reads, so it is allowed without asking.
 
 **Commands for the vault's agent.** A manifest's `bin` maps command names to executable files in
