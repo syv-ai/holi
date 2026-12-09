@@ -31,6 +31,7 @@ export function createShellView(dependencies: ShellDependencies) {
           automationText: id,
           onTap: action,
           isEnabled: enabled,
+          accessible: true,
           accessibilityState: enabled ? undefined : AccessibilityState.Disabled,
           marginTop: 12,
         })
