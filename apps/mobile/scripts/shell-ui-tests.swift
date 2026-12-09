@@ -84,7 +84,7 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     func testPickerRecoveryStates() {
-        let modes = ["empty", "empty-branches", "error-once", "forbidden", "rate-limited", "expired", "delayed"]
+        let modes = ["empty", "empty-branches", "error-once", "forbidden-once", "rate-limited-once", "branch-forbidden-once", "branch-rate-limited-once", "expired", "delayed"]
         for mode in modes {
             app.terminate()
             app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = mode
@@ -100,25 +100,43 @@ final class HoliShellAcceptance: XCTestCase {
                 XCTAssertTrue(app.staticTexts["repository-empty"].waitForExistence(timeout: 30))
                 XCTAssertTrue(app.buttons["repository-refresh"].isEnabled)
                 capture("picker-recovery-empty-repositories")
-            case "empty-branches":
+            case "empty-branches", "branch-forbidden-once", "branch-rate-limited-once":
                 let repository = app.buttons["repository-fixture-vault"]
                 XCTAssertTrue(repository.waitForExistence(timeout: 30))
                 swipeUntilHittable(repository)
                 repository.tap()
-                XCTAssertTrue(app.staticTexts["branch-empty"].waitForExistence(timeout: 30))
-                XCTAssertTrue(app.buttons["branch-refresh"].isEnabled)
-                XCTAssertFalse(app.buttons["acquisition-start"].isEnabled)
-                capture("picker-recovery-empty-branches")
+                if mode == "empty-branches" {
+                    XCTAssertTrue(app.staticTexts["branch-empty"].waitForExistence(timeout: 30))
+                    XCTAssertTrue(app.buttons["branch-refresh"].isEnabled)
+                    XCTAssertFalse(app.buttons["acquisition-start"].isEnabled)
+                } else {
+                    XCTAssertTrue(app.staticTexts["branch-error"].waitForExistence(timeout: 30))
+                    app.buttons["branch-refresh"].tap()
+                    XCTAssertTrue(app.buttons["branch-main"].waitForExistence(timeout: 30))
+                }
+                capture("picker-recovery-\(mode)")
             case "error-once":
                 XCTAssertTrue(app.staticTexts["repository-error"].waitForExistence(timeout: 30))
                 app.buttons["repository-refresh"].tap()
                 XCTAssertTrue(app.buttons["repository-fixture-vault"].waitForExistence(timeout: 30))
                 capture("picker-recovery-repository-retry")
-            case "forbidden", "rate-limited", "expired":
+            case "forbidden-once", "rate-limited-once", "expired":
                 XCTAssertTrue(app.staticTexts["repository-error"].waitForExistence(timeout: 30))
                 XCTAssertTrue(app.buttons["repository-refresh"].isEnabled)
                 XCTAssertTrue(app.buttons["github-sign-out"].exists)
                 capture("picker-recovery-\\(mode)")
+                if mode == "expired" {
+                    app.buttons["repository-refresh"].tap()
+                    XCTAssertTrue(app.staticTexts["repository-error"].waitForExistence(timeout: 30))
+                    app.buttons["vault-picker-close"].tap()
+                    app.buttons["github-sign-out"].tap()
+                    signIn()
+                    app.buttons["vault-add"].tap()
+                } else {
+                    app.buttons["repository-refresh"].tap()
+                }
+                XCTAssertTrue(app.buttons["repository-fixture-vault"].waitForExistence(timeout: 30))
+                capture("picker-recovered-\\(mode)")
             case "delayed":
                 XCTAssertTrue(app.activityIndicators["repository-loading"].waitForExistence(timeout: 10))
                 app.buttons["vault-picker-close"].tap()
@@ -144,6 +162,9 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
         signIn()
         app.buttons["vault-add"].tap()
+        let readonly = app.buttons["repository-fixture-readonly"]
+        XCTAssertTrue(readonly.waitForExistence(timeout: 30))
+        XCTAssertFalse(readonly.isEnabled)
         let repository = app.buttons["repository-fixture-vault"]
         XCTAssertTrue(repository.waitForExistence(timeout: 30))
         swipeUntilHittable(repository)
@@ -158,6 +179,53 @@ final class HoliShellAcceptance: XCTestCase {
         expectation(for: active, evaluatedWith: status)
         waitForExpectations(timeout: 60)
         capture("picker-acquired-paged-selection")
+    }
+
+    func testPartialPackFailurePreservesSavedVaultForRetry() {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "partial"
+        app.launch()
+        signIn()
+        app.buttons["vault-add"].tap()
+        let repository = app.buttons["repository-fixture-partial"]
+        XCTAssertTrue(repository.waitForExistence(timeout: 30))
+        repository.tap()
+        let branch = app.buttons["branch-main"]
+        XCTAssertTrue(branch.waitForExistence(timeout: 30))
+        branch.tap()
+        app.buttons["acquisition-start"].tap()
+        XCTAssertTrue(app.staticTexts["acquisition-error"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["vault-status"].label.contains("fixture/vault"))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["vault-status"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["vault-status"].label.contains("fixture/vault"))
+        capture("partial-pack-failure-keeps-previous-vault-after-relaunch")
+    }
+
+    func testPartialPackAcquisitionSucceedsAfterRetry() {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "partial-retry"
+        app.launch()
+        signIn()
+        app.buttons["vault-add"].tap()
+        let repository = app.buttons["repository-fixture-partial"]
+        XCTAssertTrue(repository.waitForExistence(timeout: 30))
+        repository.tap()
+        let branch = app.buttons["branch-main"]
+        XCTAssertTrue(branch.waitForExistence(timeout: 30))
+        branch.tap()
+        app.buttons["acquisition-start"].tap()
+        let status = app.staticTexts["vault-status"]
+        let active = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/partial", "main")
+        expectation(for: active, evaluatedWith: status)
+        waitForExpectations(timeout: 60)
+        capture("partial-pack-retry-acquired-vault")
+        let saved = app.buttons["vault-open-fixture-vault"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 30))
+        swipeUntilHittable(saved)
+        saved.tap()
+        let restored = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/vault", "review/mobile")
+        expectation(for: restored, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
     }
 
     func testMissingBranchAcquisitionPreservesSavedVault() {
@@ -239,6 +307,32 @@ final class HoliShellAcceptance: XCTestCase {
         expectation(for: selected, evaluatedWith: status)
         waitForExpectations(timeout: 30)
         capture("native-acquisition-cancelled-saved-vault-selected")
+    }
+
+    func testCancelledAcquisitionCanRetry() {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "cancel"
+        app.launch()
+        signIn()
+        app.buttons["vault-add"].tap()
+        let repository = app.buttons["repository-fixture-cancel"]
+        XCTAssertTrue(repository.waitForExistence(timeout: 30))
+        repository.tap()
+        let branch = app.buttons["branch-main"]
+        XCTAssertTrue(branch.waitForExistence(timeout: 30))
+        branch.tap()
+        app.buttons["acquisition-start"].tap()
+        let status = app.staticTexts["vault-status"]
+        let active = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/cancel", "main")
+        expectation(for: active, evaluatedWith: status)
+        waitForExpectations(timeout: 60)
+        capture("cancelled-acquisition-retry-succeeds")
+        let saved = app.buttons["vault-open-fixture-vault"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 30))
+        swipeUntilHittable(saved)
+        saved.tap()
+        let restored = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/vault", "review/mobile")
+        expectation(for: restored, evaluatedWith: status)
+        waitForExpectations(timeout: 30)
     }
 
     func testReopensAndSwitchesRememberedVaultsOffline() {

@@ -669,6 +669,20 @@ export async function createManagedGitFixture(parent) {
     },
     async close() {
       const owned = [...children]
+      for (const response of stalledResponses) response.destroy()
+      stalledResponses.clear()
+      for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
+      await Promise.all(
+        [server, collector]
+          .filter((item) => item.listening)
+          .map(
+            (item) =>
+              new Promise((resolve, reject) =>
+                item.close((error) => (error ? reject(error) : resolve())),
+              ),
+          ),
+      )
+      available = false
       for (const child of owned) {
         try {
           process.kill(-child.pid, 'SIGTERM')
@@ -708,17 +722,6 @@ export async function createManagedGitFixture(parent) {
       while (owned.some(groupAlive) && Date.now() < drainDeadline)
         await new Promise((resolve) => setTimeout(resolve, 25))
       if (owned.some(groupAlive)) throw new Error('Managed Git backend process group did not drain')
-      for (const response of stalledResponses) response.destroy()
-      stalledResponses.clear()
-      for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
-      await Promise.all(
-        [...(available ? [server] : []), collector].map(
-          (item) =>
-            new Promise((resolve, reject) =>
-              item.close((error) => (error ? reject(error) : resolve())),
-            ),
-        ),
-      )
       await rm(key, { force: true })
     },
   }

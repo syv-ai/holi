@@ -43,7 +43,7 @@ function readFixtureConfig(runId: string): FixtureConfig | null {
     throw new Error('Invalid shell fixture configuration')
   const endpoints: Record<string, string> = {}
   for (const [remote, endpoint] of Object.entries(config.endpoints)) {
-    if (!['fixture/vault', 'fixture/missing', 'fixture/cancel'].includes(remote))
+    if (!['fixture/vault', 'fixture/missing', 'fixture/cancel', 'fixture/partial'].includes(remote))
       throw new Error('Invalid shell fixture configuration')
     if (typeof endpoint !== 'string') throw new Error('Invalid shell fixture configuration')
     let url: URL
@@ -120,6 +120,9 @@ export function createFixtureMobileShell() {
   })
   let authRequestCount = 0
   let repositoryRequestCount = 0
+  let branchRequestCount = 0
+  let expiredRejected = false
+  let expiredReauthorized = false
   const request: NativeRequest = async (options) => {
     if (mode === 'offline') throw new Error('Disposable GitHub response failure')
     if (options.url.startsWith('https://api.github.com/')) {
@@ -127,15 +130,34 @@ export function createFixtureMobileShell() {
       if (mode === 'error-once' && repositoryRequestCount === 1)
         throw new Error('Disposable GitHub response failure')
       if (mode === 'delayed') await new Promise((resolve) => setTimeout(resolve, 1500))
+      const branchRequest = options.url.includes('/branches')
+      if (branchRequest) branchRequestCount += 1
+      const failureMode = mode?.endsWith('-once') ? mode.slice(0, -5) : mode
+      const branchFailure =
+        branchRequest && branchRequestCount === 1
+          ? mode === 'branch-forbidden-once'
+            ? 403
+            : mode === 'branch-rate-limited-once'
+              ? 429
+              : 0
+          : 0
+      if (mode === 'expired' && !expiredReauthorized) expiredRejected = true
       const failure =
-        mode === 'forbidden' ? 403 : mode === 'rate-limited' ? 429 : mode === 'expired' ? 401 : 0
+        branchFailure ||
+        (mode === 'expired' && !expiredReauthorized ? 401 : 0) ||
+        (mode?.endsWith('-once') && repositoryRequestCount > 1
+          ? 0
+          : failureMode === 'forbidden'
+            ? 403
+            : failureMode === 'rate-limited'
+              ? 429
+              : 0)
       if (failure)
         return {
           statusCode: failure,
-          headers: mode === 'rate-limited' ? { 'retry-after': '1' } : {},
+          headers: failure === 429 ? { 'retry-after': '1' } : {},
           content: { toJSON: () => ({}) },
         } as Awaited<ReturnType<NativeRequest>>
-      const branchRequest = options.url.includes('/branches')
       if (branchRequest) {
         const remote = options.url.match(/\/repos\/([^/]+\/[^/?]+)\/branches/)?.[1] ?? ''
         if (mode === 'empty-branches')
@@ -161,7 +183,14 @@ export function createFixtureMobileShell() {
         return { statusCode: 200, headers: {}, content: { toJSON: () => [] } } as Awaited<
           ReturnType<NativeRequest>
         >
-      const remote = mode === 'missing-branch' ? 'missing' : mode === 'cancel' ? 'cancel' : 'vault'
+      const remote =
+        mode === 'missing-branch'
+          ? 'missing'
+          : mode === 'cancel'
+            ? 'cancel'
+            : mode === 'partial' || mode === 'partial-retry'
+              ? 'partial'
+              : 'vault'
       const page = new URL(options.url).searchParams.get('page')
       const body =
         page === '2'
@@ -193,7 +222,12 @@ export function createFixtureMobileShell() {
                 permissions: { push: true },
               },
             ]
-      if (mode === 'missing-branch' || mode === 'cancel') {
+      if (
+        mode === 'missing-branch' ||
+        mode === 'cancel' ||
+        mode === 'partial' ||
+        mode === 'partial-retry'
+      ) {
         const repository = remote
         return {
           statusCode: 200,
@@ -222,6 +256,8 @@ export function createFixtureMobileShell() {
     authRequestCount += 1
     if (mode === 'error-once' && authRequestCount === 1)
       throw new Error('Disposable GitHub response failure')
+    if (mode === 'expired' && expiredRejected && options.url.endsWith('/login/oauth/access_token'))
+      expiredReauthorized = true
     const payload = options.url.endsWith('/login/device/code')
       ? {
           device_code: 'fixture-device-code',
