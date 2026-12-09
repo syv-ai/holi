@@ -165,11 +165,7 @@ export function createClientStore(path: string, storage: SafeStorageLike): Googl
 
   return {
     async read() {
-      try {
-        return (await payload()).legacy
-      } catch {
-        return null
-      }
+      return (await payload()).legacy
     },
     write(client) {
       return serialize(async () => {
@@ -186,18 +182,10 @@ export function createClientStore(path: string, storage: SafeStorageLike): Googl
       })
     },
     async readVault(remote) {
-      try {
-        return (await payload()).vaults[remote] ?? null
-      } catch {
-        return null
-      }
+      return (await payload()).vaults[remote] ?? null
     },
     async hasVault(remote) {
-      try {
-        return Object.hasOwn((await payload()).vaults, remote)
-      } catch {
-        return false
-      }
+      return Object.hasOwn((await payload()).vaults, remote)
     },
     writeVault(remote, client) {
       return serialize(async () => {
