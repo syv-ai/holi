@@ -581,6 +581,10 @@ export function createNotesBrowserView(navigation: Navigation) {
                               text: props.collection ? item.path : name(item.path),
                               textWrap: true,
                               automationText: `${item.kind}-${item.path}`,
+                              accessibilityLabel:
+                                item.kind === 'folder'
+                                  ? `Open folder ${item.path}`
+                                  : `Open note ${item.path}`,
                               onTap: () => open(item),
                               style: dynamicType,
                               padding: 16,
