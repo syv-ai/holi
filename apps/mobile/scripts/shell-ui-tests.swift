@@ -471,7 +471,8 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     func testNativeNotesBrowserReadsNestedNotesAndPreservesNavigationContext() throws {
-        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "offline"
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "notes-cancelled-back"
+        app.launchEnvironment["HOLI_MOBILE_SHELL_OBSERVE_FOCUS"] = "1"
         app.launch()
         openShellBrowser()
         let browser = app.descendants(matching: .any)["notes-browser"]
@@ -513,8 +514,15 @@ final class HoliShellAcceptance: XCTestCase {
         let firstNote = try notesRow("note-Note 01.md", swipingUp: false)
         XCTAssertTrue(firstNote.isHittable)
         firstNote.tap()
-        XCTAssertTrue(app.textViews["note-source"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.activityIndicators["notes-loading"].waitForExistence(timeout: 20))
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
+        expectSource("Note 01.md", "Public root fixture.\n")
+        showSettings()
+        overlayBack()
+        expectSource("Note 01.md", "Public root fixture.\n")
+        capture("native-notes-cancelled-edge-back")
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(browser.waitForExistence(timeout: 20))
@@ -529,6 +537,9 @@ final class HoliShellAcceptance: XCTestCase {
             XCTAssertEqual(cell.buttons.count, 1)
         }
         capture("native-notes-edge-back")
+        try notesRow("note-Note 01.md").tap()
+        expectSource("Note 01.md", "Public root fixture.\n")
+        returnFromNotes()
     }
 
     func testNativeNotesEmptyFolderAndRecoverableReadFailure() {
@@ -603,6 +614,7 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     func testNativeNotesOverlaysRestoreNestedSourceAndRowTarget() throws {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_OBSERVE_FOCUS"] = "1"
         launchOffline()
         openShellBrowser()
         try notesRow("folder-Projects").tap()
@@ -647,6 +659,14 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: 20))
         swipeUntilHittable(saved)
         saved.tap()
+        XCTAssertTrue(app.staticTexts["vault-loading"].waitForExistence(timeout: 5))
+        let cancel = app.buttons["vault-picker-close"]
+        XCTAssertFalse(cancel.isEnabled)
+        XCTAssertEqual(app.navigationBars.buttons.count, 0)
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+        XCTAssertTrue(app.staticTexts["vault-loading"].exists)
+        XCTAssertFalse(app.textViews["note-source"].exists)
         let error = app.staticTexts["vault-error"]
         XCTAssertTrue(error.waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["vault-retry"].isEnabled)
@@ -713,6 +733,22 @@ final class HoliShellAcceptance: XCTestCase {
         expectSource(samePath, "Shell copy of the selected note.\n")
         favouriteButton("Remove favourite").tap()
         _ = favouriteButton("Add favourite")
+        returnFromNotes()
+        let removed = app.buttons["note-\(samePath)"]
+        XCTAssertTrue(removed.waitForNonExistence(timeout: 20))
+        returnFromNotes()
+        try notesRow("note-Note 01.md", swipingUp: false).tap()
+        expectSource("Note 01.md", "Public root fixture.\n")
+        returnFromNotes()
+        app.buttons["notes-recents"].tap()
+        let recents = app.tables["notes-library-list"]
+        XCTAssertTrue(recents.waitForExistence(timeout: 20))
+        XCTAssertEqual(recents.cells.element(boundBy: 0).buttons.firstMatch.identifier, "note-Note 01.md")
+        try notesRow("note-\(samePath)", in: "notes-library-list").tap()
+        expectSource(samePath, "Shell copy of the selected note.\n")
+        returnFromNotes()
+        let first = XCTNSPredicateExpectation(predicate: NSPredicate(format: "identifier == %@", "note-\(samePath)"), object: recents.cells.element(boundBy: 0).buttons.firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [first], timeout: 20), .completed)
         app.terminate()
         launchOffline()
         notesHome("fixture/shell")

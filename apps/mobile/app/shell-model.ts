@@ -59,12 +59,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   let generation = 0
   let restoreGeneration = 0
+  let openingVault = false
   let activeCredentials: Credentials | undefined
   let discoveryGeneration = 0
   let discoveryController: ReturnType<typeof createCancellation> | undefined
   let acquisitionController: ReturnType<typeof createCancellation> | undefined
   let acquisitionPromise: Promise<void> | undefined
   let disposed = false
+  const switchBusy = () => openingVault || state.acquisitionLoading
   const emit = () => {
     if (!disposed)
       publish({
@@ -94,6 +96,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     if (previous !== browser) previous?.dispose()
   }
   const restore = async () => {
+    if (switchBusy()) return
     const request = ++restoreGeneration
     state = { ...state, vaultLoading: true, vaultError: undefined }
     emit()
@@ -215,7 +218,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     state = { ...state, discoveryLoading: false }
   }
   const showRepositories = async () => {
-    if (acquisitionPromise || state.acquisitionCancelling) return
+    if (switchBusy()) return
     invalidateDiscovery()
     const request = discoveryGeneration
     const controller = (discoveryController = createCancellation())
@@ -234,12 +237,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const chooseRepository = async (remote: string) => {
-    if (acquisitionPromise || state.acquisitionCancelling || state.discoveryLoading) return
+    if (switchBusy() || state.discoveryLoading) return
     const existing = state.remembered.find(
       (selection) => selection.remote.toLowerCase() === remote.toLowerCase(),
     )
     if (existing) {
-      closePicker()
       await openVault(existing)
       return
     }
@@ -274,6 +276,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const signOut = async () => {
+    if (openingVault) return
     invalidateDiscovery()
     if (acquisitionController) {
       state = { ...state, acquisitionCancelling: true }
@@ -309,12 +312,12 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const chooseBranch = (branch: string) => {
-    if (state.branches.includes(branch) && !state.discoveryLoading && !acquisitionPromise)
+    if (state.branches.includes(branch) && !state.discoveryLoading && !switchBusy())
       state = { ...state, branch }
     emit()
   }
   const acquireVault = async () => {
-    if (!state.repository || !state.branch || acquisitionPromise || state.discoveryLoading) return
+    if (!state.repository || !state.branch || switchBusy() || state.discoveryLoading) return
     const repository = { ...state.repository, owner: { ...state.repository.owner } }
     const branch = state.branch
     ++restoreGeneration
@@ -387,7 +390,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
   }
   const backToRepositories = () => {
-    if (acquisitionPromise || state.acquisitionCancelling) return
+    if (switchBusy()) return
     invalidateDiscovery()
     state = {
       ...state,
@@ -400,7 +403,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const closePicker = () => {
-    if (acquisitionPromise || state.acquisitionCancelling) return
+    if (switchBusy()) return
     invalidateDiscovery()
     state = {
       ...state,
@@ -413,62 +416,55 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const openVault = async (selection: VaultSelection): Promise<VaultSelection | null> => {
-    if (acquisitionPromise || state.acquisitionCancelling) return null
+    if (switchBusy() || disposed) return null
+    invalidateDiscovery()
     const snapshot = { remote: selection.remote, branch: selection.branch }
     if (
       state.browser &&
       state.vault?.remote === snapshot.remote &&
       state.vault.branch === snapshot.branch
     ) {
-      invalidateDiscovery()
       state = { ...state, screen: 'notes', vaultError: undefined }
       emit()
       return { ...snapshot }
     }
-    const request = ++restoreGeneration
+    ++restoreGeneration
+    openingVault = true
     state = { ...state, screen: 'vaults', vaultLoading: true, vaultError: undefined }
     emit()
     try {
       const vault = await deps.openVault(snapshot)
-      if (!disposed && request === restoreGeneration) {
-        if (vault) activateVault(vault)
-        else
-          state = {
-            ...state,
-            screen: 'vaults',
-            vaultLoading: false,
-            vaultError: 'Vault could not be opened. Retry to reopen the saved checkout.',
-          }
-        emit()
-        return vault
-      }
+      if (disposed) return null
+      if (!vault) throw new Error()
+      activateVault(vault)
+      return vault
     } catch {
-      if (request === restoreGeneration && !disposed)
+      if (!disposed)
         state = {
           ...state,
           vaultError: 'Vault could not be opened. Retry to reopen the saved checkout.',
         }
+      return null
+    } finally {
+      openingVault = false
+      state = { ...state, vaultLoading: false }
+      emit()
     }
-    if (request === restoreGeneration && !disposed) state = { ...state, vaultLoading: false }
-    emit()
-    return null
   }
   const showVaults = () => {
+    if (switchBusy()) return
     invalidateDiscovery()
-    if (!acquisitionPromise && !state.acquisitionCancelling)
-      state = { ...state, screen: 'vaults', repository: undefined, branches: [], branch: undefined }
+    state = { ...state, screen: 'vaults', repository: undefined, branches: [], branch: undefined }
     emit()
   }
   const showSettings = () => {
+    if (switchBusy()) return
     invalidateDiscovery()
-    if (!acquisitionPromise && !state.acquisitionCancelling)
-      state = { ...state, screen: 'settings' }
+    state = { ...state, screen: 'settings' }
     emit()
   }
   const closeSecondary = () => {
-    if (state.screen === 'settings' || state.screen === 'vaults')
-      state = { ...state, screen: state.vault && state.browser ? 'notes' : 'vaults' }
-    emit()
+    if (state.screen === 'settings' || state.screen === 'vaults') closePicker()
   }
   return {
     restore,
