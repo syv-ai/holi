@@ -1,10 +1,11 @@
 import { AccessibilityState } from '@nativescript/core'
-import { $navigateTo, ActionBar, defineComponent, h, onUnmounted, ref } from 'nativescript-vue'
+import { ActionBar, defineComponent, h, onUnmounted, ref } from 'nativescript-vue'
 import type { VaultSelection } from './vault-selection-registry'
-import { createMobileShell, type ShellDependencies, type ShellState } from './shell-model'
-import { createNotesBrowserView } from './notes-browser-view'
+import { createMobileShell, type ShellState } from './shell-model'
 
-export function createShellView(dependencies: ShellDependencies) {
+export function createShellView(
+  factory: (publish: (state: ShellState) => void) => ReturnType<typeof createMobileShell>,
+) {
   return defineComponent({
     name: 'HoliMobileShell',
     setup() {
@@ -21,7 +22,7 @@ export function createShellView(dependencies: ShellDependencies) {
         acquisitionLoading: false,
         acquisitionCancelling: false,
       })
-      const model = createMobileShell(dependencies, (next) => {
+      const model = factory((next) => {
         state.value = next
       })
       const notesError = ref(false)
@@ -40,16 +41,8 @@ export function createShellView(dependencies: ShellDependencies) {
         })
       const label = (text: string, id: string) =>
         h('Label', { key: id, text, automationText: id, textWrap: true, marginTop: 8 })
-      const NotesView = createNotesBrowserView()
       const openNotes = async (selection: VaultSelection) => {
-        const opened = await model.openVault(selection)
-        if (!opened) return
-        try {
-          $navigateTo(NotesView, { props: { browser: dependencies.notesFor(opened) } })
-          notesError.value = false
-        } catch {
-          notesError.value = true
-        }
+        await model.openVault(selection)
       }
       return () =>
         h('Frame', { automationText: 'shell-root' }, [
