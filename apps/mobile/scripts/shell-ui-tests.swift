@@ -858,6 +858,8 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertFalse(app.buttons["notes-search-result-node_modules/Ignored.md"].exists)
         try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion])
         capture("native-notes-search-body-results")
+        search.typeText("\n")
+        XCTAssertEqual(app.keyboards.count, 0)
         let finalMatchId = "notes-search-result-SearchPages/Match 28.md"
         let finalMatch = try notesRow(finalMatchId, in: "notes-search-list", swipingUp: true)
         XCTAssertTrue(finalMatch.isHittable)
