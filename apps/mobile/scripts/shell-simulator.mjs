@@ -70,6 +70,7 @@ async function runShellSimulator() {
   let appData
   let provenance
   let primaryError
+  const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',') ?? []
   const expectedTests = []
   let cleanupResult
   let finalizationCommand
@@ -326,12 +327,14 @@ async function runShellSimulator() {
           }
           return hash.digest('hex')
         }
-        const otherVaultNotes = {
-          vault: ['main.md', 'selected.md'],
-          partial: ['main.md'],
-          missing: ['main.md'],
-          cancel: ['main.md'],
-        }
+        const otherVaultNotes = selectedPhaseNames.length
+          ? {}
+          : {
+              vault: ['main.md', 'selected.md'],
+              partial: ['main.md'],
+              missing: ['main.md'],
+              cancel: ['main.md'],
+            }
         const offlineVaultSnapshot = async () => ({
           shell: {
             notes: await ownedNoteHashes(),
@@ -668,8 +671,12 @@ async function runShellSimulator() {
             },
           },
         ]
-        expectedTests.push(...phases.flatMap(({ tests }) => tests))
-        for (const phase of phases) {
+        const selectedPhases = selectedPhaseNames.length
+          ? phases.filter(({ name }) => selectedPhaseNames.includes(name))
+          : phases
+        assert.equal(selectedPhases.length, selectedPhaseNames.length || phases.length)
+        expectedTests.push(...selectedPhases.flatMap(({ tests }) => tests))
+        for (const phase of selectedPhases) {
           process.stdout.write(`PI_PROGRESS: Native shell ${phase.name} started\n`)
           await phase.before?.()
           const resultBundle = join(privateArtifacts, `${phase.name}.xcresult`)

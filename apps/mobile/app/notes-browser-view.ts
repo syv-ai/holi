@@ -1,4 +1,4 @@
-import type { EventData, Frame, Page } from '@nativescript/core'
+import type { EventData, Frame, ItemEventData, Page } from '@nativescript/core'
 import {
   $navigateTo,
   ActionBar,
@@ -429,21 +429,25 @@ export function createNotesBrowserView(navigation: Navigation) {
                     items: rows.value,
                     visibility: rows.value.length ? 'visible' : 'collapse',
                     automationText: props.collection ? 'notes-library-list' : 'notes-folder-list',
-                    onItemTap: ({ item }: { item: Row }) => open(item),
+                    onItemLoading: (event: ItemEventData) => {
+                      const contentView = event.ios.contentView as UIView
+                      const current = event.view.nativeViewProtected
+                      for (let index = contentView.subviews.count - 1; index >= 0; index--) {
+                        const subview = contentView.subviews.objectAtIndex(index)
+                        if (subview !== current) subview.removeFromSuperview()
+                      }
+                    },
                   },
                   {
                     default: ({ item }: { item: Row }) =>
-                      h('StackLayout', [
-                        h('Label', {
-                          text: props.collection ? item.path : name(item.path),
-                          textWrap: true,
-                          automationText: `${item.kind}-${item.path}`,
-                          accessible: true,
-                          accessibilityRole: 'button',
-                          style: dynamicType,
-                          padding: 16,
-                        }),
-                      ]),
+                      h('Button', {
+                        text: props.collection ? item.path : name(item.path),
+                        textWrap: true,
+                        automationText: `${item.kind}-${item.path}`,
+                        onTap: () => open(item),
+                        style: dynamicType,
+                        padding: 16,
+                      }),
                   },
                 ),
                 !ready.value && loading.value ? spinner() : null,
