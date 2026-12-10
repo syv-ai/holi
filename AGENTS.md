@@ -39,7 +39,8 @@ community plugins: processes the `community` plugin runs, never code it loads.
 
 Start with [`docs/README.md`](docs/README.md), then read
 [`docs/architecture.md`](docs/architecture.md) and the relevant page in
-[`docs/features/`](docs/features/). The glossary is canonical for domain terms.
+[`docs/features/`](docs/features/). Read relevant [ADRs](docs/adr/) before substantive
+codebase planning or changes. The glossary is canonical for domain terms.
 [`docs/renderer.md`](docs/renderer.md) is the renderer's standing convention (layers,
 names, tests, rules) and [`docs/ui-system.md`](docs/ui-system.md) holds its design
 rules. [`docs/refactor/`](docs/refactor/agent-first.md) is the plan and decision log
@@ -48,9 +49,15 @@ The docs describe the current design and why. Code is the authority for what is
 actually implemented: verify a page against the code rather than trusting it.
 
 `docs/not-built.md` tracks designed-but-absent work, not every non-goal or open
-question. A decision goes straight into the page that owns it, with its reason.
-Code comments say what they mean in words, or name the page; they never cite a
-decision number. The docs carry no dated history; git holds it.
+question. Record significant architectural decisions, alternatives and consequences in
+[`docs/adr/`](docs/adr/), following the [ADR rules](docs/README.md#architecture-decision-records).
+Routine implementation details do not need an ADR. Keep architecture and feature pages
+current alongside changes, linking to relevant ADRs rather than duplicating their
+rationale. Those pages describe the current system; ADRs preserve decision history.
+
+Never add comments in code. Put design rationale in ADRs, not code comments. Do not
+remove existing comments wholesale as an unrelated cleanup.
+
 GitHub issues are backlog/history and are non-authoritative unless current code
 and the docs support them.
 
