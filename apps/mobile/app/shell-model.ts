@@ -16,7 +16,8 @@ export type ShellState = {
   vault: VaultSelection | null
   vaultLoading: boolean
   vaultError?: string
-  screen: 'vaults' | 'repositories' | 'branches'
+  screen: 'vaults' | 'repositories' | 'branches' | 'notes' | 'settings'
+  browser?: import('./notes-browser').NotesBrowser | null
   remembered: VaultSelection[]
   repositories: GitHubRepository[]
   branches: string[]
@@ -48,6 +49,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     vault: null,
     vaultLoading: true,
     screen: 'vaults',
+    browser: null,
     remembered: [],
     repositories: [],
     branches: [],
@@ -110,7 +112,19 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
     try {
       const vault = await deps.restoreVault()
-      if (request === restoreGeneration) state = { ...state, vault, vaultLoading: false }
+      if (request === restoreGeneration && !disposed) {
+        const browser = vault ? deps.notesFor(vault) : null
+        if (request === restoreGeneration && !disposed) {
+          state.browser?.dispose()
+          state = {
+            ...state,
+            vault,
+            browser,
+            screen: vault ? 'notes' : 'vaults',
+            vaultLoading: false,
+          }
+        } else browser?.dispose()
+      }
     } catch {
       if (request === restoreGeneration)
         state = {
@@ -380,7 +394,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     invalidateDiscovery()
     state = {
       ...state,
-      screen: 'vaults',
+      screen: state.vault && state.browser ? 'notes' : 'vaults',
       repository: undefined,
       branches: [],
       branch: undefined,
@@ -396,7 +410,18 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     try {
       const vault = await deps.openVault(selection)
       if (!disposed && request === restoreGeneration) {
-        state = { ...state, vault, vaultError: undefined, vaultLoading: false }
+        const browser = vault ? deps.notesFor(vault) : null
+        if (!disposed && request === restoreGeneration) {
+          state.browser?.dispose()
+          state = {
+            ...state,
+            vault,
+            browser,
+            screen: vault ? 'notes' : 'vaults',
+            vaultError: undefined,
+            vaultLoading: false,
+          }
+        } else browser?.dispose()
         emit()
         return vault
       }
@@ -411,8 +436,21 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
     return null
   }
+  const showVaults = () => closePicker()
+  const showSettings = () => {
+    if (state.vault && state.browser) state = { ...state, screen: 'settings' }
+    emit()
+  }
+  const closeSecondary = () => {
+    if (state.screen === 'settings' || state.screen === 'vaults')
+      state = { ...state, screen: state.vault && state.browser ? 'notes' : 'vaults' }
+    emit()
+  }
   return {
     restore,
+    showVaults,
+    showSettings,
+    closeSecondary,
     showRepositories,
     chooseRepository,
     chooseBranch,
