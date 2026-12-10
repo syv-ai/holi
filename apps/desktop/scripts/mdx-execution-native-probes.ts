@@ -11,6 +11,8 @@ import type { BrowserWindow, Rectangle, WebContents } from 'electron'
 import { startMdxNativeTraffic } from './mdx-native-netlog'
 import { rejectOnRetirement } from './mdx-native-smoke-ui.mjs'
 
+type RenderPause = { paused: boolean; done: Promise<void>; release: () => void }
+
 const origin = 'https://mdx-execution.invalid'
 const marker = 'holi-native-default-credential-507'
 const priorExecution = 'holi-native-prior-execution'
@@ -938,6 +940,7 @@ export function createMdxExecutionProbes({
       crashed: boolean
       chooserCancellationInstalled: boolean
       acknowledgedTheme: string | null
+      renderPause?: RenderPause
       css?: ReturnType<typeof observeCssResources>
     }
   >()
@@ -962,6 +965,7 @@ export function createMdxExecutionProbes({
         crashed: false,
         chooserCancellationInstalled: false,
         acknowledgedTheme: null as string | null,
+        renderPause: undefined as RenderPause | undefined,
         css: observeCss ? observeCssResources(contents) : undefined,
       }
       const debug = contents.debugger
@@ -975,6 +979,21 @@ export function createMdxExecutionProbes({
           return result.then((response) => {
             record.chooserCancellationInstalled =
               params?.enabled === true && params?.cancel === true
+            return response
+          })
+        }
+        if (method === 'Runtime.evaluate' && record.renderPause && !record.renderPause.paused) {
+          const pause = record.renderPause
+          return result.then(async (response) => {
+            if (
+              response.result?.value === true &&
+              (await contents.executeJavaScript(
+                "Boolean(document.querySelector('[data-first-theme]'))",
+              ))
+            ) {
+              pause.paused = true
+              await Promise.race([pause.done, record.retired])
+            }
             return response
           })
         }
@@ -1112,15 +1131,15 @@ export function createMdxExecutionProbes({
     }
     if (action === 'capture') {
       assert(rect && rect.width > 0 && rect.height > 0)
-      const image =
+      const view =
         record && !record.destroyed
-          ? await record.contents.capturePage({
-              x: 0,
-              y: 0,
-              width: rect.width,
-              height: rect.height,
-            })
-          : await owner.capturePage(rect)
+          ? nativeViews().find((view) => view.webContents === record.contents)
+          : undefined
+      if (record && !record.destroyed)
+        assert(view, 'Capture target is not an attached native guest')
+      const image = view
+        ? await captureGuest(view, view.getBounds())
+        : await owner.capturePage(rect)
       assert(!image.isEmpty(), 'No native image was captured')
       const resized = image.resize({ width: rect.width, height: rect.height })
       const sample = [
@@ -1136,6 +1155,19 @@ export function createMdxExecutionProbes({
     const contents = record.contents
     assert(!contents.isDestroyed())
     switch (action) {
+      case 'arm-render-pause': {
+        assert(!record.renderPause)
+        let release!: () => void
+        const done = new Promise<void>((resolve) => (release = resolve))
+        record.renderPause = { paused: false, done, release }
+        return true
+      }
+      case 'render-paused':
+        return record.renderPause?.paused === true
+      case 'release-render':
+        assert(record.renderPause?.paused)
+        record.renderPause.release()
+        return true
       case 'css-resources': {
         const view = nativeViews().find((view) => view.webContents === contents)
         assert(record.css && view)

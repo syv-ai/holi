@@ -204,11 +204,21 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
     const retry = openEpoch()
     const retryStart = await send(placement(retry, 1, relocated, 'dark'), loading)
     const retryGuest = await pausedGuest(retry, 3)
+    await probe('arm-render-pause', retryGuest)
     await probe('release-startup', { ...retryGuest, outcome: 'render' })
+    await ui.waitFor(() => probe('render-paused', retryGuest), 'first mount before attachment')
+    assert.equal(await probe('current'), null)
+    assert.deepEqual(await stateOf(retry), loading)
+    const mounted = await probe('state', retryGuest)
+    assert.equal(mounted.firstTheme, 'dark')
+    assert.equal(mounted.theme, 'dark')
+    assert.equal(mounted.dark, true)
+    const lateTheme = await send(placement(retry, 2, relocated, 'light'), loading)
+    await probe('release-render', retryGuest)
     await waitState(retry, ready)
-    const retryReady = await visible(retry, retryGuest, relocated, 'dark', 'Count: 0')
+    const retryReady = await visible(retry, retryGuest, relocated, 'light', 'Count: 0')
     assert.equal(retryReady.firstTheme, 'dark')
-    const retryHide = await send(placement(retry, 2, null, 'dark'), idle)
+    const retryHide = await send(placement(retry, 3, null, 'light'), idle)
     const retryGuestRetired = await retired(retry, retryGuest)
     const launches = await probe('startup')
     assert.deepEqual(launches, [
@@ -226,7 +236,7 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
         pauses: 1,
         release: 'render',
         destroyed: true,
-        attachments: [{ bounds: relocated, acknowledgedTheme: 'dark' }],
+        attachments: [{ bounds: relocated, acknowledgedTheme: 'light' }],
       },
     ])
     return {
@@ -249,6 +259,8 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
         failedUpdate,
         failedGuestRetired,
         retryStart,
+        mounted,
+        lateTheme,
         retryReady,
         retryHide,
         retryGuestRetired,
@@ -472,7 +484,7 @@ export async function runExecutionNativeAcceptance(
     trustedClick: true,
     animationAdvanced: true,
     themes: ['light', 'dark'],
-    capture: 'native guest and owner capturePage',
+    capture: 'native guest compositor surface and owner capturePage',
   }
   checks.push(
     'trusted native input and timed animation are captured through light, dark and retired frames',
