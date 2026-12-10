@@ -6,7 +6,22 @@
  */
 import { atom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
-import { Puzzle, X } from 'lucide-react'
+import {
+  BookOpen,
+  Calendar,
+  Globe,
+  Inbox,
+  LayoutDashboard,
+  Mail,
+  Newspaper,
+  Plug,
+  Rss,
+  Bookmark,
+  Music,
+  ChartNoAxesCombined,
+  Puzzle,
+  X,
+} from 'lucide-react'
 import { isPluginFolder, opensPath } from '@holi/shared'
 import {
   activeRemoteAtom,
@@ -18,6 +33,7 @@ import {
   type Surface,
 } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
+import type { SidebarApp } from '@/plugin-api'
 import { Spinner } from '@/components/ui/spinner'
 import { IconButton } from '@/composites/icon-button'
 import { COMMUNITY_INFO } from '../info'
@@ -51,6 +67,21 @@ let openStore: PluginStore | null = null
 
 /** One claim over every running plugin's files, and one per plugin that opens
  *  folders, which makes each such folder one document in the tree. */
+const COMMUNITY_ICONS = {
+  plug: Plug,
+  rss: Rss,
+  newspaper: Newspaper,
+  'book-open': BookOpen,
+  'layout-dashboard': LayoutDashboard,
+  globe: Globe,
+  inbox: Inbox,
+  calendar: Calendar,
+  mail: Mail,
+  bookmark: Bookmark,
+  music: Music,
+  'chart-no-axes-combined': ChartNoAxesCombined,
+} as const
+
 const claimsAtom = atom((get): readonly PathClaim[] => {
   const running = (get(rowsAtom)?.rows ?? []).filter((r) => r.running)
   const files = running.filter((r) => r.opens.length > 0)
@@ -88,6 +119,25 @@ const claimsAtom = atom((get): readonly PathClaim[] => {
 })
 
 /** A folder document's tab: the plugin's server for it. */
+const sidebarAppsAtom = atom((get): readonly SidebarApp[] => {
+  const rows = get(rowsAtom)?.rows ?? []
+  return rows.flatMap((row, order) => {
+    if (!row.running || row.sidebar === undefined) return []
+    const Icon = COMMUNITY_ICONS[row.sidebar.icon as keyof typeof COMMUNITY_ICONS]
+    if (Icon === undefined) return []
+    return [
+      {
+        id: `community-${row.id}`,
+        label: row.sidebar.label,
+        icon: Icon,
+        order: 100 + order,
+        render: ({ visible }) => <PluginSidebarView id={row.id} visible={visible} />,
+        keepMounted: true,
+      },
+    ]
+  })
+})
+
 const DOCUMENT_SURFACE: Surface = {
   kind: SURFACE,
   label: (id) =>
@@ -302,6 +352,7 @@ function WaitingNotice(): React.JSX.Element | null {
 export const communityRenderer: RendererPlugin = {
   info: COMMUNITY_INFO,
   claims: claimsAtom,
+  sidebarApps: sidebarAppsAtom,
   surfaces: [DOCUMENT_SURFACE],
   sidebarSection: WaitingNotice,
   settingsSections: [
