@@ -119,19 +119,36 @@ const claimsAtom = atom((get): readonly PathClaim[] => {
 })
 
 /** A folder document's tab: the plugin's server for it. */
+const sidebarViews = new Map<string, Pick<SidebarApp, 'render' | 'visible'>>()
 const sidebarAppsAtom = atom((get): readonly SidebarApp[] => {
-  const rows = get(rowsAtom)?.rows ?? []
+  const read = get(rowsAtom)
+  const rows = read?.remote === get(activeRemoteAtom) ? read.rows : []
   return rows.flatMap((row, order) => {
     if (row.sidebar === undefined) return []
     const Icon = COMMUNITY_ICONS[row.sidebar.icon as keyof typeof COMMUNITY_ICONS]
     if (Icon === undefined) return []
+    let view = sidebarViews.get(row.id)
+    if (!view) {
+      const id = row.id
+      view = {
+        render: ({ visible }) => <PluginSidebarView id={id} visible={visible ?? true} />,
+        visible: atom((get) => {
+          const read = get(rowsAtom)
+          return (
+            read?.remote === get(activeRemoteAtom) &&
+            read.rows.some((row) => row.id === id && row.running)
+          )
+        }),
+      }
+      sidebarViews.set(id, view)
+    }
     return [
       {
         id: `community-${row.id}`,
         label: row.sidebar.label,
         icon: Icon,
         order: 100 + order,
-        render: ({ visible }) => <PluginSidebarView id={row.id} visible={visible ?? true} />,
+        ...view,
         keepMounted: true,
       },
     ]

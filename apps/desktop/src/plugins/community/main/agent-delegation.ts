@@ -265,7 +265,8 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     const state = await active(id)
     if (!state || closed) return { env: {}, dispose() {} }
     const owner = ownerFor(id, state.fingerprint, state.nonce)
-    const route = deps.privateRoute(`/community/${randomUUID()}`, async (body, _signal) => {
+    let disposed = false
+    const route = deps.privateRoute(`/community/${randomUUID()}`, async (body, signal) => {
       const reply = (status: number, value: unknown) => ({
         status,
         body: JSON.stringify(value),
@@ -273,7 +274,8 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       })
       try {
         const valid = await active(id)
-        if (valid !== state) return reply(403, { error: 'Community agent access is revoked.' })
+        if (valid !== state || signal.aborted || disposed)
+          return reply(403, { error: 'Community agent access is revoked.' })
         let request: unknown
         try {
           request = JSON.parse(body)
@@ -298,7 +300,6 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       }
     })
     state.routes.add(route)
-    let disposed = false
     return {
       env: { HOLI_AGENT_URL: route.url, HOLI_AGENT_TOKEN: route.token },
       dispose() {

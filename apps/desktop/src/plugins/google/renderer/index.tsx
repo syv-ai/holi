@@ -5,7 +5,7 @@
  */
 import { Cable, CalendarDays, Mail } from 'lucide-react'
 import { PLUGINS_FILE, PLUGINS_LOCAL_FILE } from '@holi/shared'
-import { openTabAtom, type RendererPlugin } from '@/plugin-api'
+import { openTabAtom, type RendererPlugin, type SidebarApp } from '@/plugin-api'
 import { GOOGLE_INFO } from '../info'
 import { MAIL_ATTENTION_EVENT, OPEN_MAIL_EVENT } from '../shared/types'
 import { googleConnectedAtom } from './account'
@@ -16,7 +16,7 @@ import { MailShell } from './mail/mail-shell'
 import { mailAttentionChanged, mailUnreadAtom, startMailAttention } from './mail-attention-state'
 import { requestMailNavigationAtom } from './mail-navigation'
 
-export const googleRenderer = {
+export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp[] } = {
   info: GOOGLE_INFO,
   events: {
     [MAIL_ATTENTION_EVENT]: mailAttentionChanged,
@@ -75,4 +75,4 @@ export const googleRenderer = {
       Component: CalendarSettingsSection,
     },
   ],
-} satisfies RendererPlugin
+}
