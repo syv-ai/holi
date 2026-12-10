@@ -33,8 +33,7 @@ export function createNotesBrowser(
     if (!metadata) metadata = metadataFor()
     return metadata
   }
-  const metadataFault = (error: unknown) =>
-    error instanceof Error ? error.message : 'Note metadata is unavailable'
+  const metadataFault = (stage: 'load' | 'recent' | 'favourite') => stage
   const inventory = async () =>
     (await storage.entries())
       .filter((entry) => entry.kind === 'file' && publicMarkdown(entry.path))
@@ -43,9 +42,12 @@ export function createNotesBrowser(
     async folder(
       path: VaultRelPath | null,
     ): Promise<{ folders: VaultRelPath[]; notes: VaultRelPath[] }> {
+      if (disposed) throw new Error('Notes browser disposed')
       const folder = path === null ? null : vaultRelPath(path)
       if (folder !== null && !publicPath(folder)) throw new Error('Folder is not public')
-      const entries = (await storage.entries()).filter((entry) => publicPath(entry.path))
+      const storedEntries = await storage.entries()
+      if (disposed) throw new Error('Notes browser disposed')
+      const entries = storedEntries.filter((entry) => publicPath(entry.path))
       if (
         folder !== null &&
         !entries.some((entry) => entry.path === folder && entry.kind === 'directory')
@@ -74,15 +76,17 @@ export function createNotesBrowser(
       favourites: VaultRelPath[]
       metadataError?: string
     }> {
+      if (disposed) throw new Error('Notes browser disposed')
       const paths = await inventory()
+      if (disposed) throw new Error('Notes browser disposed')
       try {
         const visible = getMetadata()?.visible(paths)
         return {
           recents: (visible?.recents ?? []).map(vaultRelPath),
           favourites: (visible?.favourites ?? []).map(vaultRelPath),
         }
-      } catch (error) {
-        return { recents: [], favourites: [], metadataError: metadataFault(error) }
+      } catch {
+        return { recents: [], favourites: [], metadataError: metadataFault('load') }
       }
     },
     async note(
@@ -98,22 +102,32 @@ export function createNotesBrowser(
       if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)
       if (disposed || signal?.aborted) throw new Error('Note read cancelled')
       const paths = await inventory()
+      if (disposed || signal?.aborted) throw new Error('Note read cancelled')
       if (!paths.includes(safe)) throw new Error(`Note not found: ${safe}`)
       const document = await storage.read(safe)
       if (disposed || signal?.aborted) throw new Error('Note read cancelled')
+      const text = utf8Decode(document.bytes)
       let favourite: boolean | null = null
       let metadataError: string | undefined
+      let store: import('./note-metadata').NoteMetadata | undefined
       try {
-        const visible = getMetadata()?.visible(paths)
+        store = getMetadata()
+        const visible = store?.visible(paths)
         favourite = visible ? visible.favourites.includes(safe) : null
-        if (!disposed && !signal?.aborted) getMetadata()?.recent(safe)
-      } catch (error) {
-        metadataError = metadataFault(error)
+      } catch {
+        metadataError = metadataFault('load')
+      }
+      if (!metadataError && store && !disposed && !signal?.aborted) {
+        try {
+          store.recent(safe)
+        } catch {
+          metadataError = metadataFault('recent')
+        }
       }
       if (disposed || signal?.aborted) throw new Error('Note read cancelled')
       return {
         path: document.path,
-        text: utf8Decode(document.bytes),
+        text,
         favourite,
         ...(metadataError ? { metadataError } : {}),
       }
@@ -122,16 +136,24 @@ export function createNotesBrowser(
       path: VaultRelPath,
       desired: boolean,
     ): {
-      favourite: boolean
+      favourite: boolean | null
       metadataError?: string
     } {
+      if (disposed) throw new Error('Notes browser disposed')
       const safe = vaultRelPath(path)
       if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)
       try {
-        getMetadata()?.setFavourite(safe, desired)
-        return { favourite: desired }
-      } catch (error) {
-        return { favourite: false, metadataError: metadataFault(error) }
+        const store = getMetadata()
+        if (!store) return { favourite: null, metadataError: 'load' }
+        const previous = store.visible([safe]).favourites.includes(safe)
+        try {
+          store.setFavourite(safe, desired)
+          return { favourite: desired }
+        } catch {
+          return { favourite: previous, metadataError: metadataFault('favourite') }
+        }
+      } catch {
+        return { favourite: null, metadataError: metadataFault('load') }
       }
     },
     dispose() {
