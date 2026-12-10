@@ -22,7 +22,23 @@ const publicPath = (path: string) =>
   !isInIgnoredDir(path)
 const publicMarkdown = (path: string) => path.toLowerCase().endsWith('.md') && publicPath(path)
 
-export function createNotesBrowser(storage: VaultStorage) {
+export function createNotesBrowser(
+  storage: VaultStorage,
+  metadataFor?: () => import('./note-metadata').NoteMetadata,
+) {
+  let disposed = false
+  let metadata: import('./note-metadata').NoteMetadata | undefined
+  const getMetadata = () => {
+    if (!metadataFor) return undefined
+    if (!metadata) metadata = metadataFor()
+    return metadata
+  }
+  const metadataFault = (error: unknown) =>
+    error instanceof Error ? error.message : 'Note metadata is unavailable'
+  const inventory = async () =>
+    (await storage.entries())
+      .filter((entry) => entry.kind === 'file' && publicMarkdown(entry.path))
+      .map((entry) => entry.path)
   return {
     async folder(
       path: VaultRelPath | null,
@@ -53,14 +69,73 @@ export function createNotesBrowser(storage: VaultStorage) {
         .sort(comparePaths)
       return { folders, notes }
     },
-    async note(path: VaultRelPath): Promise<{ path: VaultRelPath; text: string }> {
+    async library(): Promise<{
+      recents: VaultRelPath[]
+      favourites: VaultRelPath[]
+      metadataError?: string
+    }> {
+      const paths = await inventory()
+      try {
+        const visible = getMetadata()?.visible(paths)
+        return {
+          recents: (visible?.recents ?? []).map(vaultRelPath),
+          favourites: (visible?.favourites ?? []).map(vaultRelPath),
+        }
+      } catch (error) {
+        return { recents: [], favourites: [], metadataError: metadataFault(error) }
+      }
+    },
+    async note(
+      path: VaultRelPath,
+      signal?: { readonly aborted: boolean },
+    ): Promise<{
+      path: VaultRelPath
+      text: string
+      favourite: boolean | null
+      metadataError?: string
+    }> {
       const safe = vaultRelPath(path)
       if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)
-      const entries = await storage.entries()
-      if (!entries.some((entry) => entry.path === safe && entry.kind === 'file'))
-        throw new Error(`Note not found: ${safe}`)
+      if (disposed || signal?.aborted) throw new Error('Note read cancelled')
+      const paths = await inventory()
+      if (!paths.includes(safe)) throw new Error(`Note not found: ${safe}`)
       const document = await storage.read(safe)
-      return { path: document.path, text: utf8Decode(document.bytes) }
+      if (disposed || signal?.aborted) throw new Error('Note read cancelled')
+      let favourite: boolean | null = null
+      let metadataError: string | undefined
+      try {
+        const visible = getMetadata()?.visible(paths)
+        favourite = visible ? visible.favourites.includes(safe) : null
+        if (!disposed && !signal?.aborted) getMetadata()?.recent(safe)
+      } catch (error) {
+        metadataError = metadataFault(error)
+      }
+      if (disposed || signal?.aborted) throw new Error('Note read cancelled')
+      return {
+        path: document.path,
+        text: utf8Decode(document.bytes),
+        favourite,
+        ...(metadataError ? { metadataError } : {}),
+      }
+    },
+    setFavourite(
+      path: VaultRelPath,
+      desired: boolean,
+    ): {
+      favourite: boolean
+      metadataError?: string
+    } {
+      const safe = vaultRelPath(path)
+      if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)
+      try {
+        getMetadata()?.setFavourite(safe, desired)
+        return { favourite: desired }
+      } catch (error) {
+        return { favourite: false, metadataError: metadataFault(error) }
+      }
+    },
+    dispose() {
+      disposed = true
     },
   }
 }
