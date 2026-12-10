@@ -1,7 +1,6 @@
 "use client"
 // ReUI: @reui/data-grid (`npx shadcn@latest view @reui/data-grid` shows the published source)
 
-// Opted out of React Compiler with the rest of the grid (see data-grid.tsx).
 "use no memo"
 
 import {
@@ -23,8 +22,6 @@ import { cn } from "@/lib/cn"
 
 const MIN_THUMB_SIZE = 24
 const FALLBACK_SCROLLBAR_SIZE = 12
-// Gap between each track and the grid edge: the mb-px / me-px on the tracks and
-// the overlay's inset-e-px. The overlay's height math adds it below the bar.
 const SCROLLBAR_EDGE_GAP = 1
 
 const INITIAL_METRICS = {
@@ -36,16 +33,9 @@ const INITIAL_METRICS = {
   trackHeight: 0,
 } as const
 
-// Track footprint: --data-grid-scrollbar-size (10px by default) in both
-// orientations, less 1px for the transparent border and 2px for p-px, so every
-// thumb lands at that size less 3px (7px), held 1px off the grid edge. Thinner
-// was hard to grab; the tracks overlay the last row and column, so the default
-// stays under 12px. The sticky-header overlay below follows the same variable.
 const SCROLLBAR_CLASSNAME =
   "flex touch-none p-px transition-colors select-none data-[orientation=horizontal]:mb-px data-[orientation=horizontal]:h-[var(--data-grid-scrollbar-size,0.625rem)] data-[orientation=horizontal]:flex-col data-[orientation=horizontal]:border-t data-[orientation=horizontal]:border-t-transparent data-[orientation=vertical]:me-px data-[orientation=vertical]:h-full data-[orientation=vertical]:w-[var(--data-grid-scrollbar-size,0.625rem)] data-[orientation=vertical]:border-s data-[orientation=vertical]:border-s-transparent"
 
-// The ::before reaches the track's outer edge, so the whole track thickness
-// grabs the thumb rather than only its painted 7px.
 const SCROLLBAR_THUMB_CLASSNAME =
   "bg-border rounded-full relative flex-1 before:absolute before:-inset-0.5"
 
@@ -90,9 +80,6 @@ function areMetricsEqual(next: ScrollbarMetrics, prev: ScrollbarMetrics) {
   )
 }
 
-// A footer held at the bottom (its tfoot or its cells are sticky, however the
-// consumer made them so) takes the track's lower end the way the sticky header
-// takes its top, so the thumb never paints over the totals.
 function getStickyFooterHeight(table: HTMLElement | null) {
   const footer = table instanceof HTMLTableElement ? table.tFoot : null
   if (!footer) return 0
@@ -149,19 +136,12 @@ function DataGridScrollArea({
   const showVertical = orientation !== "horizontal"
   const usesCustomVerticalScrollbar =
     showVertical && !!dataGridProps.tableLayout?.headerSticky
-  // Pinned columns are sticky and never scroll, so the horizontal scrollbar
-  // track is inset to span only the scrollable center region between them.
   const isColumnsPinnable = !!dataGridProps.tableLayout?.columnsPinnable
   const scrollbarInsetStart = isColumnsPinnable ? table.getStartTotalSize() : 0
   const scrollbarInsetEnd = isColumnsPinnable ? table.getEndTotalSize() : 0
   const [hasCustomVerticalOverflow, setHasCustomVerticalOverflow] =
     useState(false)
 
-  // Base UI's thumb math reads direction from its own context, which a Radix
-  // app or a bare dir="rtl" page never provides, so RTL scrolled with LTR math
-  // and the thumb froze. RTL is read off the layout instead, so no provider of
-  // any kind is needed. LTR passes the inherited value through untouched: no
-  // state change and no extra render, exactly as before this existed.
   const inheritedDirection = useDirection()
   const [isLayoutRtl, setIsLayoutRtl] = useState(false)
 
@@ -177,7 +157,6 @@ function DataGridScrollArea({
     readDirection()
     if (typeof MutationObserver === "undefined") return
 
-    // Only a dir attribute flips it at runtime (an RTL toggle on <html>).
     const observer = new MutationObserver(readDirection)
     observer.observe(document.documentElement, {
       attributes: true,
@@ -193,9 +172,6 @@ function DataGridScrollArea({
     document.body.style.webkitUserSelect = ""
   }, [])
 
-  // The overlay is mounted one commit after the sync that detected overflow,
-  // so it misses that sync's write. Seeding it from the ref callback lands the
-  // geometry during commit, before the browser paints the track.
   const setOverlayRef = useCallback((node: HTMLDivElement | null) => {
     overlayRef.current = node
 
@@ -233,8 +209,6 @@ function DataGridScrollArea({
       ? (horizontalScrollbar?.offsetHeight || FALLBACK_SCROLLBAR_SIZE) +
         SCROLLBAR_EDGE_GAP
       : 0
-    // The horizontal bar overlays the bottom of the viewport, which a sticky
-    // footer already covers, so only the larger of the two is taken off.
     const trackHeight = Math.max(
       0,
       viewportHeight -
@@ -280,11 +254,6 @@ function DataGridScrollArea({
 
     if (!areMetricsEqual(nextMetrics, metricsRef.current)) {
       metricsRef.current = nextMetrics
-      // Scoped to the overlay, never to the container. These four properties
-      // inherit, and thumbTop changes on essentially every scroll frame, so
-      // writing them on the element that wraps the whole grid invalidates
-      // computed style for every row and cell each frame. The overlay subtree
-      // is their only reader.
       if (overlayRef.current) applyMetrics(overlayRef.current, nextMetrics)
     }
 
@@ -357,9 +326,6 @@ function DataGridScrollArea({
     scheduleSync()
     viewport.addEventListener("scroll", scheduleSync, { passive: true })
 
-    // A table that mounts after this effect (empty state swapped for data)
-    // would otherwise never be observed and the custom scrollbar would
-    // overlap the sticky header. One-shot: disconnects once resolved.
     let mutationObserver: MutationObserver | null = null
     if (!resolvedOnMount && typeof MutationObserver !== "undefined") {
       mutationObserver = new MutationObserver(() => {
@@ -468,9 +434,6 @@ function DataGridScrollArea({
       <div ref={containerRef} className="relative">
         <ScrollAreaPrimitive.Root
           data-slot="data-grid-scroll-area"
-          // Styling hook: present while the sticky-header scroll mode detects
-          // vertical overflow, so consumers can style scrollable vs short
-          // grids with a plain ancestor attribute selector.
           data-overflow-vertical={
             hasCustomVerticalOverflow ? "true" : undefined
           }

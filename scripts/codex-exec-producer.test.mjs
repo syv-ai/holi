@@ -9,8 +9,6 @@ import { join } from 'node:path'
 import { runProducerProof, validateNativeProof } from './codex-exec-producer.mjs'
 import { leaseBuildScript } from './producer-command.mjs'
 
-// These commands are all fixture programs with no children of their own. Keep
-// their handles so an expected retained root can be removed under test authority.
 async function runFakeProof(t, params) {
   const processes = []
   const calls = []
@@ -298,8 +296,6 @@ test('malformed, partial, oversized and unknown native proof are rejected', asyn
 
 test('retains evidence on early runner exit without signalling a matching detached child', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'holi-producer-owned-fixture-'))
-  // This child belongs to the test, not the runner. Its argv can be made to
-  // match the installed package without giving the runner authority over it.
   const child = spawn(
     process.execPath,
     [
@@ -311,13 +307,11 @@ test('retains evidence on early runner exit without signalling a matching detach
     ],
     { detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] },
   )
-  // The IPC descriptor is closed by our disconnect; join the actual child exit.
   const exited = once(child, 'exit')
   const pid = child.pid
   let result
   try {
     const npm = await installFixture(root)
-    // Observe the outer-installed package path without starting a real CLI.
     const pnpm = await pnpmFixture(
       root,
       `

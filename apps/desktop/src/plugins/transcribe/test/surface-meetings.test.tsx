@@ -1,14 +1,3 @@
-/**
- * A meeting renamed and deleted: from the list, each row's menu renames it in
- * place (Enter saves, Escape keeps the old title) and deletes it once asked;
- * from its review, the same, and a deleted meeting goes back to the list. A
- * meeting that records cannot be deleted. And a meeting as a folder of the
- * vault's tree: the New menu makes one and opens its setup, Record starts it
- * there, and an existing one opens as itself.
- *
- * Each test renders the whole tab, so each has 15 s, as `file-view.test.tsx`
- * does: a loaded machine is slow, not wrong.
- */
 import { act, cleanup, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -300,7 +289,6 @@ test('a meeting folder from the New menu opens as its setup, and Record starts i
     sources: { microphone: true, system: true },
     problems: [],
   })
-  // The New menu makes the folder and opens it as the meeting.
   const opened = await MEETING_CLAIM.create!.run({
     remote: 'syv/vault',
     parent: 'Clients/Acme',
@@ -322,7 +310,6 @@ test('a meeting folder from the New menu opens as its setup, and Record starts i
   )
   expect(screen.getByText('2026-11-04 Kickoff is not recorded yet')).toBeInTheDocument()
   expect(screen.getByLabelText('Meeting title')).toHaveValue('Kickoff')
-  // No list to go back to: this tab is the meeting.
   expect(screen.queryByRole('button', { name: 'All meetings' })).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Record' }))
   await waitFor(() =>
@@ -394,7 +381,6 @@ test('a folder at the path a moved or deleted meeting had is not that meeting', 
 }, 15_000)
 
 test('a tab with an empty id is the list, and Record makes a new meeting', async () => {
-  // The shell gives a tab opened without an id `id=''`.
   run.mockImplementation(async ({ name }: { name: string }) => {
     switch (name) {
       case 'meeting.key.status':

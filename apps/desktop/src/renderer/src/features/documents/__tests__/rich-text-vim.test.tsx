@@ -1464,7 +1464,6 @@ describe('rich-text Vim extension', () => {
       key(ed, 'y')
       key(ed, 'y')
 
-      // A mixed register cannot be textBetween-flattened into a code block.
       ed.commands.setTextSelection(1)
       key(ed, 'p')
       expect(ed.state.doc.toJSON()).toEqual(original)
@@ -1790,7 +1789,6 @@ describe('rich-text Vim extension', () => {
       ['<p>first</p><p>middle</p><p>last</p>', 8, ['c', 'k'], '<p>X</p><p>last</p>'],
       ['<p>first</p><p>middle</p><p>last</p>', 16, ['V', 'c'], '<p>first</p><p>middle</p><p>X</p>'],
       ['<p>first<br>middle<br>last</p>', 1, ['V', 'c'], '<p>X<br>middle<br>last</p>'],
-      // StarterKit's trailingNode keeps an editable paragraph after a final code block.
       [
         '<pre><code>first\nmiddle\nlast</code></pre><p></p>',
         1,
@@ -2400,7 +2398,6 @@ describe('rich-text Vim extension', () => {
           attrs: { level: 2 },
           content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Heading' }],
         },
-        // StarterKit adds an editable paragraph after a final heading.
         { type: 'paragraph' },
       ],
     })

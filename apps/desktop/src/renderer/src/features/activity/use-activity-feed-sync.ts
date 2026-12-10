@@ -7,15 +7,6 @@ import { commitAuthorsEpochAtom, historyEpochsAtom, openedRemoteAtom } from '@/s
 
 import { activityFeedAtom, activityFeedRetryAtom } from './activity-feed'
 
-/**
- * Keeps `activityFeedAtom` current for the open vault: read again whenever
- * its history moves (a commit, a merged pull) and when GitHub names more of
- * its people. Mounted once in the app shell, not in the popover, so the feed
- * is ready when it opens and stays live while it is.
- *
- * A failed read keeps the last good entries and says so once, as a toast with
- * Retry; the popover's button turns destructive until a read lands.
- */
 export function useActivityFeedSync(): void {
   const remote = useAtomValue(openedRemoteAtom)
   const epochs = useAtomValue(historyEpochsAtom)

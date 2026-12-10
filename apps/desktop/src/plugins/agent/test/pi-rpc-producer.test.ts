@@ -143,7 +143,6 @@ async function runVersionCommand(
     }
     child.stdout!.setEncoding('utf8').on('data', collect('stdout'))
     child.stderr!.setEncoding('utf8').on('data', collect('stderr'))
-    // Root exit is independent of the output pipes that descendants may hold.
     const exited = new Promise<void>((resolve) => {
       child.once('exit', () => resolve())
       child.once('error', () => resolve())
@@ -266,9 +265,6 @@ const leaseRoles = ['version', 'rpc-first', 'rpc-cancel'] as const
 type LeaseRole = (typeof leaseRoles)[number]
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
-// The challenge belongs to this one trusted Vitest worker, never the provider.
-// All spawn calls go through the ledger and publish an intent before entering
-// native code; a launch that never establishes durable proof stays unsettled.
 function claimWorker(evidencePath: string, runId: string, nonce: string) {
   const root = dirname(evidencePath)
   const workerTmp = join(root, 'worker-tmp')
@@ -343,7 +339,6 @@ function claimWorker(evidencePath: string, runId: string, nonce: string) {
     ) {
       admissionClosed = true
       const cleanup = { piRunDrained: false, fixtureServerClosed: false, localRootRemoved: false }
-      // Always try both caller finalization and owned lease drains, even if one fails.
       const [caller, leases] = await Promise.all([
         Promise.allSettled([
           Promise.resolve().then(() =>
@@ -843,17 +838,12 @@ it.skipIf(!nativeProbeEnabled)(
             ...(probeFailure && { failure: { stage: probeStage, message: probeFailure } }),
           }),
         )
-      } catch {
-        // A failed or partial write must not replace the original probe error.
-        // Without a final receipt the parent retains the private root.
-      }
+      } catch {}
     }
   },
   35_000,
 )
 
-// This fixture never invokes the real producer binary or starts a model. Run
-// only this named test with the explicit synthetic-native fixture gate.
 it
   .runIf(process.platform !== 'win32' && process.env.HOLI_PI_SETTLEMENT_FIXTURE === '1')
   .each(['settled', 'kernel-absence'] as const)(
@@ -911,8 +901,6 @@ it
       expect(id).toMatch(uuid)
       const path = join(ownership, id!)
       if (proof === 'kernel-absence') {
-        // Keep the real complete journal, but model EOF cleanup without a
-        // published terminal marker. The cold inspector must prove absence.
         await rename(join(path, 'settled'), join(root, 'fixture-native-terminal'))
       }
       finish = beginFinish()
@@ -970,7 +958,6 @@ it
     } finally {
       releaseLastResource()
       await (finish ?? beginFinish())
-      // Test owns the retained launcher, never a PID from the disk receipt.
       const records = await readdir(ownership)
       if (
         records.every((id) => inspectPosixOwnership(join(ownership, id)).state === 'confirmed') &&

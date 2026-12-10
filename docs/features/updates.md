@@ -165,6 +165,8 @@ change the team sees in the commit and can delete again.
 `extraMetadata.productName`, so its `userData` is `Holi/`, while `pnpm dev` keeps `@holi/desktop/`.
 A dev build reports updates as unsupported.
 
+Shipped seed updates and frozen once-seeded files follow [the seed lifecycle decision](../adr/0010-user-owned-vault-seeds.md).
+
 ## Rules
 
 - A stable release is immutable: a new build is a new version, and stable assets are never

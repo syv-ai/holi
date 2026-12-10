@@ -40,7 +40,6 @@ function parse(raw: unknown, text: string | null): ReceiptFile {
 }
 
 export interface CalendarReminderReceipts {
-  /** Persist a claim before notification; errors deliberately fail closed. */
   claim(identity: string, expiresAt: number, now: number): Promise<boolean>
 }
 

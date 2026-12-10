@@ -1,14 +1,3 @@
-/**
- * Google's main side (docs/features/google.md): the connected accounts, each
- * account's cached data, and the `google.*` capabilities behind the views, a
- * vault app's reads and the agent's `holi google`. It seeds the send gate and
- * the gmail-calendar skill.
- *
- * The connection is a data connector, not identity: it is independent of the
- * GitHub session, and neither sign-out affects the other. Everything it keeps
- * lives in `userData`, per machine and per account, never in a vault, which is
- * a shared git repo.
- */
 import { pluginSettingValue } from '@holi/shared'
 import type { CalendarOverrides } from './calendar'
 import type { GoogleData } from './data'
@@ -59,9 +48,6 @@ export const googleMain: MainPlugin = {
     },
   },
   async activate(ctx) {
-    // The keychain and the system browser: Electron, loaded only when the
-    // plugin starts (after `whenReady`), so the module stays importable under
-    // plain Node in the tests.
     const ownerPromise = getGoogleOwner(ctx.userData)
     const { accounts, dataForSession, mailInvitations, mailAttention } = await ownerPromise
     for (const connection of accounts.list(ctx.remote)) {
@@ -69,18 +55,10 @@ export const googleMain: MainPlugin = {
       if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
     }
 
-    /**
-     * Keep a removed account's cache off the disk. On `onChange` rather than
-     * on the disconnect, because it also fires for a **dead grant**: a revoked
-     * or expired connection is just as much "this mail is no longer yours to
-     * hold" as a button press.
-     */
     const dataFor = async (remote: string): Promise<GoogleData | null> => {
       const session = await accounts.sessionFor(remote)
       return session === null ? null : dataForSession(session)
     }
-    // The vault's own Google settings, in its local plugins file: the agenda
-    // view, an app, the agent and the triggers all read through them.
     const readSettings = async (root: string) => {
       const { pluginValues } = await readVaultSettings(root)
       return {
@@ -135,8 +113,6 @@ export const googleMain: MainPlugin = {
     })
     ctx.register(GOOGLE_NAMESPACES, capabilities)
 
-    // Mail and the agenda for schedules that run on them, polled only while
-    // one listens.
     const stopTriggers = startGoogleTriggers(ctx, {
       bind: async (connectionId) => {
         const binding = await accounts.bindingFor(ctx.remote, connectionId)

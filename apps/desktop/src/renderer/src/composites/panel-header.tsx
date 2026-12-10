@@ -5,31 +5,11 @@ import type { IconGlyph } from '@/lib/icon-glyph'
 import { cn } from '@/lib/cn'
 import { matchHotkey } from '@/lib/hotkey'
 
-/**
- * The chrome bar every workspace panel shares: a fixed-height (h-11) row with a
- * bottom border, a leading region (`children` — a title, or a rich composition
- * like the agent's status line), and a right-aligned cluster of icon controls.
- *
- * Controls are DATA, not hand-rolled buttons — a `HeaderAction` carries its icon,
- * label, optional keyboard shortcut, and handler. That is what keeps every panel
- * speaking one vocabulary. A `hotkey` is both SHOWN in the tooltip and BOUND
- * while the header is mounted, so a panel owns its controls and their shortcuts
- * in one place rather than in a detached app-shell listener. The exception proves
- * the rule: ⌘J opens a session tab, and a tab cannot bind the shortcut that
- * opens it, so that one is an app-shell listener.
- *
- * Domain-agnostic → composites/. Width/height-of-row is fixed for alignment with
- * the nav/editor/panel bars it shares the Resizable row with; override via
- * `className` for the odd case (a modal title bar).
- */
 export interface HeaderAction {
   icon: IconGlyph
-  /** Accessible name + tooltip base. */
   label: string
-  /** Glyph shortcut (e.g. `⌘J`) — shown in the tooltip AND bound while mounted. */
   hotkey?: string
   onSelect: () => void
-  /** Omit the control entirely without disturbing the others' order. */
   hidden?: boolean
 }
 
@@ -41,19 +21,13 @@ export function PanelHeader({
   className,
 }: {
   children: React.ReactNode
-  /** Right-aligned controls, in order. */
   actions?: HeaderAction[]
-  /** The trailing control (rendered last); typically a close/hide. */
   close?: HeaderAction
-  /** Free-form controls ahead of the data ones (a panel's per-tab tools). */
   extra?: React.ReactNode
   className?: string
 }): React.JSX.Element {
   const controls = [...(actions ?? []), ...(close ? [close] : [])].filter((a) => !a.hidden)
 
-  // Bind every control's hotkey while mounted. One stable window listener reads
-  // the freshest controls through a ref, so changing handlers/visibility never
-  // re-subscribes and a panel's shortcut works even while it is display:none.
   const controlsRef = useRef(controls)
   controlsRef.current = controls
   useEffect(() => {

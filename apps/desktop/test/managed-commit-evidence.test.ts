@@ -54,8 +54,6 @@ git reflog delete 'HEAD@{1}'
       const dir = await tmp('holi-evidence-exec-')
       const script = join(dir, 'git')
       const calls = join(dir, 'calls')
-      // The wrapper delegates every mutation to real Git. Only the evidence read
-      // misbehaves, after the commit has already succeeded.
       await writeFile(
         script,
         `#!/bin/sh

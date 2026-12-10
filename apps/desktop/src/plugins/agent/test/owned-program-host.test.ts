@@ -49,7 +49,6 @@ vi.mock('../../../main/plugin-api', async (load) => {
       return child as unknown as ManagedOwnedChild
     },
     execProgram: (...args: Parameters<typeof execProgram>) => fakeClaudeExec(...args),
-    // Only Pi needs an installed binary lookup: Claude and Codex have fixture overrides.
     resolveBin: (name: string) => (name === 'pi' ? process.execPath : null),
     killChildTree: unexpectedPidOperation,
     killTree: unexpectedPidOperation,
@@ -60,7 +59,6 @@ vi.mock('../../../main/plugin-api', async (load) => {
 vi.mock('electron', () => ({
   app: { getVersion: () => 'test' },
   nativeTheme: { shouldUseDarkColors: false },
-  // Holis imports these when it activates, even when no run asks for attention.
   BrowserWindow: { getAllWindows: () => [] },
   Notification: { isSupported: () => false },
 }))
@@ -76,8 +74,6 @@ const disposableAuth = JSON.stringify({ tokens: { access_token: 'fixture-not-a-t
 const refreshedAuth = JSON.stringify({ tokens: { access_token: 'fixture-refresh-not-a-token' } })
 const proofMessage = 'Could not confirm Windows owned-program completion'
 
-// Fake only the CLI conversation with the native exec adapter. Listings include
-// both roots on purpose: the real agent must filter them before serving rows.
 const fakeClaudeExec: typeof execProgram = (_bin, args, opts, done) => {
   const cwd = opts.cwd!
   const config = opts.env['CLAUDE_CONFIG_DIR']
@@ -235,7 +231,6 @@ class FakeNativeChild extends EventEmitter {
         throw cause
       },
     }
-    // The join must retain the first command error along with the proof and lease.
     if (commandError !== null) this.emit('error', commandError)
     const receipt = new UnconfirmedOwnedProgramError(cause, lease)
     this.failure = { receipt, commandError }
@@ -250,7 +245,6 @@ class FakeNativeChild extends EventEmitter {
     this.endOutput()
     this.close(1)
     this.releaseResources()
-    // Teardown may drain an unfinished fake, but it cannot rewrite a rejected proof.
     this.proveEmpty()
     this.stdout.resume()
     this.stderr.resume()
@@ -320,7 +314,6 @@ async function gitVault(parent: string, remote: Remote): Promise<OpenVault> {
     remote,
     root: await realpath(root),
     repo,
-    // This local repository has no sync loop or remote traffic to pause or drain.
     pause: () => {},
     resume: () => {},
     drainSync: async () => {},
@@ -607,7 +600,6 @@ afterEach(async () => {
 
 let gitTemp: string | undefined
 beforeAll(async () => {
-  // This module owns the first initialization of the cached Git helper.
   gitTemp = dirname(await ensureAskpass())
 })
 afterAll(async () => {
@@ -685,7 +677,6 @@ describe.skipIf(process.platform !== 'win32')(
     it('holds completion and finalization to the originating vault despite concurrent same-host work', async () => {
       const f = await rig()
       const [a, b] = await Promise.all([f.job(A, 'A'), f.job(B, 'B')])
-      // A has root exit/output but no proof; B has proof/root exit but still holds output.
       exitCodex(a.child)
       b.child.codexTurn()
       b.child.exit()
@@ -696,7 +687,7 @@ describe.skipIf(process.platform !== 'win32')(
       await working(f, b, true)
       b.child.endOutput()
       await completed(f, b)
-      expect(b.child.closed).toBe(false) // ordinary empty ownership doesn't need helper close
+      expect(b.child.closed).toBe(false)
     })
 
     it('copies back each held Windows job only to its own vault after authenticated empty receipts', async () => {
@@ -753,7 +744,6 @@ describe.skipIf(process.platform !== 'win32')(
         expect(await readFile(scratchFile, 'utf8')).toBe(`original ${label}`)
         await writeFile(scratchFile, `written ${label}`)
       }
-      // Simulate Codex's refresh of the synthetic sign-in; its real release runs only after proof.
       await writeFile(join(b.home, 'auth.json'), refreshedAuth)
       exitCodex(a.child)
       exitCodex(b.child)
@@ -777,8 +767,6 @@ describe.skipIf(process.platform !== 'win32')(
       expect(await readFile(f.auth, 'utf8')).toBe(refreshedAuth)
     })
 
-    // Keep the title consumed by strict Windows CI. Physical close is not proof:
-    // this checks the refusal on both sides of it, not permission after it.
     it('retains a receipt failure before and after physical close', async () => {
       const f = await rig()
       const job = await f.job(A, 'pending proof')
@@ -787,7 +775,7 @@ describe.skipIf(process.platform !== 'win32')(
       const current = rejected(f.call(A, 'agent.stop', { id }))
       const concurrent = rejected(f.call(A, 'agent.stop', { id }))
       const stops = Promise.all([current, concurrent])
-      void stops.catch(() => {}) // observed now, asserted after injecting the receipt failure
+      void stops.catch(() => {})
       await vi.waitFor(() => expect(child.stopRequests).toBe(1))
       await tick()
       child.exit()
@@ -800,7 +788,6 @@ describe.skipIf(process.platform !== 'win32')(
         },
         () => {},
       )
-      // This wait is shorter than both the shared output deadline and the stop deadline.
       await vi.waitFor(() => expect(settled).toHaveLength(2))
       const original = expectProof(settled![0], expected)
       expect(settled![1]).toBe(original)
@@ -845,8 +832,6 @@ describe.skipIf(process.platform !== 'win32')(
           error: proofMessage,
         }),
       ])
-      // Scope stop caches the outer error. The still-open job's stop returned
-      // the original typed error, which must remain inside that wrapper.
       const scoped = await rejected(f.host.stop(A))
       expect(expectProof(vaultStopCause(scoped, A), expected)).toBe(original)
       expect(await rejected(f.host.reconcile(f.vaults[A], 'open'))).toBe(scoped)
@@ -913,7 +898,6 @@ describe.skipIf(process.platform !== 'win32')(
       expect(native.claude.filter(({ args }) => args[0] === '--bg')).toEqual([])
       expect(await approve(B)).toMatchObject({ status: 'approved', provider: 'claude' })
 
-      // Distinct document names make a leaked same-id row observable in HTTP JSON.
       await writeFile(join(f.vaults[B].root, 'other.md'), 'document B')
       expect(await send(A)).toEqual({ sessionId: claudeId })
       expect(await send(B, 'other.md')).toEqual({ sessionId: claudeId })
@@ -970,8 +954,6 @@ function failureLeaves(error: unknown): unknown[] {
   return error instanceof AggregateError ? error.errors.flatMap(failureLeaves) : [error]
 }
 
-// These scenarios cross the production Settings UI door and authenticated HTTP
-// transport; only the owned native program is controlled by the fixture.
 describe('Settings Test through real activation and capability hosts', () => {
   async function settingsRig() {
     const f = await rig()

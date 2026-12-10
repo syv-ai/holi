@@ -31,7 +31,6 @@ const child = spawn(
   { stdio },
 )
 child.unref()
-// No root exit or readiness acknowledgement before the handler is installed.
 for (let i = 0; ; i++) {
   try {
     if (await readFile(receipt, 'utf8')) break
@@ -55,8 +54,6 @@ for await (const line of lines) {
   }
   if (line === 'close-output') {
     await new Promise((resolve) => process.stdout.write(tail, resolve))
-    // End the pipe, then keep fd 1 occupied: libuv's internal close paths
-    // reject stdio descriptors if later native work reuses the vacant slot.
     closeSync(1)
     openSync('/dev/null', 'w')
     outputClosed = true

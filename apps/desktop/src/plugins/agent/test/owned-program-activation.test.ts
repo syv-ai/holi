@@ -140,7 +140,6 @@ it('joins the real provider output and isolates two vaults until their own EMPTY
   const b = await fixture(dir, 'vault-b')
   for (const [index, f] of [a, b].entries()) {
     const id = await f.start()
-    // The scratch write completes before either close or the receipt is delivered.
     await writeFile(join(f.scratchRoot, id, 'result.md'), `vault-${index}`)
     f.adapter.complete()
     f.adapter.endOutput()
@@ -266,7 +265,6 @@ it.each(['scratch', 'vault'] as const)(
     expect(f.adapter.child.listenerCount('close')).toBe(before)
     expect(f.adapter.kill).toHaveBeenCalledTimes(1)
     f.adapter.reject(failure)
-    // Neither child close nor EOF has occurred, and no timer is advanced.
     await left
     for (const stop of await stopped) {
       expect(stop.status).toBe('rejected')
@@ -316,7 +314,6 @@ it.each(['j000000000001.pid', 'j000000000001.000000000001.owned', 'unknown.agent
   'fails closed on unexplained Windows remnants (%s), even without a receipt to read',
   async (name) => {
     const f = await fixture(await temp(), 'indeterminate')
-    // Let the first verified-empty activation retire before simulating leftovers.
     await f.jobs.leave()
     await mkdir(f.scratchRoot)
     const path = join(f.scratchRoot, name)

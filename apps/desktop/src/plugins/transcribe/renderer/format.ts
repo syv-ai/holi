@@ -1,6 +1,3 @@
-/** Small pure helpers the meetings surface shares. */
-
-/** Bytes as base64, in slices so a long chunk does not overflow the call stack. */
 export function base64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer)
   let binary = ''
@@ -10,8 +7,6 @@ export function base64(buffer: ArrayBuffer): string {
   return btoa(binary)
 }
 
-/** A profile id from its name: lowercase words joined by dashes, unique among
- *  `taken`, and short enough for main, which takes at most 40 characters. */
 export function profileId(name: string, taken: readonly string[]): string {
   const base =
     name

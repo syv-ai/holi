@@ -287,7 +287,6 @@ describe('the dialog', () => {
     expect(screen.getByRole('group', { name: 'Tabs' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Apps' })).toBeNull()
     expect(screen.getByText('Search')).toBeInTheDocument()
-    // Not live, so not listed.
     expect(screen.queryByText('Open board')).toBeNull()
 
     const field = screen.getByRole('combobox', { name: 'Search keyboard shortcuts' })
@@ -367,7 +366,6 @@ describe('the dialog runs a row', () => {
     fireEvent.keyDown(before, { key: '?', shiftKey: true })
     const field = await screen.findByRole('combobox', { name: 'Search keyboard shortcuts' })
     expect(field).toHaveFocus()
-    // The first runnable row is selected on open, and its keys are in its name.
     await waitFor(() => expect(selected()).toHaveAccessibleName('New tab or task, ⌘ T'))
     fireEvent.keyDown(field, { key: 'ArrowDown' })
     await waitFor(() => expect(selected()).toHaveAccessibleName('Toggle terminal, ⌃ `'))
@@ -443,11 +441,9 @@ describe('the dialog runs a row', () => {
     expect(gotoRow).toHaveAttribute('aria-disabled', 'true')
     const gesture = screen.getByRole('option', { name: /^Split with a tab/ })
     expect(gesture).toHaveAttribute('aria-disabled', 'true')
-    // ⌘1–9 comes first in the table, but the first row to run is New tab.
     await waitFor(() => expect(selected()).toHaveAccessibleName('New tab or task, ⌘ T'))
     fireEvent.keyDown(field, { key: 'ArrowDown' })
     await waitFor(() => expect(selected()).toHaveAccessibleName('Split view, ⌘ \\'))
-    // Past the five drags straight to the panel.
     fireEvent.keyDown(field, { key: 'ArrowDown' })
     await waitFor(() => expect(selected()).toHaveAccessibleName('Toggle terminal, ⌃ `'))
     fireEvent.click(gotoRow)
@@ -457,8 +453,6 @@ describe('the dialog runs a row', () => {
 })
 
 describe('every runnable row has an action', () => {
-  // The renderer's sources, to find each id a component registers a handler
-  // for: a row the dialog runs must be one something can run.
   const sources = import.meta.glob(['../../**/*.{ts,tsx}', '!../../**/__tests__/**'], {
     query: '?raw',
     import: 'default',

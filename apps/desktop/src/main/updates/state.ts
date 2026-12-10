@@ -1,19 +1,7 @@
-/**
- * Pure updater state and check scheduling (docs/features/updates.md).
- * Keep a found or downloading update when checks overlap; a newer release
- * found while one is ready supersedes it.
- */
-
 type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'ready'
 
-/** Everything the renderer knows about updating Holi, pushed whole on change. */
 export type UpdateChannel = 'stable' | 'dev'
 
-/**
- * What `updates.json` holds, read leniently. `channel` is null until a person
- * picks one: only a choice is stored, so changing a default later reaches every
- * install that never chose.
- */
 export function parseUpdatePrefs(raw: unknown): {
   enabled: boolean
   channel: UpdateChannel | null
@@ -25,31 +13,19 @@ export function parseUpdatePrefs(raw: unknown): {
   }
 }
 
-/**
- * The channel an install follows when none was chosen. Explicit channel choices
- * remain stored independently of this platform-wide default.
- */
 export function defaultUpdateChannel(): UpdateChannel {
   return 'stable'
 }
 
 export interface UpdateStatus {
   channel: UpdateChannel
-  /** False in a dev build, where there is nothing to update. */
   supported: boolean
-  /** Whether Holi checks on its own (Settings → Updates). */
   enabled: boolean
-  /** The running version. */
   version: string
   state: UpdateState
-  /** The version found, from `available` until it is installed; once `ready`,
-   *  the version downloaded, which is the one an install installs. */
   availableVersion: string | null
-  /** 0-100 while downloading, else null. */
   percent: number | null
-  /** Epoch ms of the last check that answered, either way. */
   lastCheckAt: number | null
-  /** Epoch ms a check in flight began, so a stuck one can be retried. */
   checkStartedAt: number | null
   lastError: string | null
 }
@@ -62,15 +38,9 @@ export type UpdateEvent =
   | { type: 'downloaded'; version: string }
   | { type: 'error'; message: string }
 
-/**
- * Background checks no closer together than this.
- * @public exported for its test
- */
+/** @public */
 export const CHECK_COOLDOWN_MS = 5 * 60 * 1000
-/** A check with no answer for this long is dead, so it cannot block "Check
- *  now" forever.
- * @public exported for its test
- */
+/** @public */
 export const CHECK_STALE_MS = 60 * 1000
 
 export function initialStatus(input: {
@@ -91,12 +61,10 @@ export function initialStatus(input: {
   }
 }
 
-/** An update is in hand: a further check can only cause churn. */
 function settled(state: UpdateState): boolean {
   return state === 'available' || state === 'downloading' || state === 'ready'
 }
 
-/** An update is being fetched: a check would only re-announce it. */
 function fetching(state: UpdateState): boolean {
   return state === 'available' || state === 'downloading'
 }
@@ -111,16 +79,12 @@ export function reduce(status: UpdateStatus, event: UpdateEvent, now: number): U
     case 'check-started':
       return {
         ...status,
-        // Never back to "checking" over an update already held.
         state: settled(status.state) ? status.state : 'checking',
         checkStartedAt: now,
         lastError: null,
       }
 
     case 'available': {
-      // electron-updater re-announces a release it is already downloading or
-      // holds. A different one while ready supersedes the held download: it is
-      // fetched at once, and an install installs only the latest download.
       const superseded = status.state === 'ready' && event.version !== status.availableVersion
       return {
         ...status,
@@ -168,8 +132,6 @@ export function reduce(status: UpdateStatus, event: UpdateEvent, now: number): U
     case 'error':
       return {
         ...status,
-        // A failed download leaves the update to retry; a failed check goes
-        // quiet. Anything else keeps its state.
         state:
           status.state === 'downloading'
             ? 'available'
@@ -184,11 +146,6 @@ export function reduce(status: UpdateStatus, event: UpdateEvent, now: number): U
   }
 }
 
-/**
- * Whether to run a check now. A person's "Check now" skips the cooldown, since
- * someone is waiting on it. Nothing checks over an update being fetched; a
- * ready one keeps checking, so a newer release replaces it before install.
- */
 export function shouldCheck(
   status: UpdateStatus,
   source: 'user' | 'background',
@@ -197,7 +154,6 @@ export function shouldCheck(
   if (!status.supported) return false
   if (source === 'background' && !status.enabled) return false
   if (fetching(status.state)) return false
-  // A check in flight, over a ready update too, blocks another until stale.
   if (status.checkStartedAt !== null) return now - status.checkStartedAt >= CHECK_STALE_MS
   if (source === 'user') return true
   return status.lastCheckAt === null || now - status.lastCheckAt >= CHECK_COOLDOWN_MS

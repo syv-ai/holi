@@ -1,9 +1,3 @@
-/**
- * Community plugins' main side (docs/features/community-plugins.md): this
- * machine's installs and consents in `userData`, the `community.*`
- * capabilities the settings tab and the plugin tab call, and the servers they
- * start. No plugin's code loads here: each runs as its own process.
- */
 /// <reference types="electron-vite/node" />
 import { join } from 'node:path'
 import { communityPluginsSignature } from '@holi/shared'
@@ -25,7 +19,6 @@ import { communityOwner } from './owner'
 
 export const communityMain: MainPlugin = {
   info: COMMUNITY_INFO,
-  // `holi community path` only reads where a plugin is, so it does not ask.
   seed: {
     id: 'community',
     once: {},
@@ -70,13 +63,6 @@ export const communityMain: MainPlugin = {
         },
       }),
     )
-    // What runs here follows the vault: at the start, and whenever a pin or
-    // the plugins settings change on disk (the settings tab's write, a pull,
-    // a hand edit). A running plugin's apps that this vault (or, for a
-    // `.local.app`, this machine) does not have yet, and its commands; the
-    // renderer reads the rows again once they are linked. And the readiness
-    // check of each running plugin not asked yet: every one as the vault
-    // opens, and one just turned on.
     const refresh = async (signal: AbortSignal) => {
       await owner.admit(async () => {
         if (signal.aborted) return
@@ -116,11 +102,8 @@ export const communityMain: MainPlugin = {
       if (!first) follow()
     })
     return async () => {
-      // Stopping stops its servers: the tabs on them are gone too. And any
-      // check still running.
       await attachment.close(async () => {
         const [proof] = await Promise.allSettled([checks.stop()])
-        // Revoking command links does not depend on proof of physical drain.
         try {
           await unlinkWhenOff(ctx.root, installedInfos())
         } catch (error) {

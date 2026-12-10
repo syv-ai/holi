@@ -2,12 +2,6 @@
 import type { ReactNode } from "react"
 import type { ShikiTransformer } from "shiki"
 
-/**
- * One themed slice of a line. `color`/`colorDark` emit as `--cb-c`/`--cb-cd`
- * custom properties, so one rule pair on the `<pre>` theme-switches the whole
- * block. An uncoloured token keeps both undefined and renders as a bare text
- * node with no wrapper.
- */
 export type CodeBlockToken = {
   content: string
   color?: string
@@ -22,15 +16,6 @@ export type CodeBlockDiffKind = "add" | "remove"
 
 export type CodeBlockLevel = "error" | "warning" | "info"
 
-/**
- * Per-line presentation state, resolved once at highlight time.
- *
- * Two sources merge here: the props on the root, and the classes a shiki
- * transformer put on the line, so `@shikijs/transformers` notation such as
- * `[!code ++]` reaches the same place without the renderer knowing shiki
- * exists. Props win on conflict, because notation lives in the source string,
- * which a consumer often does not control.
- */
 export type CodeBlockLineState = {
   highlighted?: boolean
   diff?: CodeBlockDiffKind
@@ -38,25 +23,14 @@ export type CodeBlockLineState = {
   level?: CodeBlockLevel
 }
 
-/**
- * A rendered line. `number` is the DISPLAYED number (offset by `startLine`);
- * line specs address source lines, so changing `startLine` never invalidates
- * them. Instances are reused across passes when unchanged, which is what lets
- * the row be a plain `React.memo` and a streamed chunk cost one re-render.
- */
 export type CodeBlockLine = {
   tokens: CodeBlockToken[]
   number: number
   text: string
   state?: CodeBlockLineState
-  /**
-   * Replaces the counter-driven gutter number for this row - a unified patch
-   * shows "old new" pairs, a hunk header shows dots. Rendered verbatim.
-   */
   gutter?: string
 }
 
-/** Source lines, as `[2, 3, 4]` or as a range string such as `"2-4,7"`. */
 export type CodeBlockLineSpec = number[] | string
 
 export type CodeBlockDiffSpec = {
@@ -68,19 +42,12 @@ export type CodeBlockLevelSpec = Partial<
   Record<CodeBlockLevel, CodeBlockLineSpec>
 >
 
-/** A word to mark, optionally restricted to some source lines. */
 export type CodeBlockWordSpec =
   | string
   | { word: string; lines?: CodeBlockLineSpec }
 
 export type CodeBlockThemes = { light: string; dark: string }
 
-/**
- * shiki's own transformer type, imported type-only so it erases at compile
- * time and costs the bundle nothing. The previous structural stand-in
- * (`Record<string, unknown>`) rejected every real `ShikiTransformer`: an
- * interface without an index signature is not assignable to it.
- */
 export type CodeBlockTransformer = ShikiTransformer
 
 export type CodeBlockHighlightOptions = {
@@ -88,11 +55,6 @@ export type CodeBlockHighlightOptions = {
   themes?: CodeBlockThemes
   transformers?: CodeBlockTransformer[]
   startLine?: number
-  /**
-   * Distinguishes same-signature blocks in the line-reuse cache. Without it,
-   * two identically-configured streams evict each other's previous document.
-   * The root passes its own instance id.
-   */
   instanceKey?: string
   highlightedLines?: CodeBlockLineSpec
   highlightedWords?: CodeBlockWordSpec[]
@@ -101,7 +63,6 @@ export type CodeBlockHighlightOptions = {
   lineLevels?: CodeBlockLevelSpec
 }
 
-/** What a `CodeBlockLineActions` render prop receives. */
 export type CodeBlockLineActionContext = {
   line: number
   text: string
@@ -112,16 +73,7 @@ export type CodeBlockLineActionsRender = (
   context: CodeBlockLineActionContext
 ) => ReactNode
 
-/* -------------------------------------------------------------------------- */
-/*                                  Languages                                  */
-/* -------------------------------------------------------------------------- */
 
-/**
- * A STATIC map, never ``import(`shiki/langs/${lang}.mjs`)``: a template import
- * makes bundlers bundle all ~200 grammars. Written out, each entry is its own
- * lazy chunk. To add a language, add a line: that is the intended extension
- * point of this file.
- */
 export const codeBlockLanguages: Record<string, () => Promise<unknown>> = {
   bash: () => import("shiki/langs/bash.mjs"),
   astro: () => import("shiki/langs/astro.mjs"),
@@ -162,7 +114,6 @@ export const codeBlockLanguages: Record<string, () => Promise<unknown>> = {
   yaml: () => import("shiki/langs/yaml.mjs"),
 }
 
-/** Spellings a consumer is likely to pass, mapped onto the map above. */
 const LANGUAGE_ALIASES: Record<string, string> = {
   "c++": "cpp",
   "c#": "csharp",
@@ -185,14 +136,6 @@ const LANGUAGE_ALIASES: Record<string, string> = {
 export const codeBlockThemes: Record<string, () => Promise<unknown>> = {
   "github-light": () => import("shiki/themes/github-light.mjs"),
   "github-dark": () => import("shiki/themes/github-dark.mjs"),
-  /**
-   * Design-token theming: every token colour becomes a `var(--code-token-*)`
-   * reference, so the palette lives in the consumer's stylesheet and follows
-   * their themes. Pass as BOTH sides. Variables consumed (prefix `--code-`):
-   * foreground, token-constant, token-string, token-comment, token-keyword,
-   * token-parameter, token-function, token-string-expression,
-   * token-punctuation, token-link.
-   */
   "css-variables": async () => {
     const { createCssVariablesTheme } = await import("shiki/core")
     return createCssVariablesTheme({
@@ -208,7 +151,6 @@ export const DEFAULT_CODE_BLOCK_THEMES: CodeBlockThemes = {
   dark: "github-dark",
 }
 
-/** Resolves an alias and reports whether the grammar is actually available. */
 export function resolveCodeBlockLanguage(
   language?: string
 ): string | undefined {
@@ -218,18 +160,7 @@ export function resolveCodeBlockLanguage(
   return resolved in codeBlockLanguages ? resolved : undefined
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                Pure helpers                                 */
-/* -------------------------------------------------------------------------- */
 
-/**
- * Turns `[2, 3]` or `"2-4,7"` into a set of source line numbers.
- *
- * Deliberately total: a reversed range, a negative bound or outright garbage
- * yields an empty set rather than throwing. These values often come from user
- * content or from a model, and a code viewer that crashes on a bad range is
- * worse than one that shows no highlight.
- */
 export function parseLineSpec(spec?: CodeBlockLineSpec): Set<number> {
   const out = new Set<number>()
   if (!spec) return out
@@ -264,17 +195,10 @@ export function parseLineSpec(spec?: CodeBlockLineSpec): Set<number> {
   return out
 }
 
-/** Normalises line endings so every downstream offset is LF-based. */
 export function normalizeCode(code: string): string {
   return code.replace(/\r\n?/g, "\n")
 }
 
-/**
- * Character ranges for `highlightedWords`, as shiki `decorations`.
- *
- * shiki rejects overlapping decorations, so a later match that would overlap an
- * earlier one is dropped rather than passed through to throw.
- */
 export function buildWordDecorations(
   code: string,
   words?: CodeBlockWordSpec[]
@@ -324,11 +248,6 @@ export function buildWordDecorations(
   return out.sort((a, b) => a.start - b.start)
 }
 
-/**
- * Strips `[!code ...]` notation from a copy payload: the transformer already
- * drops it from RENDERED output, but the raw `code` string would paste the
- * comment into someone's editor.
- */
 export function stripNotationComments(code: string): string {
   return code
     .split("\n")
@@ -341,13 +260,6 @@ export function stripNotationComments(code: string): string {
     .join("\n")
 }
 
-/**
- * Plain, unhighlighted lines. One token per line, no colour.
- *
- * This is both the `highlight={false}` renderer and the first paint of a
- * streaming block, so the tail of a stream is readable before its grammar pass
- * lands and no frame is ever blank.
- */
 export function toPlainLines(code: string, startLine = 1): CodeBlockLine[] {
   return normalizeCode(code)
     .split("\n")
@@ -358,12 +270,6 @@ export function toPlainLines(code: string, startLine = 1): CodeBlockLine[] {
     }))
 }
 
-/**
- * Pulls `code` and `language` out of the props react-markdown gives a `pre`:
- * the glue every AI chat app writes by hand, shipped here instead. Tolerant by
- * construction, because a still-streaming fence has no closing delimiter and
- * often no language yet, and must render as plain text rather than throw.
- */
 export function markdownCodeProps(props: {
   children?: ReactNode
   className?: string
@@ -405,21 +311,13 @@ export function markdownCodeProps(props: {
   return { code: code.replace(/\n$/, ""), language }
 }
 
-/** One segment of a markdown string: prose, or a fenced code block. */
 export type CodeBlockMarkdownPart = {
   type: "text" | "code"
   content: string
   language?: string
-  /** True for a fence whose closing delimiter has not arrived yet. */
   open: boolean
 }
 
-/**
- * Splits markdown into prose and fenced code, for transcripts that render a
- * raw assistant message without a markdown dependency. The unterminated
- * trailing fence is the point: mid-stream it comes back as a code part flagged
- * `open`, instead of being dropped or read as prose.
- */
 export function markdownFences(markdown: string): CodeBlockMarkdownPart[] {
   const parts: CodeBlockMarkdownPart[] = []
   const lines = markdown.split("\n")
@@ -447,9 +345,6 @@ export function markdownFences(markdown: string): CodeBlockMarkdownPart[] {
   }
 
   for (const line of lines) {
-    /* CommonMark fences: three or more backticks OR tildes. The closer must
-       repeat the opener's character at least as many times, or a \`\`\`\`
-       fence containing \`\`\` examples would close three lines early. */
     const fence = line.match(/^\s*(`{3,}|~{3,})([\w+#-]*)\s*$/)
 
     if (fence && !inFence) {
@@ -475,18 +370,12 @@ export function markdownFences(markdown: string): CodeBlockMarkdownPart[] {
     buffer.push(line)
   }
 
-  /* A fence still open at the end of the string is the streaming case: the
-     closing delimiter has not arrived. Reporting it as code with `open` set is
-     what lets a transcript render the partial block instead of dropping it. */
   if (inFence) flushCode(true)
   else flushText()
 
   return parts
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                   Engine                                    */
-/* -------------------------------------------------------------------------- */
 
 type HighlighterLike = {
   codeToHast: (code: string, options: Record<string, unknown>) => unknown
@@ -499,12 +388,6 @@ let highlighterPromise: Promise<HighlighterLike> | null = null
 const loadedLanguages = new Set<string>()
 const loadedThemes = new Set<string>()
 
-/**
- * One highlighter per page, on the JavaScript regex engine: oniguruma needs
- * WebAssembly, which forces `'wasm-unsafe-eval'` into every consumer's CSP.
- * `forgiving` keeps an inexpressible grammar pattern from taking the block
- * down.
- */
 async function loadHighlighter() {
   if (!highlighterPromise) {
     highlighterPromise = (async () => {
@@ -525,14 +408,6 @@ async function loadHighlighter() {
   return highlighterPromise
 }
 
-/**
- * Themes register per name, on demand, exactly like languages.
- *
- * Baking the FIRST caller's pair into the singleton looks correct until a page
- * holds two blocks with different `themes` props: the second silently renders
- * in the first one's colours, because the singleton never learns about the
- * request. Loading by name makes every block's prop actually mean something.
- */
 const warnedThemes = new Set<string>()
 
 async function ensureTheme(
@@ -540,8 +415,6 @@ async function ensureTheme(
   name: string,
   side: "light" | "dark" = "light"
 ) {
-  /* Falls back to the MATCHING side (an unknown dark theme used to fall back
-     to github-light, silently rendering light colours in dark mode). */
   const resolved =
     name in codeBlockThemes ? name : DEFAULT_CODE_BLOCK_THEMES[side]
   if (
@@ -569,9 +442,6 @@ async function ensureLanguage(highlighter: HighlighterLike, language: string) {
   loadedLanguages.add(language)
 }
 
-/* -------------------------------------------------------------------------- */
-/*                            hast to normalised lines                         */
-/* -------------------------------------------------------------------------- */
 
 type HastNode = {
   type: string
@@ -587,7 +457,6 @@ const FONT_STYLE_BY_DECLARATION: Record<string, CodeBlockFontStyle> = {
   "text-decoration:underline": "underline",
 }
 
-/** Splits shiki's inline `style` string into the fields a token carries. */
 function readTokenStyle(style: unknown): Omit<CodeBlockToken, "content"> {
   if (typeof style !== "string") return {}
 
@@ -612,11 +481,6 @@ function readTokenStyle(style: unknown): Omit<CodeBlockToken, "content"> {
   return out
 }
 
-/**
- * shiki emits raw `class` (string or array), not hast's `className`; reading
- * only `className` finds nothing, which looks like a transformer that never
- * ran.
- */
 function classListOf(node: HastNode): string[] {
   const value = node.properties?.class ?? node.properties?.className
   if (Array.isArray(value)) return value.map(String)
@@ -624,7 +488,6 @@ function classListOf(node: HastNode): string[] {
   return []
 }
 
-/** Maps the classes shiki transformers put on a line onto line state. */
 function stateFromClasses(classes: string[]): CodeBlockLineState | undefined {
   const state: CodeBlockLineState = {}
   if (classes.includes("highlighted")) state.highlighted = true
@@ -659,8 +522,6 @@ function collectTokens(
     const style = readTokenStyle(child.properties?.style)
     const hasStyle = Boolean(style.color || style.colorDark || style.fontStyle)
 
-    /* A styled leaf is a token; a wrapper (a decoration span) is descended into
-       so its own children keep their individual colours. */
     const onlyText = (child.children ?? []).every(
       (grandChild) => grandChild.type === "text"
     )
@@ -689,18 +550,9 @@ function findCodeElement(root: HastNode): HastNode | undefined {
   return undefined
 }
 
-/* -------------------------------------------------------------------------- */
-/*                              Identity reuse                                 */
-/* -------------------------------------------------------------------------- */
 
 const MAX_TRACKED_DOCUMENTS = 24
 
-/**
- * Previous result per option signature, so a growing stream can reuse lines.
- * Keyed WITH the caller's instanceKey: without it, two same-configured blocks
- * evicted each other's entry on every interleaved pass. Bounded above because
- * module state outlives requests on the server.
- */
 const previousDocuments = new Map<string, CodeBlockLine[]>()
 
 function sameLine(a: CodeBlockLine, b: CodeBlockLine): boolean {
@@ -725,12 +577,6 @@ function sameLine(a: CodeBlockLine, b: CodeBlockLine): boolean {
   return true
 }
 
-/**
- * Swaps freshly built lines for the previous pass's objects where nothing
- * changed. This is why streaming is cheap: the row is a reference-equality
- * `memo`, so without this, appending one token to a 400 line file re-renders
- * 400 subtrees per chunk.
- */
 function reuseUnchangedLines(
   key: string,
   next: CodeBlockLine[]
@@ -753,9 +599,6 @@ function reuseUnchangedLines(
   return next
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                highlightCode                                */
-/* -------------------------------------------------------------------------- */
 
 function applyPropState(
   lines: CodeBlockLine[],
@@ -787,10 +630,6 @@ function applyPropState(
   })
 }
 
-/**
- * Builds plain source lines and applies the same prop-driven state as highlighted
- * lines.
- */
 export function plainLinesWithState(
   source: string,
   startLine: number,
@@ -801,10 +640,6 @@ export function plainLinesWithState(
   return lines
 }
 
-/**
- * Highlights source into the renderer's line shape. Shiki's theme, token spans,
- * transformer classes and prop-driven state are resolved before React renders.
- */
 export async function highlightCode(
   code: string,
   options: CodeBlockHighlightOptions = {}
@@ -849,8 +684,6 @@ export async function highlightCode(
         : {}),
     }) as HastNode
   } catch {
-    /* A missing grammar, an unloadable theme or a transformer throwing must not
-       take the surface down. Plain text is always readable. */
     return plainLinesWithState(source, startLine, options)
   }
 
@@ -876,7 +709,6 @@ export async function highlightCode(
   return reuseUnchangedLines(signature, lines)
 }
 
-/** Test seam: drops the singleton and every cached document. */
 export function resetCodeBlockHighlighter(): void {
   highlighterPromise = null
   loadedLanguages.clear()
@@ -884,16 +716,7 @@ export function resetCodeBlockHighlighter(): void {
   previousDocuments.clear()
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                    ANSI                                     */
-/* -------------------------------------------------------------------------- */
 
-/**
- * The 16 SGR slots as CSS variables with readable defaults per theme, so a
- * consumer retints terminal output next to their other design tokens
- * (`--code-ansi-red`, `--code-ansi-bright-blue`, ...). 256-colour and
- * truecolor sequences bypass the palette and emit their literal colour.
- */
 const ANSI_SLOTS = [
   "black",
   "red",
@@ -953,7 +776,6 @@ const ANSI_DARK = [
 const ansiVar = (slot: number, fallback: string) =>
   `var(--code-ansi-${ANSI_SLOTS[slot]}, ${fallback})`
 
-/** xterm 256-colour index to hex, computed rather than tabled. */
 function ansi256(index: number): string {
   if (index < 16) return ANSI_DARK[index]!
   if (index >= 232) {
@@ -968,8 +790,6 @@ function ansi256(index: number): string {
 }
 
 const SGR_RE = /\x1b\[([0-9;]*)m/g
-/* Everything except SGR (the trailing `m`), which the tokenizer consumes -
-   this regex once matched SGR too and silently stripped every colour. */
 const OTHER_ESCAPES_RE =
   /\x1b(?:\[(?![0-9;]*m)[0-9;?]*[A-Za-z]|\][^\x07]*(?:\x07|\x1b\\)|[()][0-9A-B])/g
 
@@ -981,14 +801,6 @@ type AnsiStyle = {
   underline?: boolean
 }
 
-/**
- * Terminal output with SGR colour codes, as renderable lines: feed the result
- * to the `lines` prop. Covers what agent stdout actually uses - 30-37 / 90-97
- * foregrounds, 38;5;n and 38;2;r;g;b, bold, italic, underline and resets.
- * Backgrounds and cursor movements are STRIPPED rather than rendered: a code
- * surface has its own background, and a partial screen-drawing stream is
- * better read as text than half-drawn.
- */
 export function ansiToLines(text: string, startLine = 1): CodeBlockLine[] {
   const clean = normalizeCode(text).replace(OTHER_ESCAPES_RE, "")
 
@@ -1063,7 +875,6 @@ export function ansiToLines(text: string, startLine = 1): CodeBlockLine[] {
         ) {
           i += params[i + 1] === 5 ? 2 : 4
         }
-        /* 40-47 / 100-107 backgrounds: consumed by falling through. */
       }
     }
     flush(raw.slice(last))
@@ -1073,27 +884,15 @@ export function ansiToLines(text: string, startLine = 1): CodeBlockLine[] {
   })
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                Unified diff                                 */
-/* -------------------------------------------------------------------------- */
 
 export type CodeBlockPatchFile = {
-  /** New-side path, or the old one for a deletion. */
   file: string
-  /** Unified view: context, removed and added lines with dual gutter labels. */
   lines: CodeBlockLine[]
   added: number
   removed: number
   hunks: { header: string; at: number }[]
 }
 
-/**
- * A `git diff` / unified patch, as renderable per-file line sets: feed each
- * file's `lines` to the `lines` prop and the diff tints, `+`/`-` glyphs and
- * dual old/new gutter numbers all come from the parse - no `diff` prop
- * arithmetic against a hand-concatenated string. Tokens are plain; patches
- * read by tint, not grammar.
- */
 export function parseUnifiedDiff(patch: string): CodeBlockPatchFile[] {
   const files: CodeBlockPatchFile[] = []
   let current: CodeBlockPatchFile | null = null

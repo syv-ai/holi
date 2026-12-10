@@ -116,8 +116,6 @@ it('keeps real task, link and PDF operations owned across stop and restart', asy
     expect.objectContaining({ slug: 'shared', description: A }),
   )
   expect(await readFile(join(f.roots[B], next.path), 'utf8')).toContain('B after stopping A')
-  // Keep one machine userData lifetime: Links' shared preview cache intentionally
-  // belongs to the app process, not to each vault activation.
   const before = created.map(({ task }) => ({ path: task }))
   await writeFile(
     join(f.roots[A], '.holi/settings/plugins.yaml'),

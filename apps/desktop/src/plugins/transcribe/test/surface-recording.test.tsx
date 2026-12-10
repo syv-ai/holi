@@ -1,14 +1,3 @@
-/**
- * Recording a meeting: Record starts it in main and starts the capture, each
- * chunk goes to main as it closes, Stop hands over the last one before the
- * meeting stops; failures show without stopping the recording, a chunk given
- * up on is told to main, a source that could not be had is said, a Stop
- * while it starts cancels it, nothing records before transcription is set
- * up, and leaving the tab keeps it going.
- *
- * Each test renders the whole tab, so each has 15 s, as `file-view.test.tsx`
- * does: a loaded machine is slow, not wrong.
- */
 import { act, render, screen, waitFor } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -42,7 +31,6 @@ const calls = (name: string): unknown[] =>
     .map((c) => (c.paramsJson === undefined ? undefined : JSON.parse(c.paramsJson)))
 
 const wav = (...bytes: number[]) => new Uint8Array(bytes).buffer
-/** Main's answer to `meeting.key.status`: syv.ai's service with a key. */
 const READY = {
   set: true,
   source: 'app',
@@ -107,11 +95,8 @@ test('Record starts the meeting and the capture, chunks go to main, Stop closes 
   })
   expect(store.get(shownMeetingIdAtom)).toBe('m9')
   expect(screen.getByRole('button', { name: 'Recording meeting' })).toBeInTheDocument()
-  // The reminder that everyone is being recorded, loud, and no copying the
-  // transcript while it records.
   expect(await screen.findByText('Recording · tell everyone')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Copy transcript' })).toBeNull()
-  // While it records, the header names the meeting instead of asking for a title.
   expect(screen.queryByLabelText('Meeting title')).toBeNull()
 
   act(() => options?.onChunk({ n: 0, start: 0, duration: 6, wav: wav(1, 2, 3) }))
@@ -124,9 +109,7 @@ test('Record starts the meeting and the capture, chunks go to main, Stop closes 
   await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
   await waitFor(() => expect(store.get(recorderAtom).phase).toBe('idle'))
   expect(stopCapture).toHaveBeenCalledOnce()
-  // The last partial chunk reaches main before the meeting stops.
   expect(names().filter((n) => n.startsWith('meeting.') && n !== 'meeting.get')).toEqual([
-    // Whether it can be transcribed, before anything starts.
     'meeting.key.status',
     'meeting.start',
     'meeting.chunk',
@@ -135,7 +118,6 @@ test('Record starts the meeting and the capture, chunks go to main, Stop closes 
   ])
   expect(calls('meeting.stop')).toEqual([{ meetingId: 'm9' }])
   expect(screen.queryByRole('button', { name: 'Recording meeting' })).toBeNull()
-  // Stop lands on the meeting's review.
   expect(await screen.findByRole('button', { name: 'Copy transcript' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Export minutes' })).toBeInTheDocument()
   expect(screen.queryByLabelText('Ask the assistant')).toBeNull()
@@ -189,7 +171,6 @@ test('a chunk that never reaches main is shown, and the recording goes on', asyn
     failedUploads: 1,
     error: expect.stringContaining('Chunk 4 didn’t reach Holi: main is busy'),
   })
-  // Main hears it is lost, so the captions after it are not held back.
   expect(calls('meeting.chunk.lost')).toEqual([{ meetingId: 'm9', n: 4, start: 24, duration: 6 }])
 }, 15_000)
 
@@ -252,7 +233,6 @@ test('a source that could not be had is said, and the other records', async () =
   const alert = await screen.findByRole('alert', { name: 'Not recorded' })
   expect(alert).toHaveTextContent('Only the microphone is recording')
   expect(alert).toHaveTextContent('Allow it in System Settings')
-  // The toggles show what records, not what was asked for.
   expect(screen.getByRole('button', { name: 'Computer audio' })).toHaveAttribute(
     'aria-pressed',
     'false',
@@ -287,8 +267,6 @@ test('a Stop while Record starts cancels it: the capture and the meeting are let
   expect(store.get(recorderAtom).phase).toBe('idle')
   resolveCapture!()
   await started
-  // The capture that came after the stop is stopped, its last chunk is not
-  // sent, and the meeting is closed.
   expect(stopCapture).toHaveBeenCalled()
   expect(calls('meeting.chunk')).toEqual([])
   await waitFor(() => expect(calls('meeting.stop')).toEqual([{ meetingId: 'm9' }]))
@@ -304,7 +282,6 @@ test('a chunk tried again after a lost answer is sent again, and main takes it a
     microphone: true,
     system: true,
   })
-  // The first try lands in main, but its answer is lost on the way back.
   let tries = 0
   run.mockImplementation(async ({ name }: { name: string }) => {
     if (name !== 'meeting.chunk') return { ok: true }
@@ -389,8 +366,6 @@ test('a meeting deleted from the vault while it records stops, and sends nothing
     store,
   )
   await waitFor(() => expect(stopCapture).toHaveBeenCalled())
-  // The capture's last chunk goes nowhere, and nothing stops a meeting main
-  // no longer has.
   expect(calls('meeting.chunk')).toEqual([])
   expect(calls('meeting.stop')).toEqual([])
   expect(store.get(recorderAtom)).toMatchObject({

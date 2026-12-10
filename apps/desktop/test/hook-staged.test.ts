@@ -1,12 +1,3 @@
-/**
- * What git says is about to be committed.
- *
- * Against a real repo rather than a mock, because the whole reason this module
- * exists is git's **rename detection** — the `from → to` map that Holi's own
- * watcher cannot produce, since to a watcher a move is a delete plus an add.
- * A mock would be asserting my own understanding of `--name-status -M` back at
- * me, which is exactly the thing worth testing.
- */
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
@@ -21,14 +12,12 @@ beforeEach(async () => {
 
 afterAll(cleanupFixtures)
 
-/** Write and `git add`, without committing. */
 async function stage(rel: string, text: string): Promise<void> {
   await mkdir(join(repo, rel, '..'), { recursive: true })
   await writeFile(join(repo, rel), text, 'utf8')
   await plainGit(repo, ['add', rel])
 }
 
-/** Get a file into HEAD so the next change is a modification or a rename. */
 async function commit(rel: string, text: string): Promise<void> {
   await stage(rel, text)
   await plainGit(repo, ['commit', '-m', `add ${rel}`])
@@ -57,7 +46,6 @@ describe('stagedChanges', () => {
   })
 
   it('sees a rename as ONE renamed entry, not an add plus a delete', async () => {
-    // The entire reason these transforms live at the commit boundary.
     await commit('a.md', '# a\n')
     await plainGit(repo, ['mv', 'a.md', 'b.md'])
     expect(await stagedChanges(repo)).toEqual({
@@ -76,8 +64,6 @@ describe('stagedChanges', () => {
   })
 
   it('still calls a rename-with-edits a rename', async () => {
-    // git reports `R087`, not `R100`. Matching the letter rather than the score
-    // is the difference between seeing this and seeing an add plus a delete.
     const body = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n')
     await commit('a.md', `${body}\n`)
     await plainGit(repo, ['mv', 'a.md', 'b.md'])
@@ -102,8 +88,6 @@ describe('stagedChanges', () => {
   })
 
   it('survives a path with spaces and non-ASCII', async () => {
-    // `-z`, or git quotes and escapes these and every transform gets a path
-    // that does not exist.
     await stage('nøter/æøå note.md', '# hej\n')
     expect((await stagedChanges(repo)).added).toEqual(['nøter/æøå note.md'])
   })
@@ -125,11 +109,6 @@ describe('stagedChanges', () => {
   })
 
   it('reports a deletion on its own list', async () => {
-    // Dropped entirely until `memory-index`. The four transforms that predate `memory-index`
-    // all rewrite the changed file itself, and there is nothing to rewrite in a
-    // file that is going away — but `memory-index`'s output is a list of what
-    // EXISTS, so a deleted memory that did not re-index would leave the index
-    // naming a file that is gone.
     await commit('a.md', '# a\n')
     await rm(join(repo, 'a.md'))
     await plainGit(repo, ['add', '-A'])

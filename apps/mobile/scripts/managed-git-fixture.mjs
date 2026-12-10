@@ -18,7 +18,6 @@ import { dirname, join } from 'node:path'
 
 const exec = promisify(execFile)
 
-/** Disposable authenticated smart-HTTP Git service; never forwards credentials to Git. */
 export async function createManagedGitFixture(parent) {
   const root = join(parent, 'managed-fixture')
   await mkdir(join(root, 'repos/fixture'), { recursive: true })
@@ -308,8 +307,6 @@ export async function createManagedGitFixture(parent) {
   let available = true
   const offline = async () => {
     if (!available) return
-    // Close the actual listener, not merely an HTTP refusal route. A recovery
-    // that accidentally fetches now has no fixture service to fall back on.
     const listenerClosed = new Promise((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()))
     })
@@ -409,8 +406,6 @@ export async function createManagedGitFixture(parent) {
     get available() {
       return available
     },
-    // This repository is the independent second client. Only it authors and
-    // pushes incoming history; the managed iOS clone is never host-integrated.
     async divergentHistory() {
       const branch = 'review/divergent'
       await git(seed, 'checkout', '-B', branch, selectedHead)
@@ -645,8 +640,6 @@ export async function createManagedGitFixture(parent) {
       await git(seed, 'add', '-A')
       await git(seed, 'commit', '-m', 'independent peer incoming changes')
       const tip = await git(seed, 'rev-parse', 'HEAD')
-      // Install objects in the disposable server, then leave its selected ref
-      // at base until each managed client has acquired its own clone.
       await git(seed, 'push', bare, `HEAD:refs/heads/${branch}`)
       await git(bare, 'update-ref', `refs/heads/${branch}`, base)
       return { branch, base, tip }

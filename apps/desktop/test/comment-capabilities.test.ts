@@ -14,7 +14,6 @@ const registry = createCapabilityRegistry()
 registry.register(COMMENT_NAMESPACES, commentCapabilities({ login: () => login }))
 
 const NOTE = 'plan.md'
-/** What the vault's snapshot lists: the note, until a test deletes it. */
 let snapshotFiles = [{ path: NOTE, updatedAt: '' }]
 
 beforeEach(async () => {

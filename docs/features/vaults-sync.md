@@ -38,6 +38,8 @@ A vault is a GitHub repository cloned into a directory Holi owns. Sync runs both
 
 **Large files.** Autosave stages only files at or under `maxCommittedFileBytes` (default 10 MB, re-read on every commit); deletions always commit. Oversized files stay on disk, unpushed, and a tree holding only those reads as clean. The file tree marks each one, and its folders while they are closed, with a warning whose tooltip gives its size against the limit it was held back at (each held-back entry main pushes carries it); its row menu offers **Commit anyway** (`--no-verify`) or **Keep local** (`.git/info/exclude`), after which it shows dimmed like any ignored file (see [file tree](file-tree.md)). The hook applies the same cap to the agent and terminal commits and points at Git LFS without setting it up.
 
+Seed ownership and update boundaries are recorded in [the user-owned vault seeds decision](../adr/0010-user-owned-vault-seeds.md); path authority and editor delivery guarantees are in [canonical path authority](../adr/0008-canonical-path-authority.md) and [lossless editor sync](../adr/0009-lossless-editor-sync.md).
+
 ## Rules
 
 - Holi never adopts a checkout the user made elsewhere. Autosave in a tree with WIP branches destroys work.

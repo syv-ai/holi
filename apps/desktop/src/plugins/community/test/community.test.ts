@@ -1,8 +1,3 @@
-/**
- * Community plugins end to end on the main side, against a plugin repository
- * on disk: fetch a release, consent, set up, pin, then serve a file and stop
- * its server. The server is a tiny Node http server, as Prezzi's is a Vite one.
- */
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {
@@ -52,8 +47,6 @@ import { skillTransactionFs } from '../main/skill-transaction'
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 
-/** A server that listens on its `--port`, and with `--child` leaves a
- *  grandchild running, as a dev server's workers would. */
 const SERVE = `
 const http = require('node:http')
 const { spawn } = require('node:child_process')
@@ -127,7 +120,6 @@ function setup(firstPort = 3940) {
     scratch: join(userData, 'plugins', '.staging'),
     checks: createChecks(),
     mutate: async <T>(work: () => Promise<T>) => work(),
-    // Not this machine's PATH: what a test's commands may be called is its own.
     searchPath: () => '',
   }
   const table = communityCapabilities(deps)
@@ -507,8 +499,6 @@ const commitAll = (message: string) => {
   git(repoDir, '-c', 'user.name=Ada Holm', '-c', 'user.email=ada@syv.ai', 'commit', '-qm', message)
 }
 
-/** A repository of two plugins, `notes/` and `board/`, each shipping an app
- *  and released on its own: notes at 0.1.0 and 0.2.0, board at 0.1.0. */
 async function makePluginsRepo() {
   repoDir = join(dir, 'holi-plugins')
   for (const [id, app] of [
@@ -568,7 +558,6 @@ describe('several plugins in one repository', () => {
       expect(deps.store.codeDir(install).endsWith(join(id))).toBe(true)
       expect(existsSync(join(deps.store.codeDir(install), 'ready'))).toBe(true)
     }
-    // Notes' newer tag is no update for Board.
     expect(await call('community.updates', { fresh: true })).toEqual({ notes: '0.2.0' })
 
     await call('community.pin', { id: 'board' })
@@ -718,7 +707,6 @@ describe('apps', () => {
     expect(await call('community.setup', { id: 'notes' })).toBe(true)
     expect(await readFile(join(vault, 'Notes.app/index.html'), 'utf8')).toBe('<p>notes</p>')
 
-    // The vault's from then on: its records and edits are never overwritten.
     await writeFile(join(vault, 'Notes.app/index.html'), '<p>mine</p>')
     await call('community.pin', { id: 'notes' })
     expect(await readFile(join(vault, 'Notes.app/index.html'), 'utf8')).toBe('<p>mine</p>')
@@ -758,7 +746,6 @@ describe('commands', () => {
     expect(row).toMatchObject({ bin: ['dashctl'], serve: null })
     const link = join(vault, PLUGIN_COMMANDS_DIR, 'dashctl')
 
-    // Not before someone allowed this commit and it was set up.
     expect(await linkRunningCommands(vault, deps)).toEqual({ linked: [], refused: [] })
     expect(existsSync(link)).toBe(false)
     await call('community.consent', {
@@ -782,7 +769,6 @@ describe('commands', () => {
     await mkdir(join(vault, '.holi/settings'), { recursive: true })
     const settings = (on: boolean) =>
       writeFile(join(vault, '.holi/settings/plugins.yaml'), `plugins:\n  community: ${on}\n`)
-    // Still on: the vault was left, or Holi quits. Background sessions keep them.
     await settings(true)
     await unlinkWhenOff(vault, [COMMUNITY_INFO])
     expect(existsSync(join(folder, 'dashctl'))).toBe(true)
@@ -820,12 +806,10 @@ describe('commands', () => {
       commit: (row.install as { commit: string }).commit,
     })
     expect(await call('community.setup', { id: 'dash' })).toBe(true)
-    // Where the commands folder goes is a file: no rebuild can work.
     await rm(join(vault, '.holi/state'), { recursive: true, force: true })
     await writeFile(join(vault, '.holi/state'), '')
     await expect(call('community.pin', { id: 'dash' })).resolves.toBeUndefined()
     expect((await linkRunningCommands(vault, deps)).error).toBeTruthy()
-    // The settings tab's row says so.
     const [listed] = await call('community.list')
     expect(listed!.commandsNote).toMatch(/^Its commands could not be linked/)
     await expect(call('community.remove', { id: 'dash' })).resolves.not.toThrow()
@@ -853,13 +837,11 @@ describe('readiness check', () => {
     )
     const { call, deps } = setup()
     await call('community.installFolder', { folder: repoDir })
-    // Off in the vault: not asked.
     expect(await runChecks(vault, deps)).toBe(false)
     await turnOn()
     expect(await runChecks(vault, deps)).toBe(true)
     const [row] = await call('community.list')
     expect(row).toMatchObject({ running: true, check: { ok: false, hint: 'Switch it on' } })
-    // Asked once until asked afresh.
     expect(await runChecks(vault, deps)).toBe(false)
     await writeFile(join(vault, 'switched-on'), '')
     expect((await call('community.check', { id: 'prezzi' })).check).toEqual({ ok: true })
@@ -937,7 +919,6 @@ describe('verbs through holi plugin', () => {
     })
   })
 
-  /** A verb that says what it was given and exits as told. */
   const VERB = `
 const input = require('node:fs').readFileSync(0, 'utf8')
 console.log(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), root: process.env.HOLI_VAULT_ROOT, input }))
@@ -945,7 +926,6 @@ console.error('booked')
 process.exit(process.argv.includes('--taken') ? 3 : 0)
 `
 
-  /** The real \`holi\` script, run without blocking the bridge it asks. */
   const holi = (bin: string, args: string[], input: string) =>
     new Promise<{ stdout: string; stderr: string; code: number }>((resolve) => {
       const child = execFile(
@@ -1010,7 +990,6 @@ process.exit(process.argv.includes('--taken') ? 3 : 0)
       const bin = await installHoliCli(userData)
       const book = ['plugin', 'modelokale', 'book', '--room', "Garage 2's", '--start', '10:00']
 
-      // Installed but off in the vault: refused, and nothing runs.
       const off = await holi(bin, book, '')
       expect(off).toMatchObject({ code: 1, stdout: '' })
       expect(off.stderr).toContain('modelokale does not run in this vault here')
@@ -1154,8 +1133,6 @@ describe('serving', () => {
       call('community.acquire', { path: 'decks/slides.md' }),
     ])
     expect(a.port).not.toBe(b.port)
-    // `q4` as a folder, not two letters: the vault sits under a random temp
-    // directory whose name can hold them.
     expect(await (await fetch(`http://127.0.0.1:${b.port}/`)).text()).not.toMatch(/[\\/]q4[\\/]/)
     await call('community.release', { lease: a.lease })
     await call('community.release', { lease: b.lease })
@@ -1177,7 +1154,6 @@ describe('serving', () => {
       argv: (port: number) => [process.execPath, 'serve.cjs', 'x', '--port', String(port)],
       env: () => ({ ...process.env, HOLI_FILE: 'x' }),
     }
-    // React's StrictMode mounts, unmounts and mounts again at once.
     const first = supervisor.acquire('k', spec)
     await supervisor.release('k')
     const second = supervisor.acquire('k', spec)
@@ -1191,8 +1167,6 @@ describe('serving', () => {
     await supervisor.release('k')
     expect(await canConnect(port)).toBe(false)
     await waitFor(() => pids.every((pid) => !alive(pid)))
-    // Nothing of the first start is left either.
-    // pgrep exits 1 when nothing matches, which is the answer wanted.
     expect(spawnSync('pgrep', ['-f', repoDir]).status).toBe(1)
   })
 

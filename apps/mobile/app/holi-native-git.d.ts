@@ -1,5 +1,4 @@
 /// <reference types="@nativescript/ios" />
-
 declare class HoliNativeGit extends NSObject {
   acquireAtRootBranchUsernamePasswordCancellationCompletion(
     root: string,

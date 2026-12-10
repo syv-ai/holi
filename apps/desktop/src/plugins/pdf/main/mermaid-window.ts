@@ -1,31 +1,9 @@
-/**
- * Mermaid in a hidden window: how a PDF gets its diagrams. **The only file in
- * `pdf/` that imports Electron**, loaded on the first note that has one.
- *
- * Mermaid lays text out with the DOM, so main draws in a `BrowserWindow` that
- * is never shown. It loads mermaid's own bundle from the app's dependencies,
- * never a CDN; it is sandboxed, has no preload and no Node, cannot navigate or
- * open windows, every request it makes is cancelled and every permission it
- * asks for is denied, so a diagram from a
- * collaborator or the agent can only draw. Mermaid keeps its strict security
- * level, as in the editor.
- *
- * One window, reused while PDFs are being made and closed after a minute
- * idle; the plugin closes it when it stops. Diagrams draw one at a time, and
- * one that hangs closes the window and comes back as an error, so the next
- * starts clean.
- *
- * PDFs are always light: mermaid's `default` theme. Labels are SVG text, not
- * HTML in a `foreignObject`, which Typst's SVG reader does not draw.
- */
 import { BrowserWindow } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import type { Diagram, DrawDiagrams } from './mermaid'
 
-/** How long the window stays open after its last diagram. */
 const IDLE_MS = 60_000
-/** How long one diagram may take. */
 const DIAGRAM_MS = 15_000
 
 const CONFIG = {
@@ -38,7 +16,6 @@ const CONFIG = {
 
 export interface MermaidWindow {
   draw: DrawDiagrams
-  /** Closes the window for good: a draw after this gets errors, not a window. */
   close(): void
 }
 
@@ -48,7 +25,6 @@ export function createMermaidWindow(): MermaidWindow {
   let idle: ReturnType<typeof setTimeout> | null = null
   let queue: Promise<unknown> = Promise.resolve()
   let seq = 0
-  // Set by the plugin's stop: a draw still queued must not reopen the window.
   let stopped = false
 
   const close = (): void => {
@@ -71,10 +47,7 @@ export function createMermaidWindow(): MermaidWindow {
           sandbox: true,
           contextIsolation: true,
           nodeIntegration: false,
-          // An in-memory session of its own: nothing it does reaches the app's.
           partition: 'holi-mermaid',
-          // A hidden window's timers are throttled by default; mermaid's
-          // layout waits on some.
           backgroundThrottling: false,
           spellcheck: false,
         },
@@ -83,7 +56,6 @@ export function createMermaidWindow(): MermaidWindow {
       session.webRequest.onBeforeRequest((details, answer) => {
         answer({ cancel: !details.url.startsWith('about:') })
       })
-      // A diagram needs no camera, notifications or anything else asked for.
       session.setPermissionRequestHandler((_wc, _permission, answer) => answer(false))
       session.setPermissionCheckHandler(() => false)
       w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
@@ -160,7 +132,6 @@ export function createMermaidWindow(): MermaidWindow {
   }
 
   return {
-    // One PDF's diagrams at a time, in the order they were asked for.
     draw: (sources) => {
       const run = queue.then(() => drawAll(sources))
       queue = run.catch(() => undefined)

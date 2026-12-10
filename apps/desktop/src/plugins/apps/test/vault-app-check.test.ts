@@ -1,12 +1,3 @@
-/**
- * The PostToolUse validator, driven as a real process.
- *
- * It is a `.mjs` shipped in the binary and run by Claude Code, so the only
- * honest test is the one that spawns it and reads what it says. The property
- * that matters most is the negative one: it must be **silent** on a correct
- * write. A hook that talks every time is a hook the agent learns to ignore,
- * and then it is not a feedback loop, it is noise.
- */
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -23,7 +14,6 @@ interface Run {
   code: number | null
 }
 
-/** Bare `node` is broken in this environment — spawn the running interpreter. */
 function runHook(payload: unknown, env: Record<string, string> = {}): Promise<Run> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [HOOK], {
@@ -49,7 +39,6 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
 })
 
-/** Write a file into an app and report it as a `Write` the agent just made. */
 async function wrote(rel: string, content: string, env: Record<string, string> = {}): Promise<Run> {
   const abs = join(root, 'Team', rel)
   await mkdir(join(abs, '..'), { recursive: true })
@@ -57,7 +46,6 @@ async function wrote(rel: string, content: string, env: Record<string, string> =
   return runHook({ cwd: root, tool_name: 'Write', tool_input: { file_path: abs, content } }, env)
 }
 
-/** The advisory text the hook produced, or '' when it stayed quiet. */
 function said(run: Run): string {
   if (run.stdout.trim() === '') return ''
   const parsed = JSON.parse(run.stdout) as {
@@ -68,7 +56,6 @@ function said(run: Run): string {
 
 const FINISHED = ''
 
-/** An app that is finished, so registration never becomes the reported problem. */
 async function finished(name = 'retro'): Promise<void> {
   const dir = join(root, 'Team', `${name}.app`)
   await mkdir(dir, { recursive: true })
@@ -228,16 +215,12 @@ describe('registration', () => {
   })
 
   it('does not nag about a manifest before there is an entry document', async () => {
-    // Mid-authoring: the app has one file so far. Registration is not yet a
-    // problem, and saying so on the first write is the noise that gets a hook
-    // ignored.
     await mkdir(join(root, 'Team/retro.app'), { recursive: true })
     expect(said(await wrote('retro.app/app.js', 'const a = 1\n'))).toBe('')
   })
 })
 
 describe('a record written by hand', () => {
-  /** A stand-in `holi` that answers `store check` and notes what it was asked. */
   async function fakeHoli(answer: string): Promise<{ bin: string; asked: string }> {
     const bin = join(root, 'fake-holi')
     const asked = join(root, 'asked.txt')

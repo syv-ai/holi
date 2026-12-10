@@ -1,6 +1,3 @@
-/** Every meeting in the vault, newest first; one opens with its minutes,
- *  transcript and tasks, which stay actionable after the meeting. Each has
- *  a menu, on hover or focus, to rename or delete it (`meeting-actions.tsx`). */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { AudioLines } from 'lucide-react'
 import { useState } from 'react'
@@ -13,7 +10,6 @@ import { MeetingMenu, TitleEditor } from './meeting-actions'
 import { TASK_NAME, TASKS_NAME } from './names'
 import { loadMeetingsAtom, meetingsAtom, meetingsErrorAtom, shownMeetingIdAtom } from './state'
 
-/** The phases worth a word beside a meeting's title. */
 const PHASE_BADGE: Partial<Record<MeetingPhase, string>> = {
   recording: 'Recording',
   finishing: 'Finishing',

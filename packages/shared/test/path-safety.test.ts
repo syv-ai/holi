@@ -56,8 +56,6 @@ describe('isKeepFile (folder marker)', () => {
 
 describe('isVaultConfigPath (config-conflict prominence)', () => {
   it('matches exactly the shared, committed config files', () => {
-    // A conflict in these can leave the vault misconfigured while it lasts —
-    // `features/vaults-sync.md` gives them a louder banner.
     for (const p of VAULT_CONFIG_FILES) {
       expect(isVaultConfigPath(p)).toBe(true)
     }
@@ -100,9 +98,6 @@ describe('vaultRelPath (pure lexical validation)', () => {
     expect(() => vaultRelPath('C:/windows/system32')).toThrow(PathSafetyError)
     expect(() => vaultRelPath('C:\\windows')).toThrow(PathSafetyError)
     expect(() => vaultRelPath('\\\\server\\share')).toThrow(PathSafetyError)
-    // Backslash is rejected outright: on Windows it is a separator (so `a\\..\\b`
-    // would smuggle traversal past `/`-based checks), and in vault paths the
-    // canonical separator is `/`.
     expect(() => vaultRelPath('notes\\draft.md')).toThrow(PathSafetyError)
   })
 
@@ -132,10 +127,6 @@ describe('vaultRelPath (pure lexical validation)', () => {
 })
 
 describe('LOCAL_ONLY_IGNORE_LINES', () => {
-  /** A minimal gitignore matcher, covering only the forms this constant uses.
-   *  Enough to prove the lines and the predicate agree. A pattern with no
-   *  slash matches any segment, a directory included, and ignoring a
-   *  directory ignores everything under it. */
   const ignoredBy = (lines: readonly string[], path: string) =>
     lines.some((line) => {
       const segments = path.split('/')
@@ -150,9 +141,6 @@ describe('LOCAL_ONLY_IGNORE_LINES', () => {
     })
 
   it('ignores exactly what isLocalOnlyPath refuses to treat as vault content', () => {
-    // These two must not drift. `commitAll` runs `git add -A` and git knows
-    // nothing about isLocalOnlyPath, so a line missing here publishes a
-    // machine-local file to every collaborator.
     for (const path of [
       'USER.local.md',
       '.holi/settings/app.local.yaml',
@@ -166,8 +154,6 @@ describe('LOCAL_ONLY_IGNORE_LINES', () => {
   })
 
   it('treats everything under a .local. folder as local, as git does', () => {
-    // A personal app is `Name.local.app`: its files carry no marker of their
-    // own, and `*.local.*` already ignores the folder they sit in.
     for (const path of ['Home.local.app', 'Home.local.app/index.html', 'a/x.local.d/y.md']) {
       expect(isLocalOnlyPath(path)).toBe(true)
       expect(ignoredBy(LOCAL_ONLY_IGNORE_LINES, path)).toBe(true)
@@ -193,8 +179,6 @@ describe('LOCAL_ONLY_IGNORE_LINES', () => {
   })
 
   it('does not ignore ordinary vault content — incl. a bare USER.md (local-ness is read off the path)', () => {
-    // USER.md is no longer special-cased: a synced-looking name IS synced. The
-    // personal model lives at USER.local.md, whose name declares its locality.
     for (const path of [
       'AGENTS.md',
       'MEMORY.md',
@@ -225,20 +209,15 @@ describe('isAgentSurfacePath (what a vault app may never touch)', () => {
   })
 
   it('matches everything under .claude/ — settings, hooks and skills alike', () => {
-    // `.claude/hooks/google-send-gate.mjs` IS the mail send gate, so a readable
-    // or writable agent surface is an app escalating to the agent.
     expect(isAgentSurfacePath('.claude/settings.json')).toBe(true)
     expect(isAgentSurfacePath('.claude/hooks/google-send-gate.mjs')).toBe(true)
     expect(isAgentSurfacePath('.claude/skills/theme/SKILL.md')).toBe(true)
   })
 
   it('matches everything under .holi/memory/ — MEMORY.md subdivided is still memory', () => {
-    // A vault app hosts untrusted code, and what the user told the
-    // assistant does not become readable by spreading it over more files.
     expect(isAgentSurfacePath('.holi/memory/shell-quirks.md')).toBe(true)
     expect(isAgentSurfacePath('.holi/memory/people/ada.md')).toBe(true)
     expect(isAgentSurfacePath('.holi/memory/index.md')).toBe(true)
-    // A personal one is refused for a second reason on top of this one.
     expect(isAgentSurfacePath('.holi/memory/salary.local.md')).toBe(true)
   })
 
@@ -249,12 +228,9 @@ describe('isAgentSurfacePath (what a vault app may never touch)', () => {
   })
 
   it('is an exact match at the root, so a same-named note elsewhere is ordinary content', () => {
-    // The same rule isVaultConfigPath follows: `notes/AGENTS.md` is a note a
-    // human wrote about agents, not the file the agent loads.
     expect(isAgentSurfacePath('notes/AGENTS.md')).toBe(false)
     expect(isAgentSurfacePath('agents.md')).toBe(false)
     expect(isAgentSurfacePath('inbox.md')).toBe(false)
-    // `.holi/memory/` is a PREFIX, so the same courtesy applies one level down.
     expect(isAgentSurfacePath('notes/memory/x.md')).toBe(false)
     expect(isAgentSurfacePath('memory.md')).toBe(false)
   })
@@ -266,10 +242,6 @@ describe('isAgentSurfacePath (what a vault app may never touch)', () => {
   })
 
   it('leaves git hooks out — they are not vault content', () => {
-    // Holi's pre-commit lives in `.git/hooks/`, which is never committed and
-    // never listed by the vault store, so an app cannot reach it at all. The
-    // rule would be needed for a hook seeded into the tracked tree, which is
-    // one of the reasons there isn't one.
     expect(isAgentSurfacePath('.holi/git-hooks/pre-commit')).toBe(false)
   })
 })

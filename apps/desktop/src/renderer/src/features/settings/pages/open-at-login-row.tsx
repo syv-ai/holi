@@ -1,4 +1,3 @@
-/** The open-at-login switch on the Updates page. */
 import { useEffect, useState } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { trpc } from '@/lib/trpc'

@@ -168,7 +168,6 @@ const SCRIPT_EVENTS = [
 const SCRIPT = `console.log(${JSON.stringify(SCRIPT_EVENTS)})`
 
 async function rig(options: Partial<JobsDeps> = {}, durableOwnership = false) {
-  // Copy-back uses canonical paths. Match those even when TMPDIR is a symlink.
   const dir = await mkdtemp(join(await realpath(tmpdir()), 'holi-finalization-'))
   roots.push(dir)
   const root = join(dir, 'vault')
@@ -216,14 +215,12 @@ async function rig(options: Partial<JobsDeps> = {}, durableOwnership = false) {
     return result.sessionId
   }
   const idle = async (scratch = false) => {
-    // The real lease runs its TERM-to-KILL grace before a turn can settle.
     if (!scratch) await vi.waitFor(() => expect(endedTurns).toBeGreaterThan(0), { timeout: 5_000 })
     await vi.waitFor(
       () =>
         expect(jobs.sessions()[0]).toMatchObject({ state: 'idle', outcome: expect.any(String) }),
       { timeout: 5_000 },
     )
-    // The row precedes the last settlement microtasks.
     await tick()
   }
   return { jobs, provider, root, scratchRoot, start, idle, dir, tracked }
@@ -277,8 +274,6 @@ it('keeps the first retirement timeout after late deletion without unindexing or
   await expect(t.jobs.stop(id)).rejects.toBe(timeout)
   await access(state)
 
-  // The in-flight removal can finish. It must not proceed to the PID or
-  // caller receipts, retire the durable ownership link, or remove the row.
   gate.release()
   await Promise.all([...native.operations])
   await tick()
@@ -329,7 +324,6 @@ it.each(['new', 'known', 'competing'] as const)(
   'cancels %s copy publication after awaited temporary-file preparation',
   async (kind) => {
     const t = await rig()
-    // Join initial sweep before creating any fixture under the scratch namespace.
     const id = await t.start()
     await t.idle()
     await t.jobs.stop(id)
@@ -371,8 +365,6 @@ it.each(['null', 'throw', 'spawn'] as const)(
     drains.push(async () => cleanup.resolve())
     if (mode === 'spawn') {
       const original = t.tracked.spawn
-      // Use the real leased adapter for the first turn only. The follow-up
-      // simulates a native spawn refusal (with no started child).
       const refused = vi.spyOn(t.tracked, 'spawn').mockImplementationOnce(original)
       refused.mockImplementation(() => {
         throw spawnError
@@ -396,8 +388,6 @@ it.each(['null', 'throw', 'spawn'] as const)(
     t.jobs.message(id, 'follow up')
     if (process.platform === 'win32') cleanup.resolve()
     if (mode === 'spawn' && process.platform !== 'win32') {
-      // Joining cancellation is necessary, but the synchronous adapter throw
-      // never proved nonlaunch. A successful cancellation is not a launch receipt.
       const stopping = t.jobs.stop(id)
       const settled = vi.fn()
       void stopping.then(settled, settled)
@@ -667,7 +657,6 @@ it('joins host work but not an unresponsive Windows child after the Stop deadlin
   expect(left).toBe(false)
   gate.resolve()
   expect(await leave).toBe(failure)
-  // Actual proof and EOF may come later, but this retired host must not write.
   a.finish()
   await tick()
   expect(a.kill).toHaveBeenCalledTimes(1)
@@ -772,8 +761,6 @@ it('publishes a fresh Windows marker for a follow-up and refuses to spawn when s
     await t.idle()
 
     const next = hold('marker-sync', ([path]) => basename(String(path)) !== previous)
-    // The idle outcome is published before marker removal. A follow-up can
-    // be admitted only after that finalization has actually completed.
     await vi.waitFor(() => t.jobs.message(id, 'follow up'))
     await next.entered
     const names = await readdir(t.scratchRoot)
@@ -792,7 +779,6 @@ it('publishes a fresh Windows marker for a follow-up and refuses to spawn when s
     await t.jobs.leave()
   } finally {
     first.release()
-    // Settle fake output and control even if a preceding assertion failed.
     await launching.catch(() => {})
     child.stdout.end()
     child.stderr.end()
@@ -986,7 +972,6 @@ it.each(['session', 'sign-in'] as const)(
     const t = await ptyRig()
     const started = await t.sessions.start('codex', {}, () => true)
     if (!started.ok) throw new Error(started.message)
-    // A second provider bypasses the first provider\'s already configured cache.
     t.provider.id = 'fixture-other'
     const gate = deferred()
     const entered = deferred()
@@ -1080,7 +1065,6 @@ it('does not acknowledge or retry a terminal close rejected before public exit',
 
 async function fencedRig(options: Pick<JobsDeps, 'beforePublish'> = {}) {
   const t = await rig(options)
-  // Use the real copy-back rules, without leaving a job process alive.
   await t.jobs.leave()
   const scratchRoot = join(t.dir, 'fenced')
   const provider: AgentProvider = {
@@ -1243,7 +1227,6 @@ function holdCopyBack(afterMove: boolean) {
   return {
     beforePublish,
     async wait() {
-      // Fail at the missing seam instead of awaiting an unreachable gate indefinitely.
       await vi.waitFor(
         () => {
           if (staged) expect(staged.calls()).toBe(1)
@@ -1386,7 +1369,6 @@ it.each(['readFile', 'close'] as const)(
     })
     const t = await rig({
       beforePublish: async (rel) => {
-        // The original was moved aside. A competing writer takes the now-free name.
         await writeFile(join(t.root, rel), 'competing version', { flag: 'wx' })
         native.previousFailure = { method, fail }
       },
@@ -1460,7 +1442,6 @@ it.each(['pending', 'failed'] as const)(
     })
     await tick()
     await tick()
-    // Settle normal promise work without advancing any teardown deadline.
     expect(stopped).toBe(true)
     expect(await stopB).toEqual({ ok: true })
     expect(t.sessions.has(b.sessionId)).toBe(false)
@@ -1469,7 +1450,6 @@ it.each(['pending', 'failed'] as const)(
       const settled = vi.fn()
       void leaving.then(settled, settled)
       await vi.advanceTimersByTimeAsync(5_001)
-      // This terminal adapter models the authoritative close settlement.
       expect(settled).not.toHaveBeenCalled()
       gate.resolve()
       await leaving

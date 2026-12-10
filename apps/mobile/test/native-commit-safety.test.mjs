@@ -246,8 +246,6 @@ native('an eligible native fast-forward waits for a commit before any journal ex
     const loopback = 'https://127.0.0.1:1/fixture/vault.git'
     await git('branch', '-m', 'main')
     await git('config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main')
-    // This case exercises native exclusion, not dirty-checkout refusal. Other
-    // cases keep historically protected content unreadable and untouched.
     await git('restore', '--', '.')
     const selected = { ...fixture, branch: 'main' }
     const target = (
@@ -268,9 +266,6 @@ native('an eligible native fast-forward waits for a commit before any journal ex
     const attempt = await runNativeCommit(binary, selected, metadata, {
       checkpoint: { mode: 'hold', phase: 'commit-prepared' },
       async onLine() {
-        // Both adapters use real managed identity checks. Switch the disposable
-        // repo back to the integration host's offline endpoint and restore its
-        // tracked content so the only blocker is the native mutation lease.
         await git('remote', 'set-url', 'origin', loopback)
         await git('restore', '--', 'note.md')
         const before = await snapshotCommitFixture(fixture.root)

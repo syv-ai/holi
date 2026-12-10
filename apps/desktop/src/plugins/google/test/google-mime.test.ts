@@ -1,20 +1,8 @@
-/**
- * RFC-822 assembly — the pure half of sending mail, and the half that is
- * easiest to get silently wrong.
- *
- * Every case here is a bug that a naive fake would have passed. A reply with
- * `In-Reply-To` and no `References` sends fine, returns an id, and lands as a
- * new thread. A subject with `æøå` sends fine and arrives as mojibake. Plain
- * base64 instead of base64url is rejected by Gmail, but only at the point where
- * a human is waiting for the mail to go.
- */
 import { describe, expect, it } from 'vitest'
 import { buildRfc822, toBase64Url } from '../main/mime'
 
 const BASE = { to: ['ada@syv.ai'], subject: 'Q2 budget', body: 'Here it is.' }
 
-/** Headers, as a lookup. Header names are case-insensitive and folded lines
- *  are unfolded with the whitespace RFC 5322 assigns them. */
 function headersOf(raw: string): Record<string, string> {
   const [head] = raw.split('\r\n\r\n')
   const unfolded = head!.replace(/\r\n[ \t]+/g, ' ')
@@ -26,15 +14,6 @@ function headersOf(raw: string): Record<string, string> {
   return out
 }
 
-/**
- * The text a reader ends up with.
- *
- * The text parts are base64 on the wire — see `textBody`, where that is what
- * keeps a long paragraph under the 998-octet line limit — and Gmail decodes the
- * transfer encoding before anything reads a part. So these tests assert the
- * decoded text, which is the thing that has to be right, rather than the wire
- * form, which is an encoding detail.
- */
 function decodeText(content: string): string {
   return Buffer.from(content.replace(/\r\n/g, ''), 'base64').toString('utf8')
 }
@@ -43,7 +22,6 @@ function bodyOf(raw: string): string {
   return decodeText(raw.split('\r\n\r\n').slice(1).join('\r\n\r\n'))
 }
 
-/** A part's decoded content, given the whole part (headers included). */
 function partBodyOf(part: string): string {
   return decodeText(part.split('\r\n\r\n').slice(1).join('\r\n\r\n'))
 }
@@ -55,12 +33,10 @@ describe('buildRfc822', () => {
 
     expect(h.to).toBe('ada@syv.ai')
     expect(h.subject).toBe('Q2 budget')
-    expect(bodyOf(raw)).toBe('Here it is.') // decoded — see `decodeText`
+    expect(bodyOf(raw)).toBe('Here it is.')
   })
 
   it('separates headers with CRLF, not bare newlines', () => {
-    // `\n` alone is out of spec. Some servers accept it; the ones that do not
-    // reject the whole message.
     const raw = buildRfc822(BASE)
 
     expect(raw).toContain('\r\n')
@@ -83,8 +59,6 @@ describe('buildRfc822', () => {
     ).toThrow(/newline/i)
   })
 
-  // The one that matters most. With In-Reply-To alone, Gmail starts a NEW
-  // thread — and every assertion short of reading both headers passes anyway.
   it('carries In-Reply-To AND References on a reply', () => {
     const raw = buildRfc822({
       ...BASE,
@@ -107,13 +81,11 @@ describe('buildRfc822', () => {
   })
 
   it('encodes a non-ASCII subject as an RFC 2047 word', () => {
-    // A raw `æ` in a header is not legal and does not survive every hop.
     const raw = buildRfc822({ ...BASE, subject: 'Møde på tirsdag' })
     const h = headersOf(raw)
 
     expect(h.subject).toMatch(/^=\?UTF-8\?B\?.+\?=$/)
     expect(h.subject).not.toContain('ø')
-    // and it round-trips
     const encoded = h.subject!.replace(/^=\?UTF-8\?B\?/, '').replace(/\?=$/, '')
     expect(Buffer.from(encoded, 'base64').toString('utf8')).toBe('Møde på tirsdag')
   })
@@ -122,8 +94,6 @@ describe('buildRfc822', () => {
     expect(headersOf(buildRfc822(BASE)).subject).toBe('Q2 budget')
   })
 
-  // The agent composes these strings out of user prose. A newline in a subject
-  // is how you smuggle a Bcc header into someone else's message.
   it('rejects a newline in a header rather than sanitising it', () => {
     expect(() => buildRfc822({ ...BASE, subject: 'Hi\r\nBcc: eve@evil.example' })).toThrow(
       /newline/i,
@@ -139,16 +109,11 @@ describe('buildRfc822', () => {
   })
 })
 
-/**
- * A generator that hands out fixed boundaries in order, so a test can assert
- * where each one landed. The real one is crypto-random and unassertable.
- */
 function fixedBoundaries(...names: string[]): () => string {
   let next = 0
   return () => names[next++] ?? `exhausted-${next}`
 }
 
-/** The block between two `--boundary` delimiters, by index. */
 function partsOf(raw: string, boundary: string): string[] {
   return raw
     .split(`--${boundary}`)
@@ -157,8 +122,6 @@ function partsOf(raw: string, boundary: string): string[] {
 }
 
 describe('buildRfc822 — the marker', () => {
-  // Written unconditionally, because the agent's plain-text sends are markdown
-  // too. It is what makes a draft the agent wrote editable in Holi's composer.
   it('writes X-Holi-Source on a single-part message', () => {
     expect(headersOf(buildRfc822(BASE))['x-holi-source']).toBe('markdown')
   })
@@ -181,12 +144,6 @@ describe('buildRfc822 — the marker', () => {
 })
 
 describe('buildRfc822 — single part, unchanged', () => {
-  /**
-   * The agent's `holi google send` still takes this path, so its shape is
-   * pinned byte for byte. The one difference from before the composer landed is
-   * the `X-Holi-Source` line; everything else — order, spelling, CRLF, the blank
-   * line before the body — is asserted here rather than described.
-   */
   it('is byte-exact when neither html nor attachments are supplied', () => {
     expect(buildRfc822(BASE)).toBe(
       [
@@ -203,8 +160,6 @@ describe('buildRfc822 — single part, unchanged', () => {
   })
 
   it('takes the single-part path when attachments is present but empty', () => {
-    // A forward of a message that had none. An empty multipart/mixed is legal
-    // and displays as a message with a mysterious missing attachment.
     expect(buildRfc822({ ...BASE, attachments: [] })).toBe(buildRfc822(BASE))
   })
 })
@@ -216,13 +171,9 @@ describe('buildRfc822 — multipart/alternative', () => {
     const h = headersOf(buildRfc822(MAIL, fixedBoundaries('ALT')))
 
     expect(h['content-type']).toBe('multipart/alternative; boundary="ALT"')
-    // The top-level Content-Transfer-Encoding of a multipart message is 7bit;
-    // 8bit belongs on the leaf parts, and a multipart is not itself encoded.
     expect(h['content-transfer-encoding']).toBe('7bit')
   })
 
-  // Reversed, every client that prefers the LAST acceptable part shows the
-  // plain text — which is the whole feature silently not working.
   it('puts text/plain before text/html', () => {
     const parts = partsOf(buildRfc822(MAIL, fixedBoundaries('ALT')), 'ALT')
 
@@ -257,9 +208,6 @@ describe('buildRfc822 — multipart/alternative', () => {
   })
 
   it('regenerates a boundary that occurs in a part, rather than hoping', () => {
-    // A quoted parent that itself contains a MIME delimiter is not exotic —
-    // forwarding a forward produces one. The collision truncates the message at
-    // the point of the collision, and only the recipient ever sees it.
     const raw = buildRfc822(
       { ...MAIL, body: 'delimiters: --COLLIDE and --ALSO-COLLIDE, apparently' },
       fixedBoundaries('COLLIDE', 'ALSO-COLLIDE', 'SAFE'),
@@ -270,30 +218,17 @@ describe('buildRfc822 — multipart/alternative', () => {
   })
 
   it('rejects an empty html part when there was body text to render', () => {
-    // A render that produced nothing from prose that exists is a bug upstream,
-    // and it reaches the recipient as a blank message. Caught here because this
-    // is the last place that sees both halves.
     expect(() => buildRfc822({ ...BASE, html: '' })).toThrow(/html/i)
   })
 
   it('sends an empty message as a single part rather than refusing it', () => {
-    // An empty body is allowed to send, so `renderMailMarkdown('')`
-    // returning '' is not the bug above — there was nothing to render.
     const raw = buildRfc822({ ...BASE, body: '', html: '' })
 
     expect(headersOf(raw)['content-type']).toBe('text/plain; charset="UTF-8"')
   })
 
-  /**
-   * RFC 5322 caps a line at 998 octets, and `wrapBase64` exists because a
-   * longer one "is refused outright by some servers and silently truncated by
-   * others". The text parts had no equivalent: the composer wraps visually
-   * rather than inserting newlines, so a paragraph is one logical line, and
-   * `marked` emits it as a single `<p>…</p>`. A long paragraph is ordinary
-   * writing, not an exotic input.
-   */
   it('emits no line over 998 octets, however long the paragraph', () => {
-    const paragraph = 'ni har en meget lang sætning her — '.repeat(80) // ~2.8kB, and non-ASCII
+    const paragraph = 'ni har en meget lang sætning her — '.repeat(80)
     const raw = buildRfc822({ ...BASE, body: paragraph, html: `<p>${paragraph}</p>` })
 
     for (const line of raw.split('\r\n')) {
@@ -302,10 +237,6 @@ describe('buildRfc822 — multipart/alternative', () => {
   })
 
   it('treats a whitespace-only body as empty rather than as a failed render', () => {
-    // `marked` renders '   ' to '', which is not the bug above — there was no
-    // prose to render. Comparing the untrimmed body made a stray space or a
-    // stray newline throw, so every autosave failed with an internal message
-    // and Send surfaced the same raw error.
     for (const body of ['   ', '\t', '\n\n']) {
       expect(() => buildRfc822({ ...BASE, body, html: '' })).not.toThrow()
     }
@@ -392,8 +323,6 @@ describe('buildRfc822 — multipart/mixed', () => {
   })
 
   it('wraps base64 at 76 columns', () => {
-    // Some servers reject a line over 998 octets outright; others silently
-    // truncate. Either way the recipient gets a file that will not open.
     const long = { ...PDF, data: 'A'.repeat(500) }
     const attachment = partsOf(
       buildRfc822({ ...MAIL, attachments: [long] }, fixedBoundaries('ALT', 'MIX')),
@@ -424,8 +353,6 @@ describe('buildRfc822 — multipart/mixed', () => {
   })
 
   it('rejects a newline smuggled through a filename', () => {
-    // The same hole as a subject, reached through a different door — and this
-    // one arrives from a forwarded message's headers, not from the user.
     expect(() =>
       buildRfc822({ ...MAIL, attachments: [{ ...PDF, filename: 'a"\r\nBcc: eve@evil.example' }] }),
     ).toThrow(/newline/i)
@@ -434,7 +361,6 @@ describe('buildRfc822 — multipart/mixed', () => {
 
 describe('toBase64Url', () => {
   it('uses the URL alphabet and drops the padding', () => {
-    // Chosen so standard base64 produces both a '+' and a '/', plus padding.
     const text = 'ÿï¾'
 
     const out = toBase64Url(text)
@@ -451,7 +377,6 @@ describe('toBase64Url', () => {
   })
 
   it('encodes non-ASCII as UTF-8 bytes, not as code units', () => {
-    // 'ø' is two bytes in UTF-8. Encoding via latin1/charCode loses it.
     const decoded = Buffer.from(toBase64Url('ø'), 'base64url')
 
     expect([...decoded]).toEqual([0xc3, 0xb8])

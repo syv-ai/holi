@@ -8,10 +8,7 @@ const exec = promisify(execFile)
 const preparations = new Map<string, Promise<void>>()
 type IndexEntry = { mode: string; oid: string; stage: number; path: string }
 
-/** Prepare one managed clone before any seed, scan, watcher or runtime sees it. */
 export async function prepareManagedClone(root: string): Promise<void> {
-  // Resolve physical identity before queue admission so symlink and filesystem
-  // case aliases cannot prepare the same clone concurrently.
   const key = await realpath(root)
   const previous = preparations.get(key) ?? Promise.resolve()
   const run = previous.then(() => prepare(key))
@@ -39,9 +36,6 @@ async function git(root: string, args: string[], input?: Buffer): Promise<Buffer
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
     child.stderr.on('data', (chunk: Buffer) => stderr.push(chunk))
     child.once('error', reject)
-    // Git may reject the input before the producer finishes writing (for
-    // example, a large path list against a malformed repository). Consume EPIPE;
-    // the close handler below reports Git's actual failure.
     child.stdin.on('error', () => {})
     child.once('close', (code) => {
       if (code === 0) resolveOutput(Buffer.concat(stdout))
@@ -106,14 +100,10 @@ async function rawBlobs(root: string, oids: readonly string[]): Promise<Map<stri
 }
 
 async function prepare(root: string): Promise<void> {
-  // A failed local config write is fatal: future Git operations must not convert
-  // these files back to CRLF.
   await git(root, ['config', '--local', 'core.autocrlf', 'false'])
   try {
     await git(root, ['rev-parse', '--verify', 'HEAD'])
   } catch (error) {
-    // A freshly cloned, empty GitHub repository has an unborn branch. There are
-    // no tracked files yet; config is the only preparation it needs.
     await git(root, ['symbolic-ref', '--quiet', 'HEAD']).catch(() => {
       throw error
     })
@@ -181,8 +171,6 @@ async function prepare(root: string): Promise<void> {
     if (worktree === null || !containsCrLf(worktree) || hasNul(worktree)) continue
     candidates.push({ entry, file, worktree, attributes })
   }
-  // Only potential text conversions need their index blobs. Asset-heavy vaults
-  // must not load every tracked image or PDF into memory on each cold open.
   const blobs = await rawBlobs(root, [...new Set(candidates.map(({ entry }) => entry.oid))])
   for (const { entry, file, worktree, attributes } of candidates) {
     const blob = blobs.get(entry.oid)!
@@ -262,8 +250,6 @@ async function refresh(
   original: Buffer,
   attributes: Map<string, string> | undefined,
 ): Promise<void> {
-  // Re-read all mutable evidence immediately before replacement. A new edit,
-  // staging operation, conflict or symlink causes this candidate to be skipped.
   const [index, staged, unmerged, currentPath] = await Promise.all([
     git(root, ['ls-files', '--stage', '-z']),
     git(root, ['diff-index', '--cached', '--name-only', '-z', 'HEAD']),
@@ -309,8 +295,6 @@ async function refresh(
     await handle.writeFile(blob)
     await handle.chmod(info.mode & 0o777)
     await handle.close()
-    // Validate attributes before the final plumbing and filesystem snapshot.
-    // No Git subprocess may run after the last read of the user's file.
     const latestAttrs = await git(root, [
       'check-attr',
       '-z',
@@ -349,8 +333,6 @@ async function refresh(
       currentEntry.oid !== entry.oid
     )
       return
-    // Re-check path safety after the slower Git plumbing, then inspect the
-    // identity and bytes without awaiting another Git subprocess.
     const latest = await safeRegularPath(root, entry.path)
     if (latest !== file) return
     const latestInfo = await lstat(file)

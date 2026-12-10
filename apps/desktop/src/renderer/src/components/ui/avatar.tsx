@@ -9,7 +9,6 @@ function Avatar({
   ...props
 }: React.ComponentProps<typeof AvatarPrimitive.Root> & {
   size?: "default" | "sm" | "lg"
-  /** `square` rounds the corners instead of the whole face, for a vault or an org. */
   shape?: "circle" | "square"
 }) {
   return (

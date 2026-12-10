@@ -1,5 +1,3 @@
-// A credential-free process standing in for Codex, not for Holi's hosts.
-// It uses only its supplied cwd/home, and stays alive until the test releases it.
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -15,7 +13,6 @@ const lines = createInterface({ input: process.stdin })
 process.stdout.write('fixture-ready\n')
 for await (const line of lines) {
   if (line !== 'finish') continue
-  // A second vault's startup/teardown must not remove or replace either.
   if ((await readFile('input.md', 'utf8')) !== input) throw new Error('input was replaced')
   if (home && (await readFile(join(home, 'config.toml'), 'utf8')) !== config)
     throw new Error('config was replaced')

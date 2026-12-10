@@ -1,14 +1,3 @@
-/**
- * What you *do* to the vault's assistant: open the agents list, open a
- * session, start one, send one an ask, stop, restart or copy it.
- *
- * Separate from `state/agent.ts` (what the assistant *is*) because these need
- * the terminal geometry and the workspace, and a third module keeps
- * `agent.ts` free of both.
- *
- * **Every window lands through one of the landing helpers**: its tab comes
- * forward and its terminal takes the keyboard.
- */
 import { atom, type Getter, type Setter } from 'jotai'
 import { agentCap } from '../agent-cap'
 import { focusSessionTerminal } from '../lib/session-terminals'
@@ -31,21 +20,14 @@ import {
 import { newSessionProviderAtom } from './providers'
 import { agentsViewAtom, viewTerminalsAtom } from './agents-view'
 
-/** What an action answers: done, or why not, in words the caller can print. */
 export type AgentResult =
   { ok: true } | { ok: false; message: string; cleanupUnconfirmed?: true; sessionId?: string }
 
-/** Show a terminal's tab and give it the keyboard. A miss on the focus is
- *  fine: a terminal not built yet focuses itself when it is. */
 function land(set: Setter, terminalId: string): void {
-  // Deduped by id: two views over one PTY would both be attached to it.
   set(openSurfaceAtom, AGENT_SURFACE, terminalId)
   focusSessionTerminal(terminalId)
 }
 
-/** Land session-owned PTYs on the shell's canonical session tab. A surface
- *  tab would mount a second xterm for the same terminal and replace its output
- *  registry handle while the retained session tab was parked. */
 function canonicalTerminalFor(get: Getter, sessionId: string): string | null {
   const terminalId = get(viewTerminalsAtom)[sessionId]
   if (terminalId === undefined) return null
@@ -71,7 +53,6 @@ const geometry = (get: Getter) => get(agentGeometryAtom)
 
 const NO_VAULT = { ok: false as const, message: 'No vault is open.' }
 
-/** Run `call` against the open vault, or answer that there is none. */
 function inVault<R>(
   get: Getter,
   call: (remote: string) => Promise<R>,
@@ -80,12 +61,6 @@ function inVault<R>(
   return remote === null ? Promise.resolve(NO_VAULT) : call(remote)
 }
 
-/**
- * Open overview, in an agent tab's bar: a **new** agents list every time. The
- * tab it sits in may itself be the list Holi opened, since `←` and Enter move
- * a terminal between the list and a session, so reusing one would only ever
- * bring you back to where you are.
- */
 export const openOverviewAtom = atom(null, async (get, set): Promise<AgentResult> => {
   const res = await inVault(get, (remote) => agentCap.open(remote, geometry(get)))
   if (!res.ok) return res
@@ -93,11 +68,6 @@ export const openOverviewAtom = atom(null, async (get, set): Promise<AgentResult
   return { ok: true }
 })
 
-/**
- * A conversation in a terminal of its own, by Claude Code's id for it:
- * `claude --resume <id> --fork-session`, a copy, so it never fights the
- * session's own process for the conversation.
- */
 export const openConversationTerminalAtom = atom(
   null,
   async (get, set, conversationId: string): Promise<AgentResult> => {
@@ -110,18 +80,9 @@ export const openConversationTerminalAtom = atom(
   },
 )
 
-/**
- * One session, from a sidebar row, an orb or the inbox: a window whose title
- * names it (any tab, the list's included, may have attached it since), else the
- * window Holi opened for it, else a new `claude attach` window. An unnamed
- * session has only a generic title, so it can land in a second window; two
- * windows on one session only mirror each other, never wrong, just more.
- */
 const openSessionRequestAtom = atom(0)
 
 export const openSessionAtom = atom(null, async (get, set, id: string): Promise<AgentResult> => {
-  // A later open owns the landing, even when it reuses a terminal immediately.
-  // The active-vault revision also catches A→B→A while an attach is pending.
   const request = get(openSessionRequestAtom) + 1
   set(openSessionRequestAtom, request)
   const remote = get(activeRemoteAtom)
@@ -156,10 +117,6 @@ export const openSessionAtom = atom(null, async (get, set, id: string): Promise<
   return { ok: true }
 })
 
-/**
- * A new background session and its window. With a `prompt` that prompt is its
- * first turn (reconcile, a stuck push); without one it waits for yours.
- */
 export const startSessionAtom = atom(
   null,
   async (get, set, opts: { name?: string; prompt?: string } = {}): Promise<AgentResult> => {
@@ -204,26 +161,12 @@ export const startSessionAtom = atom(
   },
 )
 
-/**
- * Send text to a session, live or new. It lands in the input box **unsent** and
- * that session's window comes forward.
- *
- * One rule for every sender: nothing Holi writes can append a submit to a
- * half-typed draft. A `'new'` target starts a session named from the ask's
- * first line.
- *
- * A `'new'` session runs the machine's default agent (`agentProvider`).
- *
- * A target that ended between being picked and being sent to is **refused**,
- * not silently dropped, so the caller can keep the text.
- */
 export const sendToAgentAtom = atom(
   null,
   async (get, set, args: { text: string; target: AgentTarget }): Promise<AgentResult> => {
     const res = await inVault(get, (remote) =>
       agentCap.send(remote, {
         ...args,
-        // A new session runs the machine's default agent.
         ...(args.target === 'new' ? { provider: get(newSessionProviderAtom) } : {}),
         ...geometry(get),
       }),
@@ -235,8 +178,6 @@ export const sendToAgentAtom = atom(
   },
 )
 
-/** Stop a session: `claude stop`. Its conversation stays in the agents list,
- *  and any window on it closes. */
 export const stopSessionAtom = atom(null, async (get, set, id: string) =>
   inVault(get, async (remote) => {
     const result = await agentCap.stop(remote, { id })
@@ -245,14 +186,10 @@ export const stopSessionAtom = atom(null, async (get, set, id: string) =>
   }),
 )
 
-/** A fresh process for the same conversation: `claude respawn`. It picks up
- *  changed settings and `AGENTS.md`. */
 export const respawnSessionAtom = atom(null, (get, _set, id: string) =>
   inVault(get, (remote) => agentCap.respawn(remote, { id })),
 )
 
-/** Copy a session's conversation into a background session of its own, and
- *  open it. Main reads Claude Code's conversation id at the moment of the fork. */
 export const duplicateSessionAtom = atom(
   null,
   async (get, set, id: string): Promise<AgentResult> => {

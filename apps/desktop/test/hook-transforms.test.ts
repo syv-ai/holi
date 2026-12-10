@@ -1,10 +1,3 @@
-/**
- * Which transforms a vault has turned on.
- *
- * The settings file says **which**, and can never say **what** — that is the hooks'
- * security property, and the reason the hook body ships in the binary and lives
- * in `.git/hooks/` where nothing can push it.
- */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,9 +33,6 @@ describe('the transform set', () => {
       'archive-done',
       'normalize-md',
       'shrink-images',
-      // Last, and for its own reason: it is the only transform that reads the
-      // whole TREE rather than the staged set, so it has to see what the ones
-      // before it left behind.
       'memory-index',
     ])
   })
@@ -51,18 +41,12 @@ describe('the transform set', () => {
     expect(DEFAULT_HOOKS).toEqual({
       relink: true,
       'normalize-md': true,
-      // On, though it rewrites images: a big image costs every clone forever
-      // once committed, and it changes nothing a screen could show.
       'shrink-images': true,
-      // On for relink's reason: it only ever rewrites a file it generated, and
-      // that file says it is generated on its first line.
       'memory-index': true,
     })
   })
 
   it('keys the settings by the transform name, kebab and all', () => {
-    // A camelCase settings key beside a kebab transform name is a mapping table
-    // that exists only to be got wrong once.
     for (const transform of vaultTransforms([], [])) {
       expect(Object.keys(DEFAULT_HOOKS)).toContain(transform.name)
     }
@@ -90,7 +74,6 @@ describe('readHookSettings', () => {
   })
 
   it('falls back to the defaults on malformed JSON, not to everything-off', async () => {
-    // A typo in an unrelated key must not silently stop link rewriting.
     await settings('{ not json')
     expect(await readHookSettings(root)).toEqual(DEFAULT_HOOKS)
   })
@@ -101,8 +84,6 @@ describe('readHookSettings', () => {
   })
 
   it('keeps a transform name this build does not have, which only switches a transform that exists', async () => {
-    // It may be a plugin's this machine does not run; the runner only runs
-    // transforms it was handed, so the name is inert here.
     await settings(JSON.stringify({ hooks: { 'rm-rf': true, relink: false } }))
     const result = await readHookSettings(root)
     expect(result).toEqual({ ...DEFAULT_HOOKS, relink: false, 'rm-rf': true })
@@ -114,8 +95,6 @@ describe('readHookSettings', () => {
   })
 
   it('cannot be told what a transform IS, only whether it runs', async () => {
-    // The whole security property in one assertion: a command in the settings file
-    // is data nobody reads, not code anybody runs.
     await settings(JSON.stringify({ hooks: { relink: { command: 'rm -rf /' } } }))
     expect(await readHookSettings(root)).toEqual(DEFAULT_HOOKS)
   })

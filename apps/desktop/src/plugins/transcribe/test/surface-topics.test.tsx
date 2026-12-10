@@ -1,17 +1,3 @@
-/**
- * Topics in the Meetings tab, the minutes' backbone: one joined to another
- * from its menu (dragging one onto another does the same) and separated
- * again; one open at a time,
- * a bar of the strip scrolling smoothly to its topic, and a topic's own
- * transcript; a topic edited in place; a new topic started from a caption
- * line; a topic merged with the one before it; Summarise now; and Send, from a topic or a suggestion in
- * it: the panel prefilled, the related lines from elsewhere offered
- * unticked, ticked ones carried in the task's lines, the target picked, then
- * the task made and sent.
- *
- * Each test renders the whole tab, so each has 15 s, as `file-view.test.tsx`
- * does: a loaded machine is slow, not wrong.
- */
 import { act, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore, type PrimitiveAtom } from 'jotai'
@@ -29,7 +15,6 @@ import {
 } from '../renderer/state'
 import { meeting, profile, topics } from './meeting-fixture'
 
-/** The send button's words while main has not named the vault's agent. */
 const SEND_TO_AGENT = 'Send to the agent'
 
 const run = vi.hoisted(() => vi.fn())
@@ -67,7 +52,6 @@ const RELATED: Related[] = [
 
 let related: () => Promise<Related[]> = async () => RELATED
 
-/** The last task `meeting.task.create` made, which Send then sends. */
 let made: Card | undefined
 
 beforeEach(() => {
@@ -149,7 +133,6 @@ beforeEach(() => {
   })
 })
 
-/** What main has of the meeting shown, which `meeting.get` answers. */
 let shownState: MeetingState = meeting
 let surfaceStore: ReturnType<typeof createStore>
 let surfaceRerender: (ui: React.ReactNode) => void = () => {}
@@ -192,10 +175,8 @@ function setVisible(visible: boolean) {
     </Provider>,
   )
 }
-/** A topic's header, which opens and folds it. */
 const headerOf = (topic: HTMLElement) =>
   topic.querySelector('[data-slot="collapsible-trigger"]') as HTMLElement
-/** Pick an action from a topic's menu. */
 async function topicAction(title: string, action: string): Promise<void> {
   await userEvent.click(within(topicNamed(title)).getByRole('button', { name: 'Topic actions' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: action }))
@@ -243,7 +224,6 @@ test('a caption line starts a new topic; a line that starts one cannot', async (
   expect(within(lineOf(8)).queryByRole('button', { name: 'Start a new topic here' })).toBeNull()
   await userEvent.click(within(lineOf(10)).getByRole('button', { name: 'Start a new topic here' }))
   expect(calls('meeting.group.split')).toEqual([{ meetingId: 'm1', i: 10 }])
-  // Main's groups are shown at once: the split-off part is closed and to be rewritten.
   const plan = await screen.findByLabelText('Release plan', { selector: '[data-topic]' })
   expect(
     within(plan).getByText('The assistant will rewrite this topic in its next pass.'),
@@ -403,7 +383,6 @@ test('Send on a suggestion: prefilled, related lines unticked, ticked ones carri
     'true',
   )
 
-  // Related lines, asked with the ask, the topic's title and keywords, outside its lines.
   const nine = await within(panel).findByRole('checkbox', { name: /Line 9 of the call/ })
   expect(nine).not.toBeChecked()
   expect(within(panel).getByRole('checkbox', { name: /0:00/ })).not.toBeChecked()
@@ -429,7 +408,6 @@ test('Send on a suggestion: prefilled, related lines unticked, ticked ones carri
     { meetingId: 'm1', cardId: 'c9', target: { kind: 'agent' } },
   ])
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  // The task is in the rail, sent; the suggestion shows its run.
   const rail = screen.getByRole('region', { name: 'Tasks' })
   expect(
     within(rail).getByLabelText('Export the board to CSV', { selector: '[data-card]' }),
@@ -596,7 +574,6 @@ test('a topic’s Transcript tab shows its own lines word for word, and copies t
   const items = within(lines).getAllByRole('listitem')
   expect(items.map((li) => li.getAttribute('data-segment'))).toEqual(['0', '1', '2', '3'])
   expect(within(lines).getByText('Line 2 of the call')).toBeInTheDocument()
-  // The first line already starts the topic; the others can start a new one.
   expect(within(items[0]!).queryByRole('button', { name: 'Start a new topic here' })).toBeNull()
   expect(
     within(items[1]!).getByRole('button', { name: 'Start a new topic here' }),
@@ -612,7 +589,6 @@ test('a topic joins another from its menu: one topic, its lists across both part
   await userEvent.click(await screen.findByRole('menuitem', { name: '1. Budget' }))
   expect(calls('meeting.group.join')).toEqual([{ meetingId: 'm1', groupId: 't4', into: 't0' }])
 
-  // One row for both, opened: their numbers and times, and each part's words.
   await waitFor(() =>
     expect(screen.queryByLabelText('Export', { selector: '[data-topic]' })).toBeNull(),
   )
@@ -620,7 +596,6 @@ test('a topic joins another from its menu: one topic, its lists across both part
   expect(within(joined).getByText('1 + 2')).toBeInTheDocument()
   expect(within(joined).getByText('0:00–0:38, 0:40–1:18')).toBeInTheDocument()
   expect(headerOf(joined)).toHaveAttribute('aria-expanded', 'true')
-  // One list of each kind across both parts.
   expect(within(joined).getByRole('list', { name: 'Open questions' })).toHaveTextContent(
     'Who signs off the licences?Which columns go in?',
   )
@@ -630,7 +605,6 @@ test('a topic joins another from its menu: one topic, its lists across both part
       .map((g) => g.getAttribute('aria-label')),
   ).toEqual(['Ask finance for the licence quote', 'Export the board to CSV', 'Search in notes'])
   expect(within(joined).getAllByRole('list', { name: 'Keywords' })).toHaveLength(1)
-  // Each part is edited on its own, from the menu.
   await userEvent.click(within(joined).getByRole('button', { name: 'Topic actions' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit part' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: '2. Export' }))
@@ -638,7 +612,6 @@ test('a topic joins another from its menu: one topic, its lists across both part
   expect(within(joined).getByLabelText('Topic title')).toHaveValue('Export')
   await userEvent.click(within(joined).getByRole('button', { name: 'Cancel' }))
 
-  // Send takes every part's lines.
   await userEvent.click(within(joined).getByRole('button', { name: 'Send topic' }))
   const panel = await screen.findByRole('dialog', { name: 'Send: Budget' })
   expect(panel).toHaveTextContent('2 stretches of the meeting, 8 lines')
@@ -649,7 +622,6 @@ test('a topic joins another from its menu: one topic, its lists across both part
     0, 1, 2, 3, 4, 5, 6, 7,
   ])
 
-  // A suggestion of the head goes with its own group's lines: one stretch.
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const ask = within(joined).getByRole('group', { name: 'Ask finance for the licence quote' })
   await userEvent.click(within(ask).getByRole('button', { name: 'Send' }))
@@ -675,8 +647,6 @@ test('Separate topics gives each group back its own row', async () => {
 }, 15_000)
 
 test('dragging a topic onto another joins them', async () => {
-  // jsdom lays nothing out: each topic row gets a box of its own, one under
-  // the other, and the drag preview starts where the dragged row (Export) is.
   const original = Element.prototype.getBoundingClientRect
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const row = this.closest('[data-topic]')
@@ -702,7 +672,6 @@ test('dragging a topic onto another joins them', async () => {
     handle.focus()
     await userEvent.keyboard(' ')
     await userEvent.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}')
-    // Hovering over a topic offers the join; dropping makes it.
     expect(
       within(topicNamed('Budget')).getByText('Drop to join with this topic'),
     ).toBeInTheDocument()

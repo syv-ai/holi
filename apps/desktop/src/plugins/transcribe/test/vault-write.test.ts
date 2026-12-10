@@ -1,7 +1,3 @@
-/**
- * The meetings' own reads of the vault, on real files: how much of a
- * transcript is read to know it.
- */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

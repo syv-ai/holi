@@ -30,8 +30,6 @@ type Registration = Pick<
   'jobId' | 'commitGuardId' | 'parentBirth' | 'jobHandle' | 'commitGuardHandle'
 >
 
-/** The parent owns both source slots from their creation. Revoke freezes admission
- * synchronously, then joins the producer before spending that one cleanup authority. */
 export function ownedJobLease({
   prepared,
   joinProducer,
@@ -62,8 +60,6 @@ export function ownedJobLease({
             adopted,
             'release',
             () => {
-              // Admission is checked again after native preparation, in the
-              // same stack as the grant write. Treat even a failed write as sent.
               signal?.throwIfAborted()
               if (stopped || revoke) return false
               grantMayBeSent = true
@@ -81,13 +77,9 @@ export function ownedJobLease({
           if (!committed) {
             const diagnostic = release && brokerFailureDiagnostic(release)
             if (diagnostic) brokerFailureDiagnostics.set(commit!, diagnostic)
-            // Without a proved decision we never authorized closeSources. Join
-            // the broker and preserve the first cause even if rollback fails.
             if (grantMayBeSent) void lease.revoke().catch(() => undefined)
             throw error
           }
-          // The commit decision was proved. Housekeeping may have consumed either
-          // slot; leave any remaining inert handles to parent exit.
         } finally {
           grantMayBeSent = false
         }
@@ -96,10 +88,9 @@ export function ownedJobLease({
     revoke: () => {
       if (revoke) return revoke
       stopped = true
-      const ticket = adopted ?? bound // freeze pending versus adopted before yielding
+      const ticket = adopted ?? bound
       const action = adopted ? 'revoke' : 'recover'
       revoke = Promise.resolve().then(async () => {
-        // Release must physically join before either of its source slots is reused.
         if (commit) await commit.catch(() => undefined)
         if (committed) throw new Error('owned handoff was already committed')
         if (!empty) await joinProducer()
@@ -113,10 +104,7 @@ export function ownedJobLease({
             throw error
           }
         } else if (!empty && !prepared) throw new Error('no registered native Job cleanup handle')
-        // Retained but never bound for AUTH: no duplicate or Root was possible.
       })
-      // Cleanup may start before an owner joins it. Keep the original rejection
-      // on this promise for every observer; never retry an uncertain source close.
       void revoke.catch(() => undefined)
       return revoke
     },
@@ -152,8 +140,6 @@ export function ownedJobLease({
       handedOff = true
     },
     releaseEmpty() {
-      // The producer already joined with verified zero. Reuse the same cleanup
-      // operation to close retained slots, without changing the EMPTY receipt.
       empty = true
       return lease.revoke()
     },
@@ -168,18 +154,16 @@ const brokerDiagnostic = new RegExp(
   `^HOLI_BROKER_FAILURE (${failurePhases}) (0|[1-9][0-9]{0,9})\\r?$`,
 )
 type BrokerFailureDiagnostic = Readonly<{ phase: string; code: number }>
-// A rejection cause can be shared across operations or be a Proxy. Key diagnostics
-// by the original operation promises instead, without inspecting or changing causes.
 const brokerFailureDiagnostics = new WeakMap<Promise<void>, BrokerFailureDiagnostic>()
 
-/** Bounded stderr metadata on a rejected broker or cached lease operation, never ownership proof. @public */
+/** @public */
 export function brokerFailureDiagnostic(
   operation: Promise<void>,
 ): BrokerFailureDiagnostic | undefined {
   return brokerFailureDiagnostics.get(operation)
 }
 
-/** The optional instrumentation is private to the native fixture. @public */
+/** @public */
 export function runBroker(
   ticket: BoundJob | AdoptedJob,
   action: JobAction,
@@ -213,21 +197,16 @@ export function runBroker(
       env: Object.fromEntries(
         Object.entries(adapter.env).filter(([name]) => name.toUpperCase() !== 'NODE_OPTIONS'),
       ),
-      // Detach only the host so parent exit cannot kill native rollback via
-      // libuv's kill-on-close Job. Keep the host and its pipes referenced here.
       detached: true,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
-    // EMFILE/ENFILE can return a child without stdio before emitting the
-    // actual spawn error. Observe it without sending a spec or granting work.
     if (!child.stdin || !child.stdout || !child.stderr) {
       let cause: unknown
       child.on('error', (error) => (cause ??= error))
       child.once('close', () => reject(cause ?? new Error('owned Job broker has no pipes')))
       return
     }
-    // Node's ChildProcess 'close' joins the readable stdio pipes, not stdin.
     const inputClosed = new Promise<void>((resolve) => child.stdin.once('close', resolve))
     let stage: 'preparing' | 'granted' | 'observing' | 'closing' | 'proved' = 'preparing'
     let closed = false
@@ -242,14 +221,10 @@ export function runBroker(
       else fail(new Error('owned Job broker setup timed out'))
     }, 15_000).unref()
     function terminatePreparation() {
-      // Once a grant may have reached native code, EOF is the abort signal.
-      // Don't kill the process that might own the only rollback handles.
       if (stage !== 'preparing') return
       try {
         child.kill('SIGKILL')
-      } catch {
-        /* EOF still aborts preparation */
-      }
+      } catch {}
     }
     function fail(cause: unknown) {
       if (closed || failure) return
@@ -259,7 +234,7 @@ export function runBroker(
       child.stdout.destroy()
       terminatePreparation()
     }
-    child.stderr.on('error', () => undefined) // Diagnostics are never proof.
+    child.stderr.on('error', () => undefined)
     child.stderr.on('data', (chunk: Buffer) => {
       for (const byte of chunk) {
         if (diagnostic) break
@@ -277,8 +252,6 @@ export function runBroker(
     child.stdin.on('error', fail)
     child.stdout.on('error', fail)
     function nativeEnded(error: Error) {
-      // Preserve the first cause, but let native diagnostics and the process
-      // close arrive. An error or EOF cannot prove rollback or source close.
       if (failure) return
       awaitingNativeClose = true
       failure = { cause: error }
@@ -302,8 +275,6 @@ export function runBroker(
             message.rootPid === null &&
             message.state === 'clear'
           ) {
-            // OBSERVED was accepted. Only now can the parent give up its
-            // original slots. A failure around close can't make them reusable.
             committed?.()
             stage = 'closing'
             child.stdin.end(protocol.encode({ type: 'closeSources', ...binding }))
@@ -328,8 +299,6 @@ export function runBroker(
               5000,
             ).unref()
           } else if (stage === 'granted' && action === 'release' && message.type === 'committed') {
-            // Do not forget the lease on a successful pipe write. Only the
-            // native decision can distinguish accepted OBSERVED from rollback.
             stage = 'observing'
             child.stdin.write(protocol.encode({ type: 'acknowledge' }))
           } else if (
@@ -352,8 +321,6 @@ export function runBroker(
         fail(error)
       }
     })
-    // The host exits only after joining native PowerShell and its pipes.
-    // Join the host and its pipes too, on both success and failure.
     child.once('close', (code, signal) => {
       closed = true
       clearTimeout(timer)
@@ -375,7 +342,6 @@ export function runBroker(
           if (diagnostic) {
             const metadata = Object.freeze(diagnostic)
             brokerFailureDiagnostics.set(operation, metadata)
-            // This error belongs only to this operation. Caller-owned causes stay untouched.
             Object.defineProperty(noProof, 'nativeFailure', { value: metadata, enumerable: true })
           }
           reject(failure ? failure.cause : error)

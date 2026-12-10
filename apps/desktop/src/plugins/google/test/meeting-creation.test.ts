@@ -115,7 +115,6 @@ async function rig() {
       })
     }
     if (method === 'POST') {
-      // The durable journal exists before any outbound send.
       const files = await readdir(join(userData, 'google-meetings'))
       const held = JSON.parse(
         await readFile(

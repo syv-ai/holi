@@ -29,7 +29,7 @@ describe('tree-paths — folder & clipboard helpers', () => {
   it('expandToFiles returns a file itself and every doc under a folder', () => {
     expect(expandToFiles(docs, 'inbox.md')).toEqual(['inbox.md'])
     expect(expandToFiles(docs, 'projects')).toEqual(['projects/a.md', 'projects/sub/b.md'])
-    expect(expandToFiles(docs, 'empty')).toEqual([]) // transient folder, no docs
+    expect(expandToFiles(docs, 'empty')).toEqual([])
   })
 
   it('remapUnder rewrites the source prefix, preserving nested structure', () => {
@@ -51,7 +51,6 @@ describe('tree-paths: a file dropped from the OS', () => {
     expect(sourceName('C:/Users/ada/Downloads/a.png')).toBe('a.png')
     expect(sourceName('\\\\server\\share\\a.pdf')).toBe('a.pdf')
     expect(sourceName('/Users/ada/Downloads/a.png')).toBe('a.png')
-    // A POSIX name may hold a backslash.
     expect(sourceName('/Users/ada/a\\b.png')).toBe('a\\b.png')
   })
 

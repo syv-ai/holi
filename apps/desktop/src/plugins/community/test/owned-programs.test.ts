@@ -258,7 +258,6 @@ async function freePort() {
   return addr.port
 }
 
-/** Hold the real selector's listen probe after it closes the candidate socket. */
 function holdNextPortPick() {
   const picked = deferred<number>()
   const release = deferred<void>()
@@ -278,7 +277,6 @@ test('check and serve observe the real Windows no-helper planning failure', asyn
   const actual = await vi.importActual<typeof import('../../../main/plugin-api')>(
     '../../../main/plugin-api',
   )
-  // The shared planner rejects NUL before it can create a helper, even on Windows.
   vi.mocked(spawnOwnedProgram).mockImplementation(actual.spawnOwnedProgram)
   await expect(runCheck({ argv: ['check', '\0'], cwd: dir })).resolves.toBe(false)
   const supervisor = createSupervisor({
@@ -326,7 +324,7 @@ test('serve immediately unframes, retains failed key and port, and leaves anothe
     const stillPending = pending(release)
     await stillPending()
     const failure = proofFailure()
-    a.proof.reject(failure) // Both streams still held open.
+    a.proof.reject(failure)
     await expect(release).rejects.toBe(failure)
     await expect(lease.release()).rejects.toBe(failure)
     await expect(supervisor.acquire('a\0sample\0page', spec)).rejects.toBe(failure)
@@ -388,7 +386,6 @@ async function installation(command: 'setup' | 'check') {
     id: 'sample',
     name: 'Sample',
     version: '1.0.0',
-    // Setup/check ownership tests still need a valid installable plugin manifest.
     opens: ['*.md'],
     serve: ['serve', '{port}'],
     ...(command === 'check'
@@ -645,8 +642,6 @@ function serveInstall(id: string): Install {
   }
 }
 
-// Observe admission onto an already-ending Windows row, rather than assuming
-// the capability reached it after an arbitrary number of event-loop turns.
 async function queuedAcquire(
   owner: ReturnType<typeof communityOwner>,
   vault: Awaited<ReturnType<typeof ownedVault>>,
@@ -786,7 +781,6 @@ test.each([
     const { install, commit } = await releaseInstall(owner, 'sample')
     await owner.consent.grant(install.id, commit)
     await owner.store.put(serveInstall('healthy'))
-    // Observe where the actual spawn runs, not just where authorization returns.
     const admit = owner.admit.bind(owner)
     let admitted = false
     vi.spyOn(owner, 'admit').mockImplementation((work) =>
@@ -935,7 +929,6 @@ test.each([
       await writeFile(second, 'second')
       await rm(served)
       await symlink(second, served, 'file')
-      // A new dispatch cannot attach its changed grant to the original row.
       await expect(a.acquire('sample')).rejects.toThrow(/server authorization changed/)
     }
     expect(await owner.store.get('sample')).toEqual(before)
@@ -946,7 +939,6 @@ test.each([
     await child.end()
     await stillAcquiring()
 
-    // A's native receipt is held, but not its owner admission queue or B's port.
     const sibling = servingChild()
     const healthy = await b.acquire('sample')
     expect(healthy.port).not.toBe(port)
@@ -1037,7 +1029,6 @@ test.each(['empty', 'unknown', 'replaced', 'closed'] as const)(
         expect(await readFile(replacement.marker, 'utf8')).toBe(replacement.commit)
         await expect(b.acquire('sample')).rejects.toThrow(/needs-consent/)
       } else {
-        // An aborted removal must not leave a transient reservation behind.
         await b.consent('sample', oldInstall.commit)
       }
     }
@@ -1075,7 +1066,6 @@ test('setup checks release consent again after the server drain', async () => {
   await expect(setup).rejects.toThrow(/nobody here has agreed/)
   expect(spawnOwnedProgram).toHaveBeenCalledTimes(1)
   expect(await owner.store.get('sample')).toMatchObject({ setup: 'ok' })
-  // A failed revalidation also releases its transient reservation.
   await a.consent('sample', commit)
   await a.release(lease.lease)
   await a.dispose()
@@ -1097,7 +1087,6 @@ test.each(['close', 'remove'] as const)(
     const { queued } = await queuedAcquire(owner, a)
     await pending(queued)()
 
-    // This other Vault can serve the same install while the first row drains.
     const sibling = servingChild()
     const siblingLease = await b.acquire('sample')
     expect(siblingLease.port).not.toBe(oldLease.port)
@@ -1111,7 +1100,6 @@ test.each(['close', 'remove'] as const)(
     old.proof.resolve('empty')
     await release
     if (action === 'remove') {
-      // Removal cannot change the install until *both* admitted rows join.
       await stillClosing()
       expect(await owner.store.get('sample')).not.toBeNull()
       await sibling.end()
@@ -1241,7 +1229,6 @@ test.each(['empty', 'unknown'] as const)(
       expect(spawnOwnedProgram).toHaveBeenCalledTimes(1)
       expect(await readFile(marker, 'utf8')).toBe(commit)
 
-      // Setup's targeted refresh is not an explicit request, even with a fresh check.
       await expect(
         community.runChecks(
           a.root,
@@ -1277,8 +1264,6 @@ test.each(['empty', 'unknown'] as const)(
         const failure = proofFailure()
         original.proof.reject(failure)
         await expect(removing).rejects.toBe(failure)
-        // A fresh attachment must see the install's original failure, not a
-        // leftover CONFLICT or a normal row from its empty readiness cache.
         const sibling = await ownedVault(userData, 'sibling', ['sample'])
         vaults.push(sibling)
         await expect(sibling.verb('sample')).rejects.toBe(failure)
@@ -1355,8 +1340,6 @@ async function coreHostedCommunity(userData: string) {
         },
       },
       {
-        // Core stops dependents first. Hold this real host's disposal order
-        // without substituting a signal or calling the community disposer.
         info: { id: 'hold-stop', label: 'Hold stop', default: true, requires: ['community'] },
         activate: (ctx) => async () => {
           if (ctx.remote !== 'owner/a') return
@@ -1475,7 +1458,6 @@ test.each(['empty', 'unknown'] as const)(
       const stale = a.acquire('sample')
       void stale.catch(() => {})
       await gate.picked
-      // Queue checks in both vaults without changing the grant for either server.
       const readiness = checkInstall('readiness', 1)
       await owner.admit(() =>
         owner.store.put({
@@ -1499,8 +1481,6 @@ test.each(['empty', 'unknown'] as const)(
         return admit(work)
       })
       a.snapshot('after')
-      // Coalesces with A's snapshot refresh; gives the test a completion
-      // barrier for it (and also refreshes the still-live B).
       const refreshing = owner.notifyMutation()
       await refreshQueued.promise
       observeAdmission.mockRestore()
@@ -1518,7 +1498,6 @@ test.each(['empty', 'unknown'] as const)(
         code: 'FORBIDDEN',
         message: 'community attachment is closed',
       })
-      // A denied launch retires without a helper or a synthetic receipt.
       expect(owner.supervisor.state(`${a.root}\0sample\0sample.md`)).toBeNull()
       expect(spawnOwnedProgram).toHaveBeenCalledTimes(2)
       const bCheck = check()
@@ -1593,7 +1572,6 @@ async function drainingReadiness() {
   await h.owner.consent.grant('sample', h.commit)
   const a = h.activate()
   const original = childFor()
-  // The injected owned child can hold output independently of its receipt.
   original.stdout.resume()
   original.stderr.resume()
   const initial = a.refresh()
@@ -1628,8 +1606,6 @@ test('explicit readiness drains stale work, then shares the current authorized c
     await vi.waitFor(() => expect(b.emit).toHaveBeenCalledWith('owner/b', 'check', null))
     for (const wait of stillAsking) await wait()
 
-    // A changed release is authorized against the new pin and commit, not the
-    // snapshot held when the explicit calls joined the first launch.
     const commit = 'b'.repeat(40)
     const { manifest } = checkInstall('sample', 2)
     const source = { ...install.source, tag: 'v2.0.0', commit }
@@ -1654,8 +1630,6 @@ test('explicit readiness drains stale work, then shares the current authorized c
       expect.objectContaining({ cwd: owner.store.releaseDir('sample', commit) }),
     ] as const
     expect(spawnOwnedProgram).toHaveBeenLastCalledWith(...command)
-    // Both explicit calls and the refresh joined the same replacement. Invalidate
-    // it again while its receipt is held; neither waiter may publish its answer.
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(5))
     const invalidatingAgain = a.refresh()
     await vi.waitFor(() => expect(retry.kill).toHaveBeenCalledExactlyOnceWith('SIGKILL'))
@@ -1881,7 +1855,6 @@ test.each(['unlink succeeds', 'unlink rejects'] as const)(
     original.close(0)
     await stillClosing()
 
-    // The other vault can refresh even while A cannot prove its check drained.
     const healthy = childFor({ pipes: false })
     const b = await ownedVault(userData, 'b', ['healthy'])
     await healthy.spawned
@@ -1919,7 +1892,6 @@ test('passive snapshots refresh healthy checks while retaining another plugin’
   const owner = communityOwner({ userData })
   await owner.store.put(checkInstall('broken', 1))
   await owner.store.put(checkInstall('healthy', 1))
-  // Select fixtures by command: readiness checks of distinct plugins can start in either order.
   const broken = childFor({ pipes: false })
   const healthy = childFor({ pipes: false })
   const a = await ownedVault(userData, 'a', ['broken', 'healthy'])

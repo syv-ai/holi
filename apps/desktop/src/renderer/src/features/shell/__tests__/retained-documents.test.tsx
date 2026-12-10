@@ -1,4 +1,3 @@
-/** Real AppShell + Tiptap; only filesystem/agent and layout adapters are replaced. */
 import type { Editor } from '@tiptap/react'
 import { StrictMode } from 'react'
 import { toast } from 'sonner'
@@ -712,7 +711,6 @@ function run(): AgentRun {
   }
 }
 
-// Editor identity is checked alongside operations that require its real undo/selection history.
 test('lazy documents retain edits, undo, selection, scroll and layout through tabs and split/separate', async () => {
   const store = fixture()
   const one = await editor()
@@ -1115,7 +1113,6 @@ test('inline agent prompt draft stays mounted and returning never autofocuses it
   act(() => one.commands.insertContentAt(one.state.doc.content.size, { type: 'paragraph' }))
   act(() => one.commands.setTextSelection(one.state.doc.content.size - 1))
   fireEvent.keyDown(one.view.dom, { key: ' ', code: 'Space' })
-  // No agent plugin is installed in this fixture; install the seam before retrying.
   act(() =>
     store.set(installedPluginsAtom, [
       { info: { id: 'stand-in', label: 'Stand-in', default: true }, agent: { name: 'Claude' } },

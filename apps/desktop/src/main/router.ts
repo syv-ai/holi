@@ -1,11 +1,3 @@
-/**
- * The router: main's typed API, and the seam the renderer calls over IPC.
- * Documents are identified by vault-relative path.
- *
- * There is deliberately **no authorization here**, and there must never be one:
- * with no server, a check running on the machine of the person it restricts is
- * theatre. GitHub decides what leaves, at push time (docs/features/auth.md).
- */
 import { realpathSync } from 'node:fs'
 import { lstat, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
@@ -124,7 +116,6 @@ import type { Updater } from './updates/updater'
 import { isReleaseVersion, type ReleaseNotesAnswer } from './updates/release-notes'
 import { execFileSync } from 'node:child_process'
 
-/** The longest answer to "What is this vault for?", as the onboarding field caps it. */
 const PURPOSE_MAX = 300
 
 function repositoryHead(root: string): string | null {
@@ -154,69 +145,36 @@ function repositoryHead(root: string): string | null {
 
 const t = initTRPC.create()
 
-/**
- * What the renderer is allowed to know about who is signed in, and nothing
- * beyond it.
- *
- * Hand-written rather than `Omit<StoredAuth, 'token'>`, because an `Omit` would
- * silently re-include whatever gets added to `StoredAuth` later. `accountId` is
- * absent on purpose too: it is our identity key, not the renderer's, and it has
- * no use for it.
- */
 export interface PublicViewer {
   login: string
   name?: string
   avatarUrl?: string
 }
 
-/**
- * Where you stand on a vault's GitHub repo, for leaving and deleting it.
- * `gone`: GitHub no longer shows it to you. `accessVia` names the organization
- * your access comes through when it is not yours to drop; `others` are the
- * other collaborators, whom a delete takes it from too.
- */
 export type VaultMembership =
   | { kind: 'gone' }
   | { kind: 'live'; owned: boolean; canAdmin: boolean; accessVia: string | null; others: string[] }
 
 export interface RouterDeps {
   registry: VaultRegistry
-  /** Electron userData for machine-local subscription state. */
   userData?: string
-  /** The shared main-side Holi link validation/opener, used by paste. */
   openPastedHoliLink?: (
     url: string,
   ) => Promise<{ ok: true } | { ok: false; message: string; detail: string }>
   session: GitHubSession
-  /** The one machine-local MDX trust store, composed by main. */
   mdxTrust?: MdxTrustStore
   mdxConsent?: MdxConsentStore
   mdxExternalFetch?: typeof fetchMdxExternalData
   onMdxResourcesChanged?: (remote: string) => void
   onMdxExecutionFocused?: (remote: string, reference: MdxExecutionRef) => void
   mdxApplicationReady?: () => boolean
-  /** Main invalidates view leases and trust contexts when its document retires. */
   onMdxDiagnosticsInvalidate?: (invalidate: (retireDocument?: boolean) => void) => void
-  /** Main permanently closes view leases when the app quits. */
   onMdxDiagnosticsClose?: (close: () => void) => void
   mdxCompiler?: MdxResources
   mdxExecutionHost?: MdxExecutionHost
   showPath?: (remote: string, path: string, options: { heading?: string }) => void
-  /** Which vault is open, and everything running behind it. */
   host: VaultHost
-  /**
-   * Write what a vault must have (`vault/seed/seed.ts`), over the seed
-   * contributions the composition root assembled. Run before a vault goes
-   * live, on add and on every open.
-   */
   seed: (root: string) => Promise<SeedResult>
-  /**
-   * Start the plugins the vault at `root` enables (`plugin-host/host.ts`).
-   * Run after the seed on add and open, and after a write to its plugins.
-   * `opened` activates them in the vault once it is open. `scanClaimsFor`
-   * is what the scanner claims in the vault at `root`. `syncBackground`
-   * looks again at what runs across vaults, after a vault leaves the registry.
-   */
   plugins: {
     reconcile(vault: OpenVault, why: 'open' | 'settings' | 'snapshot'): Promise<void>
     invalidate(remote?: string): void
@@ -225,109 +183,29 @@ export interface RouterDeps {
     failures(remote: string): Record<string, string>
     scanClaimsFor(root: string): Promise<readonly ScanClaim[]>
   }
-  /**
-   * The vault `remote` finished opening: seeded, opened and its plugins
-   * started. What has to follow the whole open starts here, such as the skills
-   * update on open (`vault/seed/update-on-open.ts`). Not awaited.
-   */
   opened?: (remote: string) => void
-  /** The managed root clones live under — `~/Holi` in the app, a tmpdir in
-   *  tests. Passed in rather than read from `vaultRoot()` here so the router
-   *  has no ambient dependency on the environment. */
   vaultRoot: string
-  /** Clone preparation, injectable for router tests that use non-Git fixture roots. */
   prepareClone?: (root: string) => Promise<void>
-  /**
-   * Where to clone a remote *from*. Defaults to its credential-free GitHub URL.
-   *
-   * A seam rather than a constant because the URL is not always derivable from
-   * `owner/repo`: a GitHub Enterprise host is a different origin, and a local
-   * bare repo is how the sync engine is exercised without a token at all.
-   */
   cloneUrlFor?: (remote: string) => string
-  /**
-   * Electron's `shell.openExternal`, injected rather than imported so this
-   * module keeps typechecking and testing under plain Node.
-   *
-   * Sign-in opens `github.com/login/device` in the **system** browser, so the
-   * grant reuses the user's existing GitHub session and no credential enters
-   * the app's web context; sharing deep-links to the repo's collaborator
-   * settings, because Holi does not implement invitation.
-   */
   openExternal: (url: string) => Promise<void>
-  /**
-   * Move a directory to the OS trash (Electron's `shell.trashItem`), injected
-   * for the same reason as `openExternal`.
-   *
-   * Sign-out's "also delete local clones" uses this rather than a hard `rm`, on
-   * purpose: a clone removed by mistake is recoverable from the trash. A
-   * destructive account action should be undoable.
-   */
   trashItem: (path: string) => Promise<void>
-  /**
-   * Show a file in the system's file manager (Electron's
-   * `shell.showItemInFolder`), injected for the same reason as `openExternal`.
-   * Handed only a path `files.reveal` resolved inside the vault.
-   */
   showItemInFolder: (path: string) => void
-  /** The vault's own `.pre-commit-config.yaml`: its status here, and this
-   *  person's allowance (`vault/hooks/pre-commit.ts`). Absent in tests that do
-   *  not reach it. */
   preCommit?: Pick<VaultPreCommit, 'status' | 'allow' | 'disallow'>
-  /** Wall-clock, injected so `lastOpenedAt` is testable. */
   now?: () => string
-  /**
-   * Today, **local**, as `YYYY-MM-DD` — the frame a recurrence rolls against.
-   *
-   * Separate from `now()` rather than sliced off it: `now()` is a UTC instant,
-   * and for anyone west of Greenwich its date reads as yesterday for part of the
-   * evening. The machine's local time is the only frame there is.
-   */
   today?: () => string
-  /**
-   * The capability host the composition root built over its registry, shared
-   * with the CLI door (`capabilities/dispatch.ts`); `cap.run` and `cap.names`
-   * go through it. Optional so a test router builds without it; absent, every
-   * method is "no such method".
-   */
   capabilities?: CapabilityHost
-  /** The collaborator lists the capability services read too, so Settings
-   *  and an app share one. Optional: absent, the router keeps its own. */
   members?: MembersCache
-  /** The accounts behind commit emails, shared with a task mention's author.
-   *  Optional: absent, the router keeps its own. */
   commitAuthors?: CommitAuthors
-  /** Where the renderer's report of what the person is looking at lands (the
-   *  agent's focus file, the bridge's recents). Optional like the rest:
-   *  absent, a report is dropped. */
   reportUi?: (remote: string, report: UiReport) => void
-  /** Updating Holi itself (`updates/updater.ts`). Optional: absent, as in
-   *  tests, the app reads as a build that cannot update. */
   updates?: Omit<Updater, 'dispose'>
-  /** A release's notes from its GitHub release (`updates/release-notes.ts`).
-   *  Optional: absent, as in tests, no release has any. */
   releaseNotes?: (version: string) => Promise<ReleaseNotesAnswer>
-  /** Whether Holi opens at login, this machine's login item. Optional: absent,
-   *  as in tests, it reads as off and cannot be set. */
   loginItem?: { get(): boolean; set(open: boolean): void }
-  /** The activity log the bottom panel's Output shows (`activity/log.ts`).
-   *  Optional: absent, as in tests, it reads as empty. */
   activity?: Pick<ActivityLog, 'entries' | 'clear'>
-  /** Everything Holi prints, for the bottom panel's Logs (`logs/app-log.ts`).
-   *  Optional: absent, as in tests, it reads as empty. */
   logs?: Pick<AppLog, 'entries' | 'clear'>
-  /** The bottom panel's shells (`terminal/terminals.ts`). Optional: absent,
-   *  a terminal cannot be opened. */
   terminals?: Terminals
-  /** GitHub named the account behind more of `remote`'s commits: the activity
-   *  feed reads differently now. Optional: absent, nobody is told. */
   onCommitAuthors?: (remote: string) => void
 }
 
-/** Whether a clone carries the `.holi/vault` marker — i.e. it is a Holi vault
- * rather than an arbitrary repo. The durable on-disk twin of the `holi-vault`
- * GitHub topic (github/api.ts). Its EXISTENCE is the whole signal; the one line
- * inside is a format version nothing branches on yet. */
 async function isVaultClone(root: string): Promise<boolean> {
   return readFile(join(root, VAULT_MARKER_FILE), 'utf8').then(
     () => true,
@@ -335,27 +213,16 @@ async function isVaultClone(root: string): Promise<boolean> {
   )
 }
 
-/** A tiny validator, so the router keeps its input contract without pulling in a
- * schema library for four shapes. Each one throws on anything it did not ask
- * for; tRPC turns that into a BAD_REQUEST. */
 type FieldKind = 'string' | 'string?' | 'boolean' | 'boolean?'
 
-/** What a spec entry produces once parsed. */
 type ValueOf<K extends FieldKind> = K extends 'boolean' | 'boolean?' ? boolean : string
 
 type Parsed<T extends Record<string, FieldKind>> = {
   [K in keyof T as T[K] extends `${string}?` ? never : K]: ValueOf<T[K]>
 } & {
-  // Genuinely optional, not "required and possibly undefined". tRPC infers a
-  // procedure's input from this type, so the difference is whether a caller may
-  // omit the key at all — and every optional field here is one a caller omits.
   [K in keyof T as T[K] extends `${string}?` ? K : never]?: ValueOf<T[K]>
 }
 
-/**
- * Booleans are **checked, never coerced**: a coerced `"false"` reads as true,
- * which is how a calendar silently switches back on.
- */
 function fields<T extends Record<string, FieldKind>>(spec: T) {
   return (raw: unknown): Parsed<T> => {
     if (raw === null || typeof raw !== 'object') throw new Error('input must be an object')
@@ -375,9 +242,6 @@ function fields<T extends Record<string, FieldKind>>(spec: T) {
   }
 }
 
-/** Batch inputs the `fields` helper cannot express. Each throws on a
- *  bad shape; tRPC turns that into a BAD_REQUEST. The RETURN type is the client's
- *  input contract (tRPC infers it), so the keys here are what callers pass. */
 function pairsOf(
   raw: unknown,
   key: 'moves' | 'copies' | 'folders',
@@ -395,7 +259,6 @@ function pairsOf(
   })
 }
 
-/** A comment's anchor as the panel sends it: the passage and its context. */
 function anchorInput(raw: unknown): CommentAnchor {
   if (raw === null || typeof raw !== 'object') throw new Error('anchor must be an object')
   const a = raw as Record<string, unknown>
@@ -427,7 +290,6 @@ function copiesInput(raw: unknown): { remote: string; copies: { from: string; to
   return { ...fields({ remote: 'string' })(raw), copies: pairsOf(raw, 'copies') }
 }
 
-/** A selection's lines, 1-based and inclusive, or null for anything else. */
 function lineRange(raw: unknown): LineRange | null {
   if (raw === null || typeof raw !== 'object') return null
   const { startLine, endLine } = raw as Record<string, unknown>
@@ -436,9 +298,6 @@ function lineRange(raw: unknown): LineRange | null {
   return { startLine, endLine }
 }
 
-/** A list of strings from an untrusted input. Shared by the drop-import, whose
- *  sources are absolute OS paths rather than vault paths and so cannot ride
- *  `pathsInput`'s vault-relative contract. */
 function stringsOrThrow(value: unknown): string[] {
   if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) {
     throw new Error('sources must be an array of strings')
@@ -459,7 +318,6 @@ function stringList(raw: unknown, key: string): string[] {
   return list as string[]
 }
 
-/** `pathsInput`, plus the folders the delete was aimed at (optional). */
 function deleteManyInput(raw: unknown): { remote: string; paths: string[]; folders: string[] } {
   const folders = (raw as Record<string, unknown>).folders
   return {
@@ -468,10 +326,8 @@ function deleteManyInput(raw: unknown): { remote: string; paths: string[]; folde
   }
 }
 
-/** Home's feed: this many commits, and this many of each one's files. */
 const ACTIVITY_LIMIT = 12
 const ACTIVITY_FILES = 5
-/** Commits the activity popover reads: a day or two of a busy vault. */
 const FEED_COMMITS = 100
 
 export function createRouter(deps: RouterDeps) {
@@ -479,8 +335,6 @@ export function createRouter(deps: RouterDeps) {
   const today = deps.today ?? (() => localDate(new Date()))
   let vaultOpenRevision = 0
   let completedVaultOpenRevision = 0
-  // One token per live ownership context, shared by split source views. Never
-  // retain every status request or references to a growing set of old vaults.
   let trustContext: {
     token: string
     accountGeneration: number
@@ -518,21 +372,6 @@ export function createRouter(deps: RouterDeps) {
   const subscriptionReceipts = createSubscriptionReceipts()
   const unreadReceipts = createUnreadReceipts()
 
-  /**
-   * A write must be visible to the very next read.
-   *
-   * `vaults.snapshot` answers from `ActiveVault`'s cache, and the filesystem
-   * watcher is only a *hint* that genuinely drops `add` events on macOS, so a
-   * create-then-re-read would race a debounce the renderer cannot see.
-   *
-   * Rescanning here rather than in `vaults.snapshot` keeps the read cheap: a
-   * read is answered from memory, and a *write* is what invalidates it. A
-   * middleware, so the next write procedure gets it without remembering to.
-   *
-   * It refreshes even when the mutation failed, on purpose. "Already exists" is
-   * precisely the case where the caller's picture of the vault is wrong, so that
-   * is the worst possible moment to skip the resync.
-   */
   const refreshesVault = t.middleware(async (opts) => {
     const result = await opts.next()
     if (opts.type !== 'mutation') return result
@@ -544,12 +383,8 @@ export function createRouter(deps: RouterDeps) {
     return result
   })
 
-  /** Every procedure that writes into a vault. Use this rather than
-   *  `t.procedure` so the cache cannot be left behind — see `refreshesVault`. */
   const vaultMutation = t.procedure.use(refreshesVault)
 
-  /** The open vault, or a refusal. Every `sync.*` procedure goes through here so
-   *  "nothing is open" is one message rather than a null dereference. */
   function activeOrThrow(): ActiveVault {
     const active = deps.host.active()
     if (active === null) {
@@ -558,12 +393,6 @@ export function createRouter(deps: RouterDeps) {
     return active
   }
 
-  /**
-   * Clone-or-adopt, seed, register, open. The order matters at both ends:
-   * nothing is registered until the clone is really there (a half-registered
-   * vault is one the switcher can never open), and the seed runs before the
-   * vault goes live so the `.gitignore` is in place before any commit can be.
-   */
   async function addVault(
     remote: string,
     url: string | undefined,
@@ -581,8 +410,6 @@ export function createRouter(deps: RouterDeps) {
             url: url ?? cloneUrlFor(remote),
             deps: { token: () => deps.session.token() },
           })
-          // Validate before any preparation or seed side effects. A rejected clone
-          // is never entered into the registry.
           if (opts.requireVault && !(await isVaultClone(repo.root))) {
             if (outcome.kind === 'cloned') await rm(repo.root, { recursive: true, force: true })
             throw new Error(
@@ -591,9 +418,6 @@ export function createRouter(deps: RouterDeps) {
           }
           await (deps.prepareClone ?? prepareManagedClone)(repo.root)
           await deps.seed(repo.root)
-          // A new vault's README, beside the seed so it lands in the first commit.
-          // Not a once-seed file: it is written from this vault's own answer. Never
-          // over one that is already there (`wx`).
           if (opts.readme !== undefined) {
             await writeFile(join(repo.root, 'README.md'), opts.readme, { flag: 'wx' }).catch(
               (err: NodeJS.ErrnoException) => {
@@ -619,8 +443,6 @@ export function createRouter(deps: RouterDeps) {
       finishTransition()
     }
   }
-  /** remote -> the clone's root on this machine. Every path-taking procedure
-   * goes through here, so an unknown vault fails once, in one place. */
   async function rootFor(remote: string): Promise<string> {
     const canonicalRemote = canonicalGitHubRemote(remote)
     const entry = (await deps.registry.list()).find(
@@ -630,9 +452,6 @@ export function createRouter(deps: RouterDeps) {
     return entry.path
   }
 
-  /** The vault's contents: the live cache when the vault asked about is the open
-   * one — a second walk could only disagree with what the renderer already has —
-   * and a fresh scan otherwise. */
   async function snapshotFor(remote: string): Promise<VaultSnapshot> {
     const active = deps.host.get(remote)
     if (active !== null) return active.snapshot()
@@ -640,8 +459,6 @@ export function createRouter(deps: RouterDeps) {
     return scanVault(root, await deps.plugins.scanClaimsFor(root))
   }
 
-  /** Every path from the renderer or the agent re-validates here. This is the
-   * only thing between an input and the user's filesystem (architecture §8). */
   function safe(path: string): VaultRelPath {
     try {
       return vaultRelPath(path)
@@ -650,8 +467,6 @@ export function createRouter(deps: RouterDeps) {
     }
   }
 
-  /** Refuse a planted scratchpad link rather than reading through it or
-   * replacing it with the atomic writer. Missing leaves remain valid writes. */
   async function guardScratchpadLink(root: string, rel: VaultRelPath): Promise<void> {
     if (rel.toLowerCase() !== SCRATCHPAD_PATH.toLowerCase()) return
     const info = await lstat(join(root, rel)).catch(() => null)
@@ -660,8 +475,6 @@ export function createRouter(deps: RouterDeps) {
     }
   }
 
-  /** `path` on this machine: canonicalised, proven inside the vault, in the
-   * platform's own separators. Only main builds one; the renderer asks. */
   async function onDisk(remote: string, path: string): Promise<string> {
     const root = await rootFor(remote)
     try {
@@ -672,34 +485,16 @@ export function createRouter(deps: RouterDeps) {
     }
   }
 
-  /** The renderer-facing projection of the session. */
   function publicViewer(): PublicViewer | null {
     const v = deps.session.viewer
     return v === null ? null : { login: v.login, name: v.name, avatarUrl: v.avatarUrl }
   }
 
-  /**
-   * Which `owner` to hand `createRepo`. GitHub can only create a repo under the
-   * signed-in user (`POST /user/repos`, no owner) or an org they belong to
-   * (`POST /orgs/{org}/repos`) — there is no "create under another user". So an
-   * owner that IS the viewer must collapse to `undefined`; otherwise the org
-   * endpoint 404s on the personal-account name, which is exactly what the
-   * onboarding owner picker sends by default.
-   */
   function repoOwner(owner: string | undefined): string | undefined {
     return owner && owner !== deps.session.viewer?.login ? owner : undefined
   }
 
-  /**
-   * Every GitHub call goes through here, so the mapping from *which kind of no*
-   * to what the renderer is told lives in one place.
-   *
-   * The SSO URL rides in the message because it is advice for a human: a
-   * `FORBIDDEN` with no URL is a dead end.
-   */
   async function gh<T>(fn: () => Promise<T>): Promise<T> {
-    // Refuse before the request rather than sending an unauthenticated one and
-    // letting a 401 arrive at the same place by accident.
     if (deps.session.token() === null) {
       throw new TRPCError({ code: 'UNAUTHORIZED', message: 'not signed in to GitHub' })
     }
@@ -714,22 +509,12 @@ export function createRouter(deps: RouterDeps) {
     }
   }
 
-  /** The signed-in login. `gh` has already refused a missing token, and a
-   *  token is only ever stored with its viewer. */
   function viewerLogin(): string {
     const login = deps.session.viewer?.login
     if (!login) throw new TRPCError({ code: 'UNAUTHORIZED', message: 'not signed in to GitHub' })
     return login
   }
 
-  /**
-   * Commit and push `remote`, then report what is still only here.
-   *
-   * The open vault goes through its own loop, which knows how to recover from
-   * a rejected push. Any other vault was flushed when it was closed, so a dirty
-   * tree there is someone's edit made outside Holi: it counts as stuck rather
-   * than being committed from here, where its pre-commit hook has no endpoint.
-   */
   async function settleVault(remote: string): Promise<{ ahead: number; dirty: boolean }> {
     const active = deps.host.get(remote)
     if (active !== null) {
@@ -747,7 +532,6 @@ export function createRouter(deps: RouterDeps) {
           if ((await repo.pull()).kind !== 'conflict') pushed = await repo.push()
         }
       } catch (err) {
-        // Offline, or the remote is gone: the status below says what is left.
         console.error(`[vaults] could not push ${remote}:`, err)
       }
       status = await repo.status()
@@ -755,9 +539,6 @@ export function createRouter(deps: RouterDeps) {
     return { ahead: status.ahead, dirty: status.dirty }
   }
 
-  /** The guard on every removal that could lose work: settle, and refuse if
-   *  anything is still only on this machine. The dialog settles first and says
-   *  so; this is the backstop. */
   async function refuseIfStuck(remote: string): Promise<void> {
     const { ahead, dirty } = await settleVault(remote)
     if (ahead > 0 || dirty) {
@@ -768,12 +549,6 @@ export function createRouter(deps: RouterDeps) {
     }
   }
 
-  /**
-   * One vault's clone to the OS Trash, and out of the registry: sign-out's
-   * `deleteClones`, for one vault. Closed first when it is the open one, so no
-   * watcher or timer fires into a moved tree. Trash before unregister, so a
-   * clone that will not move stays listed rather than orphaned.
-   */
   async function removeClone(remote: string): Promise<void> {
     const finishTransition = beginMdxTrustTransition()
     try {
@@ -785,7 +560,6 @@ export function createRouter(deps: RouterDeps) {
     }
   }
 
-  /** The remote is interpolated into a URL, so it is validated before it is. */
   function safeRemote(remote: string): string {
     if (!isRemote(remote)) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: `not an owner/repo remote: ${remote}` })
@@ -793,15 +567,6 @@ export function createRouter(deps: RouterDeps) {
     return remote
   }
 
-  /**
-   * The sign-in in progress.
-   *
-   * The device flow is two-phase — a code to show, then a grant that lands
-   * later — and a tRPC procedure returns once. So `signIn` stashes the flow and
-   * `awaitSignIn` waits on it: the renderer paints the code immediately and
-   * long-polls for the verdict, rather than polling `auth.status` and guessing
-   * when to stop.
-   */
   let signInFlow: DeviceFlow | null = null
 
   const auth = t.router({
@@ -809,8 +574,6 @@ export function createRouter(deps: RouterDeps) {
 
     signIn: t.procedure.mutation(async () => {
       signInFlow = await deps.session.signIn()
-      // The URI GitHub returned, never a hardcoded one — the code on screen
-      // belongs to whatever it said.
       await deps.openExternal(signInFlow.code.verificationUri)
       return signInFlow.code
     }),
@@ -821,7 +584,6 @@ export function createRouter(deps: RouterDeps) {
       }
       const result = await signInFlow.wait()
       signInFlow = null
-      // The token stops here. The renderer gets the identity and nothing else.
       return result.kind === 'granted'
         ? { kind: 'granted' as const, viewer: publicViewer() }
         : { kind: result.kind }
@@ -833,10 +595,7 @@ export function createRouter(deps: RouterDeps) {
     }),
 
     signOut: t.procedure.mutation(async () => {
-      // The keychain entry goes, the clones stay. Removing one is a separate,
-      // deliberate act: `deleteClones`, or leaving or deleting a vault.
       await deps.session.signOut()
-      // Another account may see other members, or none.
       members.forget()
       commitAuthors.forget()
       return { ok: true as const }
@@ -851,11 +610,6 @@ export function createRouter(deps: RouterDeps) {
     collaborators: t.procedure.input(fields({ remote: 'string' })).query(({ input }) =>
       gh(async () => {
         const remote = safeRemote(input.remote)
-        // Visibility arrives *with* the members rather than from a second call
-        // the UI could forget to make: a vault silently becoming public is the
-        // highest-severity thing that can happen to it, and this panel is the
-        // only surface that would ever show it.
-        // The list is cached; the visibility never is.
         const [repo, collaborators] = await Promise.all([
           deps.session.api.repo(remote),
           members.get(remote),
@@ -864,11 +618,6 @@ export function createRouter(deps: RouterDeps) {
       }),
     ),
 
-    /**
-     * Who has written a file, for the document header. GitHub's answer where
-     * it has one (accounts and avatars); offline, signed out, or for commits
-     * not pushed yet, the local log's author names.
-     */
     fileContributors: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .query(async ({ input }): Promise<Contributor[]> => {
@@ -877,16 +626,13 @@ export function createRouter(deps: RouterDeps) {
         try {
           const found = await gh(() => deps.session.api.fileContributors(remote, path))
           if (found.length > 0) return found
-        } catch {
-          // Fall through to the local history.
-        }
+        } catch {}
         const commits = await activeOrThrow()
           .repo.log({ path })
           .catch(() => [])
         const names = [...new Set(commits.map((commit) => commit.author))]
         return names.map((name) => ({ login: null, name, avatarUrl: null }))
       }),
-    /** What the vault's repo weighs on GitHub, for its usage reading. */
     repoSize: t.procedure.input(fields({ remote: 'string' })).query(({ input }) =>
       gh(async () => ({
         sizeKb: (await deps.session.api.repo(safeRemote(input.remote))).sizeKb,
@@ -896,10 +642,6 @@ export function createRouter(deps: RouterDeps) {
     openCollaboratorSettings: t.procedure
       .input(fields({ remote: 'string' }))
       .mutation(async ({ input }) => {
-        // Holi does not implement invitation; it points at the flow that does.
-        // Settings is about to change who is in it: whatever list is read
-        // after this asks GitHub rather than the cache. An invite shows once
-        // accepted, so it can still take a cache lifetime to appear.
         members.forget(safeRemote(input.remote))
         await deps.openExternal(`https://github.com/${safeRemote(input.remote)}/settings/access`)
         return { ok: true as const }
@@ -922,19 +664,8 @@ export function createRouter(deps: RouterDeps) {
         trustContext = null
         mdxDiagnostics.invalidate()
         deps.mdxCompiler?.invalidate()
-        // Opening is what starts the watcher and the sync loop — the snapshot
-        // is a by-product, and comes from the vault that is now live rather
-        // than from a second read that could already disagree with it.
         try {
           const root = await rootFor(input.remote)
-          /**
-           * Seed on **open**, not only on clone, for what an open may still
-           * do: create a missing once-file and merge `.claude/settings.json`.
-           * Skills and hooks are written only at creation.
-           *
-           * Before `host.open`, for `addVault`'s reason: nothing can be committed
-           * ahead of the `.gitignore`.
-           */
           await deps.host.prepare(input.remote, async (coldStart) => {
             if (coldStart) await (deps.prepareClone ?? prepareManagedClone)(root)
             await deps.seed(root)
@@ -951,9 +682,6 @@ export function createRouter(deps: RouterDeps) {
           if (revision === vaultOpenRevision) completedVaultOpenRevision = revision
           return active.snapshot()
         } catch (error) {
-          // A failed open still settles this activation attempt. Leaving its
-          // revision permanently incomplete would fence reads from the still-
-          // active vault until another successful open.
           if (revision === vaultOpenRevision) completedVaultOpenRevision = revision
           throw error
         }
@@ -961,19 +689,13 @@ export function createRouter(deps: RouterDeps) {
 
     add: t.procedure
       .input(fields({ remote: 'string', url: 'string?' }))
-      // Clone the chosen repo into the managed root and open it, but only if it
-      // is already a vault (see `addVault`'s `requireVault`).
       .mutation(({ input }) =>
         addVault(safeRemote(input.remote), input.url, { requireVault: true }),
       ),
 
     create: t.procedure
       .input(fields({ name: 'string', owner: 'string?', url: 'string?', purpose: 'string?' }))
-      // A private repo, seeded, committed, pushed, opened. `purpose` is the
-      // answer to "What is this vault for?": the README's paragraph and the
-      // repo's description on GitHub.
       .mutation(async ({ input }): Promise<VaultSnapshot> => {
-        // The renderer caps the answer; this caps a raw call the same way.
         const purpose = [...(input.purpose?.trim() ?? '')].slice(0, PURPOSE_MAX).join('')
         const repo = await gh(() =>
           deps.session.api.createRepo({
@@ -985,19 +707,11 @@ export function createRouter(deps: RouterDeps) {
         const snapshot = await addVault(repo.remote, input.url, {
           readme: vaultReadme(repoName(repo.remote), purpose),
         })
-        // The seed is the repo's first commit, and it has to leave the machine:
-        // a "vault" that exists only locally is not one anybody can be invited
-        // to. A brand-new repo should not wait out the coalesce timer to become
-        // shareable, so kick the push explicitly.
         const active = deps.host.get(repo.remote)
         if (active !== null) {
           await active.commitNow()
           await active.pushNow()
         }
-        // Mark it a vault ONLY here, after its content has been pushed. The
-        // topic is what the picker filters on, so setting it earlier would leave
-        // a topic'd-but-empty repo in everyone's "join" list that the adopt
-        // guard then refuses.
         await gh(() => deps.session.api.markVault(repo.remote))
         return snapshot
       }),
@@ -1006,54 +720,30 @@ export function createRouter(deps: RouterDeps) {
       .input(fields({ remote: 'string' }))
       .query(({ input }): Promise<VaultSnapshot> => snapshotFor(input.remote)),
 
-    remove: t.procedure
-      .input(fields({ remote: 'string' }))
-      // Deregisters the vault; the clone stays on disk. Deleting someone's files
-      // — which may hold unpushed commits — is never a side effect here.
-      .mutation(async ({ input }) => {
-        const finishTransition = beginMdxTrustTransition()
-        try {
-          await deps.host.remove(input.remote)
-          await deps.plugins.syncBackground()
-        } finally {
-          finishTransition()
-        }
-      }),
+    remove: t.procedure.input(fields({ remote: 'string' })).mutation(async ({ input }) => {
+      const finishTransition = beginMdxTrustTransition()
+      try {
+        await deps.host.remove(input.remote)
+        await deps.plugins.syncBackground()
+      } finally {
+        finishTransition()
+      }
+    }),
 
-    // What "also delete local clones" would throw away. One
-    // entry per registered clone with commits that never reached the remote, so
-    // the sign-out dialog can warn before deleting. Advisory and best-effort: a
-    // clone whose status can't be read (a local-fixture repo, a broken clone) is
-    // omitted rather than breaking the whole summary — `status().ahead` needs the
-    // upstream ref, which every real managed clone has.
     unpushed: t.procedure.query(async (): Promise<{ remote: string; ahead: number }[]> => {
       const out: { remote: string; ahead: number }[] = []
       for (const e of await deps.registry.list()) {
         try {
           const { ahead } = await openRepo(e.path).status()
           if (ahead > 0) out.push({ remote: e.remote, ahead })
-        } catch {
-          // best-effort: skip a clone we can't inspect
-        }
+        } catch {}
       }
       return out
     }),
 
-    // Sign-out's optional "also delete local clones". **Recoverable on
-    // purpose:** each clone goes to the OS trash, not `rm -rf`, so a vault
-    // deleted by mistake can be restored.
-    //
-    // Close the active vault first: its watcher and autosave/push timers run on
-    // the clone dir, and trashing it out from under them would fire events into a
-    // moved tree. `close()` also flushes and pushes the active vault on the way
-    // out, so its work reaches the remote before the local copy goes. Per-clone
-    // best-effort: one that won't trash stays on disk AND in the registry, never
-    // orphaned.
     deleteClones: t.procedure.mutation(async (): Promise<{ ok: true }> => {
       const finishTransition = beginMdxTrustTransition()
       try {
-        // Every registered clone may have a runtime: background runtimes keep
-        // their own watcher and timers even when another vault is selected.
         await deps.host.closeAll()
         for (const e of await deps.registry.list()) {
           try {
@@ -1070,11 +760,6 @@ export function createRouter(deps: RouterDeps) {
       }
     }),
 
-    /**
-     * What this person may do to the vault on GitHub, for the leave and delete
-     * dialogs. `gone` is a remote GitHub no longer shows them: deleted,
-     * or their access was taken away. Either way the clone is all that is left.
-     */
     membership: t.procedure
       .input(fields({ remote: 'string' }))
       .query(({ input }): Promise<VaultMembership> =>
@@ -1090,10 +775,7 @@ export function createRouter(deps: RouterDeps) {
           }
           const owned = repo.owner.kind === 'user' && sameLogin(repo.owner.login, login)
           const [collaborators, direct] = await Promise.all([
-            // Names for the delete confirm only: a listing GitHub refuses must
-            // not stop someone leaving.
             members.get(remote).catch(() => []),
-            // A personal repo has no other kind of access to have.
             owned || repo.owner.kind === 'user'
               ? true
               : deps.session.api.isDirectCollaborator(remote, login),
@@ -1108,21 +790,10 @@ export function createRouter(deps: RouterDeps) {
         }),
       ),
 
-    /**
-     * Get the vault's work onto its remote, and say what could not go.
-     * Leaving and deleting both wait on this: nothing is trashed while work is
-     * stuck on this machine.
-     */
     settle: t.procedure
       .input(fields({ remote: 'string' }))
       .mutation(({ input }) => settleVault(safeRemote(input.remote))),
 
-    /**
-     * Drop your own access on GitHub, then the clone. Refused for a vault
-     * you own: an owner who wants out deletes it. Access that comes through an
-     * organization is not yours to drop, so it stays, and the answer says whose
-     * it is.
-     */
     leave: t.procedure.input(fields({ remote: 'string' })).mutation(({ input }) =>
       gh(async (): Promise<{ accessVia: string | null }> => {
         const remote = safeRemote(input.remote)
@@ -1146,8 +817,6 @@ export function createRouter(deps: RouterDeps) {
       }),
     ),
 
-    /** Delete is GitHub's to do: this opens the repo's settings, whose
-     *  Danger Zone holds it, and `forgetDeleted` follows once it is done. */
     openRepoSettings: t.procedure
       .input(fields({ remote: 'string' }))
       .mutation(async ({ input }) => {
@@ -1155,12 +824,6 @@ export function createRouter(deps: RouterDeps) {
         return { ok: true as const }
       }),
 
-    /**
-     * The clone of a vault that is gone from GitHub goes to the Trash.
-     * Main asks GitHub itself rather than taking the renderer's word: the clone
-     * is only let go once the remote answers 404, so a repo still standing keeps
-     * its local copy (`gone: false`) however the dialog got here.
-     */
     forgetDeleted: t.procedure.input(fields({ remote: 'string' })).mutation(({ input }) =>
       gh(async (): Promise<{ gone: boolean }> => {
         const remote = safeRemote(input.remote)
@@ -1175,8 +838,6 @@ export function createRouter(deps: RouterDeps) {
       }),
     ),
 
-    // "Commit anyway" for a file the large-file gate held back: the user has
-    // decided this big asset belongs in git. Bypasses the pre-commit hook.
     commitFile: vaultMutation
       .input(fields({ remote: 'string', path: 'string' }))
       .mutation(async ({ input }) => {
@@ -1186,8 +847,6 @@ export function createRouter(deps: RouterDeps) {
         return { ok: true as const }
       }),
 
-    // "Keep local" for a held-back file: git-ignore it machine-locally so it
-    // stays on disk but never commits or syncs (`.git/info/exclude`).
     keepFileLocal: vaultMutation
       .input(fields({ remote: 'string', path: 'string' }))
       .mutation(async ({ input }) => {
@@ -1196,28 +855,15 @@ export function createRouter(deps: RouterDeps) {
       }),
   })
 
-  /** Does this file exist? The existence half of "create must not clobber". */
   async function exists(root: string, rel: VaultRelPath): Promise<boolean> {
     return (await readFile(absPathFor(root, rel), 'utf8').catch(() => null)) !== null
   }
 
-  /**
-   * Bytes for a file the renderer renders itself (the PDF viewer). The
-   * `holi-vault://` protocol serves the same bytes to `<img>`, but a renderer
-   * `fetch` of it fails on CORS, and giving the protocol a permissive header
-   * would open it to the sandboxed vault-app frames too: a packaged `file://`
-   * renderer sends the same `null` origin they do, so no origin check could tell
-   * them apart. So bytes cross the IPC seam instead, as a `Uint8Array` that
-   * structured clone carries verbatim.
-   */
   const files = t.router({
-    /** Where a vault file lives on this machine, for the row menu's Copy
-     *  absolute path. */
     absolutePath: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .query(({ input }): Promise<string> => onDisk(input.remote, input.path)),
 
-    /** Capture unread changes against every explicitly saved subscription scope. */
     unread: t.procedure.input(fields({ remote: 'string' })).query(async ({ input }) => {
       if (subscriptions === null || seenRevisions === null)
         throw new TRPCError({
@@ -1340,12 +986,10 @@ export function createRouter(deps: RouterDeps) {
       return { paths: entries.map(({ path }) => path), receipt, histories }
     }),
 
-    /** Acknowledge only revisions captured by an unread receipt. */
     markRead: t.procedure
       .input(fields({ remote: 'string', path: 'string', receipt: 'string' }))
       .mutation(({ input }) => unreadReceipts.acknowledge(input)),
 
-    /** Show a vault file in Finder, Explorer or the file manager. */
     reveal: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .mutation(async ({ input }) => {
@@ -1359,13 +1003,9 @@ export function createRouter(deps: RouterDeps) {
         const abs = absPathFor(await rootFor(input.remote), safe(input.path))
         const buf = await readFile(abs).catch(() => null)
         if (buf === null) throw new TRPCError({ code: 'NOT_FOUND', message: input.path })
-        // A fresh copy, not the Buffer: small Buffers are views into a shared
-        // 8 KB pool, and structured clone copies the whole underlying buffer.
         return new Uint8Array(buf)
       }),
 
-    /** Overwrite a binary in place; returns the mtime the scanner will report,
-     *  so the writer can tell its own change from a foreign one. */
     write: vaultMutation
       .input((raw: unknown) => {
         const base = fields({ remote: 'string', path: 'string' })(raw)
@@ -1682,10 +1322,6 @@ export function createRouter(deps: RouterDeps) {
     )
       throw new TRPCError({ code: 'PRECONDITION_FAILED', message: 'MDX trust context changed' })
     const remote = canonicalGitHubRemote(input.remote)
-    // Retire the context synchronously, before registry or trust-store I/O can
-    // yield to a compile using this token. The captured identity remains the
-    // authority for this in-flight operation; it is not re-read from the
-    // renderer-facing token slot after retirement.
     mdxTrustTransition += 1
     const operationEpoch = ++mdxTrustTransitionEpoch
     trustContext = null
@@ -1749,12 +1385,6 @@ export function createRouter(deps: RouterDeps) {
         }
       }),
 
-    /**
-     * The notes whose text holds `q`, most recently modified first: ⌘P's rows
-     * after the name matches it ranks itself. Holi's own UI, so nothing is out
-     * of reach, the agent surface included; the palette shows only what it
-     * would list by name anyway.
-     */
     search: t.procedure
       .input(fields({ remote: 'string', q: 'string' }))
       .query(async ({ input }): Promise<SearchHit[]> => {
@@ -1770,9 +1400,6 @@ export function createRouter(deps: RouterDeps) {
         )
       }),
 
-    /** The finder's facts about each of a folder's files (`file-cards.ts`):
-     *  size, last commit, and a note's summary. Against the active vault's
-     *  repo, which is the only one the finder shows. */
     fileCards: t.procedure.input(pathsInput).query(async ({ input }): Promise<FileCard[]> => {
       const root = await rootFor(input.remote)
       const repo = activeOrThrow().repo
@@ -1782,33 +1409,18 @@ export function createRouter(deps: RouterDeps) {
       })
     }),
 
-    /** The file's last commit, first commit and commit count. Null when the
-     *  file has no history yet. Resolved against the active vault's repo, since
-     *  the editor only shows the active vault. The log is never limited: the
-     *  first commit is the far end of it. */
     fileHistory: t.procedure
       .input(fields({ path: 'string' }))
       .query(async ({ input }): Promise<FileHistory | null> =>
         fileHistory(await activeOrThrow().repo.log({ path: safe(input.path) })),
       ),
 
-    /**
-     * Set or clear a path's icon in `.holi/settings/icons.yaml`.
-     *
-     * The map rather than the note's frontmatter, whatever the path is: one
-     * gesture with one destination is what makes the menu item explicable, and
-     * the map is the only home that can serve a folder or a PDF. A note whose
-     * own frontmatter names an icon still outranks whatever lands here; the
-     * dialog says so rather than letting the write look like it did nothing.
-     */
     setIcon: vaultMutation
       .input(fields({ remote: 'string', path: 'string', emoji: 'string?' }))
       .mutation(async ({ input }) => {
         const root = await rootFor(input.remote)
         const rel = safe(ICONS_FILE)
         const existing = await readFile(join(root, ICONS_FILE), 'utf8').catch(() => null)
-        // `?? null` and not `|| null`: an empty string is a cleared icon, and
-        // the two must not collapse into the same argument.
         await writeAtomic(root, rel, withIcon(existing, input.path, input.emoji ?? null))
         return { ok: true as const }
       }),
@@ -1818,9 +1430,6 @@ export function createRouter(deps: RouterDeps) {
       .mutation(async ({ input }) => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
-        // Under the file's lock, keyed as an app's `docs.write` keys it (the
-        // canonical path), so an app's check of the text it read and its
-        // write are never split by this save.
         await withFileLock(await lockPath(root, rel), async () => {
           await guardScratchpadLink(root, rel)
           mdxDiagnostics.invalidatePath(input.remote, rel)
@@ -1846,10 +1455,6 @@ export function createRouter(deps: RouterDeps) {
       .mutation(async ({ input }) => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
-        // Refuse rather than overwrite: "create" that clobbers an existing note
-        // is indistinguishable from losing it. A task takes a numeric suffix
-        // instead (`tasks.create`), because its path is derived from its title
-        // rather than chosen by the user.
         if (await exists(root, rel)) {
           throw new TRPCError({ code: 'CONFLICT', message: `already exists: ${rel}` })
         }
@@ -1868,24 +1473,16 @@ export function createRouter(deps: RouterDeps) {
         return { ok: true as const }
       }),
 
-    // What links here, so a delete can name what it will turn into
-    // tombstones rather than silently dangling. The same scan rename rewrites.
     backrefs: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .query(async ({ input }): Promise<{ path: string; count: number }[]> => {
         return scanBackrefs(await rootFor(input.remote), safe(input.path))
       }),
 
-    // Both directions of one note's links, for the links drawer: what it links
-    // to (resolved or not) and each line elsewhere that links to it. A grep per
-    // call, like `backrefs`: there is no link index.
     links: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .query(async ({ input }) => scanLinks(await rootFor(input.remote), safe(input.path))),
 
-    // The vault's notes and the links between them, for the graph view. Hidden
-    // files only when the tree shows them; memory when enabled, and never its
-    // generated index, which links every memory and would only draw a hub.
     graph: t.procedure
       .input(fields({ remote: 'string', hidden: 'boolean' }))
       .query(async ({ input }) => {
@@ -1900,12 +1497,6 @@ export function createRouter(deps: RouterDeps) {
         )
       }),
 
-    // Move the file AND rewrite every inbound [[link]] in one pass. The
-    // move-half alone silently breaks links, so the two are one procedure. The
-    // rewrite runs before the move, so a mid-run failure leaves the source in
-    // place and visible in `git status` (there is no transaction).
-    // Commits are the renderer's job (it flushes and commits around this call).
-    // `localLinksOnly` leaves committed notes' links alone (`renameNote`).
     rename: vaultMutation
       .input(fields({ remote: 'string', from: 'string', to: 'string', localLinksOnly: 'boolean?' }))
       .mutation(async ({ input }): Promise<{ rewritten: { path: string; count: number }[] }> => {
@@ -1923,13 +1514,6 @@ export function createRouter(deps: RouterDeps) {
         return result
       }),
 
-    // Batch move: one commit-pair from the renderer, one single-pass link
-    // rewrite here. The renderer expands a folder to its file list before
-    // calling; each `to` outside the moved set must be free (a swap-shaped chain,
-    // where a `to` IS another move's `from`, is allowed, which is why it is one
-    // procedure). `folders` are the folders the move was aimed at: once their
-    // documents have moved, the rest of each follows it (`carryFolder`), or
-    // the source would stay behind on its `.gitkeep` and ignored files.
     move: vaultMutation
       .input(movesInput)
       .mutation(async ({ input }): Promise<{ rewritten: { path: string; count: number }[] }> => {
@@ -1946,7 +1530,6 @@ export function createRouter(deps: RouterDeps) {
           from: safe(move.from),
           to: safe(move.to),
         }))
-        // Retire MDX source leases before the move mutates either path.
         for (const { from, to } of movedSources) {
           mdxDiagnostics.invalidatePath(input.remote, from)
           mdxDiagnostics.invalidatePath(input.remote, to)
@@ -1960,8 +1543,6 @@ export function createRouter(deps: RouterDeps) {
         return { rewritten }
       }),
 
-    // Batch copy: verbatim, no link rewrite. Refuses to clobber
-    // and reports a missing source rather than writing an empty file.
     copy: vaultMutation
       .input(copiesInput)
       .mutation(async ({ input }): Promise<{ copied: string[] }> => {
@@ -1981,15 +1562,8 @@ export function createRouter(deps: RouterDeps) {
         return { copied: input.copies.map((c) => c.to) }
       }),
 
-    // Batch delete: file, folder (expanded by the renderer) or multi-selection.
-    // Lands as one commit-pair (the renderer wraps it); a missing path is not an
-    // error, matching single delete. `folders` are what the delete was aimed
-    // at: once their documents are gone, what that emptied goes too, or the
-    // folder would stay on its `.gitkeep` with nothing left to delete.
     deleteMany: vaultMutation.input(deleteManyInput).mutation(async ({ input }) => {
       const root = await rootFor(input.remote)
-      // Held together, as a move holds its files: no write that checked one
-      // of them lands between two removes.
       const rels = input.paths.map((p) => safe(p))
       for (const rel of rels) mdxDiagnostics.invalidatePath(input.remote, rel)
       for (const folder of input.folders) mdxDiagnostics.invalidatePath(input.remote, safe(folder))
@@ -2000,11 +1574,6 @@ export function createRouter(deps: RouterDeps) {
       return { ok: true as const }
     }),
 
-    /**
-     * A drop from Finder. `sources` are absolute paths OUTSIDE the vault,
-     * which is the point of the operation, so only the destination is
-     * checked; the copy itself refuses a clobber per file and reports it.
-     */
     importFiles: vaultMutation
       .input((raw: unknown) => ({
         ...fields({ remote: 'string', folder: 'string' })(raw),
@@ -2016,14 +1585,6 @@ export function createRouter(deps: RouterDeps) {
         return importFiles(root, input.sources, folder)
       }),
 
-    /**
-     * Vault content out to a folder on disk: the inverse of the import above,
-     * and the checks invert with it. `dest` is absolute, outside
-     * the vault, and deliberately unvalidated: it comes from the native folder
-     * chooser, so it is the user's own choice, and second-guessing it here
-     * would only refuse places they can already write to from Finder. The
-     * SOURCES are what need `safe()`, because those name vault content.
-     */
     exportFiles: vaultMutation
       .input((raw: unknown) => ({
         ...fields({ remote: 'string', dest: 'string' })(raw),
@@ -2034,7 +1595,6 @@ export function createRouter(deps: RouterDeps) {
         return exportFiles(root, input.paths.map(safe), input.dest)
       }),
 
-    // The delete preview for a folder or multi-selection.
     backrefsMany: t.procedure
       .input(pathsInput)
       .query(async ({ input }): Promise<{ path: string; count: number }[]> => {
@@ -2044,17 +1604,12 @@ export function createRouter(deps: RouterDeps) {
         )
       }),
 
-    // Create today's daily note if absent and hand back its path. The
-    // personal-vault gate lives in the renderer (it owns the collaborators
-    // call); this proc just does the deterministic if-not-exists-write.
     getOrCreateDaily: vaultMutation
       .input(fields({ remote: 'string' }))
       .mutation(async ({ input }): Promise<{ path: string; created: boolean }> => {
         return getOrCreateDaily(await rootFor(input.remote), today())
       }),
 
-    // Archive prior-day dailies into journal/ and GC untouched stubs. Does not
-    // commit: the renderer batches the sweep into one commit.
     sweepDaily: vaultMutation
       .input(fields({ remote: 'string' }))
       .mutation(async ({ input }): Promise<{ archived: number; deleted: number }> => {
@@ -2063,14 +1618,8 @@ export function createRouter(deps: RouterDeps) {
   })
 
   const sync = t.router({
-    /** The push channel carries changes; this is the initial read. */
     state: t.procedure.query((): SyncState => activeOrThrow().syncState()),
 
-    /**
-     * What the status bar shows beside the state: the branch and origin's
-     * default one, whether the tree has uncommitted changes, ahead and behind, and when the remote
-     * last answered. Read live (one `git status`), on the bar's own schedule.
-     */
     info: t.procedure.query(
       async (): Promise<
         | (SyncInfo & {
@@ -2099,35 +1648,24 @@ export function createRouter(deps: RouterDeps) {
       },
     ),
 
-    /** The status bar's sync item: commit, pull and push now. */
     now: t.procedure.mutation(async () => {
       await activeOrThrow().syncNow()
       return { ok: true as const }
     }),
 
-    /** The status bar's branch picker: local and remote branches, as the
-     *  clone knows them. `fetchBranches` brings the remote side up to date. */
     branches: t.procedure.query((): Promise<BranchList> => activeOrThrow().branches()),
 
-    /** Fetch for the picker as it opens; debounced in the vault. */
     fetchBranches: t.procedure.mutation(async () => {
       await activeOrThrow().fetchBranches()
       return { ok: true as const }
     }),
 
-    /** Is this a name `git check-ref-format --branch` accepts as written?
-     *  Asked as the person types a new branch's name. */
     branchNameValid: t.procedure
       .input(fields({ name: 'string' }))
       .query(async ({ input }): Promise<boolean> =>
         validBranchName(activeOrThrow().root, input.name),
       ),
 
-    /**
-     * Switch the vault to a branch, or create one at HEAD (`create`). A
-     * refusal (a conflict, a pause, an uncommittable file, a bad name) comes
-     * back as PRECONDITION_FAILED carrying the words to show.
-     */
     switchBranch: t.procedure
       .input(fields({ name: 'string', create: 'boolean?' }))
       .mutation(async ({ input }) => {
@@ -2142,42 +1680,27 @@ export function createRouter(deps: RouterDeps) {
         return { ok: true as const }
       }),
 
-    /** ⌘S: a real commit point rather than a placebo. */
     commitNow: t.procedure.mutation(() => activeOrThrow().commitNow()),
 
-    /** ⌘S's second half: push the just-committed work now (docs/features/vaults-sync.md).
-     *  Best-effort: a non-fast-forward recovers into the conflict
-     *  path, a network failure surfaces as `offline`; the renderer only kicks it. */
     pushNow: t.procedure.mutation(async () => {
       await activeOrThrow().pushNow()
       return { ok: true as const }
     }),
 
-    /** Re-materialise the conflict for the agent and return the conflicted
-     *  paths for its seed prompt. `{paths:[]}` when the merge now applies cleanly. */
     reconcile: t.procedure.mutation(() => activeOrThrow().reconcile()),
 
-    /** "Try again" on a sticky conflict: clear it, commit and pull. A
-     *  conflict that is still real comes straight back. */
     retry: t.procedure.mutation(async () => {
       await activeOrThrow().retry()
       return { ok: true as const }
     }),
 
-    /** Take the merge back out of the tree. The conflict is still a
-     *  conflict afterwards, so the banner comes back with it. */
     abandon: t.procedure.mutation(async () => {
       await activeOrThrow().abandon()
       return { ok: true as const }
     }),
   })
 
-  // The vault's history IS git history (docs/features/history.md): no snapshot
-  // store, git's object store is the timeline. `--follow` (in `repo.log`) tracks a
-  // file through renames; `HISTORY_LIMIT` caps a long-lived file's timeline.
   const HISTORY_LIMIT = 200
-  /** A note's comment threads, for its comments panel. Written as the
-   *  signed-in person; the agent's door is `holi comments`. */
   async function commentNote(remote: string, path: string): Promise<{ root: string; rel: string }> {
     const rel = safe(path)
     const root = await rootFor(remote)
@@ -2198,7 +1721,6 @@ export function createRouter(deps: RouterDeps) {
     new TRPCError({ code: 'NOT_FOUND', message: `no thread ${thread}` })
 
   const comments = t.router({
-    /** The note's threads as stored; the panel places them in its buffer. */
     list: t.procedure
       .input(fields({ remote: 'string', path: 'string' }))
       .query(async ({ input }): Promise<CommentThread[]> => {
@@ -2234,7 +1756,6 @@ export function createRouter(deps: RouterDeps) {
         return { ok: true as const }
       }),
 
-    /** Resolve, or reopen with `resolved: false`. */
     setResolved: vaultMutation
       .input(fields({ remote: 'string', path: 'string', thread: 'string', resolved: 'boolean' }))
       .mutation(async ({ input }) => {
@@ -2247,16 +1768,11 @@ export function createRouter(deps: RouterDeps) {
   })
 
   const history = t.router({
-    /** The open file's commits, newest-first, following renames; a folder's
-     *  (a vault app's bundle) are every commit under it. Empty for a file with
-     *  no commits yet (new/untracked). */
     list: t.procedure
       .input(fields({ path: 'string' }))
       .query(async ({ input }): Promise<Commit[]> => {
         const repo = activeOrThrow().repo
         const path = safe(input.path)
-        // A renamed or deleted bundle is no folder on disk, so it falls to the
-        // single-file walk, which likely finds nothing.
         const folder = await stat(join(repo.root, path)).then(
           (s) => s.isDirectory(),
           () => false,
@@ -2264,12 +1780,10 @@ export function createRouter(deps: RouterDeps) {
         return repo.log({ path, folder, limit: HISTORY_LIMIT })
       }),
 
-    /** The whole vault's commit log, newest-first — the broad history dialog. */
     log: t.procedure.query((): Promise<Commit[]> =>
       activeOrThrow().repo.log({ limit: HISTORY_LIMIT }),
     ),
 
-    /** A named history target, which may predate the recent-list cap. */
     commit: t.procedure
       .input(fields({ sha: 'string' }))
       .query(async ({ input }): Promise<Commit | null> => {
@@ -2279,9 +1793,6 @@ export function createRouter(deps: RouterDeps) {
         return activeOrThrow().repo.commit(input.sha)
       }),
 
-    /** What changed lately, for Home's feed: the newest commits, each with
-     *  the paths it touched (at most `ACTIVITY_FILES` of them, and how many in
-     *  all). Read from git on asking, never kept. */
     activity: t.procedure.query(
       async (): Promise<{ commit: Commit; files: string[]; total: number }[]> => {
         const repo = activeOrThrow().repo
@@ -2295,9 +1806,6 @@ export function createRouter(deps: RouterDeps) {
       },
     ),
 
-    /** Who changed what lately, for the sidebar's activity popover
-     *  (docs/features/activity.md). Answers at once with the accounts already
-     *  known; when GitHub then names more, `onCommitAuthors` says so. */
     feed: t.procedure.query(async (): Promise<FeedEntry[]> => {
       const active = activeOrThrow()
       const { remote, repo } = active
@@ -2319,14 +1827,10 @@ export function createRouter(deps: RouterDeps) {
       )
     }),
 
-    /** The paths one commit changed — the file list beside a commit's diff. */
     changed: t.procedure
       .input(fields({ sha: 'string' }))
       .query(({ input }): Promise<string[]> => activeOrThrow().repo.changedFiles(input.sha)),
 
-    /** One file's before/after at a commit (vs its parent) — fed to the merge
-     *  view as a diff. Either side is `''` when the file was added or removed
-     *  (or the commit is the root): the diff then reads as a pure add/delete. */
     fileDiff: t.procedure
       .input(fields({ path: 'string', sha: 'string' }))
       .query(async ({ input }): Promise<{ before: string; after: string }> => {
@@ -2337,7 +1841,6 @@ export function createRouter(deps: RouterDeps) {
         return { before, after }
       }),
 
-    /** Compare exact immutable revisions without substituting HEAD or a parent. */
     compareRevisions: t.procedure
       .input(fields({ remote: 'string', path: 'string', before: 'string', after: 'string' }))
       .query(
@@ -2379,9 +1882,6 @@ export function createRouter(deps: RouterDeps) {
         },
       ),
 
-    /** Restore writes the old content as a **new commit**, never a rewrite of
-     *  history (docs/features/history.md). Lands as an autosave `Update`
-     *  commit. */
     restore: vaultMutation
       .input(fields({ remote: 'string', path: 'string', sha: 'string' }))
       .mutation(async ({ input }) => {
@@ -2395,33 +1895,13 @@ export function createRouter(deps: RouterDeps) {
       }),
   })
 
-  // Per-vault theming: the resolved (merged + validated) colour/chrome tokens
-  // the renderer writes onto the document root. Most themes are written by hand
-  // or by the agent; the settings pane's `write` merges per key per mode so
-  // those authors keep their tokens.
   const theme = t.router({
     read: t.procedure
       .input(fields({ remote: 'string' }))
       .query(({ input }): Promise<ResolvedTheme> => rootFor(input.remote).then(readVaultTheme)),
 
-    /** Holi's own theme, what a token's reset writes back. The same for every
-     *  vault, so it takes none. */
     holi: t.procedure.query(() => holiTheme()),
 
-    /**
-     * One pane edit, into one of the two files.
-     *
-     * **Takes a JSON string and parses it HERE**, exactly as `settings.write`
-     * does and for its reason: `fields` validates `string` and `boolean` only,
-     * so the patch arrives as text and goes through `parseThemePatch`: the
-     * same whitelist and the same per-token value check that guard a committed
-     * file a teammate wrote. A write cannot reach these files by a route that
-     * skips the check, and the promise that a theme is structurally incapable
-     * of changing layout holds however the theme was authored.
-     *
-     * Returns the warnings rather than throwing: a refused token must not
-     * strand the pane, and the caller can say which colour did not stick.
-     */
     write: t.procedure
       .input(fields({ remote: 'string', layer: 'string', patchJson: 'string' }))
       .mutation(async ({ input }) => {
@@ -2431,8 +1911,6 @@ export function createRouter(deps: RouterDeps) {
         return { ok: true as const, warnings }
       }),
 
-    // One mode back to Holi's theme, in both files. The running app follows
-    // through the watcher, as for any write.
     reset: t.procedure
       .input(fields({ remote: 'string', mode: 'string' }))
       .mutation(async ({ input }) => {
@@ -2444,11 +1922,6 @@ export function createRouter(deps: RouterDeps) {
       }),
   })
 
-  // The vault's own settings: what it opens on, whether it keeps a daily note,
-  // which pre-commit transforms run, and how it should look — resolved from
-  // `.holi/settings/app.yaml` under its per-key `.holi/settings/app.local.yaml`
-  // override. The files are also authored by the user or the agent with
-  // ordinary file tools.
   const settings = t.router({
     read: t.procedure
       .input(fields({ remote: 'string' }))
@@ -2456,33 +1929,13 @@ export function createRouter(deps: RouterDeps) {
         rootFor(input.remote).then(readVaultSettings),
       ),
 
-    /** Why each plugin the open vault `remote` runs did not start, by id:
-     *  the plugin's own message. Empty for any other vault. */
     pluginFailures: t.procedure
       .input(fields({ remote: 'string' }))
       .query(({ input }): Record<string, string> => deps.plugins.failures(input.remote)),
 
-    /**
-     * The router's write to these files, used by onboarding and the settings
-     * pane.
-     *
-     * **Takes JSON strings, and that is a feature.** `fields` above validates
-     * `string` and `boolean` only, with no object kind, so the patches
-     * arrive as text and are parsed HERE, through `parseSettingsPatch`: the same
-     * validator that guards a committed file a teammate wrote. A write cannot
-     * reach these files by a route that skips the check, and cannot introduce a
-     * key Holi does not own.
-     *
-     * Returns the warnings rather than throwing on a refused value. The vault
-     * exists and its seeded defaults are valid; a preference that did not stick
-     * must not strand anyone mid-ritual.
-     */
     write: t.procedure
       .input(fields({ remote: 'string', committedJson: 'string?', localJson: 'string?' }))
       .mutation(async ({ input }) => {
-        // The same patch answers both files: app keys through `parseSettingsPatch`,
-        // `plugins` and each plugin's own settings through
-        // `parsePluginSettingsPatch`, each ignoring what the other owns.
         const known = installedInfos()
         const transforms = knownTransforms(known)
         const parse = (json: string | null) => {
@@ -2497,8 +1950,6 @@ export function createRouter(deps: RouterDeps) {
         const local = parse(input.localJson ?? null)
         const root = await rootFor(input.remote)
         await writeVaultSettings(root, { committed: committed.patch, local: local.patch })
-        // A plugin just turned on gets its files and starts now, and one
-        // turned off stops now, not at the vault's next open.
         if ('plugins' in committed.patch || 'plugins' in local.patch) {
           deps.plugins.invalidate(input.remote)
           const active = deps.host.get(input.remote)
@@ -2507,7 +1958,6 @@ export function createRouter(deps: RouterDeps) {
           } else {
             await deps.seed(root)
           }
-          // Refresh the addressed runtime's claims, even while another vault is displayed.
           if (active !== null) {
             await active.refresh().catch((err) => console.error('[router] rescan:', err))
           }
@@ -2515,8 +1965,6 @@ export function createRouter(deps: RouterDeps) {
         return { ok: true as const, warnings: [...committed.warnings, ...local.warnings] }
       }),
 
-    /** The vault's `.pre-commit-config.yaml` on this machine: its hooks, the
-     *  tool, whether this person allows it, and its last run. */
     preCommit: t.procedure
       .input(fields({ remote: 'string' }))
       .query(async ({ input }): Promise<PreCommitStatus | null> => {
@@ -2524,8 +1972,6 @@ export function createRouter(deps: RouterDeps) {
         return deps.preCommit.status(input.remote, await rootFor(input.remote))
       }),
 
-    /** Allow the config `hash` names on this machine. False when it changed
-     *  since the person was shown it; they are then shown it again. */
     allowPreCommit: t.procedure
       .input(fields({ remote: 'string', hash: 'string' }))
       .mutation(async ({ input }) => {
@@ -2542,14 +1988,7 @@ export function createRouter(deps: RouterDeps) {
       }),
   })
 
-  /** What the renderer, and only it, knows about the person's attention. */
   const ui = t.router({
-    /**
-     * The focused note and its selected lines, the open notes and the recents,
-     * for one vault: main writes the agent's per-turn focus file from it and
-     * answers `holi vault recents` / `holi.recents()` with it. One report, sent
-     * whenever any of it changes; main keeps only the last, in memory.
-     */
     report: t.procedure
       .input((raw: unknown): UiReport & { remote: string } => {
         const { remote } = fields({ remote: 'string' })(raw)
@@ -2588,16 +2027,6 @@ export function createRouter(deps: RouterDeps) {
       }),
   })
 
-  /**
-   * The UI door: Holi's own renderer calling a capability, which is how a
-   * plugin's renderer reaches its main side (plugins add no routers). Params
-   * arrive as JSON text because `fields` has no object kind; dispatch parses
-   * them against the capability's own `params`, as at every door.
-   *
-   * `names` is what a plugin asks before offering a call into another plugin
-   * (`has('tasks.create')`): the UI door's names in that vault, core's and
-   * those of the plugins it runs.
-   */
   const cap = t.router({
     names: t.procedure
       .input(fields({ remote: 'string' }))
@@ -2641,7 +2070,6 @@ export function createRouter(deps: RouterDeps) {
       }),
   })
 
-  /** Updating Holi itself; the status also arrives pushed, on change. */
   const unsupported = (): UpdateStatus => ({
     supported: false,
     channel: 'stable',
@@ -2679,7 +2107,6 @@ export function createRouter(deps: RouterDeps) {
         async ({ input }): Promise<UpdateStatus> =>
           (await deps.updates?.setEnabled(input.enabled)) ?? unsupported(),
       ),
-    /** The notes of the running release or the one found. */
     notes: t.procedure
       .input(fields({ version: 'string' }))
       .query(async ({ input }): Promise<ReleaseNotesAnswer> => {
@@ -2688,19 +2115,14 @@ export function createRouter(deps: RouterDeps) {
       }),
   })
 
-  /** The bottom panel's Output: what Holi did in the background. The push
-   *  channel (`activity:entry`) carries each new line; this is the first read. */
   const activity = t.router({
     entries: t.procedure.query((): ActivityEntry[] => deps.activity?.entries() ?? []),
-    /** Clear it in main too, so a reload does not bring the lines back. */
     clear: t.procedure.mutation(() => {
       deps.activity?.clear()
       return { ok: true as const }
     }),
   })
 
-  /** The bottom panel's Logs: main's console and the window's, raw. The push
-   *  channel (`logs:entry`) carries each new line; this is the first read. */
   const logs = t.router({
     entries: t.procedure.query((): AppLogEntry[] => deps.logs?.entries() ?? []),
     clear: t.procedure.mutation(() => {
@@ -2709,12 +2131,6 @@ export function createRouter(deps: RouterDeps) {
     }),
   })
 
-  /**
-   * The bottom panel's shells (docs/features/status-bar.md): a login shell in
-   * a PTY in the open vault's clone. Each call names the vault, and one about
-   * any vault but the open one is refused or dropped; output arrives on the
-   * `terminal:data` push.
-   */
   const terminalInput = (raw: unknown) => fields({ remote: 'string', id: 'string' })(raw)
   const sizeOf = (raw: unknown): { cols: number; rows: number } => {
     const { cols, rows } = (raw ?? {}) as Record<string, unknown>
@@ -2745,7 +2161,6 @@ export function createRouter(deps: RouterDeps) {
           rows: input.rows,
         })
       }),
-    /** What it printed so far, for an xterm built after the output. */
     replay: t.procedure
       .input(terminalInput)
       .query(({ input }): string => deps.terminals?.replay(input.remote, input.id) ?? ''),
@@ -2772,8 +2187,6 @@ export function createRouter(deps: RouterDeps) {
     }),
   })
 
-  /** This machine's app: whether it opens at login, so the reminders and
-   *  sync are there from the start. */
   const app = t.router({
     loginItem: t.procedure.query((): { openAtLogin: boolean } => ({
       openAtLogin: deps.loginItem?.get() ?? false,
@@ -3028,13 +2441,6 @@ export function createRouter(deps: RouterDeps) {
   })
 }
 
-/**
- * Which refusal becomes which tRPC code.
- *
- * `saml-required` maps to FORBIDDEN like a plain 403, and the difference lives
- * entirely in the message — because the two really are the same *kind* of no,
- * and only one of them has a link that fixes it.
- */
 const TRPC_CODE = {
   unauthorized: 'UNAUTHORIZED',
   forbidden: 'FORBIDDEN',

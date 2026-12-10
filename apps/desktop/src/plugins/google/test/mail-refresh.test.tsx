@@ -485,7 +485,6 @@ test('the Mail app retains the reader across arrivals, updates and authoritative
   await act(async () => later.resolve(page('older')))
   search.mockResolvedValueOnce(delta(['incoming'], ['existing', 'incoming', 'older']))
   await advance()
-  // Omission is not a departure, including mail appended beyond the first page.
   expect(screen.getByText('older', { exact: true })).toBeInTheDocument()
   expect(screen.getByText('existing', { exact: true })).toBeInTheDocument()
   expect(screen.getAllByText('incoming', { exact: true })).toHaveLength(1)
@@ -895,8 +894,6 @@ test.each(['account', 'vault'] as const)(
 )
 
 test('the Mail app keeps selected filters and reader while counts and arrivals advance', async () => {
-  // Only the refresh interval needs a clock. Testing Library's userEvent
-  // wrapper drains a real timeout after each interaction (Vitest is not Jest).
   vi.useRealTimers()
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const store = createStore()
@@ -966,7 +963,6 @@ test('mixed later-page bulk failures recover only refused rows after all concurr
   archive.mockImplementation((_remote, { id }) =>
     id === 'later-a' ? refused.promise : id === 'later-b' ? moved.promise : concurrent.promise,
   )
-  // Coverage returns the surviving candidate even though it is beyond the first page.
   search.mockImplementation(async (_remote, params) => ({
     ...page(...(params.uiList.request.loadedIds.includes('later-a') ? ['later-a'] : [])),
     uiList: {
@@ -1037,8 +1033,6 @@ test.each(['folder', 'filter', 'hidden'] as const)(
       else if (change === 'filter') result.current.setUnreadOnly(true)
       else rerender({ account: 'account-a', visible: false })
     })
-    // Sonner publishes dismissal over animation frames; commit that render
-    // before advancing the exit animation's removal timer.
     await advance(100)
     await advance(1_000)
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()

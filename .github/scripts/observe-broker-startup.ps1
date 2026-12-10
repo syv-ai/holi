@@ -1,6 +1,5 @@
 param([string]$RunDirectory, [string]$TracePath)
 
-# This runs in the CI runner's thread job, not another OS process.
 $ErrorActionPreference = 'Stop'
 $identityPath = Join-Path $RunDirectory 'broker-root.json'
 $windowPath = Join-Path $RunDirectory 'broker-startup-window.json'
@@ -18,7 +17,6 @@ function Get-CreationTicks($Row) {
 
 function Test-Identity($Row, [long]$ProcessId, [long]$CreationTicks) {
     $observed = Get-CreationTicks $Row
-    # CIM timestamps have microsecond precision; process times have 100ns precision.
     return $observed -gt 0 -and [long]$Row.ProcessId -eq $ProcessId -and [Math]::Abs($observed - $CreationTicks) -lt 10
 }
 
@@ -35,7 +33,6 @@ function Get-Counters($Row) {
 }
 
 try {
-    # The fixture runs late in a sequential suite. This wait is not its startup budget.
     $waitDeadline = [DateTime]::UtcNow.AddMinutes(20)
     $identity = $null
     $window = $null

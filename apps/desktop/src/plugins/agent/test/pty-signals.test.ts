@@ -43,7 +43,7 @@ describe('notifications', () => {
   it('finds a bell, and a notification split across chunks, but not a title', () => {
     const seen: number[] = []
     const scan = createNotificationScanner(() => seen.push(1))
-    scan('\x1b]0;my session\x07') // a title ends in BEL too
+    scan('\x1b]0;my session\x07')
     expect(seen).toHaveLength(0)
     scan('\x1b]9;needs')
     scan(' you\x1b')
@@ -63,7 +63,6 @@ describe('turn signals', () => {
     expect(edges).toEqual(['begin'])
     expect(signals.inTurn).toBe(true)
 
-    // Output keeps it running.
     vi.advanceTimersByTime(80)
     signals.output('⠋ Working')
     vi.advanceTimersByTime(80)

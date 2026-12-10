@@ -1,6 +1,5 @@
 // ReUI: @reui/data-grid (`npx shadcn@latest view @reui/data-grid` shows the published source)
 export interface DataGridI18nLabels {
-  /* The column header menu. */
   sortAscending: string
   sortDescending: string
   pinColumnStart: string
@@ -10,7 +9,6 @@ export interface DataGridI18nLabels {
   columnsMenu: string
   unpinColumn: (title: string) => string
   toggleColumns: string
-  /* Row and cell affordances. */
   rowCreate: string
   pinRow: string
   unpinRow: string
@@ -21,18 +19,15 @@ export interface DataGridI18nLabels {
   dragToReorder: string
   dragToReorderRow: string
   reorderingUnavailable: string
-  /* Grid states. */
   loading: string
   empty: string
   allRowsLoaded: string
-  /* Pagination. */
   rowsPerPage: string
   paginationInfo: (info: { from: number; to: number; count: number }) => string
   previousPage: string
   nextPage: string
   goToPage: (page: number) => string
   paginationEllipsis: string
-  /* The faceted column filter. */
   filterSelectedCount: (count: number) => string
   filterNoResults: string
   filterClear: string
@@ -84,12 +79,6 @@ const DEFAULT_DATA_GRID_I18N: DataGridI18nConfig = Object.freeze({
   labels: Object.freeze(DEFAULT_DATA_GRID_LABELS),
 })
 
-/**
- * A shallow merge per section, deliberately: a deep merge would leak a
- * default back into a function-valued label the consumer replaced. With no
- * overrides the frozen default is returned as-is, so the merge is free to
- * run on every render without producing a new identity.
- */
 export function mergeDataGridI18n(
   overrides?: DataGridI18nOverrides
 ): DataGridI18nConfig {

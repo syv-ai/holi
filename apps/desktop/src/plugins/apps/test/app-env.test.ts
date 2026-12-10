@@ -1,7 +1,3 @@
-/**
- * An app's secrets: only the names its app.yaml declares, from the vault's
- * `.env` with `.env.local` winning, and never the files themselves.
- */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -60,7 +56,6 @@ it('gives an app the secrets it declares, .env.local over .env, and refuses the 
   expect(await call('env.get', { name: 'API_KEY' })).toBe('mine')
   expect(await call('env.get', { name: 'MODEL' })).toBe('small')
   await expect(call('env.get', { name: 'OTHER' })).rejects.toThrow("not in this app's env")
-  // Refused for what it is, before anything asks whether it exists.
   await expect(call('docs.read', { path: '.env' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
 })
 

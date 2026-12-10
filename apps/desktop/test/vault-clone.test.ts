@@ -1,11 +1,3 @@
-/**
- * Getting a clone — by cloning it, or by adopting what is already there.
- *
- * The adoption path is the one with teeth. `vaults.remove` deliberately leaves
- * the clone on disk, possibly holding unpublished commits, so an occupied path
- * is a normal state rather than a corrupt one — and a re-clone is exactly what
- * would destroy that work. Nothing here ever deletes anything.
- */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -24,7 +16,6 @@ afterAll(cleanupFixtures)
 
 const REMOTE = 'syv-ai/notes'
 
-/** A managed root with `syv-ai/notes` already cloned into the right place. */
 async function rootWithClone(): Promise<{ root: string; dest: string; origin: string }> {
   const origin = await makeRemote()
   const root = await tmp('holi-root-')
@@ -53,8 +44,6 @@ describe('ensureClone', () => {
   })
 
   it('adopts an existing clone, keeping its unpublished commits', async () => {
-    // The assertion this whole decision exists for. Remove a vault, make a
-    // local commit, add it back — the work must still be there.
     const { root, dest } = await rootWithClone()
     await commitFile(dest, 'unpublished.md', 'work that never left this machine\n')
 
@@ -69,13 +58,9 @@ describe('ensureClone', () => {
   })
 
   it('adopts a clone whose origin is not GitHub-shaped', async () => {
-    // A `file:///` origin cannot be compared to an owner/repo, and the
-    // directory is at the path Holi itself computes under the managed root —
-    // so it is Holi's clone by construction. This is also what lets the whole
-    // sync loop be exercised with no GitHub token at all.
     const { root, dest } = await rootWithClone()
     const origin = await plainGit(dest, ['remote', 'get-url', 'origin'])
-    expect(origin.startsWith('/')).toBe(true) // a local path, not a GitHub URL
+    expect(origin.startsWith('/')).toBe(true)
 
     const { outcome } = await ensureClone({ root, remote: REMOTE })
     expect(outcome).toEqual({ kind: 'adopted' })
@@ -104,7 +89,6 @@ describe('ensureClone', () => {
     const err = await ensureClone({ root, remote: REMOTE }).catch((e) => e)
     expect(err).toBeInstanceOf(ClonePathInUse)
     expect((err as ClonePathInUse).foundRemote).toBe('someone/else')
-    // And it changed nothing.
     expect(await readFile(join(dest, 'README.md'), 'utf8')).toBe('# Vault\n')
   })
 

@@ -15,9 +15,6 @@ export const ownedProcessDrain = Symbol('ownedProcessDrain')
 
 type SupervisedChild = ManagedOwnedChild & { [ownedProcessDrain]?: ProcessGroupSupervision }
 
-/** Start a Windows job or, by default on POSIX, an ordinary detached child.
- * Only owners that join physical drainage opt into `posixGroupLease`.
- */
 export function spawnOwnedProgram(
   bin: string,
   args: readonly string[],
@@ -64,8 +61,6 @@ function optionError(code: string, field: string, expected: string): never {
 }
 
 function validateSpawnOptions(options: SpawnOptions): Stdio {
-  // Mirror Node's pre-native option checks before constructing a private lease.
-  // Actual spawn still validates; nothing that throws there is presumed safe.
   const { argv0, shell, cwd, signal, timeout, killSignal, serialization } = options
   for (const key of ['detached', 'windowsHide', 'windowsVerbatimArguments'] as const) {
     if (options[key] != null && typeof options[key] !== 'boolean')
@@ -113,7 +108,6 @@ function validateSpawnOptions(options: SpawnOptions): Stdio {
   if (serialization !== undefined && serialization !== 'json' && serialization !== 'advanced')
     optionError('ERR_INVALID_ARG_VALUE', 'options.serialization', 'expected json or advanced')
 
-  // Insert private descriptors after every caller slot, including IPC.
   const value = options.stdio || 'pipe'
   if (!Array.isArray(value) && !['pipe', 'overlapped', 'ignore', 'inherit'].includes(value))
     optionError('ERR_INVALID_ARG_VALUE', 'stdio', 'expected a stdio shortcut or array')
@@ -134,7 +128,6 @@ function validateSpawnOptions(options: SpawnOptions): Stdio {
       continue
     const stream = entry as { fd?: number; handle?: unknown; _handle?: unknown }
     if (typeof stream.fd === 'number') continue
-    // Native stream handles still go through Node's own instance validation.
     if (
       [entry, stream.handle, stream._handle].some((handle) =>
         /^(Pipe|TTY|TCP|UDP)$/.test(handle?.constructor?.name ?? ''),
@@ -176,8 +169,6 @@ function spawnLeased(
   try {
     child = spawnProgram(launch.executable, launch.args, launch.options)
   } catch (error) {
-    // uv_spawn can register a real child before parent-side stream setup
-    // fails. Close admission, but retain the channel and join actual proof.
     const cleanup = launch.cancel('possibly-launched')
     void cleanup.catch(() => {})
     if (
@@ -197,12 +188,8 @@ function spawnLeased(
     spawnargs: [options.argv0 ?? command, ...commandArgs],
   })
   if (child.pid === undefined) {
-    // An asynchronous native ENOENT without a PID means the helper could
-    // not exec (e.g. a missing cwd). Other native outcomes are ambiguous.
     const cleanup = new Promise<void>((resolve, reject) => {
       child.prependOnceListener('error', (error: NodeJS.ErrnoException) => {
-        // This is Node's no-PID asynchronous exec outcome, not a caught
-        // exception from invoking spawn.
         const unlaunched = error.code === 'ENOENT'
         if (unlaunched) markPosixNonAdmission(error, cleanup)
         launch.cancel(unlaunched ? 'unlaunched' : 'possibly-launched').then(resolve, reject)
@@ -215,11 +202,8 @@ function spawnLeased(
   const binding = launch.bind(child.pid)
   child[ownedProcessDrain] = { drain: launch.drain }
   adaptExecEvents(child, launch, binding)
-  // Node reports an already-aborted signal on nextTick. Close the gate now;
-  // startup continuations may run before that tick when called in a microtask.
   if (options.signal?.aborted) launch.stopBeforeCommit()
   let abortKillAcknowledged = false
-  // Node routes both its spawn timeout and AbortSignal through child.kill.
   child.kill = (signal = 'SIGTERM') => {
     const number =
       typeof signal === 'number'
@@ -242,24 +226,17 @@ function spawnLeased(
   return child
 }
 
-// Keep the actual Node pipes (including extra fds), channel, flow control and
-// native close accounting. Admission of a provider byte/message is synchronous:
-// the helper never sends either, and GO and exec CLOEXEC precede provider I/O.
 function adaptExecEvents(
   child: ChildProcess,
   launch: ReturnType<typeof preparePosixSpawn>,
   binding: Promise<ProcessGroupSupervision>,
 ) {
   const emit = child.emit.bind(child)
-  // Node registers its timeout/abort disposers before spawn returns, on the
-  // native child's exit. A pre-GO stop hides that exit from provider observers
-  // but must still release Node's own resources.
   const nativeExitListeners = child.rawListeners('exit')
   let state: 'pending' | 'spawned' | 'failed' = 'pending'
   let reportedFailure = false
   let failureCode: number | undefined
   let abortError: unknown
-  // At most one native notification of each kind can be pending.
   const lifecycle: Array<{ event: 'exit' | 'close' | 'disconnect'; args: unknown[] }> = []
   const restorePipes: Array<() => void> = []
 
@@ -268,8 +245,6 @@ function adaptExecEvents(
     state = 'failed'
     failureCode = errno
     if (launch.canceledBeforeCommit()) {
-      // Only substitute Node's AbortError for a proven pre-admission stop,
-      // never for a real startup or cleanup failure.
       const refusal = posixLaunchNonAdmission(error)
       if (refusal && abortError !== undefined) {
         markPosixNonAdmission(abortError, refusal.cleanup)
@@ -280,8 +255,6 @@ function adaptExecEvents(
       void cleanup.catch(() => {})
       error = abortError ?? error
     }
-    // Return normally to Node's onexit/onread, including its native close
-    // accounting. Notify the consumer before forwarding a pending close.
     process.nextTick(() => reportFailure(error))
   }
 
@@ -339,7 +312,6 @@ function adaptExecEvents(
       fail(error)
       return
     }
-    // Do not mistake an exception from a user listener for a receipt fault.
     if (result !== undefined) confirm(result)
   }
 
@@ -352,7 +324,7 @@ function adaptExecEvents(
     pipe.push = function (chunk, encoding) {
       if (chunk !== null) {
         probe(true)
-        if (state !== 'spawned') return true // No bytes from a failed launch escape.
+        if (state !== 'spawned') return true
       }
       return push.call(this, chunk, encoding)
     }
@@ -361,14 +333,10 @@ function adaptExecEvents(
     if (event === 'spawn') return false
     if (event === 'error' && (args[0] as NodeJS.ErrnoException)?.code === 'ABORT_ERR') {
       if (launch.canceledBeforeCommit()) {
-        // Keep Node's AbortError (including its cause), but report it only
-        // once the no-admission path has proved physical cleanup.
         abortError ??= args[0]
         return false
       }
       if (state !== 'spawned') {
-        // GO was written. A delayed ACK may still precede a successful exec.
-        // Don't let a post-admission AbortError reorder synthetic spawn.
         abortError ??= args[0]
         return false
       }
@@ -376,7 +344,6 @@ function adaptExecEvents(
     if (event === 'message') {
       probe(true)
       if (state !== 'spawned') {
-        // An IPC message can transfer a handle even if admission failed.
         const handle = args[1] as { destroy?: () => void; close?: () => void } | undefined
         if (handle?.destroy) handle.destroy()
         else handle?.close?.()

@@ -3,11 +3,6 @@ import { useCallback, useEffect } from 'react'
 import { googleCap } from './google-cap'
 import { activeRemoteAtom, activeVaultSettingsAtom, loadVaultSettingsAtom } from '@/plugin-api'
 
-/**
- * Remote-image consent has one source of truth: the loaded vault settings.
- */
-
-/** One-off consent is per vault and message, and lasts only for this app session. */
 const unblockedMessagesAtom = atom<ReadonlySet<string>>(new Set<string>())
 type Policy = { senders: ReadonlySet<string>; allSenders: boolean }
 const policyMutationEpochAtom = atom<Record<string, number>>({})
@@ -28,7 +23,6 @@ export interface RemoteContentChoice {
   pending: boolean
 }
 
-/** Detect A→B→A while a write is pending, not just the active remote at settle time. */
 function useVaultSwitchEpoch(): void {
   const store = useStore()
   useEffect(
@@ -40,7 +34,6 @@ function useVaultSwitchEpoch(): void {
   )
 }
 
-/** Malformed/missing settings fail closed, including malformed sender entries. */
 function useBasePolicy(): { policy: Policy; ready: boolean } {
   const settings = useAtomValue(activeVaultSettingsAtom)
   const values = settings?.pluginValues.google?.imageSenders
@@ -202,7 +195,7 @@ export function useRemoteContent(identity: RemoteContentIdentity): RemoteContent
   }
 }
 
-/** @public Reset session consent between tests. */
+/** @public */
 export function resetMailImagesForTests(): void {
   const store = getDefaultStore()
   store.set(unblockedMessagesAtom, new Set<string>())

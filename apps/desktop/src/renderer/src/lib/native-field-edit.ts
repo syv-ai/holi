@@ -6,7 +6,6 @@ export function supportsNativeFieldSelection(field: NativeField): boolean {
   )
 }
 
-/** Edit through Chromium's editing command so the browser owns the undo history. */
 export function nativeFieldEdit(
   field: NativeField,
   command: 'insertText' | 'delete' | 'forwardDelete',

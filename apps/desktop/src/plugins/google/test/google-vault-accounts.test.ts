@@ -170,8 +170,6 @@ describe('createVaultAccounts', () => {
   })
 
   it('lets two vaults share one account', async () => {
-    // Many-to-one is the shape asked for: a vault has at most one account,
-    // an account may serve several vaults.
     const store = createVaultAccounts(await tempFile())
     await store.link(VAULT, SUB)
     await store.link(WORK, SUB)
@@ -212,7 +210,6 @@ describe('createVaultAccounts', () => {
   })
 
   it('reads a corrupt file as empty rather than throwing', async () => {
-    // A hand-edit gone wrong costs the user their links, never their mail.
     const path = await tempFile()
     await writeFile(path, '{ not json', 'utf8')
     const store = createVaultAccounts(path)
@@ -227,8 +224,6 @@ describe('createVaultAccounts', () => {
   })
 
   it('leaves no temporary file behind', async () => {
-    // Written aside and renamed, so a crash mid-write cannot truncate the file
-    // and cost every link at once.
     const path = await tempFile()
     const store = createVaultAccounts(path)
     await store.link(VAULT, SUB)

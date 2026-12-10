@@ -45,18 +45,13 @@ interface DataGridColumnHeaderProps<
   TValue,
 > extends HTMLAttributes<HTMLDivElement> {
   column: Column<DataGridFeatures, TData, TValue>
-  /** When omitted, uses `column.columnDef.meta.headerTitle`, then a string `columnDef.header`, then `column.id`. */
   title?: string
   icon?: ReactNode
-  /** Reserved; pin controls are gated by tableLayout.columnsPinnable + column.getCanPin(). */
   pinnable?: boolean
   filter?: ReactNode
   visibility?: boolean
 }
 
-// Unpinning moves a column into another header list (pinned, windowed center),
-// which remounts its header, so the focus request outlives the button: the next
-// header rendered for that column takes it. `column` is a stable reference.
 const pendingUnpinFocus = new WeakSet<object>()
 
 function DataGridColumnHeaderInner<TData extends object, TValue>({
@@ -70,10 +65,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
   const { i18n, isLoading, table, props } = useDataGrid()
   const resolvedTitle = title ?? getColumnHeaderLabel(column)
 
-  // The order a move rewrites: the consumer's columnOrder (TanStack defaults it
-  // to []), then every leaf it leaves out, in definition order - the same
-  // completion TanStack applies when rendering, so a rendered neighbour is
-  // always present to re-seat beside, even after columns are added later.
   const columnOrderState = table.state.columnOrder
   const definitionOrder = table
     .getAllColumns()
@@ -97,11 +88,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
   const canPin = column.getCanPin()
   const canResize = column.getCanResize()
 
-  // Move neighbours come from what is RENDERED: the column's own pin bucket,
-  // visible columns only. Stepping through the raw columnOrder would trade
-  // places with a hidden or pinned column - an enabled click that moves nothing.
-  // With grouping in TanStack's default "reorder" mode, grouped columns render
-  // first whatever columnOrder says: they neither move nor serve as a target.
   const groupedColumnMode = (
     table.options as { groupedColumnMode?: false | "reorder" | "remove" }
   ).groupedColumnMode
@@ -121,13 +107,10 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
   const renderedOrder = new Map(renderedLeaves.map((id, index) => [id, index]))
   const byRenderedOrder = (a: string, b: string) =>
     renderedOrder.get(a)! - renderedOrder.get(b)!
-  // A peer is a sibling at this column's header level with its rendered
-  // leaves, so a group or a meta.headerColSpan span moves as one.
   const headerSpans = getDataGridHeaderSpans(table)
   const coveredIds = new Set(
     [...headerSpans.values()].flat().map((leafColumn) => leafColumn.id)
   )
-  // Siblings only: a leaf stepping out of its group would split its header.
   const renderedPeers = (column.parent?.columns ?? table.getAllColumns())
     .filter((sibling) => !coveredIds.has(sibling.id))
     .map((sibling) =>
@@ -150,8 +133,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
   const canMoveLeft = leftNeighbour !== undefined
   const canMoveRight = rightNeighbour !== undefined
 
-  /** Re-seats this column, with the leaves its header spans, beside a rendered
-   * neighbour; every other column, hidden or pinned, keeps its place. */
   const moveBeside = (neighbour: string[], side: "before" | "after") => {
     const moving = renderedPeers[renderedIndex] ?? [column.id]
     const newOrder = columnOrder.filter((id) => !moving.includes(id))
@@ -163,8 +144,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
     table.setColumnOrder(newOrder)
   }
 
-  // column.toggleSorting has no getCanSort() guard of its own, and the
-  // direct button also renders for columns that are only resizable.
   const handleSort = () => {
     if (!canSort) return
     if (isSorted === "asc") {
@@ -196,12 +175,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
       <ChevronsUpDownIcon className="mt-px size-3.25" aria-hidden="true" />
     ))
 
-  // A start-pinned column's resize handle covers the last 20px of its cell
-  // (the column that renders last already reserves it with pe-8, and a
-  // start-pinned one renders last only when nothing follows its group), so
-  // the unpin button steps in until it clears the handle in both densities.
-  // The step is padding on a wrapper that shrinks first: a column too narrow
-  // for label, button and clearance gives the clearance back, never the label.
   const unpinClearsResizeHandle =
     props.tableLayout?.columnsResizable &&
     canResize &&
@@ -222,7 +195,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
     const items: ReactNode[] = []
     let hasPreviousSection = false
 
-    // Filter section
     if (filter) {
       items.push(
         <DropdownMenuGroup key="group-filter">
@@ -232,7 +204,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
       hasPreviousSection = true
     }
 
-    // Sort section
     if (canSort) {
       if (hasPreviousSection) {
         items.push(<DropdownMenuSeparator key="sep-sort" />)
@@ -276,7 +247,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
       hasPreviousSection = true
     }
 
-    // Pin section
     if (props.tableLayout?.columnsPinnable && canPin) {
       if (hasPreviousSection) {
         items.push(<DropdownMenuSeparator key="sep-pin" />)
@@ -306,7 +276,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
       hasPreviousSection = true
     }
 
-    // Move section
     if (props.tableLayout?.columnsMovable) {
       if (hasPreviousSection) {
         items.push(<DropdownMenuSeparator key="sep-move" />)
@@ -336,7 +305,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
       hasPreviousSection = true
     }
 
-    // Visibility section
     if (props.tableLayout?.columnsVisibility && visibility) {
       if (hasPreviousSection) {
         items.push(<DropdownMenuSeparator key="sep-visibility" />)
@@ -389,7 +357,7 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
     leftNeighbour,
     rightNeighbour,
     columnOrder,
-    columnVisibilityKey, // Needed to update checkbox states when visibility changes
+    columnVisibilityKey,
   ])
 
   if (hasControls) {
@@ -428,8 +396,6 @@ function DataGridColumnHeaderInner<TData extends object, TValue>({
                 )
                 pendingUnpinFocus.add(column)
                 column.pin(false)
-                // A column the virtual window leaves unmounted claims nothing,
-                // so the grid's scroll area takes focus instead of the page.
                 requestAnimationFrame(() => {
                   if (pendingUnpinFocus.delete(column)) scrollArea?.focus()
                 })
@@ -478,20 +444,10 @@ const DataGridColumnHeaderMemo = memo(DataGridColumnHeaderInner) as <
   TValue,
 >(
   props: DataGridColumnHeaderProps<TData, TValue> & {
-    /** Internal: the state slices the header re-renders on. Not part of the public API. */
     subscribedState?: unknown
   }
 ) => ReactNode
 
-/**
- * Sort and pin state reaches this header through builder calls on `column`
- * (`getIsSorted()`, `getIsPinned()`), and `column` keeps its identity across
- * renders, so anything memoized against it (the `memo` below, or a consumer's
- * compiled header template) never re-runs those reads: frozen sort arrows and
- * pin controls. The `Subscribe` below turns the slices this header actually
- * reads into a real reactive dependency, and threading the selection through
- * as a prop is what lets it past the `memo`.
- */
 function DataGridColumnHeader<TData extends object, TValue>(
   props: DataGridColumnHeaderProps<TData, TValue>
 ) {

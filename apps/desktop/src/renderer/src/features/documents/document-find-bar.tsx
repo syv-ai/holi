@@ -1,9 +1,3 @@
-/**
- * The document's find bar (`composites/find-bar.tsx`), driving
- * `document-find.ts`. Typing moves the selection to the first match from
- * where the caret was; Escape closes it and gives the editor back with the
- * match selected.
- */
 import { useEffect, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
 import { TextSelection } from '@tiptap/pm/state'
@@ -38,7 +32,6 @@ export function DocumentFindBar({
   })
   const [replacing, setReplacing] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
-  /** Where the caret was when the bar opened: typing finds from here. */
   const anchor = useRef(editor.state.selection.from)
 
   const count = useRichTextSelector(editor, (current) =>
@@ -47,7 +40,6 @@ export function DocumentFindBar({
   const query = findQuery(options)
   const editable = useRichTextSelector(editor, (current) => current?.isEditable ?? false)
 
-  // Each ⌘F: the selection's line, if any, and the field to type in.
   useEffect(() => {
     if (!activity.focused) return
     anchor.current = editor.state.selection.from
@@ -59,8 +51,6 @@ export function DocumentFindBar({
     inputRef.current?.select()
   }, [editor, request, activity])
 
-  // The query in force follows the bar; a new one selects its first match
-  // from the anchor, wrapping, and scrolls to it.
   useEffect(() => {
     if (editor.isDestroyed || !activity.focused) return
     const { state } = editor
@@ -75,7 +65,6 @@ export function DocumentFindBar({
     editor.view.dispatch(tr)
   }, [editor, options, activity])
 
-  // Closing clears the highlights.
   useEffect(
     () => () => {
       if (editor.isDestroyed) return

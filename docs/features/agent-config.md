@@ -300,6 +300,8 @@ sees, [agent-inbox](agent-inbox.md)). Turning a schedule on is no command at all
 behind a seeded `PreToolUse` hook that always asks ([google.md](google.md)). The agent's commits pass
 the vault's pre-commit transforms like anyone's ([vaults-sync.md](vaults-sync.md)).
 
+Vault path fences and seed ownership follow [canonical path authority](../adr/0008-canonical-path-authority.md) and [the user-owned seed lifecycle](../adr/0010-user-owned-vault-seeds.md).
+
 ## Rules
 
 - Never launch with `--dangerously-skip-permissions`.

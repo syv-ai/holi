@@ -117,6 +117,9 @@ Some tests read source or CSS as text (`focus-treatment`, `motion`, `theme-token
 
 ## Styling
 
+The ownership, motion and token contract is recorded in
+[ADR 0012](adr/0012-renderer-style-and-theme-contract.md).
+
 Stock components are used as shipped. A caller places a component (margin, width, flex position)
 and picks its `variant` and `size`; it never sets height, radius, padding, shadow or motion on one.
 Need something the component lacks? Add a variant or size to its file in `components/ui` or

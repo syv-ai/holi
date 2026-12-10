@@ -67,8 +67,6 @@ function SidebarProvider({
   const isMobile = useIsMobile()
   const [openMobile, setOpenMobile] = React.useState(false)
 
-  // This is the internal state of the sidebar.
-  // We use openProp and setOpenProp for control from outside the component.
   const [_open, _setOpen] = React.useState(defaultOpen)
   const open = openProp ?? _open
   const setOpen = React.useCallback(
@@ -80,23 +78,16 @@ function SidebarProvider({
         _setOpen(openState)
       }
 
-      // This sets the cookie to keep the sidebar state.
       document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`
     },
     [setOpenProp, open]
   )
 
-  // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open)
   }, [isMobile, setOpen, setOpenMobile])
 
-  // Holi binds ⌘B in its shortcut table (`lib/shortcuts.ts`), which leaves
-  // a key the editor took (bold) alone; a second listener here would toggle
-  // the sidebar twice.
 
-  // We add a state so that we can do data-state="expanded" or "collapsed".
-  // This makes it easier to style the sidebar with Tailwind classes.
   const state = open ? "expanded" : "collapsed"
 
   const contextValue = React.useMemo<SidebarContextProps>(
@@ -200,7 +191,7 @@ function Sidebar({
       data-side={side}
       data-slot="sidebar"
     >
-      {/* This is what handles the sidebar gap on desktop */}
+      { }
       <div
         data-slot="sidebar-gap"
         className={cn(
@@ -217,7 +208,6 @@ function Sidebar({
         data-side={side}
         className={cn(
           "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
-          // Adjust the padding for floating and inset variants.
           variant === "floating" || variant === "inset"
             ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
             : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
@@ -383,7 +373,6 @@ function SidebarGroupLabel({
   ...props
 }: React.ComponentProps<"div"> & {
   asChild?: boolean
-  /** `eyebrow`: Holi's section-name type role (`type-eyebrow`). */
   variant?: "default" | "eyebrow"
 }) {
   const Comp = asChild ? Slot.Root : "div"
@@ -411,8 +400,6 @@ function SidebarGroupAction({
   ...props
 }: React.ComponentProps<"button"> & {
   asChild?: boolean
-  // Holi: `inline` sits in a row of the group's actions beside its label,
-  // spaced by the row's gap, where `corner` pins the one action to the corner.
   placement?: "corner" | "inline"
 }) {
   const Comp = asChild ? Slot.Root : "button"
@@ -424,7 +411,6 @@ function SidebarGroupAction({
       className={cn(
         "relative flex aspect-square w-5 items-center justify-center rounded-md p-0 text-sidebar-foreground ring-sidebar-ring outline-hidden transition-transform group-data-[collapsible=icon]:hidden after:absolute after:-inset-2 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 md:after:hidden [&>svg]:size-4 [&>svg]:shrink-0",
         placement === "corner" && "absolute top-3.5 right-3",
-        // Holi: a toggle that is on (`aria-pressed`) takes the brand.
         "aria-pressed:text-brand",
         className
       )}
@@ -481,18 +467,12 @@ const sidebarMenuButtonVariants = cva(
         default: "hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
         outline:
           "bg-background shadow-[0_0_0_1px_var(--sidebar-border)] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground hover:shadow-[0_0_0_1px_var(--sidebar-accent)]",
-        // Holi's sidebar rows: one fill scale on the foreground for hover,
-        // open, and open under the pointer.
         fill: "hover:bg-foreground/5 data-active:bg-foreground/10 data-active:hover:bg-foreground/12",
       },
       size: {
         default: "h-8 text-sm",
         sm: "h-7 text-xs",
         lg: "h-12 text-sm group-data-[collapsible=icon]:p-0!",
-        // A square icon button for a rail that is always narrow: the label
-        // stays for assistive tech and is hidden on screen.
-        // Muted at rest; under the pointer the icon grows a little and
-        // brightens, and settles back when the pointer leaves.
         rail: "size-8 p-2 text-sm text-muted-foreground hover:text-foreground data-active:text-foreground [&>span:last-child]:sr-only [&>svg]:motion-respond motion-safe:hover:[&>svg]:scale-110",
       },
     },
@@ -524,8 +504,6 @@ function SidebarMenuButton({
       data-slot="sidebar-menu-button"
       data-sidebar="menu-button"
       data-size={size}
-      // Absent, not "false", when inactive: `data-active:` matches the
-      // attribute's presence, so "false" drew every row as the current one.
       data-active={isActive || undefined}
       className={cn(sidebarMenuButtonVariants({ variant, size }), className)}
       {...props}
@@ -593,7 +571,7 @@ function SidebarMenuBadge({
       className={cn(
         "pointer-events-none absolute flex items-center justify-center px-1 text-xs font-medium tabular-nums select-none",
         placement === 'rail'
-          ? // A count on a rail icon's top-right corner, in the brand's fill.
+          ?
             'top-0 right-0 h-4 min-w-4 rounded-full bg-primary text-primary-foreground group-data-[collapsible=icon]:flex'
           : 'right-1 h-5 min-w-5 rounded-md text-sidebar-foreground peer-hover/menu-button:text-sidebar-accent-foreground peer-data-[size=default]/menu-button:top-1.5 peer-data-[size=lg]/menu-button:top-2.5 peer-data-[size=sm]/menu-button:top-1 peer-data-active/menu-button:text-sidebar-accent-foreground group-data-[collapsible=icon]:hidden',
         className
@@ -610,7 +588,6 @@ function SidebarMenuSkeleton({
 }: React.ComponentProps<"div"> & {
   showIcon?: boolean
 }) {
-  // Random width between 50 to 90%.
   const [width] = React.useState(() => {
     return `${Math.floor(Math.random() * 40) + 50}%`
   })

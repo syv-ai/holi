@@ -1,11 +1,9 @@
-/** A `.test.tsx` so it runs in the jsdom project: links are clicked in a real document. */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const openExternal = vi.fn()
 vi.mock('@/plugin-api', () => ({ openExternal: (url: string) => openExternal(url) }))
 const { followLink } = await import('../renderer/inert-frame')
 
-/** A document holding `body`, with `followLink` listening as a frame would. */
 function page(body: string, onInternal?: (href: string) => void): Document {
   const doc = new DOMParser().parseFromString(
     `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink"><body>${body}</body></html>`,

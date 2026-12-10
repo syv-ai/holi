@@ -12,8 +12,6 @@ import tailwindcss from '@tailwindcss/vite'
 import { externalizeDepsPlugin } from 'electron-vite'
 import { createCdpClient } from './native-smoke-cdp.mjs'
 
-// This phase covers real-shell Mail → Compose new email → Subject/To.
-// Input travels through CDP, not a physical keyboard or the OS event queue.
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const require = createRequire(import.meta.url)
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -27,7 +25,6 @@ if (process.argv[2]) {
     'Evidence must be in a fresh temporary directory',
   )
   evidence = join(parent, requested.slice(dirname(requested).length + 1))
-  // Refuse existing directories, including symlinks and their existing files.
   await mkdir(evidence)
 } else evidence = await mkdtemp(join(temporary, 'holi-600-evidence-'))
 const root = await mkdtemp(join(temporary, 'holi-600-shell-'))
@@ -98,7 +95,7 @@ async function checkField(vim, label) {
   assert.equal(before, 'abc', `${label}: native typing must reach the focused field`)
   await key('Backspace', 'Backspace', 8)
   await waitFor(async () => (await value()) === 'ab', `${label}: Backspace deletion`)
-  await pause(60) // Let passive, post-dispatch event samples settle.
+  await pause(60)
   const after = await value()
   const events = await page.evaluate('window.__backspaceProof.events.splice(0)')
   const downs = events.filter((event) => event.type === 'keydown')
@@ -231,7 +228,6 @@ try {
   const home = join(root, 'home')
   await mkdir(home)
   checkCancellation()
-  // No inherited provider credentials, Node hooks, proxy settings or real HOME.
   child = spawn(
     electron,
     [root, '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0'],
@@ -351,7 +347,6 @@ try {
     )
     const baseline = (await readState()).saves.length
     await checkField(vim, 'Subject')
-    // Keep Subject focused through production's two-second idle debounce.
     const saved = await waitFor(async () => {
       const state = await readState()
       return state.saves.length > baseline ? state.saves[baseline] : null
@@ -404,18 +399,14 @@ try {
       )
       const shot = await page.call('Page.captureScreenshot', { format: 'png' })
       await writeFile(join(evidence, 'failure.png'), Buffer.from(shot.data, 'base64'))
-    } catch {
-      /* Preserve the original failure if the renderer has exited. */
-    }
+    } catch {}
   }
 } finally {
   try {
     if (cdp && target && !exited) {
       try {
         await cdp.call('Target.closeTarget', { targetId: target.id })
-      } catch {
-        /* Exit status and final state below decide shutdown success. */
-      }
+      } catch {}
     }
     cdp?.close()
     socket?.close()

@@ -1,19 +1,3 @@
-/**
- * What main runs inside a web page to read it and find its controls
- * (docs/features/browser.md, The agent). Shipped as text (`?raw`) and run in
- * an isolated world, so the page's own scripts can neither see these
- * functions nor the numbers they hand out: they share the page's DOM and
- * nothing else.
- *
- * `read` walks the page in reading order and writes it as plain text, each
- * control it could be asked to use numbered: `[3] button "Sign in"`. The
- * numbers are kept here, so `point`, `focus` and `fill` find the same
- * element until the next read or the page is left. Hidden things are left
- * out: what the person cannot see, the agent is not told about.
- *
- * Defines `globalThis.__holiPage` once per world; each call is an expression
- * main appends (`__holiPage.read(12000)`).
- */
 ;(() => {
   if (globalThis.__holiPage !== undefined) return
 
@@ -87,7 +71,6 @@
     return style.display === 'none' || style.visibility === 'hidden'
   }
 
-  /** The control's role, or null for an element that is not one. */
   function roleOf(el) {
     const role = (el.getAttribute('role') || '').toLowerCase()
     if (ROLES.has(role)) return role
@@ -142,7 +125,6 @@
     return ''
   }
 
-  /** Where a link goes, short: a path on the same site, else the address. */
   function target(el) {
     const href = el.getAttribute('href') || ''
     if (href.startsWith('#') || href.startsWith('javascript:')) return ''
@@ -168,7 +150,6 @@
       const type = el.tagName === 'INPUT' ? (el.type || 'text').toLowerCase() : ''
       if (type && type !== 'text' && type !== 'search') line += ` (${type})`
       const value = el.isContentEditable ? el.innerText : el.value
-      // A password is never read back out.
       if (type !== 'password' && squash(value)) line += ` value=${quoted(value)}`
       const hint = el.getAttribute('placeholder')
       if (hint && squash(hint) !== squash(name)) line += ` placeholder=${quoted(hint)}`
@@ -225,7 +206,6 @@
       if (role !== null) {
         refs.push(el)
         line += ` ${describe(el, role, refs.length - 1)} `
-        // Its text is its name; a big clickable card still has its words read.
         if (role !== 'link' && role !== 'button') return
         if (squash(el.innerText ?? el.textContent).length <= NAME_MAX) return
       }
@@ -251,14 +231,11 @@
     return { title: doc.title, url: doc.location.href, text: lines.join('\n'), truncated }
   }
 
-  /** The element numbered `ref` by the last read, if it is still on the page. */
   function find(ref) {
     const el = globalThis.__holiPage.refs[ref]
     return el && el.isConnected ? el : null
   }
 
-  /** Bring `ref` into view and say where its middle is, in the page's own
-   *  pixels, and whether a click there lands on it. Null when it is gone. */
   function point(ref) {
     const el = find(ref)
     if (el === null) return null
@@ -271,8 +248,6 @@
     return { x, y, width: rect.width, height: rect.height, lands }
   }
 
-  /** Click `ref` from script: for a page Holi is not drawing, or a control
-   *  something else covers. */
   function click(ref) {
     const el = find(ref)
     if (el === null) return false
@@ -282,7 +257,6 @@
     return true
   }
 
-  /** Focus `ref` and select what it holds, so typing replaces it. */
   function focus(ref) {
     const el = find(ref)
     if (el === null) return false
@@ -299,15 +273,12 @@
     return document.activeElement === el || el.contains(document.activeElement)
   }
 
-  /** What `ref` holds now, to check that typing reached it. */
   function valueOf(ref) {
     const el = find(ref)
     if (el === null) return null
     return el.isContentEditable ? el.innerText : (el.value ?? null)
   }
 
-  /** Set `ref`'s value as if typed, for a field that typing did not reach.
-   *  A choice in a select is picked by its text or its value. */
   function fill(ref, text) {
     const el = find(ref)
     if (el === null) return false
@@ -341,8 +312,6 @@
     return { top: Math.round(page.scrollTop), atTop: page.scrollTop <= 0, atEnd }
   }
 
-  // Native field and supported contenteditable motions stay in this isolated
-  // world. The host configures one specific document and revisions only move forward.
   const newVimNonce = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   let vimNonce = newVimNonce()
   let vimEnabled = false
@@ -355,8 +324,6 @@
   let verticalColumn = null
   const vimTypes = new Set(['text', 'search', 'url', 'tel'])
   const nativeTextTags = new Set(['DIV', 'SPAN', 'P', 'LABEL'])
-  // Rich hosts stay page-owned. Only this small inline-tag vocabulary is
-  // eligible; direct native block lines are supported, nested/custom structures stay native.
   const richInlineTags = new Set([
     'A',
     'B',
@@ -507,8 +474,6 @@
     }
     return eligible
   }
-  // Logical separators are positions in native DOM, never replacement content.
-  // A final BR is Blink's caret placeholder; repeated BRs retain empty lines.
   const logicalProjection = (host) => {
     let value = ''
     const carets = []
@@ -787,7 +752,6 @@
       event.preventDefault()
       return
     } else {
-      // Normal mode does not let editing or printable keys reach the browser.
       if (
         key.length === 1 ||
         [
@@ -924,7 +888,6 @@
       return { revision: vimRevision, mode: eligibleNow() ? vimMode : 'insert' }
     },
   }
-  // Browser hints own a separate target snapshot; CLI refs above are never reused.
   let hintOwner = null
   let hintClosed = true
   let hintRevision = 0
@@ -1101,8 +1064,6 @@
     const ownOnly = records.every((record) =>
       [...record.addedNodes, ...record.removedNodes].some((node) => hintOwnedRoots.has(node)),
     )
-    // Ignore our append and an explicit clear, but not a page removing the
-    // overlay root: the closed shadow tree cannot protect a detached overlay.
     if (ownOnly && (!hintRoot || hintRoot.isConnected || hintClosed)) return
     if (hintRoot && !hintRoot.isConnected && hintOwner && !hintClosed) {
       hintClosed = true
@@ -1114,8 +1075,6 @@
     }
     invalidateHints()
   }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
-  // Page-level hint ownership is independent of native-field normal mode.
-  // Editable/custom hosts stay native unless the field Vim module owns normal mode.
   function canStartHints() {
     if ((childEditing && !childHintsAllowed) || !vimEnabled || document.designMode === 'on')
       return false
@@ -1167,8 +1126,6 @@
       shiftKey: event.shiftKey,
     })
     if (event.key === 'Escape') {
-      // Retire in this key task, before a delayed main activation can obtain a
-      // point. Keep the exact queued key so the selected host route also cancels.
       const capture = hintPendingCapture
       hintPendingCapture = null
       if (capture !== null) queueHintEvent({ type: 'revoke', capture })
@@ -1275,8 +1232,6 @@
       )
         return null
       if (owner.capture != null && owner.capture !== hintPendingCapture) return null
-      // `owner.geometry` belongs to main-process placement. Page geometry is a
-      // separate local revision: its event count cannot be compared with main's.
       hintSnapshot.clear()
       hintRoot?.remove()
       hintRoot = null
@@ -1287,8 +1242,6 @@
       const geometry = hintGeometry
       hintSnapshotGeometry = geometry
       const targets = hintTargets()
-      // A synchronous focus/scroll change while collecting targets invalidates
-      // the snapshot before it can become actionable.
       if (geometry !== hintGeometry) return null
       const snapshot = targets.slice(0, 200).map(({ id, label, x, y, element, rect }) => {
         hintSnapshot.set(id, { element, rect, x, y, owner: { ...owner } })
@@ -1351,8 +1304,6 @@
           return false
         const badge = document.createElement('span')
         badge.textContent = item.key
-        // Only main-validated, resolved Kbd properties cross this seam. Assign
-        // individual properties; there is no guest CSS/HTML interpolation.
         const style = badge.style
         style.all = 'initial'
         style.position = 'fixed'
@@ -1395,8 +1346,6 @@
       if (!sameHintOwner(owner, hintOwner)) return false
       return clearHints(owner)
     },
-    // Read-only isolated-world evidence for the native acceptance fixture. The
-    // closed shadow root remains inaccessible to page scripts and web content.
     inspect() {
       if (!hintRoot || !hintShadow) return []
       return visibleHintLabels.map((item, index) => ({

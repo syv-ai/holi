@@ -29,8 +29,6 @@ const idle: Reader = {
   recovery: false,
 }
 
-/** One selection and generation own the thread read and its invitation lifetime.
- * A refresh keeps the body (and the composer beside it) mounted. */
 export function useMailThread(expectedAccountSub?: string | null) {
   const [reader, setReader] = useState(idle)
   const selection = useRef<{
@@ -103,7 +101,6 @@ export function useMailThread(expectedAccountSub?: string | null) {
       generation: at,
       accountRevision:
         mode === 'open' ? (account === null ? null : accountRevision) : previous.accountRevision,
-      // Only a completed exact read can verify a selection across a reset.
       epoch: recover || current?.pending || current?.lost ? previous.epoch : epoch,
       recovery: recover,
     }))
@@ -163,10 +160,6 @@ export function useMailThread(expectedAccountSub?: string | null) {
     setReader({ ...idle, generation: ++generation.current })
   }
 
-  // A page request captures only the opening it can speak for. A newer successful
-  // read supersedes it, but an unconfirmed refresh does not. Invalidate the
-  // invitation before React commits: binding validation alone cannot tell a
-  // pending Join that the thread is gone.
   const watchNotFound = useCallback(() => {
     const account = verifiedAccount.current
     const selected = selection.current
@@ -211,14 +204,11 @@ export function useMailThread(expectedAccountSub?: string | null) {
   }, [at, epoch, readRevision, store])
   const accountChanged = reader.id !== null && readRevision !== accountRevision
   const needsVerification = reader.id !== null && (continuity?.epoch !== epoch || accountChanged)
-  // An account refresh retires the previous proof, but while the connection
-  // is unverified the invitation must still be able to offer its account Retry.
   const checkingAccount = accountChanged && !verified && reader.thread !== null
   const refreshing =
     !checkingAccount &&
     (reader.refreshing ||
       (needsVerification && Boolean(continuity?.pending || (verified && !continuity?.lost))))
-  // Losing list continuity does not undo exact absence for this account.
   const missing = !accountChanged && failure?.kind === 'missing'
   const error =
     refreshing || checkingAccount

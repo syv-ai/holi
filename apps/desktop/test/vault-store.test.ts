@@ -11,8 +11,6 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { scanVault as scan, type ScanClaim } from '../src/main/vault/vault-store'
 
-/** A stand-in plugin's claim: `card.<name>.md` in any folder, with a
- *  required `kind`. The scanner knows no plugin; any claim will do. */
 const CARDS: ScanClaim = {
   plugin: 'cards',
   match: (path) => /(^|\/)card\.[^/]+\.md$/.test(path),
@@ -76,8 +74,6 @@ describe('scanVault', () => {
   it('marks a daily note from its frontmatter, never its filename', async () => {
     const root = await vault({
       '21-07-2026.md': '---\ntype: daily-note\ndate: 2026-07-21\n---\n\n# 21-07-2026\n',
-      // looks like a daily, was written by a human — must stay an ordinary note,
-      // or the archive sweep would delete a note the system never created
       '20-07-2026.md': '# Notes from the offsite\n',
     })
     const snap = await scanVault(root)
@@ -87,9 +83,6 @@ describe('scanVault', () => {
   })
 
   it('does not read `type: daily-note` out of the body', async () => {
-    // A horizontal rule opens something that looks like frontmatter to a loose
-    // matcher. Getting this wrong hands the note to the archive sweep, which
-    // deletes empty dailies.
     const root = await vault({
       'meeting.md': '# Meeting\n\nWe discussed:\n\n---\n\ntype: daily-note\n',
     })
@@ -99,7 +92,6 @@ describe('scanVault', () => {
 
   it('surfaces an unparseable task instead of dropping it', async () => {
     const root = await vault({ 'task.broken.md': '---\npriority: critical\n---\n' })
-    // Task files are the tasks plugin's claim.
     const snap = await scan(root, [{ ...taskClaim, plugin: TASKS_CLAIM }])
 
     expect(snapshotTasks(snap).items).toEqual([])
@@ -134,11 +126,7 @@ describe('scanVault', () => {
       '.holi/settings/theme.local.css': '{}\n',
     })
     const snap = await scanVault(root)
-    // Local-only markdown does NOT become a note — it stays out of docs and the
-    // link-aware ops (backrefs/rename/mentions).
     expect(snap.docs.map((d) => d.path)).toEqual(['note.md'])
-    // ...but every local file DOES reach the snapshot as a file, so the tree can
-    // show it under show-hidden. Git keeps it uncommitted, not the scanner.
     expect(snap.files.map((f) => f.path).sort()).toEqual([
       '.holi/settings/app.local.yaml',
       '.holi/settings/theme.local.css',
@@ -147,7 +135,6 @@ describe('scanVault', () => {
   })
 
   it('gives a local file a claim takes to its claim, and leaves the rest plain files', async () => {
-    // A private task (`task.<name>.local.md`) is a task on this machine's board.
     const root = await vault({
       'card.mine.local.md': '---\nkind: bug\n---\n',
       'USER.local.md': '# private\n',
@@ -175,16 +162,12 @@ describe('scanVault', () => {
       'projects/q2/card.fix-login.md': '---\nkind: bug\n---\n',
     })
     const snap = await scanVault(root)
-    // Both the leaf dir and its parent, so the tree can render the chain, even
-    // though `projects/q2` holds only a claimed file.
     expect(snap.dirs.sort()).toEqual(['projects', 'projects/q2'])
   })
 
   it('keeps an empty folder alive by its .gitkeep, without showing the marker', async () => {
     const root = await vault({ 'bolig/.gitkeep': '' })
     const snap = await scanVault(root)
-    // The folder exists (in dirs) but the keep-file is never content: not a file,
-    // not a doc, not a claimed file.
     expect(snap.dirs).toEqual(['bolig'])
     expect(snap.files).toEqual([])
     expect(snap.docs).toEqual([])

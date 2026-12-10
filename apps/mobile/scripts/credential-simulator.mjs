@@ -209,8 +209,6 @@ async function runCredentialSimulator() {
     failure = { stage, ...credentialFailure(error, signal) }
     throw error
   } finally {
-    // Simulator shutdown drains its installed app too. Reconcile ownership first;
-    // a failed create or launch may have changed the device before replying.
     let simulatorCleanup
     let buildCleanup = 'not-created'
     try {

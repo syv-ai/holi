@@ -1,10 +1,3 @@
-/**
- * What the main-side copies of "which vault path does this OS path name" answer
- * today, input by input, so a shared rule can replace them without changing a
- * result. These record behaviour, including answers that look wrong (a doubled
- * slash, a case-variant remainder on POSIX): changing one is a decision, not a
- * test fix.
- */
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parseListing } from '../src/plugins/agent/main/claude/listing'
@@ -15,7 +8,6 @@ const POSIX = '/home/ada/Holi/r'
 
 describe('pathUnderRoot and typedVaultPath on win32', () => {
   const rows: [string, string, string][] = [
-    // [typed, pathUnderRoot, typedVaultPath]
     ['./a.md', './a.md', 'a.md'],
     [WIN, 'C:/Users/ada/Holi/r', ''],
     [`${WIN}\\`, '', ''],
@@ -42,10 +34,8 @@ describe('pathUnderRoot and typedVaultPath on linux', () => {
     [`${POSIX}//a.md`, '/a.md', 'a.md'],
     [`${POSIX}/a.md`, 'a.md', 'a.md'],
     ['/home/ada/Other/a.md', '/home/ada/Other/a.md', '../../Other/a.md'],
-    // A case-variant root is another folder on POSIX.
     ['/home/ada/holi/r/a.md', '/home/ada/holi/r/a.md', '../../holi/r/a.md'],
     [`${POSIX}/My Notes/a b.md`, 'My Notes/a b.md', 'My Notes/a b.md'],
-    // `/c/` is a plain absolute path here, not a drive.
     ['/c/home/ada/Holi/r/a.md', '/c/home/ada/Holi/r/a.md', '../../../../c/home/ada/Holi/r/a.md'],
   ]
   it.each(rows)('%s', (typed, under, vault) => {
@@ -55,7 +45,6 @@ describe('pathUnderRoot and typedVaultPath on linux', () => {
 })
 
 describe('toVaultRel, on the OS running the tests', () => {
-  // `vaultPathOf` in the PDF plugin is this function's body, kept private there.
   const root = resolve('vault-root')
 
   it('names a file inside, spaces and all', () => {

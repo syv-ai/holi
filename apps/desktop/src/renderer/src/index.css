@@ -9,12 +9,8 @@
   --color-destructive-solid-foreground: var(--destructive-solid-foreground);
 }
 
-/* Dark follows the `data-theme` stamp on <html> (`state/color-scheme.ts`). */
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
-/* shadcn's neutral theme, as published, except `--muted-foreground` in both
- * modes (light 0.556 -> 0.54, dark 0.708 -> 0.8). Readable text is never drawn
- * at reduced opacity. */
 :root {
   --radius: 0.625rem;
   --background: oklch(1 0 0);
@@ -36,10 +32,6 @@
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
-  /* The sidebar's tokens point at the page's, which a vault theme can set:
-     published shadcn hard-codes them, so a themed vault kept shadcn's blue
-     `sidebar-primary` on every resize rail and active row, and a grey sidebar
-     beside its near-black page. The sidebar is flat with the page. */
   --sidebar: var(--background);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
@@ -71,7 +63,6 @@
   --ring: oklch(0.556 0 0);
 }
 
-/* ReUI's status colours (Badge, Alert). */
 :root {
   --destructive-foreground: var(--color-red-800);
   --success: var(--color-emerald-500);
@@ -95,11 +86,6 @@
   --invert: var(--color-zinc-700);
 }
 
-/* The bottom panel's terminal (`lib/terminal-theme.ts`): the 16 ANSI colours,
-   tuned against the panel's own ground. On white the normal colours hold 4.5:1
-   or better and the bright ones are a step darker, not lighter, so they stay
-   legible; on the dark ground every colour but black clears 4:1. Its ground
-   is the panel's (no colour of its own), its text the view's. */
 :root {
   --terminal-black: var(--color-zinc-800);
   --terminal-red: var(--color-red-600);
@@ -139,11 +125,6 @@
   --terminal-selection: color-mix(in oklab, var(--foreground) 22%, transparent);
 }
 
-/* The document editor's find and ⌘D marks (`document-view/document-find.ts`,
-   `multi-cursor.ts`), and a code file's find (`file-view/code-find.ts`). Every match is a quiet tint, the one the selection is
-   on a stronger one, so the current match reads with the editor blurred and
-   focus in the find bar. An extra ⌘D selection wears the blurred selection's
-   tint (primary at 15%), and an extra caret is the text colour. */
 :root {
   --find-match: color-mix(in oklab, var(--warning) 22%, transparent);
   --find-match-current: color-mix(in oklab, var(--warning) 55%, transparent);
@@ -164,9 +145,6 @@
 .tiptap .ProseMirror-active-search-match {
   background-color: var(--find-match-current);
 }
-/* Comment threads' passages (`document-view/document-comments.ts`): an open
-   thread's passage is a quiet primary tint over a line, the thread the panel
-   is on a stronger one. Primary, so a passage never reads as a find match. */
 :root {
   --comment-mark: color-mix(in oklab, var(--primary) 10%, transparent);
   --comment-mark-line: color-mix(in oklab, var(--primary) 45%, transparent);
@@ -195,9 +173,6 @@
   pointer-events: none;
 }
 
-/* The generated content of two note parts (`rich-text-content.tsx`,
-   `rich-text-table.tsx`): the empty block's placeholder text, and the layer
-   that tints a selected table cell. Their looks stay in the utility classes. */
 .tiptap .is-empty::before {
   content: attr(data-placeholder);
 }
@@ -205,8 +180,6 @@
   content: '';
 }
 
-/* Type a step under Tailwind's defaults, the size desktop tools set their
-   chrome in (13px body, 11px meta): the type shrinks, the spacing does not. */
 @theme {
   --text-xs: 0.6875rem;
   --text-xs--line-height: 1rem;
@@ -218,30 +191,21 @@
   --text-lg--line-height: 1.5rem;
 }
 
-/* Type roles: what a piece of text IS, with its size, weight and colour in
-   one name. Text picks a role rather than assembling `text-xs font-medium
-   text-muted-foreground` by hand, which is how six near-identical captions
-   came about. A role's colour is a default: a parent that sets the colour
-   (a destructive menu row, a selected item) still wins with its own class.
-   docs/ui-system.md#type has the rule and its exceptions. */
 @utility type-title {
   @apply text-lg font-semibold tracking-tight text-foreground;
 }
 @utility type-heading {
   @apply text-base font-semibold text-foreground;
 }
-/* A section's name above its rows: Files, Sessions, a settings group. */
 @utility type-eyebrow {
   @apply text-xs font-semibold text-muted-foreground;
 }
 @utility type-body {
   @apply text-sm text-foreground;
 }
-/* Secondary text in a row or a field's label: a path, a count, a hint. */
 @utility type-label {
   @apply text-sm text-muted-foreground;
 }
-/* Meta: a timestamp, a size, a footnote. */
 @utility type-caption {
   @apply text-xs text-muted-foreground;
 }
@@ -302,22 +266,10 @@
   }
 }
 
-/* ── Glass (macOS) ────────────────────────────────────────────────────────
- * The window is the system's glass (liquid glass on macOS 26, vibrancy
- * before: `main/liquid-glass.ts`), so nothing between it and the page may
- * paint a ground: not the root, and not shadcn's sidebar wrapper, whose
- * `bg-background` otherwise hides the glass entirely. The chrome (sidebar and
- * title band) and the view then lay one ground over it, the page's colour at
- * one strength, as much as the vault's Transparency asks
- * (`state/window-glass.ts`, `data-glass`): the sidebar is flat with the page
- * at every level, never a lighter pane beside it. */
 [data-platform='mac'] :is(html, body, #root),
 [data-platform='mac'] [data-slot='sidebar-wrapper'] {
   background: transparent;
 }
-/* A translucent ground must remain strong enough for semantic text over both
-   bright and dark desktop backdrops. Frosted is the default until the vault's
-   choice is stamped, including during startup before that choice is loaded. */
 [data-platform='mac'] {
   --glass-ground: 95%;
   --muted-foreground: oklch(0.44 0 0);
@@ -339,11 +291,6 @@
 [data-platform='mac'] [data-slot='app-chrome'] {
   background: color-mix(in oklab, var(--sidebar) var(--glass-ground), transparent);
 }
-/* The sidebar's divider sits between the chrome and the view, on neither's
-   ground: with only the translucent --border it is a window onto the desktop,
-   and whatever is behind Holi tints the line. It lays the chrome's ground
-   under its line, so it is exactly as clear as the sidebar beside it.
-   Hovered or dragged, its grip fill is opaque already. */
 [data-platform='mac']
   [data-shell-divider]:not(:hover, [data-separator='hover'], [data-separator='active']),
 [data-platform='mac']
@@ -353,35 +300,23 @@
     linear-gradient(var(--border), var(--border)),
     color-mix(in oklab, var(--sidebar) var(--glass-ground), transparent);
 }
-/* A screen that is its own glass ground (sign-in, adding a vault) carries
-   the tint once; a <main> inside it must not stack a second. */
 [data-platform='mac'] main:not([data-glass-ground] *),
 [data-platform='mac'] [data-glass-ground] {
   background: color-mix(in oklab, var(--background) var(--glass-ground), transparent);
 }
-/* Drawers outside main need their own glass ground. Inside it, they share the
-   view's ground instead of stacking a second translucent layer. */
 [data-platform='mac'] [data-drawer][data-glass-ground]:not(main *) {
   background: color-mix(in oklab, var(--background) var(--glass-ground), transparent);
 }
 [data-platform='mac'] [data-drawer][data-glass-ground] {
   background: transparent;
 }
-/* A drawer outside the view has no opaque parent to carry its text. Keep its
-   dim labels legible against either desktop backdrop, including Clear glass. */
 [data-platform='mac'] [data-drawer][data-glass-ground]:not(main *) {
   --muted-foreground: oklch(0.44 0 0);
 }
 [data-platform='mac'][data-theme='dark'] [data-drawer][data-glass-ground]:not(main *) {
   --muted-foreground: oklch(0.8 0 0);
 }
-/* Split view keeps this ground: its views sit edge to edge on `main`, a
- * hairline between them (split-view.tsx), as one tab does. */
 
-/* ── Window ───────────────────────────────────────────────────────────────
- * macOS draws its traffic lights over the page (`hiddenInset`, ending near
- * 73px), so whatever holds them keeps its first 80px clear, except in
- * fullscreen. A handle drags the window; what you click in one opts out. */
 .app-drag {
   -webkit-app-region: drag;
 }
@@ -392,10 +327,6 @@
   padding-inline-start: 5rem;
 }
 
-/* ── Holi's own tokens ────────────────────────────────────────────────────
- * Names that code and the vault's theme.css use beyond shadcn's set: the
- * editor theme, the diff view, the drawer shell and the PDF viewer read them
- * as `var(--…)`, and a vault's theme.css may override any of them. */
 :root {
   --brand: var(--foreground);
   --divider: var(--border);
@@ -434,19 +365,6 @@
   background: var(--selection);
 }
 
-/* ── Scrollbars ───────────────────────────────────────────────────────────
- * One rule for every scroller in the app, drawn from the theme's Scrollbars
- * tokens (`--scrollbar-thumb`, `--scrollbar-thumb-hover`). A bare
- * `::-webkit-scrollbar` reaches the scrollers no stylesheet of ours names
- * (CodeMirror's, xterm's viewport, a Radix menu that outgrew the screen), and
- * styling it makes Chromium drop the native overlay bar, which otherwise
- * turned into the wide macOS bar with a track under the pointer. So the bar
- * is one shape always: a 10px gutter with a transparent track and a round
- * thumb inset 3px, shown while the pointer is over its scroller and darker
- * under the pointer itself. `.no-scrollbar` (shadcn's) still hides it.
- * Pseudo-elements rather than `scrollbar-color`: setting that makes Chromium
- * ignore these. The PDF viewer repeats the shape inside its shadow root
- * (`PDF_SCROLLBAR_CSS`). */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -471,9 +389,6 @@
   background-clip: content-box;
 }
 
-/* ── Icons ────────────────────────────────────────────────────────────────
- * One size and one stroke weight for every glyph; `icon-sm` and `icon-lg` are
- * the two the components ask for. */
 :root {
   --icon-sm: 14px;
   --icon-md: 16px;
@@ -490,15 +405,10 @@
   height: var(--icon-lg);
   stroke-width: var(--icon-stroke);
 }
-/* A file type's glyph colour, set per type by `components/ui/file-type.tsx`. */
 @utility file-type-glyph {
   color: var(--file-type-glyph, var(--file-type-foreground));
 }
 
-/* ── Motion ───────────────────────────────────────────────────────────────
- * The house vocabulary (docs/ui-system.md, "Motion"): new code reaches motion
- * only through these utilities, never raw durations or curves. Transform and
- * opacity only, except `motion-respond`'s colour and shadow changes. */
 :root {
   --motion-stagger: 45ms;
   --motion-slide: 400ms;
@@ -515,7 +425,6 @@
   --motion-inflight: 2400ms;
 }
 
-/* Hover, focus and press: a state changing under the pointer. */
 @utility motion-respond {
   transition-property:
     color, background-color, border-color, box-shadow, opacity, filter, fill, stroke,
@@ -523,7 +432,6 @@
   transition-duration: var(--motion-respond);
   transition-timing-function: var(--ease-settle);
 }
-/* What slides when a drag opens a gap: position, size and fill together. */
 @utility motion-slide {
   transition-property: left, width, translate, transform, opacity, color, background-color;
   transition-duration: var(--motion-leave);
@@ -539,20 +447,15 @@
   transition-duration: var(--motion-leave);
   transition-timing-function: linear;
 }
-/* A box that follows its content's measured height (a search field gaining a
-   line), so a new line opens rather than jumps. */
 @utility motion-grow {
   transition-property: height;
   transition-duration: var(--motion-respond);
   transition-timing-function: var(--ease-settle);
 }
-/* The foot of a scrolling list fades out under its last rows. */
 @utility fade-foot {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 3rem), transparent calc(100% - 1rem));
 }
 
-/* Arriving and leaving. A popup grows out of its trigger and shrinks back
-   (`origin`); anything else fades, or fades and rises a few pixels. */
 @utility motion-in-origin {
   animation: motion-in-origin var(--motion-pop) var(--ease-settle) both;
   @media (prefers-reduced-motion: reduce) {
@@ -571,7 +474,6 @@
     animation-duration: 150ms;
   }
 }
-/* A dialog's backdrop leaves as its dialog shrinks away. */
 @utility motion-out-fade {
   animation: motion-out-fade var(--motion-leave) var(--ease-settle) both;
   @media (prefers-reduced-motion: reduce) {
@@ -584,7 +486,6 @@
     animation: motion-in-fade 150ms var(--ease-settle) both;
   }
 }
-/* A view paged sideways comes in from the side it was paged towards. */
 @utility motion-in-from-end {
   animation: motion-in-from-end var(--motion-arrive) var(--ease-settle) both;
   @media (prefers-reduced-motion: reduce) {
@@ -598,8 +499,6 @@
   }
 }
 
-/* Acknowledging an act the user committed: one beat, once (`hooks/use-ack.ts`
-   adds the class and removes it when the animation ends). */
 @utility motion-ack-bloom {
   animation: motion-ack-bloom var(--motion-ack) var(--ease-settle) both;
 }
@@ -613,7 +512,6 @@
   animation: motion-ack-nudge var(--motion-ack) var(--ease-settle) both;
 }
 
-/* Work in flight: loops until the work ends. */
 @utility motion-pulse {
   animation: motion-pulse var(--motion-inflight) var(--ease-loop) infinite;
 }
@@ -735,10 +633,6 @@
   }
 }
 
-/* ── Syntax colours ───────────────────────────────────────────────────────
- * The code editor's highlight palette (`editor/theme.ts`). Light is the
- * default; the 700 tints are chosen to read on white, the 300 tints on the dark
- * ground. `comment` is the one mid-grey that reads on either. */
 :root {
   --syntax-keyword: var(--color-fuchsia-700);
   --syntax-property: var(--color-sky-700);

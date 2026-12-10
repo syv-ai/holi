@@ -22,7 +22,6 @@ function live(receipt: Receipt): boolean {
   }
 }
 
-/** Issues bounded, single-use proof for revisions captured by the server. */
 export function createUnreadReceipts() {
   const receipts = new Map<string, Receipt>()
   return {

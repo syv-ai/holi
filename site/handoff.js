@@ -1,7 +1,6 @@
 const BASE = 'https://syv-ai.github.io/holi/'
 const FIELDS = new Set(['vault', 'path', 'heading'])
 
-/** Validate the destination payload and construct only Holi's fixed app URL. */
 export function handoffTarget(fragment) {
   if (typeof fragment !== 'string' || !fragment.startsWith('#') || fragment.length < 2) return null
   if (/%(?![\da-f]{2})/i.test(fragment)) return null
@@ -78,7 +77,6 @@ export function initializeHandoff({
     button.href = target
     button.hidden = false
     message.textContent = 'Trying to open Holi. If nothing happens, use the button.'
-    // Scheme navigation may be rejected by a browser; the explicit link remains available.
     try {
       navigate(target)
     } catch {

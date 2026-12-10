@@ -88,7 +88,6 @@ posix.each(cells)(
       const reopening = f.enter(f.A)
       const notReopened = pending(reopening)
       expect((await f.cli(f.A, 'agent', 'sessions')).status).not.toBe(200)
-      // An installed hook acknowledges until deregistration, but has no activation authority.
       expect(
         (await f.hook(f.A, a.sessionId, a.generation!, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'))
           .status,
@@ -168,8 +167,6 @@ posix.each(cells)(
         })
         await vi.waitFor(() => access(`${b.receipt}.payload`))
       }
-      // Only the original B may finish, and only after A has stopped,
-      // reopened, and completed work on its fresh native process.
       b.live()
       notExitedB()
       await missing(join(f.roots[f.B], 'output.md'))
@@ -183,8 +180,6 @@ posix.each(cells)(
       const notClosedB = pending(b.emittedClose.promise)
       const tail = `fixture-tail:${f.B}`
       if (b.terminalId && stdio === 'inherit') {
-        // Stage the descendant's tail before raw exit, independent of how
-        // quickly the real 200 ms output backstop gets a timer turn.
         await b.tail()
         await vi.waitFor(() => expect(b.output).toContain(tail))
       }
@@ -210,7 +205,6 @@ posix.each(cells)(
       }
       b.aliveAfterExit()
       if (stdio === 'ignore') {
-        // Gating Pi's stdout event also holds Node's child close accounting.
         const output = kind === 'pi' ? b.eof.entered : b.nativeClosed.promise
         await bounded(output, 'ignored descendant leaves no pipe writers')
       } else expect(b.child!.stdout!.readableEnded).toBe(false)
@@ -318,7 +312,6 @@ posix.each(cells)(
           await missing(join(f.roots[f.B], 'output.md'))
           await access(b.pidFile)
         } else {
-          // Fence copy-back precedes release, but only after physical proof.
           expect(f.syncHeld(f.B)).toBe(true)
           expect(await readFile(join(f.roots[f.B], 'output.md'), 'utf8')).toBe(f.B)
         }
@@ -330,8 +323,6 @@ posix.each(cells)(
               expect.arrayContaining([
                 expect.objectContaining({
                   id: b.sessionId,
-                  // A fenced PTY row reports copy-back; its process code
-                  // is the separate pty-exit event asserted above.
                   outcome: kind === 'job' && code !== 0 ? 'failed' : 'completed',
                   ...(kind === 'job' ? { usage: { total: 12 } } : {}),
                   ...(kind === 'job' && code !== 0

@@ -1,59 +1,3 @@
-/**
- * Jobs: a prompt run with nobody watching, for a provider with no supervisor
- * of its own but a way to run unattended (`jobs`, Codex's `codex exec`).
- * docs/features/agent-sessions.md, Jobs.
- *
- * **Two places a job runs**, each sandboxed by the agent's own rules:
- *
- * - **A scratch folder** (`scope`, a document's agent): Holi makes one of its
- *   own (`<userData>/agent-scratch/<vault-key>/jobs/<id>/`), copies in the
- *   files the job may read, at their vault paths, and runs the agent there. What bounds it is
- *   what it writes back, not what it reads: Codex's sandbox keeps writes to
- *   the folder but can read the disk. When it succeeds, its process group is
- *   killed, then only the regular files it wrote that match its write scope
- *   and are the vault's shared content (`isSharedContentPath`: nothing
- *   hidden, local, secret, on the agent surface or named
- *   `AGENTS.md`/`CLAUDE.md`) are copied back, each checked as a vault path
- *   with no symlink on the way, and any `app.yaml` last: a vault app's
- *   finished marker lands after its page. What it left out it names in its
- *   message. Past `MAX_COPY_FILES` or `MAX_COPY_BYTES` nothing is copied and
- *   it fails. A failed or stopped job copies nothing back, and a Stop during
- *   the copy stops it there. The folder is deleted either way. A new folder
- *   is never written over: a `folder/**` in the write scope (Create vault
- *   app's `<name>.app`) must not be in the vault when the run starts, and at
- *   each copy everything in it must be what this run wrote there; when sync
- *   or anything else put it there meanwhile, the copy is refused in words
- *   and nothing of it is written (`takenDestination`, `copyBack`).
- * - **The vault** (`allow`, a Holi's or an automation's run): Claude Code
- *   permission rules, which run here only when each is a folder the sandbox
- *   can make writable, or a read (`vaultSandbox`). The agent runs in the
- *   first such folder, writes the others too and nothing else; with none it
- *   is read-only. Its turns go through the vault's turn bracket, so sync
- *   pauses and each turn is recorded under the job's id, like a session's.
- *   Nothing is copied: the sandbox's writable folders are what bounds it.
- *
- * Either way the agent gets a state folder of its own (`<id>.agent/`, its
- * own Codex home, say), beside the scratch folders and outside what any job
- * may write, kept across a vault job's turns. Once a turn's process exits
- * the provider takes back what it keeps of the person's there
- * (`AgentProvider.release`), and it goes with the job.
- *
- * POSIX turns retain a launch lease that drains the group on exit or stop
- * and handles parent death through control EOF. Recovery joins the durable
- * launch registry with a caller receipt; a POSIX PID file is diagnostic only.
- *
- * **It is a session in the one list**, named by Holi's id (`j` and twelve hex
- * digits): working while a turn runs, then idle with its `outcome` (and why,
- * when it failed) for a while, so whoever started it reads the result off the
- * row: `completed` or `failed`, as a Pi run's, why it failed as its `error`.
- * Codex's `usage.total` is the latest reported cumulative thread total.
- *
- * **A follow-up** (`message`) to a vault job is a new turn on the agent's
- * thread (`resume`): queued while a turn runs, sent when it ends. The agent
- * has no way to take a message mid-turn from Holi.
- *
- * NOTE: no `electron` import, so this loads under vitest.
- */
 import { createHash, randomBytes } from 'node:crypto'
 import { constants, linkSync, renameSync } from 'node:fs'
 import {
@@ -80,8 +24,6 @@ import { startJobTurn } from './job-turn'
 import type { ActionResult } from './sessions'
 import type { ManagedTurn } from './turn-coordinator'
 
-/** What a job may touch: files it reads, copied in, and the paths (or
- *  `folder/**`) whose files it wrote are copied back. */
 export interface JobScope {
   read: readonly string[]
   write: readonly string[]
@@ -91,12 +33,10 @@ interface JobSpecBase {
   provider: JobsProvider
   name: string
   prompt: string
-  /** Put before the prompt: a job's agent has no system prompt of Holi's. */
   system?: string
   model?: string
 }
 
-/** A job in a scratch folder, or in the vault under permission rules. */
 type JobSpec = JobSpecBase & ({ scope: JobScope } | { allow: readonly string[] })
 
 export type JobResult = { ok: true; sessionId: string } | { ok: false; message: string }
@@ -104,31 +44,19 @@ export type JobResult = { ok: true; sessionId: string } | { ok: false; message: 
 export interface JobsDeps {
   platform?: NodeJS.Platform
   vault: VaultRef
-  /** This vault's private scratch root from `agentScratchRoots`. */
   scratchRoot: string
   onChange(list: SessionSummary[]): void
-  /** Vault jobs hold sync until their physical proof is available, then join
-   *  persistence of their own turn before publishing its outcome. */
   beginManagedTurn?(id: string): ManagedTurn
-  /** Edge-only bracket for hosts without managed turn history. */
   bracket?(id: string, edge: 'begin' | 'end' | 'forget'): unknown | Promise<unknown>
-  /** Injected children supply explicit drainage, not a native journal. */
   spawn?: NonNullable<Parameters<typeof startJobTurn>[0]['spawn']>
   ownership?: NonNullable<Parameters<typeof jobScratch>[0]['ownership']>
-  /** Windows helper signal grace only; the POSIX lease owns its own grace. */
   killGraceMs?: number
-  /** How long a finished job stays in the list. */
   keepMs?: number
-  /** The longest a turn runs before it is stopped. */
   maxMs?: number
   log?: (msg: string) => void
-  /** Revokes admission synchronously when this vault activation is invalidated. */
   activationSignal?: AbortSignal
-  /** Called after the first hash check: tests inject a concurrent vault edit. */
   beforeReplace?: (rel: string) => Promise<void> | void
-  /** Called after moving the old file aside: tests write through its open descriptor. */
   beforePublish?: (rel: string) => Promise<void> | void
-  /** Called after each file copied back: tests stop a job mid-copy here. */
   afterWrite?: (rel: string) => Promise<void> | void
 }
 
@@ -136,16 +64,9 @@ export interface Jobs {
   sessions(): SessionSummary[]
   has(id: string): boolean
   start(spec: JobSpec): Promise<JobResult>
-  /** A follow-up to a vault job: a new turn on its thread, now or when the
-   *  running one ends. Throws a `CapabilityError` when it cannot take one. */
   message(id: string, text: string): void
   stop(id: string): Promise<ActionResult>
-  /** Drain every owned job and remove its state, or reject with the retained failure. */
   leave(): Promise<void>
-  /** Copy back what `dir` holds inside `write`, as a job's success does:
-   *  a session fenced to a folder of Holi's (`fenced.ts`) at each turn's end.
-   *  `made` is what this run wrote so far, each path with the hash of what
-   *  it wrote there, which it adds to. */
   copyBack(
     dir: string,
     write: readonly string[],
@@ -155,13 +76,10 @@ export interface Jobs {
   ): Promise<{ written: number; skipped: string[] }>
 }
 
-/** What a run was given and wrote into the vault so far: each path, and the
- *  hash of the bytes it was given or wrote there. */
 export type Made = Map<string, string>
 
 const hashOf = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 
-/** Where a vault job runs and what it may write, absolute. */
 interface VaultPlace {
   cwd: string
   writable: string[]
@@ -174,32 +92,22 @@ interface Job {
   name: string
   startedAt: number
   model?: string
-  /** The scratch folder, or null for a job in the vault. */
   dir: string | null
   place: VaultPlace | null
-  /** The agent's own state, outside what it may write. */
   state: string
-  /** What a scratch job was given and wrote (`Made`). */
   made: Made
   files: JobFiles
   turn?: ReturnType<typeof startJobTurn>
-  /** A turn is under way: running, or its writes being copied back. */
   busy: boolean
-  /** Admission is revoked before asynchronous retirement begins. */
   retiring?: boolean
   copyController?: AbortController
   finalizing?: boolean
   outcome?: 'completed' | 'failed'
-  /** Why it failed, or what a completed turn left out. */
   message?: string
-  /** Why it was stopped from outside, which is then its message. */
   stopped?: string
-  /** The agent's thread, once it has said. */
   thread?: string
-  /** Follow-ups waiting for the running turn to end. */
   queue: string[]
   tokens: number
-  /** Resolves after release, copy-back, bracket completion and owned cleanup. */
   exited: Promise<void>
   finalizationError?: Error
   secondaryPhysicalFailure?: { cause: unknown }
@@ -207,46 +115,25 @@ interface Job {
   retirement?: Promise<void>
 }
 
-/** A write scope entry matches a path exactly, or as `folder/**` anything
- *  under the folder.
- * @public exported for its test
- */
+/** @public */
 export function inWriteScope(rel: string, write: readonly string[]): boolean {
   return write.some((pattern) =>
     pattern.endsWith('/**') ? rel.startsWith(pattern.slice(0, -2)) : rel === pattern,
   )
 }
 
-/** Claude Code's tools that write a file, which a folder of the sandbox's can
- *  stand for. */
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-/** Tools that only read: the sandbox reads anywhere already. */
 const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS'])
 
 const RULE = /^([A-Za-z]+)(?:\((.*)\))?$/
 
-/** The rules the Holis plugin adds to every run of a Holi (its memory and
- *  its report, `plugins/holis/main/holis.ts`): Holi's own commands, which
- *  reach Holi over the bridge, which a sandbox with no network cannot. A run
- *  goes without them; the Holi's own rules never do. */
 const HOLI_RUN_RULES = new Set(
   ['remember', 'revise', 'forget', 'recall', 'search', 'report'].map(
     (verb) => `Bash(holi holis ${verb}:*)`,
   ),
 )
 
-/**
- * Claude Code permission rules as the sandbox a vault job runs in: the vault
- * folders it may write. A read is allowed, since the sandbox reads anyway; a
- * write is a folder (`Edit(tilbud/**)`), never a file, the whole vault, a
- * home path (`~/…`) or a hidden folder such as `.holi/`. The memory and
- * report rules the Holis plugin adds to a Holi's run are left out
- * (`HOLI_RUN_RULES`). Anything else, a command (Holi's own included, which
- * need the bridge the sandbox's lack of network keeps out of reach) or a web
- * tool, has no sandbox path, and the run is refused with the rule that
- * stopped it.
- * @public exported for its test
- */
+/** @public */
 export function vaultSandbox(
   allow: readonly string[],
 ): { ok: true; write: string[] } | { ok: false; message: string } {
@@ -290,19 +177,13 @@ export function vaultSandbox(
   return { ok: true, write }
 }
 
-/** The most files, and bytes in all, a job copies back. Past either it
- *  fails and copies nothing: a vault app is a page and a manifest. */
 const MAX_COPY_FILES = 200
 const MAX_COPY_BYTES = 20 * 1024 * 1024
-/** How many left-out paths a job's message names. */
 const SHOWN_SKIPPED = 10
 
-/** The new folders a write scope names (`folder/**`). */
 const newFolders = (write: readonly string[]): string[] =>
   write.filter((p) => p.endsWith('/**')).map((p) => p.slice(0, -3))
 
-/** Every entry under `dir` that is not a folder (a link is not followed),
- *  vault-relative under `prefix`. */
 async function entriesUnder(dir: string, prefix: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
   const out: string[] = []
@@ -314,11 +195,7 @@ async function entriesUnder(dir: string, prefix: string): Promise<string[]> {
   return out
 }
 
-/**
- * The first new folder of `write` already in the vault at `root`, or null.
- * Case-blind where the disk is: on macOS `plan.app` is `Plan.app`.
- * @public exported for its test
- */
+/** @public */
 export async function takenDestination(
   root: string,
   write: readonly string[],
@@ -333,22 +210,8 @@ export async function takenDestination(
   return null
 }
 
-/**
- * Whether a job may be given a vault file to read: one no folder of it is
- * hidden. A hidden folder is where an agent looks for its own settings
- * (`.codex/config.toml` names MCP servers Codex starts, `.claude/`,
- * `.agents/`), in any case, since the disk is case-blind on macOS. Copied
- * into a run's folder, it would configure the run; and a hidden file is
- * nothing a job writes back.
- */
 export const jobMayRead = (rel: string): boolean => !isHiddenPath(rel)
 
-/**
- * Copy each of `read` from the vault at `root` into `dir`, at its vault path,
- * and note in `made` the hash of what it copied: a file the run may also
- * write is then copied back only while the vault still holds what it was
- * given. The message of the first it may not or could not read, else null.
- */
 export async function copyIn(
   root: string,
   dir: string,
@@ -374,28 +237,22 @@ export async function copyIn(
   return null
 }
 
-/** What a copy back left out, in words, or undefined when it left out
- *  nothing: a completed job's `message`, and a fenced session's. */
 export const leftOutMessage = (skipped: readonly string[]): string | undefined =>
   skipped.length === 0
     ? undefined
     : `Holi left out what it may not write: ${skipped.slice(0, SHOWN_SKIPPED).join(', ')}${skipped.length > SHOWN_SKIPPED ? ` and ${skipped.length - SHOWN_SKIPPED} more` : ''}.`
 
-/** Why a copy back stopped: something else put `rel` in the vault. */
 const collision = (rel: string): string =>
   `Holi did not copy back ${rel}: something else put it in the vault while the agent worked, and Holi never writes over it.`
 
-/** Expected cancellation, propagated only after publication cleanup/rollback succeeds. */
 export class CopyBackCancelled extends Error {
   constructor() {
     super('Copy-back was cancelled.')
   }
 }
 
-/** A copy still owns preserved files or temporary state after failed cleanup. */
 class CopyBackFinalizationError extends Error {}
 
-/** Prepare the bytes off the event loop. Cleanup is owed even after cancellation. */
 async function withStagedCopy(
   abs: string,
   data: Buffer,
@@ -419,8 +276,6 @@ async function withStagedCopy(
   }
 }
 
-/** Check cancellation and commit exclusively without yielding between them.
- * Only the link is synchronous here, not copying the staged bytes. */
 function publishCopy(tmp: string, abs: string, rel: string, check: () => void): void {
   check()
   try {
@@ -431,15 +286,12 @@ function publishCopy(tmp: string, abs: string, rel: string, check: () => void): 
   }
 }
 
-/** Why a run did not start: where it would make something is taken. */
 export const takenMessage = (folder: string): string =>
   `${folder} is already in the vault, and Holi never writes over it, so the run did not start.`
 
 const MANIFEST = 'app.yaml'
 const isManifest = (rel: string): boolean => rel === MANIFEST || rel.endsWith(`/${MANIFEST}`)
 
-/** Every regular file under `dir`, vault-relative. A symlink is never
- *  followed: the job could point one anywhere. */
 async function filesUnder(dir: string, prefix = ''): Promise<string[]> {
   const entries = await readdir(join(dir, prefix), { withFileTypes: true }).catch(() => [])
   const out: string[] = []
@@ -451,8 +303,6 @@ async function filesUnder(dir: string, prefix = ''): Promise<string[]> {
   return out
 }
 
-/** A file's bytes, read only when it is still a regular file: a link is
- *  never followed. Null otherwise. */
 async function readRegular(path: string): Promise<Buffer | null> {
   const stat = await lstat(path).catch(() => null)
   if (stat === null || !stat.isFile()) return null
@@ -465,7 +315,6 @@ async function readRegular(path: string): Promise<Buffer | null> {
   }
 }
 
-/** The longest follow-up queue a job keeps. */
 const MAX_QUEUE = 20
 
 export function createJobs(deps: JobsDeps): Jobs {
@@ -536,14 +385,9 @@ export function createJobs(deps: JobsDeps): Jobs {
       return
     }
     requestStop(job, why)
-    // Stop joins the natural owner's deadline, which only starts after drain.
     await job.exited
   }
 
-  /** Move the current file aside atomically, then publish the replacement
-   * only if the name remains free. The moved file is checked before publishing:
-   * a sync write arriving after the caller's hash check is never replaced.
-   * A competing file arriving while the name is free wins as well. */
   async function replaceKnown(
     abs: string,
     rel: VaultRelPath,
@@ -564,15 +408,12 @@ export function createJobs(deps: JobsDeps): Jobs {
       check()
       await deps.beforePublish?.(rel)
       check()
-      // Check an open descriptor's write before publishing the replacement.
-      // A write after this check is the residual race the vault accepts.
       const after = await readRegular(previous)
       if (after === null || hashOf(after) !== before) throw new Error(collision(rel))
       publishCopy(tmp, abs, rel, check)
     } catch (err) {
       if (moved) {
         try {
-          // Rollback remains owed after the deadline. Never replace a new file.
           await link(previous, abs)
         } catch (restore) {
           keep = true
@@ -588,8 +429,6 @@ export function createJobs(deps: JobsDeps): Jobs {
       }
       throw err
     } finally {
-      // A committed replacement or successful rollback no longer needs the hold.
-      // In particular, a deadline during cleanup cannot undo a committed link.
       if (!keep) {
         try {
           await rm(hold, { recursive: true, force: true })
@@ -600,12 +439,6 @@ export function createJobs(deps: JobsDeps): Jobs {
     }
   }
 
-  /**
-   * Copy back what the job wrote inside its scope, `app.yaml` last, stopping
-   * where a Stop came in. Returns what it wrote and what it left out (not
-   * the vault's shared content, or no longer a regular file). Throws with a
-   * sentence when a path cannot be written or the job wrote too much.
-   */
   async function copyBack(
     job: Pick<Job, 'stopped'> & { signal?: AbortSignal },
     dir: string,
@@ -647,8 +480,6 @@ export function createJobs(deps: JobsDeps): Jobs {
         `The job wrote more than Holi copies back (${MAX_COPY_FILES} files, ${MAX_COPY_BYTES / 1024 / 1024} MB), so nothing was written.`,
       )
     }
-    // A new folder holds only what this run wrote there, or nothing of it
-    // is written: whatever else is in it came from somewhere else meanwhile.
     for (const folder of newFolders(write)) {
       if (!allowed.some(({ rel }) => rel.startsWith(`${folder}/`))) continue
       const theirs = (await entriesUnder(join(deps.vault.root, folder), folder)).filter(
@@ -658,8 +489,6 @@ export function createJobs(deps: JobsDeps): Jobs {
         throw new Error(collision(folder))
       }
     }
-    // What it was given or wrote before is written again only while the
-    // vault still holds that, and only when the run changed it since.
     const pending: { path: string; rel: VaultRelPath; data: Buffer; hash: string }[] = []
     for (const { path, rel } of allowed) {
       const data = await readRegular(join(dir, path))
@@ -692,13 +521,9 @@ export function createJobs(deps: JobsDeps): Jobs {
       if (stopped()) break
       const before = made.get(rel)
       if (before === undefined) {
-        // A new file: written only where nothing is, even something that
-        // arrived after the checks above (a sync bringing the same app).
         if (stopped()) break
         await withStagedCopy(abs, data, check, (tmp) => publishCopy(tmp, abs, rel, check))
       } else {
-        // What this run was given or wrote before: written over only while
-        // the vault still holds exactly that, read again just before.
         const now = await readRegular(abs)
         if (now === null || hashOf(now) !== before) {
           throw new Error(
@@ -718,9 +543,7 @@ export function createJobs(deps: JobsDeps): Jobs {
     return { written, skipped }
   }
 
-  /** The job leaves the list, and its agent's state goes with it. */
   async function drop(job: Job): Promise<void> {
-    // Revoke admission before the first asynchronous filesystem operation.
     job.retiring = true
     job.queue = []
     clearTimeout(job.dropTimer)
@@ -745,8 +568,6 @@ export function createJobs(deps: JobsDeps): Jobs {
         if (jobs.get(job.id) === job) jobs.delete(job.id)
         push()
       })()
-      // One deadline and one terminal result for the owner, including TTL.
-      // A filesystem operation already in flight may finish, but not advance.
       job.retirement = bounded(retirement, label, timeoutMs).catch((error: unknown) => {
         controller.abort(error)
         const failure = rememberFailure(job, job.files, error)
@@ -781,8 +602,6 @@ export function createJobs(deps: JobsDeps): Jobs {
     }, maxMs)
     tooLong.unref?.()
 
-    // Stop can re-enter from the spawn adapter. Publish the new settlement
-    // before invoking it, even though the lease is not yet available to stop.
     let resolveExited!: () => void
     let rejectExited!: (error: unknown) => void
     job.exited = new Promise<void>((resolve, reject) => {
@@ -811,13 +630,9 @@ export function createJobs(deps: JobsDeps): Jobs {
       },
     })
     job.turn = turn
-    // No await or publication may intervene between registering the lease
-    // and honoring a Stop or activation revocation while it was being made.
     const revoked = closing || generation !== began || deps.activationSignal?.aborted === true
     const posix = process.platform !== 'win32'
     if (posix && (revoked || job.stopped !== undefined)) requestStop(job, 'Stopped.')
-    // The session host already closed admission on revocation. Do not try to
-    // claim a new bracket there; the retained lease still owes physical proof.
     const bracket = turn.bracket && job.place !== null && !(posix && revoked)
     let managed: ManagedTurn | undefined
     if (bracket && deps.beginManagedTurn !== undefined) {
@@ -837,9 +652,6 @@ export function createJobs(deps: JobsDeps): Jobs {
       let safeToForget = false
       try {
         const output = await turn.output.catch((error: unknown) => {
-          // A bracketed POSIX turn has a lease. Its output only rejects after
-          // joining that lease; physical failure is reported separately, even
-          // if a broken pipe was the first error. Don't infer it from `error`.
           safeToForget = process.platform !== 'win32' && bracket && !physicalFailed
           throw error
         })
@@ -851,7 +663,6 @@ export function createJobs(deps: JobsDeps): Jobs {
         const finish = async () => {
           await bracketBegin
           signal.throwIfAborted()
-          // Physical/output failure never reaches release.
           try {
             await provider.release?.(job.state, signal)
           } catch (error) {
@@ -909,8 +720,6 @@ export function createJobs(deps: JobsDeps): Jobs {
         }
         try {
           const { outcome, why } = await bounded(finish(), `Finalization of job ${id}`)
-          // Persist caller settlement and clear a scoped job's diagnostic PID
-          // before making its outcome visible. The link follows row retirement.
           if (job.finalizationError === undefined) receipt.settle(job.dir !== null)
           job.outcome = job.stopped === undefined ? outcome : 'failed'
           job.message = job.finalizationError?.message ?? job.stopped ?? why
@@ -921,8 +730,6 @@ export function createJobs(deps: JobsDeps): Jobs {
         fail(error)
       } finally {
         if (managed !== undefined && safeToForget) {
-          // No-op if end already consumed the bracket. Otherwise we proved
-          // non-admission or abandoned settlement after physical proof.
           try {
             managed.forget()
           } catch (error) {
@@ -961,7 +768,6 @@ export function createJobs(deps: JobsDeps): Jobs {
     job.dropTimer.unref?.()
   }
 
-  /** Send what is queued as one turn on the job's thread. */
   function followUp(job: Job): void {
     const place = job.place
     if (
@@ -994,8 +800,6 @@ export function createJobs(deps: JobsDeps): Jobs {
     )
   }
 
-  /** The vault folders a job may write, made where missing, each checked to
-   *  have no symlink on the way. */
   async function placeIn(write: readonly string[]): Promise<VaultPlace | string> {
     const abs: string[] = []
     for (const rel of write) {
@@ -1017,11 +821,8 @@ export function createJobs(deps: JobsDeps): Jobs {
   const swept = bounded(sweeping, 'Agent job state sweep')
   void swept.catch(() => {})
 
-  /** Leaving the vault bumps it: a start that began before sees it changed
-   *  and spawns nothing. */
   let generation = 0
   let closing = deps.activationSignal?.aborted === true
-  /** Starts getting ready (folders, copies): `leave` waits for them. */
   const starting = new Set<Promise<JobResult>>()
   deps.activationSignal?.addEventListener(
     'abort',
@@ -1049,8 +850,6 @@ export function createJobs(deps: JobsDeps): Jobs {
     return { ok: false, message }
   }
 
-  /** A job's start, up to its first turn's spawn. Between its awaits the
-   *  vault may be left; it then stops there, before anything runs. */
   async function begin(spec: JobSpec): Promise<JobResult> {
     const { provider, name, prompt, system, model } = spec
     if (closing) return { ok: false, message: 'The vault is closing.' }
@@ -1078,7 +877,6 @@ export function createJobs(deps: JobsDeps): Jobs {
     } catch (err) {
       return { ok: false, message: `Could not sweep agent job state: ${String(err)}` }
     }
-    // Left while it got ready: it never spawns against the closed vault.
     const left = (): boolean => generation !== began
     const gone = 'The vault was left before the job started.'
     if (left()) return { ok: false, message: gone }
@@ -1095,8 +893,6 @@ export function createJobs(deps: JobsDeps): Jobs {
         return { ok: false, message: typeof place === 'string' ? place : gone }
       }
       job.place = place
-      // The agent runs in a folder of the vault, or reads it all: every
-      // path it is given is the vault's.
       const where = `The vault is ${deps.vault.root}. Every vault path named here is relative to it.`
       jobs.set(id, job)
       const started = runTurn(
@@ -1160,18 +956,13 @@ export function createJobs(deps: JobsDeps): Jobs {
         job.queue = []
         clearTimeout(job.dropTimer)
       }
-      // Close installed leases before awaiting anything. In-flight registration
-      // already has a settlement promise, and will close its lease on return.
       const results = Promise.allSettled(all.map((job) => kill(job, 'Stopped.')))
       return { all, results }
     }
     let sweepFailure: { reason: unknown } | undefined
     const joinSweep = () => bounded(sweeping, 'Agent job state sweep')
-    // Keep the compatibility path's sweep-before-signalling order on Windows.
     if (process.platform === 'win32') await joinSweep()
     const { all, results } = stopRegistered()
-    // The startup deadline may have expired while the actual sweep or a start
-    // is still mutating disk. Neither can outlive a successful teardown.
     if (process.platform !== 'win32') {
       try {
         await joinSweep()
@@ -1191,9 +982,6 @@ export function createJobs(deps: JobsDeps): Jobs {
     if (failures.length > 0) {
       throw new AggregateError(failures, 'One or more agent jobs did not drain.')
     }
-    // A refused start may still be joining a native launch cancellation. Its
-    // job was already published and drained above; pending pre-spawn starts
-    // cannot publish after admission closes.
     await bounded(Promise.all([...starting]), 'Agent job starts')
     await Promise.all(all.map((job) => drop(job)))
     if (rootRetirement === undefined) {
@@ -1239,7 +1027,6 @@ export function createJobs(deps: JobsDeps): Jobs {
           'A job in a scratch folder takes no follow-up: it ends with its one turn.',
         )
       }
-      // Its process is being stopped: a message now would start it again.
       if (job.busy && job.stopped !== undefined) {
         throw new CapabilityError('UNAVAILABLE', 'That job is being stopped.')
       }
@@ -1247,7 +1034,6 @@ export function createJobs(deps: JobsDeps): Jobs {
         throw new CapabilityError('UNAVAILABLE', 'That job has too many messages waiting.')
       }
       job.queue.push(text)
-      // A turn running sends it when it ends; an idle thread takes it now.
       if (job.busy) return
       if (job.thread === undefined) {
         job.queue = []
@@ -1260,7 +1046,6 @@ export function createJobs(deps: JobsDeps): Jobs {
       const job = jobs.get(id)
       if (job === undefined) return { ok: false, message: 'That job has ended.' }
       if (job.busy) await kill(job, 'Stopped.')
-      // A finished one leaves the list.
       else {
         if (job.finalizationError !== undefined) throw job.finalizationError
         clearTimeout(job.dropTimer)

@@ -1,5 +1,4 @@
 import { vaultSettingsAtom } from '@/state/settings'
-/** Real text editors exercise the shell's connected retention and buffer ownership. */
 import { EditorSelection } from '@codemirror/state'
 import { useEffect, useState } from 'react'
 import { undo } from '@codemirror/commands'
@@ -80,7 +79,6 @@ vi.mock('@/lib/trpc', () => {
     ),
   }
 })
-// jsdom has no layout; retain the real shell, routing, editor and history modules.
 vi.mock('@/components/ui/resizable', () => ({
   ResizablePanelGroup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ResizablePanel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -264,7 +262,6 @@ test('visited launchers retain scroll, close fresh, and dispose when the vault c
   expect(afterVaultChange).not.toBe(reopened)
 })
 
-// Change-marker reads of unvisited files are existing shared-state work, not editor mounts.
 test('markdown document editors remain mounted across tabs and retain editor state', async () => {
   const store = fixture(['notes/one.md', 'src/one.ts'])
   await waitFor(() => expect(document.querySelector('[aria-label="one document"]')).not.toBeNull())

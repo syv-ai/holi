@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 import { runNativeContextFixture } from './codex-context-native-runtime.mjs'
 
-/** Capture instruction discovery in native terminals and production restricted jobs. */
 export async function runNativeInstructionFilesFixture() {
   return runNativeContextFixture(
     async ({ root, env, bin, launch, model, evidence, wait, send, delay }) => {
@@ -237,7 +236,6 @@ export async function runNativeInstructionFilesFixture() {
         }
         result.controls.push({ path: sentinel, executed: existsSync(sentinel) })
         if (model.failures.length) throw Error(model.failures.join('; '))
-        // The artifact validator independently derives preservation, roles and the candidate result.
         evidence.status = 'observed'
         evidence.classification = 'incomplete-proof'
       } finally {

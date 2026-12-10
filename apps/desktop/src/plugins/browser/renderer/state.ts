@@ -1,13 +1,3 @@
-/**
- * The browser's tabs as the window knows them (docs/features/browser.md):
- * main's list, kept in step by its `tabs` event, and how each tab looks in
- * the tab strip.
- *
- * A page lives in main for as long as its vault is open. A tab is the
- * shell's, and outlives a restart: the address each page last showed is
- * remembered on this machine, so a tab Holi had before is opened again at
- * it rather than left empty.
- */
 import { atom } from 'jotai'
 import { GlobeIcon } from 'lucide-react'
 import {
@@ -27,16 +17,12 @@ import { dispatchBrowserHintEvent } from './browser-hints'
 export const BROWSER = 'browser'
 export const BROWSER_SURFACE = 'browser'
 
-/** Every page main has open in this vault. */
 export const pagesAtom = atom<readonly PageInfo[]>([])
 
-/** Actual editing mode reported by each active browser page. */
 export const vimModesAtom = atom<
   Record<string, { nonce: string; attachment: string; revision: number; mode: 'insert' | 'normal' }>
 >({})
 
-/** A tab asked for its address bar (⌘L in its page), counted so asking
- *  twice asks twice. */
 export const addressAskAtom = atom<{ id: string; n: number } | null>(null)
 
 export const tabLooksAtom = atom((get): readonly SurfaceTabLook[] =>
@@ -51,7 +37,6 @@ const SAVED = 'holi.browser.addresses'
 const CLOSED = 'holi.browser.closed-addresses'
 const CLOSED_LIMIT = 50
 
-/** Each tab's last address, by id. Empty when storage cannot be read. */
 function savedAddresses(): Record<string, string> {
   try {
     const parsed: unknown = JSON.parse(localStorage.getItem(SAVED) ?? '{}')
@@ -64,9 +49,7 @@ function savedAddresses(): Record<string, string> {
 function saveAddresses(addresses: Record<string, string>): void {
   try {
     localStorage.setItem(SAVED, JSON.stringify(addresses))
-  } catch {
-    // A convenience: the next restart opens a blank tab instead.
-  }
+  } catch {}
 }
 
 function closedAddresses(): Record<string, Record<string, string>> {
@@ -83,12 +66,9 @@ function closedAddresses(): Record<string, Record<string, string>> {
 function saveClosedAddresses(addresses: Record<string, Record<string, string>>): void {
   try {
     localStorage.setItem(CLOSED, JSON.stringify(addresses))
-  } catch {
-    // A convenience: closed tabs may not be available to undo next time.
-  }
+  } catch {}
 }
 
-/** A new tab, opened in the active pane. */
 const newPageAtom = atom(null, async (get, set, url?: string): Promise<void> => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
@@ -110,8 +90,6 @@ export const runBrowserMenuEntryAtom = atom(null, (_get, set, id: string): void 
   if (id === 'new') void set(newPageAtom)
 })
 
-/** A shortcut of Holi's pressed while a page had the keyboard, pressed
- *  again in Holi's window. */
 function replayKey(payload: unknown): void {
   const k = payload as Partial<
     Record<'key' | 'code', string> & Record<'meta' | 'ctrl' | 'shift' | 'alt', boolean>
@@ -146,7 +124,6 @@ export const browserEvents: Readonly<Record<string, PluginEventHandler>> = {
       store.set(pagesAtom, list)
     }
   },
-  // A page the agent opened, or one a page opened: shown where the person is.
   reveal: ({ remote, payload }, store) => {
     const id = (payload as { id?: unknown }).id
     if (remote === store.get(activeRemoteAtom) && typeof id === 'string') {
@@ -198,12 +175,6 @@ export const browserEvents: Readonly<Record<string, PluginEventHandler>> = {
   },
 }
 
-/**
- * The browser while `remote` is open: fill the list, open again at its last
- * address each tab the shell kept from before (closing one with none), close
- * a page whose tab closed and a tab whose page closed, and remember where
- * each page is.
- */
 export function browserVault(remote: string, store: PluginStore): () => void {
   const tabs = surfaceTabIdsAtom(BROWSER_SURFACE, remote)
   const asked = store.get(pagesAtom)
@@ -291,8 +262,6 @@ export function browserVault(remote: string, store: PluginStore): () => void {
     })
     .catch(() => {})
 
-  // A page that left main's list (`holi browser close`) takes its tabs unless
-  // the shell is concurrently restoring that same tab.
   const offPages = store.sub(pagesAtom, () => {
     const list = store.get(pagesAtom)
     const now = new Set(list.map((p) => p.id))
@@ -333,8 +302,6 @@ export function browserVault(remote: string, store: PluginStore): () => void {
     for (const id of requested) ensureOpen(id)
   })
 
-  // Closing the last tab onto a page closes the page. A reopened tab is
-  // serialized through the page-removal event, including a delayed close.
   const offTabs = store.sub(tabs, () => {
     const now = new Set(store.get(tabs))
     for (const id of open) {

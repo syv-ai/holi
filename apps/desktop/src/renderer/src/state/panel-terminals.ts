@@ -1,14 +1,3 @@
-/**
- * The bottom panel's shells as the renderer knows them (docs/features/status-bar.md).
- * Main runs them (`main/terminal/terminals.ts`); this holds their list, which
- * one is in front, and routes each push of output to its xterm.
- *
- * Output routing: an xterm built after its shell printed asks main for what
- * it printed (`terminal.replay`) and, until that answer lands, drops the
- * live pushes. Main sends the pushes and the answer down the one window
- * channel in order, so what arrived before the answer is in it and what
- * arrives after is not: nothing doubles and nothing is lost.
- */
 import { atom, useStore } from 'jotai'
 import { useEffect } from 'react'
 import type { TerminalContext, TerminalInfo } from '../../../main/terminal/terminals'
@@ -20,13 +9,10 @@ export type { TerminalContext, TerminalInfo }
 
 export const panelTerminalsAtom = atom<readonly TerminalInfo[]>([])
 export const activePanelTerminalAtom = atom<string | null>(null)
-/** Why the last terminal would not start (node-pty not loading, say), or null. */
 export const panelTerminalErrorAtom = atom<string | null>(null)
 
-/** Where each terminal's live output goes, once its xterm is built. */
 const sinks = new Map<string, (data: string) => void>()
 
-/** Route `id`'s output to `write` from now on. Returns the undo. */
 export function registerTerminalSink(id: string, write: (data: string) => void): () => void {
   sinks.set(id, write)
   return () => {
@@ -34,23 +20,14 @@ export function registerTerminalSink(id: string, write: (data: string) => void):
   }
 }
 
-/**
- * The last folder of a path: `holi` for `~/dev/holi`, `~` for home.
- * @public exported for its test
- */
+/** @public */
 export function folderName(label: string): string {
   if (label === '/' || label === '~') return label
-  // A backslash separates only in a Windows-shaped label (`C:\…`, `~\…`, `\\host\…`);
-  // elsewhere it is a character in a folder's name.
   const windows = /^([A-Za-z]:|~\\|\\\\)/.test(label)
   const parts = label.split(windows ? /[\\/]/ : '/').filter(Boolean)
   return parts.at(-1) ?? label
 }
 
-/**
- * A terminal as the picker names it: the folder it is in, else its shell's
- * name; two in the same folder are told apart by the shell's (`holi · zsh 2`).
- */
 export function terminalLabel(t: TerminalInfo, list: readonly TerminalInfo[]): string {
   const name = (x: TerminalInfo) => (x.context === null ? x.title : folderName(x.context.label))
   const own = name(t)
@@ -59,10 +36,7 @@ export function terminalLabel(t: TerminalInfo, list: readonly TerminalInfo[]): s
   return t.exitCode === null ? label : `${label} (exited)`
 }
 
-/**
- * The list after `id` went: the one beside it comes forward.
- * @public exported for its test
- */
+/** @public */
 export function afterRemoval<T extends { id: string }>(
   list: readonly T[],
   active: string | null,
@@ -75,11 +49,6 @@ export function afterRemoval<T extends { id: string }>(
   return { list: next, active: neighbour?.id ?? null }
 }
 
-/**
- * Follow the shells' output and exits, and reload the list when the vault
- * changes (main stopped the old vault's shells as it left). Mounted once,
- * by the app shell.
- */
 export function usePanelTerminals(): void {
   const store = useStore()
   useEffect(() => {
@@ -121,10 +90,7 @@ export function usePanelTerminals(): void {
   }, [store])
 }
 
-/**
- * The list with `id`'s context replaced.
- * @public exported for its test
- */
+/** @public */
 export function withContext(
   list: readonly TerminalInfo[],
   id: string,
@@ -133,7 +99,6 @@ export function withContext(
   return list.map((t) => (t.id === id ? { ...t, context } : t))
 }
 
-/** + : another shell in the open vault, in front. */
 export const createPanelTerminalAtom = atom(
   null,
   async (get, set, size: { cols: number; rows: number } = { cols: 80, rows: 24 }) => {
@@ -154,14 +119,11 @@ export const createPanelTerminalAtom = atom(
   },
 )
 
-/** A terminal's ×: stop its shell and forget it. */
 export const killPanelTerminalAtom = atom(null, async (get, set, id: string) => {
   const remote = get(activeRemoteAtom)
   const next = afterRemoval(get(panelTerminalsAtom), get(activePanelTerminalAtom), id)
   set(panelTerminalsAtom, next.list)
   set(activePanelTerminalAtom, next.active)
-  // The last shell gone takes the panel with it, as in VS Code; otherwise
-  // the Terminal tab would start a new one at once.
   const panel = get(bottomPanelAtom)
   if (next.list.length === 0 && panel.open && panel.tab === 'terminal') {
     set(bottomPanelAtom, { ...panel, open: false, maximized: false })

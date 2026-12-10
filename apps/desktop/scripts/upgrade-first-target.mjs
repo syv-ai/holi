@@ -178,7 +178,6 @@ async function endpointAt(profile) {
   }
 }
 
-/** Bind the shipped app's backend and visible Google panel to one owned first launch. */
 export async function observeFirstTargetConnections({
   run,
   helper,
@@ -307,7 +306,6 @@ export async function observeFirstTargetConnections({
         continue
       }
       if (!(await sameIdentity())) return failed('ownership-refused', 'process-changed')
-      // Released .276's authenticated machine CLI transport resolves this exact vault.
       const form = new URLSearchParams({ cwd: vault })
       for (const value of ['google', 'accounts', '--json', '--vault', remote])
         form.append('argv', value)

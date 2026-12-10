@@ -37,7 +37,6 @@ function rewriteCssIds(css: string, ids: Map<string, string>): string {
   )
 }
 
-/** Draw one sanitized Mermaid diagram; every drawing gets isolated SVG ids and references. */
 export function MermaidDiagram({
   source,
   theme,
@@ -53,7 +52,6 @@ export function MermaidDiagram({
   enlarged?: boolean
   className?: string
   onRendered?: (root: SVGSVGElement, targets: MermaidTarget[]) => void
-  /** Changes when this source block is replaced, moved, or its editability changes. */
   renderTicket?: unknown
   renderContext?: string
   isRenderCurrent?: () => boolean

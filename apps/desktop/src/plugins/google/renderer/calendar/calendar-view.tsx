@@ -1,20 +1,3 @@
-/**
- * Google Calendar as ReUI's `event-calendar-3` block: a rail with the
- * calendars, a mini month and the selected day, beside ReUI's event calendar
- * in day, week, month and agenda views, and a card that reads, creates and
- * edits an event.
- *
- * **Account-wide, not vault content**, as the Agenda is: the same events
- * whichever vault is open, fetched for the visible range on open, on paging
- * and on refresh, never polled. The renderer paints a move first and Google's
- * answer corrects it.
- *
- * What it may change is what the agent may: the person's own events on the
- * primary calendar with nobody invited, since any other change emails people.
- * Everything else reads, and opens in Google Calendar.
- *
- * It owns its layout (`h-full`), so whatever mounts it gives it a sized box.
- */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
 import {
@@ -98,22 +81,16 @@ import { useWheelSwipe } from './use-wheel-swipe'
 
 type Occurrence = EventCalendarOccurrence<GoogleEventData>
 
-/** Swipe paging, which needs the calendar's context: nothing to draw. */
 function WheelSwipe(): null {
   useWheelSwipe()
   return null
 }
 
-/** Quick-add ("New event") lands on a working hour. Slot clicks bring their
- *  own real time and never go through here. */
 const QUICK_ADD_HOUR = 9
 const quickAddStart = (day: Date) => setHours(startOfDay(day), QUICK_ADD_HOUR)
-/** An event asked for from elsewhere (Mail's New event with) is for now:
- *  the next half-hour. */
 const nextHalfHour = (now: Date) =>
   roundToNearestMinutes(now, { nearestTo: 30, roundingMethod: 'ceil' })
 
-/** Why an event cannot be moved, in the words its card uses. */
 const lockedReason = (title: string, data: GoogleEventData | undefined): string =>
   (data?.attendeeCount ?? 0) > 0
     ? `"${title}" has guests: move it in Google Calendar, which emails them.`
@@ -121,7 +98,6 @@ const lockedReason = (title: string, data: GoogleEventData | undefined): string 
 
 const toDate = (day: string, time: string) => new Date(`${day}T${time}:00`)
 
-/** Hydrate the edit buffer from a clicked occurrence. */
 function draftFromOccurrence(occurrence: Occurrence): EventDraft {
   const event = occurrence.event
   const { start, end } = occurrence
@@ -190,9 +166,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const cardDraft = useRef<EventDraft | null>(null)
   const cardMeetingDraft = useRef<MeetingFormDraft>({ guests: [], meet: false })
   const [cardAnchor, setCardAnchor] = useState<EventCardAnchor | null>(null)
-  // The calendar's selection: its selected events are its own; its slot is
-  // the one a create card is open for, so that slot stays marked on the grid
-  // while the card is open, however the card was opened.
   const [selectedEvents, setSelectedEvents] = useState<string[]>([])
   const selection = useMemo<EventCalendarSelection>(() => {
     const draft = card?.mode === 'create' ? card.draft : null
@@ -212,8 +185,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const cardIdentity = useRef(0)
   const pending = useRef(false)
   const contextIdentity = useRef(currentContext)
-  // Keep the open card during a refresh of this account. Its attachment
-  // actions wait for a confirmed connection; a change of identity drops the card.
   const attachmentContext =
     remote && currentSub && account && contextIdentity.current === currentContext
       ? { remote, sub: currentSub, openConnections }
@@ -223,8 +194,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const recoveredCardIdentity = useRef<number | null>(null)
   const pausedRequestId = useRef<number | null>(null)
   const [requestResume, setRequestResume] = useState(0)
-  // The visible date, shared by the rail's mini calendar and the grid. One
-  // source of truth: the mini calendar and grid nav both write it, both read it.
   const [date, setDate] = useState<Date>(() => new Date())
   const [railCollapsed, setRailCollapsed] = useState(false)
 
@@ -252,12 +221,9 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     }
   }, [visible])
 
-  // The primary calendar is the account's address: the one Holi writes to.
   const ownCalendarId = account?.email ?? null
   const ownCalendar = calendar.calendars.find((c) => c.id === ownCalendarId)
 
-  // The places on the events already loaded: the location field offers them
-  // after the ones this account remembers, at no extra request.
   const seenLocations = useMemo(
     () => calendar.events.flatMap((event) => (event.location ? [event.location] : [])),
     [calendar.events],
@@ -270,14 +236,11 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     )
   }, [calendar.events, calendar.calendars, ownCalendarId, calendar.sourceGeneration])
 
-  // Latest-value ref so the stable callbacks below read fresh writes without
-  // re-subscribing the calendar on every load.
   const calendarRef = useRef(calendar)
   calendarRef.current = calendar
   const rowAuthority = useRef<number | null>(null)
   rowAuthority.current = accountReady ? calendar.sourceGeneration : null
 
-  /** Live drag feedback (invalid cursor). */
   const canDropEvent = useCallback(
     (update: EventCalendarProposedUpdate<GoogleEventData>) =>
       !pending.current &&
@@ -286,7 +249,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     [],
   )
 
-  /** A drag or resize: painted at once, then sent; a refusal puts it back. */
   const handleEventUpdate = useCallback((update: EventCalendarProposedUpdate<GoogleEventData>) => {
     if (pending.current) return false
     const data = update.event.data
@@ -314,7 +276,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     [],
   )
 
-  // ---- Card open helpers -------------------------------------------------
   const openCreate = useCallback(
     (
       start: Date,
@@ -328,8 +289,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       cardMeetingDraft.current = { guests, meet: false }
       setCardAnchor(anchor ? { ...anchor, fallback: newEventTrigger.current } : null)
       const startDay = localDate(start)
-      // Slot ends are exclusive; store the inclusive last day so multi-day
-      // drag-creates keep their span. A default timed end may cross midnight.
       const effectiveEnd = allDay ? undefined : (end ?? addMinutes(start, 30))
       const lastDay =
         end && end > start
@@ -344,7 +303,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         date: startDay,
         dateEnd: lastDay < startDay ? startDay : lastDay,
         start: allDay ? '09:00' : hhmm(start),
-        // A timed quick-add defaults to 30 min so Save passes on the first try.
         end: allDay ? '10:00' : hhmm(effectiveEnd!),
         allDay,
         calendarName: ownCalendar?.name ?? account?.email ?? 'Your calendar',
@@ -361,8 +319,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     [ownCalendar, account, accountReady, card],
   )
 
-  // Mail's New event with: once this account is ready and the view shows,
-  // a create card for the next half-hour, anchored as New event's own.
   const newEventRequest = useAtomValue(newEventRequestAtom)
   const consumeNewEventRequest = useSetAtom(consumeNewEventRequestAtom)
   useEffect(() => {
@@ -569,10 +525,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     }
   }
 
-  /**
-   * Make a task out of an event, as the Agenda does: the event's Google
-   * permalink goes in the body as an ordinary markdown link.
-   */
   const createTask = async (): Promise<void> => {
     const draft = card?.draft
     if (remote === null || draft?.data === undefined || pending.current) return
@@ -602,20 +554,15 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     }
   }
 
-  // ---- Consumer-owned chip content (the headless contract) ----------------
   const renderEvent = useCallback(
     ({ occurrence, segment, view }: EventCalendarRenderEventProps<GoogleEventData>) => {
       const event = occurrence.event
-      // strictly > 24h => a cross-day bar (matches the primitive)
       const isBar =
         occurrence.allDay ||
         occurrence.end.getTime() - occurrence.start.getTime() > 24 * 60 * 60 * 1000
       const timedBlock =
         !isBar && (view === 'week' || view === 'day' || view === 'days' || view === 'resource')
       const stacked = timedBlock && (segment.endMin ?? 0) - (segment.startMin ?? 0) >= 45
-      // Someone else's event and timed free time read quieter, never by
-      // opacity. An all-day event is free by default in Google, so its
-      // transparency says nothing and it keeps the full colour.
       const quiet = event.data?.mine === false || (!occurrence.allDay && event.data?.busy === false)
       return (
         <>
@@ -657,9 +604,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     [clock],
   )
 
-  // Agenda rows get their own renderer: a full-width list row has the space
-  // for the location and the size of the meeting the grid chips cannot show.
-  // This replaces the ENTIRE row, so the time column is ours to draw too.
   const renderAgendaEvent = useCallback(
     ({ occurrence }: EventCalendarRenderEventProps<GoogleEventData>) => {
       const event = occurrence.event
@@ -723,10 +667,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     [openCreate, date],
   )
 
-  // A failed load is a toast that stays until it is retried or the error
-  // clears, never a banner that pushes the grid down; the Refresh icon turns
-  // destructive meanwhile and retries too. Without an account the empty state
-  // below says it instead.
   const loadError = !account
     ? null
     : accountReadError
@@ -782,9 +722,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
 
   return (
     <>
-      {/* The calendar is the page: no card, inset or fill of its own, so the
-          window's surface shows through and the rail's border is the only
-          divider. */}
+      {}
       <div className="@container/calendar-host flex h-full w-full min-w-0 flex-row overflow-hidden">
         <CalendarRail
           className={cn(
@@ -811,9 +749,6 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           locale={ISO_WEEK_LOCALE}
           i18n={i18n}
           showWeekNumbers={weekNumbers}
-          // Dimmed only while there is nothing to show: a page's own fetch
-          // dimmed the view mid-slide and snapped it back when Google answered.
-          // The Refresh button says a fetch is in flight.
           loading={firstLoad}
           navButtonSize="default"
           nowIndicator={visible}
@@ -883,13 +818,11 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           renderNoEvents={renderNoEvents}
           className="@container/calendar min-w-0 flex-1"
         >
-          {/* EventCalendarNav already carries px-2 py-2, so
-                the row only needs matching right padding. Below 48rem of calendar
-                width, the toolbar takes a full row of its own. */}
+          {}
           <div className="flex flex-wrap items-center gap-x-2 pe-2">
             <EventCalendarNav className="w-full min-w-0 flex-nowrap @min-[48rem]/calendar:w-auto @min-[48rem]/calendar:flex-1" />
             <EventCalendarToolbar className="w-full @min-[48rem]/calendar:w-auto">
-              {/* The rail owns the calendars list while open in a wide pane. */}
+              {}
               <div className={railCollapsed ? undefined : '@min-[64rem]/calendar-host:hidden'}>
                 <CalendarsMenu
                   calendars={calendar.calendars}

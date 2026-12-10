@@ -1,4 +1,3 @@
-/** The wizard's "may" step: what the Holi may do without asking. */
 import { FileText, Plus, ShieldCheck, StickyNote, X } from 'lucide-react'
 import { useState } from 'react'
 import { holiRuleError } from '@holi/shared'
@@ -14,7 +13,6 @@ import {
 } from '@/components/ui/input-group'
 import { FormField, Fact } from './step-parts'
 
-/** A folder as the rule that lets a run write in it. */
 function folderRule(folder: string): string {
   const clean = folder.trim().replace(/^\/+|\/+$/g, '')
   return `Edit(${clean}/**)`
@@ -142,5 +140,3 @@ export function MayStep({
     </div>
   )
 }
-
-// ── 6. Habits ─────────────────────────────────────────────────────────────

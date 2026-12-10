@@ -70,7 +70,8 @@ other rather than repeating each other.
   alternatives and consequences. Keep architecture and feature pages current alongside
   changes and link to relevant ADRs instead of duplicating their rationale. Routine
   implementation details do not need an ADR.
-- **Never add comments in code.** Put design rationale in ADRs, not code comments.
+- **Do not add explanatory code comments.** Retain functional tooling directives and
+  required legal notices. Put design rationale in ADRs, not code comments.
 - **There is no server.** A page that implies one is stale.
 
 ## Architecture decision records

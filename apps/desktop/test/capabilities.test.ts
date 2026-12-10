@@ -32,7 +32,6 @@ import { MEMBERS_TTL_MS, createMembersCache } from '../src/main/github/members-c
 import { lockPath, withFileLock } from '../src/main/vault/vault-files'
 
 const registry = createCapabilityRegistry()
-/** What `docs.open` asked to show, by vault path. */
 const opened: string[] = []
 registry.register(
   VAULT_NAMESPACES,
@@ -44,7 +43,6 @@ registry.register(
   }),
 )
 registry.register(TASKS_NAMESPACES, taskCapabilities({ today: () => '2026-09-30' }))
-/** What the Google entries see of this person's approvals; each test sets it. */
 let grantStatus: AppGrants['status'] = async () => ({ codeHash: '', affordances: [] })
 registry.register(
   GOOGLE_NAMESPACES,
@@ -55,7 +53,6 @@ registry.register(
     imagePrefs: { read: async () => [], allow: async () => {}, clear: async () => {} },
   }),
 )
-/** The app door's consent check, as the vault apps code opens it. */
 const admit = admitApps({ status: (...args) => grantStatus(...args), grant: async () => true })
 const runCapability = registry.run
 
@@ -233,7 +230,6 @@ describe('the capability host', () => {
     const two = call()
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(calls).toBe(1)
-    // A read-only inspection is not held behind a write's settlement.
     expect(
       (await h.dispatch({ door: 'cli', remote: 'o/r', name: 'docs.inspect', params: {} })).value,
     ).toBe('inspected')
@@ -281,17 +277,13 @@ describe('the capability host', () => {
     expect(
       (await h.dispatch({ door: 'ui', remote: 'o/r', name: 'x.read', params: {} })).value,
     ).toBe('mail')
-    // Without a consent check, the registry refuses rather than skipping it.
     await expect(caps.run('x.read', 'app', {} as CapabilityContext, {})).rejects.toThrow(
       /no such method/,
     )
   })
 })
 
-// ---- The reads and acts past the vault's files, through a fake services ----
-
 let root: string
-/** What the fake snapshot lists: every file `put` wrote, as the scanner would. */
 let written: string[]
 
 beforeEach(async () => {
@@ -316,9 +308,7 @@ function ctx(core: Partial<CoreServices>, bundle: string | null = 'A.app'): Capa
       docs: written.filter((path) => path.endsWith('.md')).map((path) => ({ path, updatedAt: '' })),
       dirs: written.filter((p) => p.includes('/')).map((p) => p.slice(0, p.lastIndexOf('/'))),
     }),
-    // The tasks plugin runs: a note write to a task file asks its claim.
     claims: async () => [{ ...taskClaim, plugin: 'tasks' }],
-    // Holi has this vault open unless a test says otherwise (`requireOpen`).
     core: { ...noCoreServices(), syncState: () => ({ kind: 'up-to-date' }), ...core },
   }
 }
@@ -937,7 +927,6 @@ describe('tasks.update', () => {
 
   it("refuses what the board's field edit refuses, and the task's text", async () => {
     await put('task.rent.md', task)
-    // Not a status: any word is one, kept as written (docs/features/tasks.md).
     for (const patch of [{ colour: 'red' }, { description: '# Rent' }]) {
       expect(
         await refusal(
@@ -1125,7 +1114,6 @@ describe('tasks.create at the app door', () => {
       folder: 'ops',
       extra: { due: '2026-10-01' },
     })
-    // Private unless asked otherwise, though an app may write no other local file.
     expect(value).toEqual({ path: 'ops/task.call-the-vendor.local.md' })
     expect(await readText(join(root, 'ops/task.call-the-vendor.local.md'), 'utf8')).toContain(
       '2026-10-01',
@@ -1135,7 +1123,6 @@ describe('tasks.create at the app door', () => {
       folder: 'ops',
       shared: true,
     })
-    // The private one holds the name, so the shared one takes the next.
     expect(shared.value).toEqual({ path: 'ops/task.call-the-vendor-2.md' })
     await mkdir(join(root, 'elsewhere'))
     await symlink(join(root, 'elsewhere'), join(root, 'link'))

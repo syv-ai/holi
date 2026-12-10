@@ -113,7 +113,6 @@ describe('parsePluginManifest', () => {
       run: ['node', 'bin/modelokale.mjs', '--vault', '{vault}'],
       verbs: { login: 'Sign in to the booking site', 'free-rooms': ' Rooms free in a window ' },
     }
-    // A plugin of verbs alone does something.
     expect(parsePluginManifest({ ...modelokale, cli })).toEqual({
       ok: true,
       value: {

@@ -1,14 +1,3 @@
-/**
- * Mail, as ReUI's app-shell-4 without its folder rail: the account and the
- * thread list (its title switches mailbox), and the open thread with its
- * actions. Wired to Google's capabilities through
- * `useMail`; HTML bodies go through `SandboxedHtml` as everywhere else.
- *
- * Self-contained so it can be mounted anywhere in Holi's shell: it fills its
- * parent (`h-full`) and brings its own folder rail and list column. The
- * plugin's `index.tsx` registers it as the retained Mail app; `visible`
- * suspends automatic refresh while another app is displayed.
- */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
@@ -52,9 +41,6 @@ import { replyTarget, useMail, type DraftSummary } from './use-mail'
 import { consumeMailNavigationAtom, mailNavigationRequestAtom } from '../mail-navigation'
 import { requestNewEventAtom } from '../new-event-request'
 
-/** The block's provider is only context here: its open state, keyboard
- *  shortcut and cookie belong to Holi's own sidebar, so this one never
- *  changes it. */
 const keepOpen = () => undefined
 
 export function MailShell({
@@ -103,8 +89,6 @@ export function MailShell({
     catchUpState?.kind === 'uncertain' ? sharedError : (catchUpError ?? sharedError)
   const showCatchUpError = useErrorToast('mail-catch-up', shownCatchUpError)
 
-  /** A second click on the same refusal changes no state, but should still
-   *  say why. */
   const refuseCatchUp = (message: string) => {
     if (message === shownCatchUpError) showCatchUpError()
     else setCatchUpError(message)
@@ -244,8 +228,6 @@ function MailAccountShell({
   const agent = useAgentService()
   const store = useStore()
   const canLinkToTask = useHasCapability(TASKS_CREATE) && remote !== null
-  // tasks.list is intentionally CLI/app-only; tasks.create is the existing UI
-  // capability door that tells us whether the tasks plugin runs in this vault.
 
   const [singleColumn, setSingleColumn] = useState(() => {
     try {
@@ -270,7 +252,6 @@ function MailAccountShell({
   const sequenceRef = useRef(0)
   const liveContext = useRef({ remote, account: currentSub, selectedThread: mail.openId })
   liveContext.current = { remote, account: currentSub, selectedThread: mail.openId }
-  /** Exactly one active composition, whether standalone or attached to a thread. */
   const [composition, setComposition] = useState<{
     intent: ComposeIntent
     draftId?: string
@@ -416,8 +397,6 @@ function MailAccountShell({
         parent,
       })
     },
-    /** The newest draft in the open thread, asked of Gmail: it may have been
-     *  written there or by the agent. */
     continueDraft: () => {
       const id = mail.openId
       if (id === null) return
@@ -471,8 +450,6 @@ function MailAccountShell({
         },
   }
 
-  /** What a row's context menu does, through the same paths as the reader's
-   *  bar and the row's own star. */
   const threadActions: ThreadActions = {
     setRead: (id, read) => void mail.setRead(id, read),
     toggleStar: (id, starred) => mail.activateMarker(id, starred),
@@ -483,7 +460,6 @@ function MailAccountShell({
     openExternal,
   }
 
-  /** What an address in an open message offers (its menu in the reader). */
   const addressActions: AddressActions = {
     compose: (address) => beginComposition({ kind: 'new', to: [address] }),
     filter: (email) => guardedMail.search(`from:${email} OR to:${email}`),
@@ -581,9 +557,7 @@ function MailAccountShell({
         } as CSSProperties
       }
     >
-      {/* The list column, with the account and the mailbox menu atop it, and
-          the reader beside it. No fill of their own: the window's surface
-          shows through. */}
+      {}
       <MailColumns
         singleColumn={singleColumn}
         showingReader={showingReader}

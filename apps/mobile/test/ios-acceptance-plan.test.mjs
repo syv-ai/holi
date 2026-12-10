@@ -34,7 +34,6 @@ test('physical iOS plan contains the approved checkpoint and death budget', () =
   }
   assert.equal(plan.integration.length, 8)
   assert.equal(plan.reclamation.length, 4)
-  // Two acquisition deaths and a second death in the recovery-interruption case.
   assert.equal(
     2 +
       plan.integration.length +

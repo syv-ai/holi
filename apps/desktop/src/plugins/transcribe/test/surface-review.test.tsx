@@ -1,14 +1,3 @@
-/**
- * A stopped meeting's review: its title, date and length; Copy transcript as
- * `[m:ss] Speaker: text` lines; Export minutes as a markdown file or, with the
- * PDF plugin on, a PDF; Open in vault; the topics with their roll-up, still
- * editable and sendable; its Tasks, sent with their runs or not sent yet;
- * the transcript under the topics' headings, searchable; and a meeting saved
- * before topics, whose scribe's minutes show as they are.
- *
- * Each test renders the whole tab, so each has 15 s, as `file-view.test.tsx`
- * does: a loaded machine is slow, not wrong.
- */
 import { render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore, type PrimitiveAtom } from 'jotai'
@@ -25,7 +14,6 @@ import {
 import { transcriptText } from '../renderer/transcript-text'
 import { meeting, profile } from './meeting-fixture'
 
-/** The send button's words while main has not named the vault's agent. */
 const SEND_TO_AGENT = 'Send to the agent'
 
 const run = vi.hoisted(() => vi.fn())
@@ -161,22 +149,18 @@ test('a stopped meeting opens on its review: title, length, actions, topics, tas
   show([{ id: 'job-7', name: 'Search in notes', state: 'needs-you' }])
   expect(screen.getByRole('heading', { name: 'Planning call' })).toBeInTheDocument()
   expect(screen.getByText('· 12:34')).toBeInTheDocument()
-  // Every topic closed, the last one too; the roll-up above them.
   const plan = screen.getByLabelText('Release plan', { selector: '[data-topic]' })
   expect(within(plan).getByText('1:20–1:58')).toBeInTheDocument()
   expect(screen.queryByRole('region', { name: 'Now' })).toBeNull()
-  // Folded at first; Expand all opens every topic, and Collapse all folds them again.
   expect(screen.queryByLabelText('Search in notes', { selector: '[data-suggestion]' })).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Expand all' }))
   expect(screen.getByRole('button', { name: 'Collapse all' })).toBeInTheDocument()
   const rollup = screen.getByRole('region', { name: 'Decisions and open questions' })
   await userEvent.click(within(rollup).getAllByRole('button')[0]!)
   expect(rollup).toHaveTextContent('Cap the pilot at ten seats')
-  // No live parts: no asking the assistant, no Summarise now, no recording reminder.
   expect(screen.queryByLabelText('Ask the assistant')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Summarise now' })).toBeNull()
   expect(screen.queryByText('Recording · tell everyone')).toBeNull()
-  // A suggestion sent from it shows its run where it was suggested.
   const search = screen.getByLabelText('Search in notes', { selector: '[data-suggestion]' })
   expect(within(search).getByText('Needs you')).toBeInTheDocument()
 
@@ -185,7 +169,6 @@ test('a stopped meeting opens on its review: title, length, actions, topics, tas
   expect(within(sent).getByText('Needs you')).toBeInTheDocument()
   await userEvent.click(within(sent).getByRole('button', { name: 'Open session' }))
   expect(shown).toEqual([{ session: 'job-7', live: true }])
-  // Not sent yet, and still sendable from here.
   const unsent = within(from).getByLabelText('Export to CSV', { selector: '[data-card]' })
   await userEvent.click(within(unsent).getAllByRole('button')[0]!)
   const panel = await screen.findByRole('dialog', { name: 'Export to CSV' })
@@ -239,7 +222,6 @@ test('parking a task editor retains title and context, while closing discards th
 
 test('Copy transcript copies every line, and the transcript searches', async () => {
   show()
-  // In the review's actions, and beside the transcript's search.
   const transcript = screen.getByRole('region', { name: 'Transcript' })
   await userEvent.click(screen.getAllByRole('button', { name: 'Copy transcript' })[0]!)
   expect(writeText).toHaveBeenCalledWith(transcriptText(meeting.segments))

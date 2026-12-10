@@ -5,26 +5,14 @@ import { isMac } from '@/lib/platform'
 
 import type { FindRequest } from './document-find-bar'
 
-/**
- * Finding in the document: the find bar's request, ⌘F inside the view and
- * (from outside every view) in the document in front. `viewRef` is the
- * document view's root.
- */
 export function useDocumentFind(
   editor: Editor | null,
   viewRef: React.RefObject<HTMLDivElement | null>,
   active = true,
 ) {
   const apple = isMac()
-  /** The find bar, open while set; a new request refocuses it. */
   const [find, setFind] = useState<FindRequest | null>(null)
 
-  /**
-   * ⌘F (Ctrl+F elsewhere) anywhere in this document's view opens its own find
-   * bar, so each view of a split has its own. The selection seeds the query
-   * when it is one line. With the bar open, ⌘G and ⇧⌘G step from the text
-   * too, and Escape in the text closes it.
-   */
   function isFindKey(event: KeyboardEvent | React.KeyboardEvent) {
     const mod = apple ? event.metaKey : event.ctrlKey
     return mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f'
@@ -37,12 +25,6 @@ export function useDocumentFind(
     setFind((current) => ({ token: (current?.token ?? 0) + 1, text }))
   }
 
-  /**
-   * ⌘F with focus outside every view (the sidebar after opening a document
-   * from it, or nothing at all) finds in the document in front: the only
-   * view, or a split's focused member. A view that took the key itself has
-   * already claimed it, and a dialog keeps its keys.
-   */
   const openFindRef = useRef(openFind)
   openFindRef.current = openFind
   useEffect(() => {

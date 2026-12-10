@@ -25,12 +25,9 @@ describe('hostPluginVaults', () => {
     store.set(activeRemoteAtom, 'owner/b')
     expect(stopVault).toHaveBeenCalledOnce()
     expect(vault).toHaveBeenCalledTimes(1)
-    // A late completion from the prior vault is not readiness for B.
     store.set(openedRemoteAtom, 'owner/a')
     expect(vault).toHaveBeenCalledTimes(1)
 
-    // The switch's main open is still pending. Do not start B's plugin watch
-    // until its completion signal arrives; then returning to A does the same.
     store.set(openedRemoteAtom, 'owner/b')
     expect(vault).toHaveBeenLastCalledWith('owner/b', store)
     store.set(activeRemoteAtom, 'owner/a')

@@ -8,14 +8,11 @@ import { parseTabKey } from '@/state/tab-descriptor'
 import { activeRemoteAtom } from '@/state/vaults'
 import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
 
-/** Whether a view is one of the shell's in-vault launchers. */
 export function isLauncherSurfaceKey(key: string): boolean {
   const tab = parseTabKey(key)
   return key === 'holi:none' || tab?.kind === 'new' || tab?.kind === 'apps'
 }
 
-/** One vault's visited surfaces, behind stable, connected portal hosts.
- * Slots may change with the shell layout; the iframe's document must not. */
 export function useRetainedSurfaces(
   visibleKeys: readonly string[],
   render: (key: string, visible: boolean) => ReactNode,
@@ -61,8 +58,6 @@ export function useRetainedSurfaces(
   ) {
     setVisited({ remote, keys })
   }
-  // Keep retained portals in a stable sibling order as focus moves between tabs.
-  // Their physical hosts move into visible slots below; React need not reorder them.
   const displayed = [...new Set([...keys, ...visibleKeys])]
   const identity = (key: string) => JSON.stringify([remote, key])
   function hostFor(key: string): HTMLDivElement {
@@ -123,8 +118,6 @@ export function useRetainedSurfaces(
         check()
       })
     }
-    // A remote document can change frame focus without a parent DOM event.
-    // Watch only while hosts are parked; no layout reads are needed.
     const watch = () => {
       if (disposed || timer !== null || home.querySelector('iframe') === null) return
       timer = ownerWindow.setTimeout(() => {
@@ -155,8 +148,6 @@ export function useRetainedSurfaces(
     ownerWindow.addEventListener('focus', schedule)
     const guard = {
       release(host: HTMLElement) {
-        // A layout move can adopt this host into another visible slot in
-        // this commit. Only reject focus if it ends up parked.
         if (host.contains(ownerDocument.activeElement)) schedule()
       },
       parked() {
@@ -211,17 +202,12 @@ export function useRetainedSurfaces(
   }
 }
 
-/** Chromium's state-preserving move keeps a connected iframe alive. A new,
- * disconnected host has no browsing context to preserve on its first mount. */
 function moveHost(parent: HTMLElement, host: HTMLElement): void {
   if (host.parentElement === parent) return
   if (host.isConnected && parent.isConnected) {
     const destination = parent as HTMLElement & {
       moveBefore(node: Node, before: Node | null): void
     }
-    // Flush size/inert changes before the state-preserving move. Otherwise
-    // Chromium can apply pending responsive layout in the new parent and clamp
-    // an embedded document's scroll even though its browsing context survives.
     host.getBoundingClientRect()
     destination.moveBefore(host, null)
   } else {

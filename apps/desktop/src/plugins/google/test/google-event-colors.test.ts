@@ -1,19 +1,7 @@
-/**
- * Google's own event palette.
- *
- * A per-event `colorId` is an index into a palette Google owns, not a colour —
- * `"5"` means nothing without the lookup. The tests here pin that the lookup
- * happens, and that losing it costs the colour rather than the agenda.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { GoogleApi } from '../main/api'
 import { fetchEventColors } from '../main/event-colors'
 
-/**
- * A fake Google that answers by URL. Deliberately a copy of the one in
- * `google-calendar.test.ts` rather than a shared helper — it is twenty lines,
- * and the two files version independently.
- */
 function googleApi(routes: Record<string, unknown | unknown[]>) {
   const seen: string[] = []
   const pageCounts: Record<string, number> = {}
@@ -43,7 +31,6 @@ describe('fetchEventColors', () => {
   it('maps a colorId to the hex Google actually uses', async () => {
     const { api } = googleApi({
       [COLORS]: {
-        // Google returns both maps; only `event` indexes a per-event colorId.
         calendar: { '1': { background: '#ac725e', foreground: '#1d1d1d' } },
         event: {
           '5': { background: '#fbd75b', foreground: '#1d1d1d' },
@@ -59,8 +46,6 @@ describe('fetchEventColors', () => {
   })
 
   it('returns an empty map rather than throwing when the palette is unavailable', async () => {
-    // No route matches, so the fake refuses. A palette is decoration: losing it
-    // must cost the colour, never the agenda it was going to colour.
     const { api } = googleApi({})
 
     await expect(fetchEventColors(api)).resolves.toEqual({})

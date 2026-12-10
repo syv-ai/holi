@@ -14,10 +14,7 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 
-/**
- * Internal filesystem seam used to deterministically exercise transaction failures.
- * @public
- */
+/** @public */
 export const skillTransactionFs = { rename }
 import { exactPath } from '@holi/shared/path-safety-node'
 import { CapabilityError } from '../../../main/plugin-api'
@@ -47,7 +44,6 @@ const fail = (message: string): never => {
   throw new CapabilityError('BAD_REQUEST', message)
 }
 
-// A release must remain small enough to inspect and stage without unbounded work.
 const MAX_FILES = 256
 const MAX_BYTES = 8 * 1024 * 1024
 const MAX_DEPTH = 24
@@ -91,7 +87,6 @@ const readBounded = async (
   }
 }
 const identity = (info: Awaited<ReturnType<typeof lstat>>) => {
-  // If the filesystem cannot attest identity, refuse later destructive recovery actions.
   if (Number(info.dev) === 0 || Number(info.ino) === 0) return `unattested:${randomUUID()}`
   return `${info.dev}:${info.ino}:${Number(info.mode) & 0o170000}`
 }
@@ -335,7 +330,6 @@ async function writeSnapshot(snapshot: SkillSnapshot, path: string): Promise<voi
   }
 }
 
-/** Snapshot, validate and publish skills with guarded rollback for observed failures (not crash-atomic). */
 export async function transactSkillRefresh(
   sources: readonly { path: string; name: string }[],
   codeDir: string,
@@ -343,11 +337,8 @@ export async function transactSkillRefresh(
   options: {
     force: boolean
     guard: () => void | Promise<void>
-    /** Authenticated Git snapshot metadata; undeclared source entries are rejected before opening files. */
     expectedSnapshots?: readonly SkillSnapshot[]
-    /** Validates detached copies of the exact bytes and modes that the private snapshot will publish. */
     validateSnapshot?: (snapshots: readonly SkillSnapshot[]) => Promise<void> | void
-    /** Keep rollback originals as machine-local recovery copies after success. */
     retainOriginals?: boolean
   },
 ): Promise<string[]> {
@@ -537,7 +528,6 @@ export async function transactSkillRefresh(
       await options.guard()
       if ((await fingerprint(plan.target)) !== plan.before)
         fail(`skill destination changed during refresh: ${plan.name}`)
-      // Guard callbacks can mutate staging; validate the exact private snapshot afterward.
       await assertStage()
       const stagedSnapshot = await snapshotSource(
         dirname(stage),
@@ -607,7 +597,6 @@ export async function transactSkillRefresh(
     for (const record of [...records].reverse()) {
       if (!record.published && !record.backedUp) continue
       try {
-        // Rollback deliberately ignores cancellation, but never follows a replaced parent.
         const targetRel = relative(vault, record.target).split(sep).join('/')
         const parentRel = relative(vault, dirname(record.target)).split(sep).join('/')
         await assertStage()

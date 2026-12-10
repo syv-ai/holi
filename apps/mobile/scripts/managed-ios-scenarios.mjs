@@ -31,7 +31,6 @@ import {
   selectIOSMergeCompletionCases,
 } from './ios-acceptance-plan.mjs'
 
-/** Preserve the primary failure even when evidence or cleanup is unavailable. */
 async function preserveManagedIOSFailure({
   error,
   artifacts,
@@ -57,7 +56,6 @@ async function preserveManagedIOSFailure({
       failures.push({ name, error: String(secondary) })
     }
   }
-  // This must precede app shutdown, HTTP capture and any filesystem traversal.
   await attempt('primary', () =>
     writeFile(
       join(artifacts, 'managed-failure.json'),
@@ -88,8 +86,6 @@ async function preserveManagedIOSFailure({
   let bytes = 0
   let entries = 0
   const maximumBytes = 32 * 1024 * 1024
-  // No working content is read. Journal/proof names are never content authority:
-  // a replacement at a familiar name must still receive metadata-only capture.
   const gitContent = /^(?:index|HEAD|config|packed-refs|holi-managed\.json|(?:refs|logs)\/.+)$/
   const metadataOnly = (path) =>
     [...metadataOnlyPaths].some((root) => path === root || path.startsWith(`${root}/`))
@@ -187,7 +183,6 @@ async function preserveManagedIOSFailure({
   for (const name of names) {
     await attempt(`report:${name}`, async () => {
       const path = join(documents, name)
-      // Reports belong to the current process/run, not a previous app launch.
       if ((await realpath(documents)) !== documents) throw new Error('Documents alias')
       const info = await lstat(path)
       if (
@@ -225,11 +220,10 @@ async function preserveManagedIOSFailure({
   await attempt('inventory', () =>
     writeFile(join(artifacts, 'managed-failure-inventory.json'), JSON.stringify(evidence, null, 2)),
   )
-  // Last-resort visibility if even the artifact directory has become unwritable.
   if (failures.length) console.error('Managed evidence omissions:', JSON.stringify(failures))
 }
 
-/** @public Real-process regression interface for owned app exit confirmation. */
+/** @public */
 export async function stopManagedIOSProcess({ pid, deadline, terminate }) {
   const isAlive = () => {
     try {
@@ -244,8 +238,6 @@ export async function stopManagedIOSProcess({ pid, deadline, terminate }) {
   const remaining = deadline - Date.now()
   if (remaining <= 0) throw new Error('Managed app cleanup budget expired')
   await terminate(remaining)
-  // Termination itself can take the whole budget on a loaded simulator. Always
-  // verify its result once before deciding whether the app drained in time.
   if (!isAlive()) return
   while (Date.now() < deadline) {
     await sleep(Math.min(50, Math.max(1, deadline - Date.now())))
@@ -254,7 +246,6 @@ export async function stopManagedIOSProcess({ pid, deadline, terminate }) {
   throw new Error('Owned managed app did not drain before the cleanup budget')
 }
 
-/** Real app requests, with independent host Git/filesystem assertions. */
 export async function runManagedIOSScenarios({
   simulator,
   container,
@@ -325,8 +316,6 @@ export async function runManagedIOSScenarios({
   const stop = async ({ finalizing = false } = {}) => {
     if (session || !active) return
     const deadline = finalizing ? finalizationDeadline : Date.now() + 5_000
-    // Finalization must remain usable after the work signal is aborted. The
-    // command adapter's options override the runner's aborted work signal.
     const pid = active.pid
     await stopManagedIOSProcess({
       pid,
@@ -850,9 +839,6 @@ export async function runManagedIOSScenarios({
     refused(await request('reject-behind', 'publish', target))
     assert.equal(await refs(), beforeRejection)
 
-    // Acquire the old directory image before the peer replaces its ancestor.
-    // A protected sibling must refuse the whole transition, not just rmdir
-    // after the tracked descendant has already been displaced.
     const structuralTarget = targetFor('nested-structural-obstruction')
     passed(await request('nested-structural-clone', 'acquire', structuralTarget))
     const privatePath = join(structuralTarget.root, 'nested/structural/private.local.md')
@@ -902,8 +888,6 @@ export async function runManagedIOSScenarios({
       assert.equal((await stat(privatePath)).mode & 0o777, privateMode)
     }
     await assertStructuralPreserved()
-    // A refused, unexposed preparation must not permanently block public reads
-    // or offline recovery. Retrying after removing the obstruction must work.
     await fixture.offline()
     const structuralTraffic = fixture.requests.length
     try {
@@ -965,9 +949,6 @@ export async function runManagedIOSScenarios({
       'refs/heads/main',
     )
     assert.equal(unrelatedAfterIntegration, unrelatedBefore)
-    // Exercise integration refusals through the same run-correlated public request
-    // used by the successful scenarios above. Keep a separate managed clone so the
-    // later publish acceptance continues from its original clean checkout.
     const refusalTarget = targetFor('integration-refusals')
     passed(await request('integration-refusal-clone', 'acquire', refusalTarget))
     const refusalIndex = join(refusalTarget.root, '.git/index')
@@ -1096,9 +1077,6 @@ export async function runManagedIOSScenarios({
       'independent local commit\n',
     )
 
-    // The refusal cases temporarily advance the selected server ref. Restore the
-    // selected ref and refresh its tracking baseline before publishing; native
-    // publication correctly rejects a stale base instead of racing the server.
     await fixture.git(fixture.bare, 'update-ref', 'refs/heads/review/mobile', integratedHead)
     assert.equal(
       await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
@@ -1367,7 +1345,6 @@ export async function runManagedIOSScenarios({
     } finally {
       await fixture.online()
     }
-    // The independent fixture peer authors/pushes; only iOS integrates receivers.
     const history = await fixture.integrationHistory()
     const remoteRef = `refs/heads/${history.branch}`
     const lockPaths = [
@@ -1464,8 +1441,6 @@ export async function runManagedIOSScenarios({
         join(target.root, '.git/refs/heads/acceptance-unrelated'),
         `${history.base}\n`,
       )
-      // Supply coherent pre-existing reflogs when clone has not enabled them.
-      // This arranges displacement coverage; it never installs incoming state.
       for (const path of [`logs/${remoteRef}`, 'logs/HEAD']) {
         const log = join(target.root, '.git', path)
         await mkdir(dirname(log), { recursive: true })
@@ -2455,7 +2430,6 @@ export async function runManagedIOSScenarios({
     passed(pilotResult)
     await assertImage(pilot.target, history.tip)
     await assertPreserved(pilot)
-    // Observations select kill locations only. Journal fields/order are not verdicts.
     const artifactsToInterrupt = pilotResult.nativeCheckpoints
       .filter(({ phase }) => phase === 'artifact-cleaned')
       .map(({ path }) => basename(path))
@@ -2619,7 +2593,6 @@ export async function runManagedIOSScenarios({
         join(artifacts, 'managed-integration-deaths.json'),
         JSON.stringify({ runId, deaths }, null, 2),
       )
-      // Process death is proved before any disk fault or cold launch.
       const gitRoot = join(target.root, '.git')
       const transactions = join(gitRoot, 'holi-integration')
       const transactionNames = (await readdir(transactions)).filter((name) => /^txn-/.test(name))
@@ -2636,7 +2609,7 @@ export async function runManagedIOSScenarios({
         sentinel = join(transaction, scratchNames[0])
         if (scenario.mutation === 'replaced-scratch') {
           retained = `${sentinel}.retained`
-          await rename(sentinel, retained) // prevent same-inode reuse
+          await rename(sentinel, retained)
         }
         await writeFile(sentinel, 'partial owned or unknown replacement bytes')
       } else if (scenario.mutation === 'unknown-file') {
@@ -2667,7 +2640,7 @@ export async function runManagedIOSScenarios({
           retained = `${sentinel}.retained`
           await rename(sentinel, retained)
         }
-        await writeFile(sentinel, Buffer.alloc(0)) // a byte-identical lock still has another owner
+        await writeFile(sentinel, Buffer.alloc(0))
       } else if (scenario.mutation === 'newer-edit') {
         sentinel = changedFile
         await writeFile(changedFile, 'newer user edit must stay')
@@ -2685,7 +2658,6 @@ export async function runManagedIOSScenarios({
         sentinel = join(gitRoot, marker.path)
         await writeFile(sentinel, 'unowned recreation after unlink')
       }
-      // Retain unrelated ref updates made during partial metadata publication.
       const unrelated = join(gitRoot, 'refs/heads/acceptance-unrelated')
       if (scenario.phase === 'metadata-published') {
         await writeFile(unrelated, `${history.tip}\n`)
@@ -2775,8 +2747,6 @@ export async function runManagedIOSScenarios({
         await assertImage(target, history.tip)
       }
     }
-    // Reclamation has its own discovery and case loop. In particular, the late
-    // windows have no transaction directory and cannot enter the original loop.
     const reclaimProof = 'holi-integration-reclaim.json'
     const transactionPattern = /^txn-[a-f0-9-]{36}$/i
     const reclamationPhases = new Map([
@@ -2835,7 +2805,6 @@ export async function runManagedIOSScenarios({
           name: `${phase.slice('journal-'.length)}-${occurrence}`,
           phase,
           occurrence,
-          // UUIDs belong to individual native runs, not the discovery receiver.
           pathProfile: path.replace(/txn-[a-f0-9-]{36}/i, 'txn-UUID'),
         }
       })
@@ -2945,8 +2914,6 @@ export async function runManagedIOSScenarios({
       }
       return !proofGone
     }
-    // Exclude only GC-owned namespace entries. Every other Git byte/inode and
-    // working file is an independent verdict, including newer index/ref/logs.
     const withoutJournal = (entries) =>
       entries.filter(
         ({ path }) =>
@@ -2969,8 +2936,6 @@ export async function runManagedIOSScenarios({
         first.marker.phase === 'journal-reclaim-ready' ? await completedOwner(target) : undefined
       const sentinels = []
       if (scenario.newer) {
-        // Leave an authentic old-format completion record in place while a peer
-        // on this machine advances HEAD, index, work edits and tracked deletions.
         await fixture.git(target.root, 'config', 'user.name', 'Holi fixture')
         await fixture.git(target.root, 'config', 'user.email', 'fixture@example.invalid')
         receiver.preserved[preservedPaths.indexOf('config')] = await readFile(
@@ -3061,8 +3026,6 @@ export async function runManagedIOSScenarios({
       const trafficBefore = fixture.requests.length
       try {
         if (scenario.reinterrupt) {
-          // Reopen, not a host-side integration or a new app action, resumes GC.
-          // Interrupt that cold recovery synchronously at each discovered window.
           const beforeReadonly = await snapshot(target.root)
           for (let repeat = 0; repeat < 2; repeat++)
             passed(
@@ -3084,8 +3047,6 @@ export async function runManagedIOSScenarios({
           )
           if (pending) {
             refused(result)
-            // Root/Git replacements may fail identity validation before the
-            // journal inspector. Intact namespaces report pending recovery.
             if (!['root-replaced', 'git-replaced'].includes(scenario.mutation))
               assert.equal(result.refusal?.code, 'recovery-needed')
           } else passed(result)
@@ -3145,8 +3106,6 @@ export async function runManagedIOSScenarios({
           independentBefore,
           'Reclamation changed independent Git or working content',
         )
-        // Host Git may refresh its index stat cache, so these image checks come
-        // after the byte/inode verdict rather than changing its expected image.
         if (!scenario.mutation && !scenario.newer) await assertImage(target, history.tip)
         await assertPreserved(receiver)
         assert.deepEqual(await readFile(unrelated), unrelatedBeforeGC)

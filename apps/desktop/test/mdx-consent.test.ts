@@ -209,8 +209,6 @@ it('denies every grant when one otherwise valid record contains malformed UTF-8'
   expect(await store.allows(scope)).toBe(true)
   expect(await store.allows(foreign)).toBe(true)
 
-  // An invalid UTF-8 byte would silently turn back into the same legal path if
-  // readFile decoded the whole JSON document using replacement characters.
   const [before, after] = text.split('\ufffd')
   await writeFile(
     file,
@@ -269,8 +267,6 @@ it('allows canonical Windows drive and UNC paths but denies mixed files with mal
   }
 })
 
-// A readable file in a non-writable directory exercises the actual write failure.
-// Windows chmod and POSIX root do not enforce this fixture's directory permissions.
 it.skipIf(process.getuid === undefined || process.getuid() === 0)(
   'denies failed grants and revocations even when the previous file survives',
   async () => {
@@ -370,7 +366,6 @@ it.skipIf(process.platform === 'win32')(
     const saved: (typeof scope)[] = []
     store.onSavedApproval((approval) => saved.push(approval))
 
-    // Both the approval and its rollback hit the same directory flush failure.
     storage.syncDirectory = refuseDirectoryFlush
     await expect(store.grant(scope)).rejects.toThrow()
     expect(saved).toEqual([])
@@ -433,7 +428,6 @@ it('publishes only saved removals, even when a drain partially succeeds', async 
   const stop = store.onRevocationSaved((removed) => {
     saved.push(removed)
     if (saved.length === 1) {
-      // Storage fails again as soon as one removal is published.
       renameSync(file, backup)
       mkdirSync(file)
     }

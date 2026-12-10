@@ -198,7 +198,6 @@ test('a late proof fault poisons only the admitting activation and joins one lea
   await f.pending()
   expect(stopped).not.toHaveBeenCalled()
 
-  // Same remote, root and harness name, but a distinct context.
   const b = activation()
   const next = start(true, b)
   next.close(0)
@@ -211,7 +210,7 @@ test('a late proof fault poisons only the admitting activation and joins one lea
   const lost = new UnconfirmedOwnedProgramError(new Error('lost receipt'), lease)
   await vi.advanceTimersByTimeAsync(0)
   expect(f.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM')
-  f.reject(lost) // No child close or output end; fail now, not at the kill grace.
+  f.reject(lost)
   await expect(f.answer).rejects.toBe(lost)
   await expect(a.test()).rejects.toBe(lost)
   await expect(a.version()).rejects.toBe(lost)
@@ -336,7 +335,6 @@ test.each(['cancel', 'timeout', 'output', 'zero', 'nonzero'] as const)(
     else if (mode === 'output') f.stdout.write(Buffer.alloc(270 * 1024, 'x'))
     f.close(mode === 'nonzero' ? 7 : 0)
     await f.pending()
-    // Synthetic POSIX adapters never confer a signalling or PID-probing right.
     expect(f.kill).not.toHaveBeenCalled()
     finish()
     const result = await f.answer

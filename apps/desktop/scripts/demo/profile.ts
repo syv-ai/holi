@@ -1,13 +1,3 @@
-/*
- * A throwaway Holi profile for a demo recording: a signed-in session, one
- * registered vault and that vault's origin, all under one directory that the
- * recording deletes afterwards. Nothing here touches GitHub or the person's
- * own profile; the app reads it through demo mode (src/main/demo-mode.ts).
- *
- *   <root>/profile          userData: vaults.json, github-auth.json
- *   <root>/origin.git       the vault's remote, a local bare repository
- *   <root>/vaults/<remote>  the managed clone, filled by seed-demo.mjs
- */
 import { execFile } from 'node:child_process'
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -16,15 +6,11 @@ import { serializeDemoSession, serializeDemoVaults } from './profile-state.mjs'
 
 const exec = promisify(execFile)
 
-/** The vault's identity: a remote nobody owns, so nothing can sync to GitHub. */
 const DEMO_REMOTE = 'syv-demo/garden'
 
-/** Who the recording is signed in as. The token is a dummy: demo mode is offline. */
 type Author = readonly [name: string, email: string]
 const ADA: Author = ['Ada Holm', 'ada@syv.ai']
-/** A second member, so the activity feed and authorship show someone else. */
 const GRACE: Author = ['Grace Lind', 'grace@syv.ai']
-/** What Grace wrote of seed-demo.mjs's files; Ada wrote the rest. */
 const GRACE_PATHS = ['Meetings', 'kunder/nordlys']
 
 const git = (cwd: string, args: string[], [name, email]: Author, env: NodeJS.ProcessEnv) =>
@@ -46,7 +32,6 @@ const git = (cwd: string, args: string[], [name, email]: Author, env: NodeJS.Pro
     { cwd, env },
   )
 
-/** Builds a disposable signed-in profile and returns the directories Holi uses. */
 export async function buildProfile(
   root: string,
   desktop: string,

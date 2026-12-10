@@ -13,7 +13,6 @@ type Child = {
 }
 type ModeSnapshot = EditingState & { current: () => boolean }
 
-/** Owns editing-only child worlds; frame and protocol identities never leave main. */
 export function createChildFrameVim(
   contents: WebContents,
   presented: () => boolean,
@@ -35,9 +34,6 @@ export function createChildFrameVim(
 
   function revoke(blur = false): Promise<void> {
     if (blur && children.size > 0 && !contents.isDestroyed()) releaseFocus()
-    // evaluate dispatches synchronously before its first await. Send the disabling
-    // revision before retiring addresses, including worlds whose initialization
-    // was dispatched but whose nonce has not yet returned.
     const before = addressing
     const disabling = ++revision
     const pending: Promise<unknown>[] = [draining]
@@ -135,8 +131,6 @@ export function createChildFrameVim(
       }
       return live() ? { ...state, current: live } : null
     } catch {
-      // A document can depart while resolving its native ownership. Do not use a
-      // cached mode or a guessed frame after an addressing failure.
       if (current(owner)) {
         revoke(true)
         adapter.dispose()
@@ -183,8 +177,6 @@ export function createChildFrameVim(
       try {
         const child = await prepare(frame, owner)
         const address = child.address
-        // Validate the direct-frame mapping before enabling child capture. This
-        // measurement is observer-free and rejects rotated/skew/perspective frames.
         await adapter.projectDirectPoints(address, [])
         if (!current(owner) || !adapter.isCurrent(address)) continue
         const allowed = await adapter.evaluate<boolean>(
@@ -251,8 +243,6 @@ export function createChildFrameVim(
   function mode(): Promise<ModeSnapshot | null> {
     const focused = contents.focusedFrame
     if (sampling && focused === samplingFrame) return sampling
-    // A previous frame's evaluation can still be pending after focus moves.
-    // Do not let it suppress sampling the newly focused child.
     samplingFrame = focused
     const pending = sample()
     sampling = pending

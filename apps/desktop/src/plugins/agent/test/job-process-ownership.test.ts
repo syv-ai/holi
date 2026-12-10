@@ -23,7 +23,6 @@ const posix = it.skipIf(process.platform === 'win32')
 
 afterEach(async () => {
   vi.restoreAllMocks()
-  // These roots contain only fake process evidence; this fixture starts no OS child.
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
@@ -175,7 +174,7 @@ posix(
     if (!result.ok) throw new Error(result.message)
     const id = result.sessionId
     child.emit('spawn')
-    child.emit('exit', 0, null) // Output is still open.
+    child.emit('exit', 0, null)
     await expect(jobs.stop(id)).rejects.toBe(original)
     activation.abort()
     await tick()
@@ -588,7 +587,6 @@ posix.each([
       expect(commitNow).toHaveBeenCalledTimes(mode === 'base read' ? 0 : 1)
       expect(jobs.sessions()[0]).toMatchObject({ state: 'working' })
       if (mode === 'busy retry delay') {
-        // The first commit reports busy before expiry; the retry timer fires after it.
         hold.resolve()
         await vi.advanceTimersByTimeAsync(0)
       }
@@ -660,8 +658,6 @@ posix.each(['positive', 'unknown'] as const)(
     if (mode === 'positive') proof.resolve()
     else proof.reject(physical)
     await expect(stop).rejects.toBe(stdout)
-    // Passing the native safety cap or tearing down the session host must
-    // not certify that an unresolved managed writer has gone.
     coordinator.forget(id)
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(coordinator.working.has(id)).toBe(mode === 'unknown')

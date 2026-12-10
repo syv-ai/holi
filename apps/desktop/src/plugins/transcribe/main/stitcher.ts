@@ -1,29 +1,3 @@
-/**
- * From each chunk's transcription to one transcript: who spoke, what is not
- * speech at all, and the order.
- *
- * - **Who.** The microphone is "Me", the computer's sound "Them". When both
- *   carry speech in a chunk (`talkOf`, `bothTalk`), each channel is
- *   transcribed on its own and its lines are labelled by the channel they
- *   came from (`splitSegments`), so a line never straddles a change of
- *   speaker; a microphone line that is only the computer's sound leaking
- *   into it (echo) is dropped. Otherwise the service hears a mono mix and
- *   the louder channel over each line's window wins (`speakerOf`). A
- *   profile for one microphone in a room asks the service for its labels
- *   instead ("Speaker N").
- * - **Junk.** Speech models trained on broadcast subtitles fill silence with
- *   the credits they were trained on ("Undertekster af…", "DR P1"), and loop
- *   on a phrase. `cleanSegments` drops the first (`ASR_JUNK`) and collapses
- *   the second in each chunk; as a chunk is stitched, `dropHallucinations`
- *   (`junk.ts`) drops timestamp loops, the microphone's echo of the speakers,
- *   and short bursts of broadcast cliché, against the transcript before it.
- * - **Order.** Chunks finish out of order (two upload at once, and one may
- *   retry), so a chunk's segments wait until every earlier chunk is in, and
- *   only then get their index `i`: an index is given once, in order, and never
- *   changes, which is what a card citing it relies on.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import type { Segment } from '../shared/meeting'
 import {
   ECHO_RATIO,
@@ -35,31 +9,21 @@ import {
 import { dropHallucinations, isAsrJunk, trimmed, type Dropped } from './junk'
 import { rms, type Pcm } from './wav'
 
-/** A segment of one chunk, timed from the meeting's start, before its index. */
 export type ChunkSegment = Omit<Segment, 'i'> & {
-  /** The service's `compression_ratio` for the text as it is, when it gave one. */
   compression?: number
 }
 
-/** What the service answers for one segment (`verbose_json`). */
 export interface AsrSegment {
   start: number
   end: number
   text: string
   speaker?: unknown
-  /** The service's `compression_ratio`: its text's bytes over their gzip. */
   compression?: number
 }
 
 const word = (w: string): string => w.toLowerCase().replace(/[.,!?;:"'“”…]+/g, '')
 
-/**
- * A phrase the model repeats three or more times in a row, said once: "ja ja
- * ja ja" is "ja", and a sentence looping ten times is that sentence. Two in a
- * row is how people talk, and stays.
- *
- * @public exported for its test
- */
+/** @public */
 export function collapseRepeats(text: string): string {
   const words = text.trim().split(/\s+/)
   if (words.length < 3) return text.trim()
@@ -91,14 +55,7 @@ export function collapseRepeats(text: string): string {
   return out.join(' ')
 }
 
-/**
- * One chunk's segments without the junk: hallucinated credits dropped, loops
- * within a segment collapsed, and a segment that only repeats the one before
- * it (the same speaker, the same words, a third time or at six words or more)
- * dropped.
- *
- * @public exported for its test
- */
+/** @public */
 export function cleanSegments(segments: readonly ChunkSegment[]): ChunkSegment[] {
   const out: ChunkSegment[] = []
   let run = 0
@@ -114,16 +71,12 @@ export function cleanSegments(segments: readonly ChunkSegment[]): ChunkSegment[]
     run = same ? run + 1 : 1
     if (same && (run >= 3 || text.split(/\s+/).length >= 6)) continue
     const kept: ChunkSegment = { ...seg, text }
-    // The service measured the loop, not what is left of it.
     if (text !== seg.text) delete kept.compression
     out.push(kept)
   }
   return out
 }
 
-/** "Me" or "Them", by which channel is louder over the window (seconds into
- *  the chunk). A tie, silence included, is "Me": without the computer's
- *  sound everything is. */
 export function speakerOf(pcm: Pcm, from: number, to: number): 'Me' | 'Them' {
   if (pcm.channels === 1) return 'Me'
   const me = rms(pcm.left, pcm.rate, from, to)
@@ -131,13 +84,9 @@ export function speakerOf(pcm: Pcm, from: number, to: number): 'Me' | 'Them' {
   return them > me ? 'Them' : 'Me'
 }
 
-/** Each side's share of a chunk's speech for both to count as speaking. */
 const BOTH_SHARE = 0.25
-/** Less speech than this (100 ms) on a side is none. */
 const MIN_TALK_FRAMES = 5
 
-/** Which 20 ms frames of a stereo chunk carry speech, side by side. A
- *  microphone frame the computer is twice as loud in is its echo, not speech. */
 interface Talk {
   frameSeconds: number
   me: Uint8Array
@@ -174,7 +123,6 @@ const count = (frames: Uint8Array, from = 0, to = frames.length): number => {
   return n
 }
 
-/** Both sides speak: each has at least a quarter of the chunk's speech. */
 export function bothTalk(talk: Talk): boolean {
   let any = 0
   for (let f = 0; f < talk.me.length; f++) any += talk.me[f]! | talk.them[f]!
@@ -182,13 +130,6 @@ export function bothTalk(talk: Talk): boolean {
   return count(talk.me) >= enough && count(talk.them) >= enough
 }
 
-/**
- * Chunk `n`'s lines from its two channels, each transcribed on its own: the
- * microphone's are Me, the computer's Them, in the order they start. A line
- * whose channel has no speech over its window is the model filling silence,
- * and a microphone line the computer is twice as loud over is its echo:
- * both are dropped.
- */
 export function splitSegments(
   sides: { me: readonly AsrSegment[]; them: readonly AsrSegment[] },
   pcm: Pcm,
@@ -215,8 +156,6 @@ export function splitSegments(
   return chunkSegments(raw, chunk, (seg) => (seg.speaker === 'Them' ? 'Them' : 'Me'))
 }
 
-/** The service's speaker label as "Speaker N": `0`, `"SPEAKER_00"`, `"speaker_1"`
- *  and `"A"` are speakers 1, 1, 2 and 1. */
 export function roomSpeaker(label: unknown): string {
   if (typeof label === 'number' && Number.isInteger(label)) return `Speaker ${label + 1}`
   if (typeof label === 'string') {
@@ -228,11 +167,6 @@ export function roomSpeaker(label: unknown): string {
   return 'Speaker 1'
 }
 
-/**
- * The service's segments for chunk `n`, timed from the meeting's start and
- * labelled, then cleaned. Times are clamped to the chunk, so a segment never
- * runs into the next one's.
- */
 export function chunkSegments(
   raw: readonly AsrSegment[],
   chunk: { n: number; start: number; duration: number },
@@ -259,23 +193,12 @@ export function chunkSegments(
   )
 }
 
-/** What the stitcher keeps between chunks. Plain data: it is persisted. */
 export interface StitchState {
-  /** The transcript so far, its indices given. */
   segments: Segment[]
-  /** The next chunk number the transcript waits for. Chunks count from 0. */
   next: number
-  /** Transcribed chunks waiting for an earlier one, by chunk number. */
   pending: Record<number, ChunkSegment[]>
 }
 
-/**
- * Append every chunk that is now next in line. A chunk in `skip` (failed for
- * good) is passed over as if it said nothing. `final` stitches whatever is
- * pending, in chunk order, past any gap: the meeting is over and nothing
- * earlier is coming. A chunk's lines that nobody said (`dropHallucinations`)
- * get no index and come back in `dropped`, with why.
- */
 export function stitch(
   state: StitchState,
   opts: { skip?: ReadonlySet<number>; final?: boolean } = {},

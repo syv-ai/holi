@@ -1,9 +1,3 @@
-/**
- * The agent service this plugin provides (`AgentServiceSource`): what every
- * "Ask" outside the plugin goes through, bound to the store by core's
- * `useAgentService()`; and, for a plugin whose runs are agent sessions (a
- * Holi's), showing one and what it changed.
- */
 import { atom } from 'jotai'
 import type { AgentServiceSource } from '@/plugin-api'
 import {

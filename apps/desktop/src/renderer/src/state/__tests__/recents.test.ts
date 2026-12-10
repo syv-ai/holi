@@ -1,6 +1,3 @@
-/**
- * Recents: the pure rules, and the per-vault atoms over them.
- */
 import { atom, createStore } from 'jotai'
 import { describe, expect, it } from 'vitest'
 import { prune, touch, type RecentEntry } from '@/lib/recents'
@@ -78,7 +75,6 @@ describe('pruning on write', () => {
   it('drops a closed listed tab and a vanished path once the vault is scanned', () => {
     const store = createStore()
     store.set(activeRemoteAtom, 'o/a')
-    // A surface that lists its tabs, with none open now.
     store.set(coreContributionAtom, {
       surfaces: [
         {

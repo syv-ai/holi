@@ -98,7 +98,6 @@ it('does not query model availability during recovery and persists missing or ma
   for (const integration of [undefined, { availabilityReason: () => 'not-a-reason' }]) {
     if (integration) vi.stubGlobal('HoliFoundationModels', integration)
     else Reflect.deleteProperty(globalThis, 'HoliFoundationModels')
-    // Normal launch must reach native integration validation before the later storage failure.
     vi.stubGlobal('NSProcessInfo', {
       processInfo: {
         environment: {

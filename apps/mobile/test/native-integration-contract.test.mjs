@@ -23,8 +23,6 @@ import { authorizeCommittedTree } from '../app/native-integration.ios'
 import { createManagedWorkingCopy, createWorkingCopy } from '../app/working-copy'
 import { mobileGitPathPolicy } from '@holi/shared/mobile-path-safety'
 
-// Model only Foundation's metadata collections; Git metadata itself comes from
-// the real native interface. The authorizer must explicitly convert collections.
 class NativeArray {
   constructor(values) {
     this.values = values
@@ -53,8 +51,6 @@ function foundation(value) {
   return value
 }
 
-// Opt-in real Foundation/libgit2 contract loop. Use the same pinned, patched
-// archive/headers as the app, compiled for the host (not the Simulator ABI).
 const archive = process.env.HOLI_NATIVE_CONTRACT_LIBGIT2
 const headers = process.env.HOLI_NATIVE_CONTRACT_HEADERS
 const enabled = process.platform === 'darwin' && archive && headers
@@ -131,7 +127,6 @@ function workingCopy(root, protectedPath) {
   }
 }
 
-// A second executable process owns the actual flock leases, not a test double.
 async function hold(root, action, checkpoint) {
   const child = spawn(
     binary,
@@ -206,8 +201,6 @@ async function fixture(name, structural = false) {
   git(root, 'reset', '--hard', old)
   return { root, old, tip }
 }
-// Git plumbing builds trees without checking unsafe aliases/protected paths out
-// onto the host filesystem. Each paths array is one full committed snapshot.
 function commitTree(root, paths, mode = '100644') {
   const object =
     mode === '160000'
@@ -245,8 +238,6 @@ async function manifestPath(root) {
   return join(directory, names[0], 'manifest.json')
 }
 
-// Incoming commits are built with plumbing only. The host never resets, checks
-// out or merges the repository while native integration/recovery is under test.
 function incoming(root, parent, text) {
   const blob = gitInput(root, text, 'hash-object', '-w', '--stdin')
   const tree = gitInput(root, `100644 blob ${blob}\tnote.md\0`, 'mktree', '-z')
@@ -279,8 +270,6 @@ async function nextIntegration(root, parent, text = 'next native integration\n')
   await reclaimed(root)
   return tip
 }
-// Snapshot external names/inodes/content, never follow aliases or parse private
-// authority. Permissions are included so probes cannot quietly repair an input.
 async function namespace(path, omit = []) {
   let stat
   try {
@@ -308,8 +297,6 @@ async function namespace(path, omit = []) {
   }
 }
 async function evidence(root) {
-  // Include all Git names: a probe/refusal must not create a Snapshot, repair
-  // metadata or leave unrelated scratch storage behind either.
   return namespace(join(root, '.git'))
 }
 async function userState(root) {
@@ -378,8 +365,6 @@ beforeAll(async () => {
   vi.stubGlobal('NSArray', NativeArray)
   vi.stubGlobal('NSDictionary', NativeDictionary)
   vi.stubGlobal('NSString', class {})
-  // macOS Foundation abbreviates existing /private/var temporary paths. A real
-  // /Users/Shared directory satisfies the coordinator's canonical no-follow root.
   base = await mkdtemp('/Users/Shared/holi-native-contract-')
   binary = join(base, 'contract')
   readObserver = join(base, 'read-observer.dylib')
@@ -957,9 +942,6 @@ test.skipIf(!enabled)(
     const path = await manifestPath(root)
     const originalBytes = await readFile(path, 'utf8')
     const original = JSON.parse(originalBytes)
-    // Corrupt only the selected token in the real native record. Re-encoding
-    // the whole document with JSON.stringify also changes Foundation's slash
-    // escaping, masking witness validation with an unrelated encoding refusal.
     const variants = [
       ['rootIno', '18446744073709551616'],
       ['rootDev', '00'],
@@ -994,8 +976,6 @@ test.skipIf(!enabled)(
   },
 )
 
-// Every row is a separate Vitest case with the normal 5s budget. Both unlink
-// occurrences matter: the remaining lease is the last transaction-local leaf.
 const reclaimCheckpoints = [
   { id: 'ready', phase: 'journal-reclaim-ready', pending: false },
   { id: 'proof-moved', phase: 'journal-proof-moved', pending: true },
@@ -1051,7 +1031,6 @@ test.skipIf(!enabled)(
       previous = await nextIntegration(root, previous, `distinct incoming ${i}\n`)
     }
   },
-  // Eight integrations and their independent Git checks share this aggregate budget.
   60_000,
 )
 
@@ -1067,7 +1046,6 @@ test.skipIf(!enabled).each(coldRecoveries)(
       originalManifestPath = manifest
       originalManifest = await lstat(manifest)
       originalBytes = await readFile(manifest)
-      // Exercise exact path selection as well as named occurrence selection.
       if (leaf) path = relative(join(root, '.git'), join(dirname(manifest), leaf))
     }
     const event = interrupt(root, action, {
@@ -1107,8 +1085,6 @@ test.skipIf(!enabled).each(coldRecoveries)(
   },
 )
 
-// Park and restore only original directory inodes. No fabricated finalized
-// flag, copied manifest, or rewritten owner witness can stand in for completion.
 test
   .skipIf(!enabled)
   .each(
@@ -1150,8 +1126,6 @@ test
   const before = await userState(root)
   await probeUnchanged(root, !legacy)
   const result = invoke(root, action)
-  // A new integration may reject the dirty checkout; completed-record GC
-  // must already have happened, independently of that later Snapshot result.
   if (action === 'recover') assert.deepEqual(result, { error: null, result: true })
   await reclaimed(root)
   assert.deepEqual(await userState(root), before)
@@ -1159,8 +1133,6 @@ test
   assert.deepEqual(await userState(root), before)
 })
 
-// External namespace tampering is an input to the public interface. Original
-// owners are parked, never copied back to manufacture recovery authority.
 async function replaceNamespace(path, alias = false) {
   const parked = join(base, `parked-namespace-${relative(base, path).replaceAll('/', '-')}`)
   await rename(path, parked)
@@ -1287,7 +1259,6 @@ test.skipIf(!enabled).each(unsafeEvidence)(
       if (parked) assert.deepEqual(await namespace(parked), parkedBefore)
       assert.deepEqual(await userState(root), before)
     }
-    // Restore access for afterAll's disposable fixture cleanup, not recovery.
     if (kind === 'unknown') await chmod(join(path, '.env'), 0o600)
     if (kind === 'unreadable') await chmod(path, 0o600)
   },

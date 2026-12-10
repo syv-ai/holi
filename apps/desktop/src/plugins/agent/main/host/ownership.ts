@@ -99,7 +99,6 @@ function nativeJournalSnapshot(path: string): string | undefined {
   }
 }
 
-// Cached kernel absence is only valid for the full, ordered native identity set.
 function completeJournal(text: string, nonce: string): boolean {
   const [header, root, reaper, anchor, complete, end, ...extra] = text.split('\n')
   if (header !== `HOLI-POSIX-1 ${nonce}` || complete !== 'COMPLETE' || end !== '' || extra.length)
@@ -113,20 +112,14 @@ function completeJournal(text: string, nonce: string): boolean {
 }
 
 export interface LaunchOwnership {
-  /** Fresh path for native core, not pre-created. Absent for an explicit fake. */
   readonly ownershipRecordPath: string | undefined
-  /** Positive proof of no native invocation, or verified non-admission and joined cleanup. */
   nonLaunch(): void
-  /** Preserve the first failure, even if native proof eventually succeeds. */
   fail(error: unknown): void
-  /** Only after explicit physical proof AND caller finalization (including scratch deletion). */
   retire(): void
 }
 
 export interface CallerOwnership extends LaunchOwnership {
-  /** Finalization has started, but output, copy-back or provider release may be pending. */
   beginCallerFinalization(): void
-  /** After physical proof and successful caller work, before deleting its source. */
   settleCaller(): void
 }
 
@@ -134,13 +127,9 @@ export type FencedOwnership = CallerOwnership
 
 interface RecoveryScratch {
   root: string
-  /** Map each top-level scratch entry to its durable consumer ID. No match means retain. */
   consumerId(entry: string): string | undefined
 }
 
-/** Holi's single Main and PluginHost generation own admission. Open/recover only
- * after the previous controller for this canonical Vault cannot launch again;
- * recovery does not acquire authority from a PID or inspect any active scope. */
 export function activationOwnership(userData: string, vault: VaultRef, signal: AbortSignal) {
   if (process.platform === 'win32') return
   const data = realpathSync(userData)
@@ -158,9 +147,6 @@ export function activationOwnership(userData: string, vault: VaultRef, signal: A
   syncDir(base)
 
   function recordFailure(path: string, header: string, link: string, error: unknown): void {
-    // Recursive removal can fail after unlinking the link (or the directory).
-    // Restore the consumer identity on this side of the rename, never on the
-    // immutable path formerly handed to the native writer.
     privateDir(path, true)
     publish(path, 'failed', header + Buffer.from(String(error)).subarray(0, 1500).toString())
     if (read(path, 'link') === undefined) publish(path, 'link', link)
@@ -181,7 +167,6 @@ export function activationOwnership(userData: string, vault: VaultRef, signal: A
     }
   }
 
-  // Only these consumers publish a separate phase for caller settlement.
   function allocate(
     kind: 'fenced' | 'pi',
     id: string,
@@ -276,8 +261,6 @@ export function activationOwnership(userData: string, vault: VaultRef, signal: A
         const path = join(parent, name)
         privateDir(path)
         const header = `HOLI-AGENT-1 ${nonce}\n`
-        // A renamed path is not proof. In particular, an error during parent
-        // sync or partial removal can leave a failure beside a positive receipt.
         const failed = read(path, 'failed')
         if (failed !== undefined) {
           if (!failed.startsWith(header)) retain(name, 'Invalid caller failure evidence.')
@@ -319,8 +302,6 @@ export function activationOwnership(userData: string, vault: VaultRef, signal: A
         const journal = join(native, nonce)
         const discard = read(path, 'cold-discard')
         const discardReceipt = () => {
-          // Bind the receipt to the exact owner and full native proof inspected
-          // while no writer remained. Neither a name nor a PID is authority.
           const current = nativeJournalSnapshot(journal)
           if (current === undefined || !completeJournal(current, nonce))
             retain(name, 'Missing or invalid cold-discard journal.')
@@ -349,7 +330,6 @@ export function activationOwnership(userData: string, vault: VaultRef, signal: A
         } else {
           if (suffix && settled === undefined) retain(name, 'Missing retired settlement.')
           if (proof === 'explicit') {
-            // Only paired explicit adapters can settle without a native journal.
             if (readdirSync(path).includes('native')) retain(name, 'Unexpected native evidence.')
             if (preflight === undefined && (phased ? caller === undefined : settled === undefined))
               retain(name, 'Missing explicit physical or caller settlement.')
@@ -359,8 +339,6 @@ export function activationOwnership(userData: string, vault: VaultRef, signal: A
             if (entries.some((entry) => entry !== nonce))
               retain(name, 'Unexpected native evidence.')
             if (entries.length === 0) {
-              // The positive, nonce-bound non-launch receipt covers a refusal
-              // before native claimed its path. An outer marker never does.
               if (preflight === undefined) retain(name, 'Missing native receipt.')
             } else {
               privateDir(journal)
@@ -372,8 +350,6 @@ export function activationOwnership(userData: string, vault: VaultRef, signal: A
                 retain(name, 'Unknown or partial native evidence.')
               const snapshot = read(journal, 'journal')
               const nativeSettled = read(journal, 'settled')
-              // Same check on either side of rename. A retirement or refusal
-              // receipt may only consume cached native proof, never re-probe.
               if (
                 nativeSettled === undefined &&
                 (settled !== undefined || preflight !== undefined || suffix)
@@ -416,8 +392,6 @@ export function activationOwnership(userData: string, vault: VaultRef, signal: A
           if (id === undefined || !links.has(id)) retain(entry, 'Missing scratch ownership link.')
         }
       }
-      // Cache every discard before removing scratch or renaming any owner. A
-      // partial publication leaves the source intact and blocks blind retries.
       for (const cache of discardReceipts) cache()
       if (scratch) {
         rmSync(scratch.root, { recursive: true, force: true })
@@ -429,22 +403,16 @@ export function activationOwnership(userData: string, vault: VaultRef, signal: A
   }
 
   return {
-    /** Inspect every old link and, optionally, every entry of one scratch root
-     * before deleting anything. A failed inspection never sweeps partial state. */
     recover(kind: Consumer, scratch?: RecoveryScratch): void {
       admitRecovery(kind, scratch)()
     },
 
-    /** Join this cold sweep even if activation is revoked during its startup I/O.
-     * Its authority is limited to this jobs scope; allocation still checks revocation. */
     async recoverJobs(scratch: RecoveryScratch, observe: () => Promise<unknown>): Promise<void> {
       const finish = admitRecovery('jobs', scratch)
       await observe()
       finish()
     },
 
-    /** Publish a unique consumer link before starting work. The default is a
-     * native journal; explicit adapters can only settle via their own promise. */
     allocate,
   }
 }

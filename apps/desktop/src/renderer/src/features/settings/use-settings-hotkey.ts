@@ -1,11 +1,3 @@
-/**
- * ⌘, (Ctrl+, off a Mac) opens Settings, as it does in every Mac app.
- *
- * **A renderer keydown, not a menu accelerator**: the app menu has no
- * Settings item, and an accelerator fires before the page sees the key, which
- * the shortcut table keeps for ⌘W alone (`lib/shortcuts.ts`). A key a focused widget already
- * handled (`defaultPrevented`) is left to it.
- */
 import { useSetAtom } from 'jotai'
 import { useEffect } from 'react'
 

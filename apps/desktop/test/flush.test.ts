@@ -1,19 +1,6 @@
-/**
- * Asking the renderer to put its buffer on disk, and knowing when it has.
- *
- * The only main→renderer *question* on the seam — everything else is either a
- * tRPC call inward or a fire-and-forget push outward. It exists because a
- * commit commits what is on disk, and the editor holds text that is not there
- * yet: `glossary.md` §Flush separates the two dirtinesses this closes.
- *
- * Tested against fakes rather than Electron, which cannot be imported here.
- * That is not a compromise — every interesting case is timing (an ack that
- * never comes, one that comes late), and none of it is about IPC.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { requestFlush, type FlushChannel } from '../src/main/flush'
 
-/** A renderer that acks after `delayMs`, or never if given `null`. */
 function renderer(delayMs: number | null): FlushChannel & { sends: number; listening: boolean } {
   let done: ((id: string, error?: string) => void) | null = null
   let requestId = ''
@@ -45,8 +32,6 @@ describe('requestFlush', () => {
   })
 
   it('times out rather than waiting forever for a missing renderer', async () => {
-    // A missing acknowledgement cancels shutdown instead of discarding text.
-    // The caller remains usable and can retry the quit.
     const channel = renderer(null)
 
     expect(await requestFlush(channel, 30)).toBe('timeout')
@@ -99,9 +84,6 @@ describe('requestFlush', () => {
   })
 
   it('stops listening once it has an answer, either way', async () => {
-    // A per-quit listener that outlives its request accumulates on the ipcMain
-    // singleton across vault switches, and a late ack must not resolve a
-    // promise that already timed out.
     const acked = renderer(10)
     await requestFlush(acked, 1_000)
     expect(acked.listening).toBe(false)

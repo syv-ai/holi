@@ -17,7 +17,6 @@ describe('TerminalAppearanceProtocol', () => {
     const renderer = new Terminal({ allowProposedApi: true })
     const replies: string[] = []
     const setters: string[] = []
-    // The lower-priority handler represents xterm's normal color handling.
     renderer.parser.registerOscHandler(11, (data) => {
       if (data === '?') replies.push('duplicate color reply')
       else setters.push(data)

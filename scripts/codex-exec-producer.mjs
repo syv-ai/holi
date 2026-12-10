@@ -71,7 +71,6 @@ function validFailedScenario(scenario, bin) {
     ['setup', 'timeout', 'contract'].includes(scenario.failureKind) &&
     typeof scenario.failure === 'string' &&
     scenario.failure.length > 0 &&
-    // Seven registered roles means every scenario entered its capture fixture.
     ['processes', 'rawProcesses', 'jsonl', 'requests', 'host', 'brackets'].every(
       (key) =>
         Array.isArray(scenario[key]) &&
@@ -395,8 +394,6 @@ export function validateNativeProof(proof, expectedBin, sandboxProof = false) {
   return validateProbe(proof, expectedBin, false, sandboxProof)
 }
 
-// Cleanup can follow a failed probe, but it still requires the complete terminal
-// artifact, not a progress snapshot or a success envelope with missing observations.
 function validFinalArtifact(proof, bin, issue, sandboxProof) {
   const scenarioNames = namesFor(sandboxProof)
   return (
@@ -626,17 +623,13 @@ export async function runProducerProof({
     }
     if (!test.cleanupError && !test.notStarted) {
       try {
-        // Parse and hash the same read. Only the worker's final artifact can
-        // authorize cleanup, even if an earlier diagnostic snapshot parses.
         if (
           bytes.equals(Buffer.from(JSON.stringify(proof))) &&
           validFinalArtifact(proof, bin, issue, sandboxProof) &&
           hasFinalSettlement(root, identity, workerTmp, bytes, !issue, sandboxProof)
         )
           unsettled = undefined
-      } catch {
-        // Keep the worker's root and the original runner/probe failure.
-      }
+      } catch {}
     }
     const testsPassed =
       !runnerFailure &&

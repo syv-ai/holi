@@ -121,8 +121,6 @@ it('diagnoses empty and populated import attributes before requesting consent or
   expect((await mdx.externalResources(owner)).pending).toEqual([])
   expect(contacts).toEqual([withInUrl, entry])
 
-  // MDX's parser may reject the syntax itself. Even if it accepts the clause,
-  // neither an ordinary dependency nor a rewritten layout import may escape.
   for (const [index, declaration] of [
     `import '${approved}' with {};`,
     `export { default } from '${unapproved}' with {};`,

@@ -67,7 +67,6 @@ int main(int argc, const char *argv[]) {
       if (config[@"path"] && ![config[@"path"] isEqualToString:path]) return;
       if (!Output(@{@"checkpoint": phase, @"path": path ?: @""})) _exit(2);
       if ([config[@"mode"] isEqualToString:@"interrupt"]) _exit(86);
-      // The host can inject an out-of-band edit while native publication is blocked.
       if (getchar() != '\n') _exit(2);
     };
     NSDictionary *policy = ReadPolicy([NSString stringWithUTF8String:argv[recover ? 3 : 6]]);

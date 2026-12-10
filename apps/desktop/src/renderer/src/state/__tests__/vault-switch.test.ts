@@ -1,4 +1,3 @@
-/** Switching vaults keeps each vault's workspace and flushes before departure. */
 import { createStore } from 'jotai'
 import { describe, expect, it } from 'vitest'
 import { openTabAtom, shellWorkspaceAtom, workspaceOfAtom } from '@/state/shell-tabs'

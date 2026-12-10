@@ -1,12 +1,3 @@
-/**
- * Writing vault content OUT to a folder on disk — the replacement for the drag
- * to Finder that macOS refuses (`features/file-tree.md`).
- *
- * The mirror of `import-files.ts`, and it differs in exactly one decided way:
- * a name already in use is auto-renamed rather than refused. Importing protects
- * the vault, so it refuses; exporting writes to the user's own disk, where
- * getting a second copy is the useful answer and losing the first is not.
- */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -38,9 +29,6 @@ describe('exportFiles', () => {
   })
 
   it('copies a folder with everything under it', async () => {
-    // A folder target keeps its shape. `import-files` refuses folders because
-    // recursing INTO the vault needs a decision about what a folder of unknown
-    // files means; going out, a folder is just a folder.
     const root = await scratch('holi-vault-')
     const dest = await scratch('holi-dest-')
     await mkdir(join(root, 'trip/day1'), { recursive: true })
@@ -53,8 +41,6 @@ describe('exportFiles', () => {
   })
 
   it('auto-renames rather than overwriting what is already there', async () => {
-    // The one place Holi could destroy something git cannot recover, because
-    // the destination is outside the vault.
     const root = await scratch('holi-vault-')
     const dest = await scratch('holi-dest-')
     await writeFile(join(root, 'note.md'), 'vault\n', 'utf8')
@@ -80,8 +66,6 @@ describe('exportFiles', () => {
   })
 
   it('exports what it can and reports the rest', async () => {
-    // One unreadable source must not cost the others — the same rule the import
-    // follows, for the same reason.
     const root = await scratch('holi-vault-')
     const dest = await scratch('holi-dest-')
     await writeFile(join(root, 'good.md'), 'ok\n', 'utf8')
@@ -93,8 +77,6 @@ describe('exportFiles', () => {
   })
 
   it('refuses a path that climbs out of the vault', async () => {
-    // `safe()` guards the router, but this function is also the thing a future
-    // caller reaches for, and a traversal here would read any file on disk.
     const root = await scratch('holi-vault-')
     const dest = await scratch('holi-dest-')
 

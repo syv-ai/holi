@@ -6,7 +6,6 @@ const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
 const jpg = new Uint8Array([0xff, 0xd8, 0xff])
 const bytesOf = (b: Uint8Array): string => [...b].join(',')
 
-/** Inline with a loader that hands `bytes` for every path, recording them. */
 async function inline(markdown: string, notePath = 'note.md', bytes = png) {
   const asked: string[] = []
   const result = await inlineImages(markdown, notePath, async (p) => (asked.push(p), bytes))

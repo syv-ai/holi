@@ -1,13 +1,3 @@
-/**
- * A Holi's runs, newest first (docs/features/holis.md, A Holi's page): the
- * document each took and when, what came of it (needs you, working, changed
- * files, its report), and what to do about it: review its changes, keep or
- * revert them, open its session. Runs that said nothing and changed nothing
- * fold into one line.
- *
- * What a run changed is the agent's to know (its turn log, by job id), read
- * through core's run atoms; this page only asks.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronRight, FileText, Plus } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -150,7 +140,6 @@ function Entry({
   )
 }
 
-/** Runs that said nothing and changed nothing, as one line that opens. */
 function Quiet({
   holi,
   runs,
@@ -184,13 +173,10 @@ export function HoliFeed({
   focus,
 }: {
   holi: HoliSummary
-  /** A run to bring forward, by its session's id. */
   focus?: string
 }): React.JSX.Element {
   const sessions = useAtomValue(agentSessionRowsAtom)
   const files = useAtomValue(agentRunFilesAtom)
-  // A habit is the one way to give it work from here: offered while the
-  // automations plugin runs.
   const habits = useHasCapability('schedules.list')
   const select = useSetAtom(agentsSelectionAtom)
   const seen = useAtomValue(holiSeenAtom)[holi.id]
@@ -200,18 +186,15 @@ export function HoliFeed({
   const [attempt, setAttempt] = useState(0)
   const now = useNow()
 
-  // What each run changed, asked again as runs come and their sessions move.
   const jobs = holi.runs.map((r) => r.jobId)
   const states = holi.runs.map((r) => runState(r, sessions)).join(',')
   const key = `${jobs.join(',')}|${states}`
   useEffect(() => {
     setLoadError(false)
     void load(jobs).catch(() => setLoadError(true))
-    // `key` stands for `jobs` and their states.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, attempt, load])
 
-  // Opened: the reports that asked for the person have been seen.
   useEffect(() => {
     setSeen((s) => ({ ...s, [holi.id]: new Date().toISOString() }))
     return () => setSeen((s) => ({ ...s, [holi.id]: new Date().toISOString() }))

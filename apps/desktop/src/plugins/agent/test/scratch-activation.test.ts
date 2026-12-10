@@ -58,8 +58,6 @@ vi.mock('../main/claude/cli', async (original) => {
       cli.createClaudeCli({ ...deps, run: async () => '[]' }),
   }
 })
-// Gate only provider configure/release adapters, never host lifecycle checks.
-// Successful gates always continue through the original Codex implementation.
 vi.mock('../main/codex', async (original) => {
   const codex = await original<typeof import('../main/codex')>()
   return {
@@ -115,8 +113,6 @@ vi.mock('../main/codex', async (original) => {
     },
   }
 })
-// Deliberately collide job, fence and PTY session ids across activations.
-// A random id must never be what protects one vault from another's sweep.
 vi.mock('node:crypto', async (original) => {
   const crypto = await original<typeof import('node:crypto')>()
   return {
@@ -124,8 +120,6 @@ vi.mock('node:crypto', async (original) => {
     randomBytes: (size: number) => (size === 6 ? Buffer.alloc(6, 0x57) : crypto.randomBytes(size)),
   }
 })
-// Keep the real filesystem; record completion of asynchronous finalizer deletes
-// so the fixture never removes its parent while a host is still writing to it.
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
   const gated = async <T>(args: unknown[], run: () => Promise<T>): Promise<T> => {
@@ -170,9 +164,6 @@ vi.mock('../../../main/posix-launch-lease', async (original) => {
     },
   }
 })
-// Only native process/filesystem and provider delay adapters vary. AgentRuntime, all four hosts,
-// providers (including command construction/home preparation), dispatcher and
-// plugin activation/teardown are production implementations.
 vi.mock('../../../main/plugin-api', async (original) => {
   const api = await original<typeof import('../../../main/plugin-api')>()
   const preparedPtys = new WeakMap<
@@ -257,14 +248,12 @@ function providerPlan(
 }
 
 function fixtureArgs({ kind, cwd }: ProviderPlan): string[] {
-  // Keep cwd on the command line so the real startup PID check can identify it.
   return [fileURLToPath(new URL('./fixtures/scratch-provider.mjs', import.meta.url)), kind, cwd]
 }
 
 function fixtureOptions({ cwd, home }: ProviderPlan): SpawnOptions {
   return {
     cwd,
-    // No credentials or user configuration. Only the wrapper needs system tools.
     env: {
       CODEX_HOME: home || undefined,
       PATH: '/usr/bin:/bin',
@@ -297,8 +286,6 @@ function within<T>(work: Promise<T>): Promise<T> {
       clearTimeout(timer)
     }
   })()
-  // A preceding assertion can fail before its gate is awaited. Still observe
-  // the bounded admission promise while finally releases/drains the fixture.
   void done.catch(() => {})
   return done
 }
@@ -472,8 +459,6 @@ async function createScratchFixture() {
   }
 
   const dispose = async (failedRemote?: Remote) => {
-    // Release every gate before stopping, and reap children even if a host
-    // reports a teardown failure. Only this ledger's processes/roots are touched.
     for (const release of releases) release()
     native.heldExit = null
     native.heldConfigure = null
@@ -481,7 +466,6 @@ async function createScratchFixture() {
     native.heldFs.length = 0
     const failures: unknown[] = []
     if (failedRemote !== undefined) {
-      // The expected A failure cannot hide an unrelated B teardown failure.
       for (const remote of [A, B]) {
         if (remote === failedRemote) continue
         try {
@@ -498,8 +482,6 @@ async function createScratchFixture() {
       if (failedRemote === undefined) failures.push(err)
       else expect(err).toBeInstanceOf(AggregateError)
     } finally {
-      // A failed stop must not let the fixture delete a parent while a
-      // dispatched start is still releasing its scratch state.
       await Promise.allSettled([...pending])
       await within(ledger.reap())
       while (native.operations.size > 0) await Promise.allSettled([...native.operations])
@@ -606,7 +588,6 @@ it('keeps live job and fenced data planes independent through another vault star
     holdExit,
   } = fixture
   try {
-    // Both A processes are doing real scratch work BEFORE B's startup sweep.
     const aJob = await start(A, 'job')
     const aFence = await start(A, 'fenced')
     await enter(B)
@@ -630,9 +611,6 @@ it('keeps live job and fenced data planes independent through another vault star
     expect(bFence.entry.home).toBe(join(`${bFence.entry.cwd}.agent`, 'codex-home'))
     expect(aJob.entry.home).not.toBe(bJob.entry.home)
     expect(aFence.entry.home).not.toBe(bFence.entry.home)
-    // Hold A's real PTY exit callback after the operating-system root exits.
-    // Teardown must keep waiting for the production finalizer, while B's same-id
-    // job and fenced session remain operational.
     const { heldExit, exitEntered } = holdExit(aFence.entry.cwd)
     let stoppedA = false
     const stoppingA = host.stop(A).then(() => {
@@ -658,8 +636,6 @@ it('keeps live job and fenced data planes independent through another vault star
     await intact(B, bJob.entry)
     await intact(B, bFence.entry)
 
-    // A's restart must admit and finish fresh work, not merely recreate a
-    // capability surface. The fresh IDs deliberately collide with B's IDs.
     await enter(A)
     const restartedJob = await start(A, 'job')
     expect(restartedJob.sessionId).toBe(bJob.sessionId)
@@ -669,8 +645,6 @@ it('keeps live job and fenced data planes independent through another vault star
     await host.stop(A)
     await intact(B, bJob.entry)
     await intact(B, bFence.entry)
-    // B's original sessions finish after both A activations have stopped, and
-    // the real providers copy their output into B only.
     await settle(B, bJob)
     await settle(B, bFence)
     expect(await readFile(join(roots[A], 'job.md'), 'utf8')).toBe(`${A}:job:finished`)
@@ -726,8 +700,6 @@ it.each(['success', 'rejection'] as const)(
       }).finally(() => {
         startSettled = true
       })
-      // Observe any failure immediately, while retaining the original promise
-      // for assertions and the finally drain.
       void starting.catch(() => {})
       await entered
       expect(startSettled).toBe(false)
@@ -737,8 +709,6 @@ it.each(['success', 'rejection'] as const)(
       expect(native.configured.filter((entry) => entry.root === roots[A])).toEqual([])
       expect(children).toHaveLength(2)
 
-      // stop revokes A synchronously, before waiting for configure. Its real
-      // capability dispatch refuses new work while B keeps both data planes.
       let stopSettled = false
       stopping = host.stop(A).then(() => {
         stopSettled = true
@@ -764,8 +734,6 @@ it.each(['success', 'rejection'] as const)(
           ? { root: roots[A], outcome: 'resolved', dir: person }
           : { root: roots[A], outcome: 'rejected' },
       ])
-      // No late PTY/process, session/terminal publication, history or vault
-      // output can be produced by the now-resolved/rejected A start.
       expect(children).toHaveLength(2)
       expect(
         children.every((entry) => entry.cwd.startsWith(b.jobs) || entry.cwd.startsWith(b.fenced)),
@@ -784,8 +752,6 @@ it.each(['success', 'rejection'] as const)(
           expect.objectContaining({ id: bFence.sessionId, state: 'working' }),
         ]),
       )
-      // Real provider completion/copy-back after A's stop proves B was not
-      // merely left with a published capability surface or a stale row.
       await settle(B, bJob)
       await settle(B, bFence)
       expect(publications).toEqual(
@@ -818,8 +784,6 @@ it.each(['success', 'rejection'] as const)(
       for (const path of [a.jobs, a.fenced, b.jobs, b.fenced])
         await expect(access(path)).rejects.toMatchObject({ code: 'ENOENT' })
     } finally {
-      // dispose releases configuration/exit gates and reaps owned children even
-      // when stop fails; always also join the dispatched start and stop.
       onTestFinished(async () => {
         try {
           await fixture.dispose()
@@ -861,7 +825,6 @@ for (const kind of ['job', 'fenced'] as const) {
         await f.intact(f.B, bFence.entry)
         expect(stopped).toBe(false)
         expect(native.released.filter((entry) => entry.state === state)).toEqual([])
-        // Opening the same remote queues behind teardown, never over its state.
         const replacement = f.enter(f.A)
         void replacement.catch(() => {})
         let replaced = false
@@ -896,7 +859,6 @@ for (const kind of ['job', 'fenced'] as const) {
           await expect(f.stop(f.A)).rejects.toThrow()
           await expect(f.enter(f.A)).rejects.toThrow()
           await expect(f.call(f.A, 'agent.sessions')).rejects.toThrow('no such method')
-          // Failed ownership remains captured, not swept or replaced by a retry.
           expect(await readFile(join(a.entry.home, 'provider-state'), 'utf8')).toContain(
             'private state',
           )
@@ -933,9 +895,6 @@ for (const kind of ['job', 'fenced'] as const) {
         await f.enter(f.B)
         const bJob = await f.start(f.B, 'job')
         const bFence = await f.start(f.B, 'fenced')
-        // Publication and the move to `previous` are synchronous. Hold the
-        // preceding temporary-file write, the last async preparation shared
-        // by both copy paths, without moving their cancellation check.
         const hold = f.holdFs(
           ([path]) =>
             path !== undefined &&
@@ -971,7 +930,6 @@ for (const kind of ['job', 'fenced'] as const) {
         await f.settle(f.B, bJob)
         await f.settle(f.B, bFence)
         quiet()
-        // No old mutation can arrive in a subsequent generation of this vault.
         await f.enter(f.A)
         const fresh = await f.start(f.A, 'job', {
           read: ['input.md', ...(kind === 'job' && replacement ? ['job.md'] : [])],
@@ -1017,7 +975,6 @@ it('drains retained pty conversation history publication before restarting vault
     const bFence = await f.start(f.B, 'fenced')
     const a = await startPi(f.A, 'retained a')
     await f.finish(a.entry)
-    // Pi's exited terminal/conversation stays retained until deliberate close.
     expect(await f.call(f.A, 'agent.terminals')).toEqual([
       expect.objectContaining({ id: a.terminalId }),
     ])

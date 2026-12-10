@@ -1,7 +1,3 @@
-/**
- * What the ⌘K command menu lists and in what order, as the pure functions
- * the screen renders verbatim.
- */
 import { emptyVaultSnapshot, type VaultSnapshot } from '@holi/shared'
 import { describe, expect, it } from 'vitest'
 import {

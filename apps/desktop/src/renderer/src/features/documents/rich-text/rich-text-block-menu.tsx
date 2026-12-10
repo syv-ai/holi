@@ -60,10 +60,8 @@ const LIST_KINDS: Record<string, string> = {
   taskList: 'task-list',
 }
 
-// Quotes and list items are left first, so a pick converts just that block.
 const WRAPPERS = new Set(['blockquote', 'listItem', 'taskItem'])
 
-/** The slash menu id for a block, so the menu names it and Turn Into checks it. */
 function blockKind({ node, parent }: BlockTarget) {
   switch (node.type.name) {
     case 'paragraph':
@@ -83,7 +81,6 @@ function blockKind({ node, parent }: BlockTarget) {
   }
 }
 
-/** Lifts the caret's lines out of every list and quote around them. */
 function unwrapBlock(editor: Editor) {
   for (let level = 0; level < 8; level++) {
     const item = ['taskItem', 'listItem'].find((name) => editor.isActive(name))
@@ -99,14 +96,10 @@ export interface BlockMenuState {
   kind: string
   canUp: boolean
   canDown: boolean
-  /** Turn Into options the block accepts; empty for tables and atoms. */
   allowed: readonly string[]
-  /** A heading a Holi link can name: one at the top level, the only kind
-   *  written as a line GitHub's anchors see (`document-headings.ts`). */
   heading: boolean
 }
 
-/** Where the caret goes when the menu opens: the first text, else the block. */
 export function blockMenuSelection(editor: Editor, target: BlockTarget) {
   const { doc } = editor.state
   if (target.node.type.name === 'documentFigure') return NodeSelection.create(doc, target.pos)
@@ -116,11 +109,9 @@ export function blockMenuSelection(editor: Editor, target: BlockTarget) {
   return Selection.findFrom(doc.resolve(target.pos + 1), 1, true)
 }
 
-/** Reads the menu for a block, once the caret sits inside it. */
 export function readBlockMenu(editor: Editor, target: BlockTarget): BlockMenuState {
   const kind = blockKind(target)
   let allowed: string[] = []
-  // A quote or list item is unwrapped first, so every kind fits there.
   if (WRAPPERS.has(target.node.type.name)) {
     allowed = TURN_INTO.map((item) => item.id)
   } else if (TURN_INTO_IDS.has(kind)) {
@@ -143,10 +134,7 @@ function MenuShortcut({ keys }: { keys: readonly string[] }) {
 interface RichTextBlockMenuItemsProps {
   editor: Editor
   menu: BlockMenuState
-  /** Tables confirm before they go. */
   onDeleteTable: () => void
-  /** The Holi link to the heading the caret is in (the menu put it there);
-   *  null for a file a teammate could not open. */
   headingLink?: (() => string | null) | null
 }
 
@@ -163,7 +151,6 @@ export function RichTextBlockMenuItems({
   }
 
   function removeBlock() {
-    // The table dialog reads the caret, which the menu already put inside.
     if (menu.kind === 'table') onDeleteTable()
     else runOnBlock(deleteBlock)
   }
@@ -178,7 +165,6 @@ export function RichTextBlockMenuItems({
     if (WRAPPERS.has(target.node.type.name)) unwrapBlock(editor)
     const { from } = editor.state.selection
     item.run(editor, { from, to: from })
-    // A collapsed caret, so the format bar does not open over the block.
     editor.commands.setTextSelection(editor.state.selection.from)
   }
 
@@ -213,7 +199,6 @@ export function RichTextBlockMenuItems({
               <DropdownMenuRadioGroup
                 value={menu.kind}
                 onValueChange={(value) => {
-                  // Picking the current kind again would toggle it off.
                   if (typeof value === 'string' && value !== menu.kind) {
                     turnInto(value)
                   }
@@ -246,7 +231,6 @@ export function RichTextBlockMenuItems({
           <MenuShortcut keys={['mod', 'shift', '↓']} />
         </DropdownMenuItem>
         {menu.heading && headingLink ? (
-          // Stays open, so the swap to Copied is seen where it was clicked.
           <DropdownMenuItem
             onSelect={(event) => event.preventDefault()}
             onClick={() => void copy('heading-link', headingLink())}

@@ -1,14 +1,9 @@
-/**
- * The pieces a Holi's settings sections share: a framed group, a row, a lines
- * field, and the loading and read-error states.
- */
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Frame, FramePanel } from '@/components/ui/frame'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 
-/** A group heading and its blurb, then its rows in one frame. */
 export function Group({
   title,
   blurb,
@@ -31,7 +26,6 @@ export function Group({
   )
 }
 
-/** One row of a group: its label and hint, its control on the right. */
 export function Row({
   label,
   hint,
@@ -59,7 +53,6 @@ export function Row({
   )
 }
 
-/** A list of rules or globs, one a line, saved when the field is left. */
 export function LinesField({
   label,
   value,

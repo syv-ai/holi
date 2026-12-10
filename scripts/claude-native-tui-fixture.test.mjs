@@ -68,7 +68,6 @@ for (const scenario of ['incomplete selector', 'request before selector', 'deadl
           cpu: [process.arch],
         }),
       )
-      // Constructed controller double, never retained as native Claude evidence.
       const body =
         scenario === 'deadline'
           ? 'while :; do sleep 1; done'
@@ -87,11 +86,8 @@ for (const scenario of ['incomplete selector', 'request before selector', 'deadl
         install: relative(process.cwd(), install),
         version: '2.1.319',
         artifactDirectory: join(root, 'artifacts'),
-        // The fixture's whole budget: on a loaded CI runner the sandboxed probes
-        // before the producer starts have taken over 10s, against under 1s locally.
         timeout: scenario === 'deadline' ? 2500 : 15000,
       })
-      // Which step stopped the run, and each process's receipt, for a failure on CI.
       const why = JSON.stringify({ detail: result.detail, cleanup: result.cleanup })
       assert.equal(result.outcome, 'unverified', why)
       assert.equal(result.nativeLaunched, true, why)

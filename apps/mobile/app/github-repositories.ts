@@ -11,7 +11,6 @@ type GitHubResponse = {
   json(): Promise<unknown>
 }
 
-/** Adapters must honor redirect: 'error'; pagination links are validated independently. */
 export type GitHubRepositoriesHttp = (
   url: string,
   init: { method: 'GET'; headers: Record<string, string>; redirect: 'error'; signal: Signal },

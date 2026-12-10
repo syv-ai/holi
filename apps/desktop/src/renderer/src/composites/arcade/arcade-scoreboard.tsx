@@ -6,16 +6,8 @@ import { cn } from '@/lib/cn'
 import type { ArcadeMode } from './grid-arcade'
 import { boardFor, type PlayerScores } from './scoreboard'
 
-/** How many places the board shows; the player's own place follows when
- *  they are below it. */
 const PLACES = 5
 
-/**
- * The vault's best runs at the speed being played, beside the game: the top
- * places, the player's own row marked, and their place under the cut when
- * they are not in it. Live: a run that beats a row climbs past it as it
- * scores, before it is written.
- */
 export function ArcadeScoreboard({
   players,
   me,
@@ -28,14 +20,12 @@ export function ArcadeScoreboard({
   me: string | null
   mode: ArcadeMode
   modeLabel: string
-  /** The run in play, ranked live among the bests. */
   score: number
   className?: string
 }) {
   const mine = (login: string) => me !== null && login.toLowerCase() === me.toLowerCase()
   const rows = boardFor(players, mode)
   const myBest = rows.find((row) => mine(row.login))?.score ?? 0
-  // The run in play replaces the player's row once it beats their best.
   const live =
     me !== null && score > myBest
       ? boardFor(

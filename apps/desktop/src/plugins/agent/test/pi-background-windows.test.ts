@@ -119,7 +119,6 @@ describe('pi-background Windows integration', () => {
       const lease = { revoke: vi.fn(async () => {}) }
       const failure = new UnconfirmedOwnedProgramError(new Error('ownership query failed'), lease)
       receipt.reject(failure)
-      // No child close, END, or timeout is needed to deliver this failure.
       expect(await message).toBe(failure)
       expect(await stopping).toBe(failure)
       await expect(manager.stop(id)).rejects.toBe(failure)
@@ -287,7 +286,7 @@ describe('pi-background Windows integration', () => {
           ])
           expect(changed).toHaveBeenCalledTimes(1)
           expect(manager.reply(id)).toBe('answer')
-          expect(vi.getTimerCount()).toBe(1) // Normal retention starts only after end.
+          expect(vi.getTimerCount()).toBe(1)
           manager.setVault('owner/next', '/next')
           expect(manager.reply(id)).toBeNull()
           await expect(manager.message(id, 'wrong vault')).rejects.toThrow(/no running Pi session/)
@@ -377,7 +376,6 @@ describe('pi-background Windows integration', () => {
     const rpc = fake(false)
     const bracket = vi.fn()
     const spawn = vi.fn(() => {
-      // This is the no-spawn adapter: no invented PID, no OS signals or probes.
       const child = Object.assign(rpc.child, {
         ownedCompletion: Promise.resolve<OwnedCompletion>('not-started'),
       })

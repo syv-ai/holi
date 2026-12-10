@@ -1,9 +1,3 @@
-/**
- * The browser's renderer side (docs/features/browser.md): its tab, one per
- * page, kept mounted so a page keeps its place while another tab is up;
- * New Browser Tab in the command menu; and its pages kept
- * in step with main while the vault is open.
- */
 import { GlobeIcon } from 'lucide-react'
 import type { RendererPlugin } from '@/plugin-api'
 import { BROWSER_INFO } from '../info'

@@ -37,7 +37,6 @@ function requireManifest(path) {
   return readFileSync(path, 'utf8')
 }
 
-/** Runs Claude Code itself against a synthetic loopback Anthropic endpoint. */
 export async function runClaudeNativeDeliveryAcceptance({
   install,
   artifactDirectory,
@@ -232,7 +231,6 @@ export async function runClaudeNativeDeliveryAcceptance({
             throw new Error(
               `${label}: ${stripVTControlCharacters(handle.output.toString()).slice(-1800)}`,
             )
-          // Only answer terminal device/status queries, never a permission prompt.
           if (handle.output.toString().includes('\u001b[6n') && !handle.fixtureDsrAnswered) {
             handle.fixtureDsrAnswered = true
             await handle.write('\u001b[1;1R')
@@ -273,8 +271,6 @@ export async function runClaudeNativeDeliveryAcceptance({
           `Native daemon shutdown failed: ${handle.output}`,
         )
       }
-      // Keep the supervisor in our unreaped PTY group. Its detached native
-      // PTY hosts/spares are joined separately after the supported daemon stop.
       const daemon = await launch(['daemon', 'run'], 'document-daemon')
       await wait(
         daemon,

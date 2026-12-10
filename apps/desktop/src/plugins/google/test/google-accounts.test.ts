@@ -1,11 +1,3 @@
-/**
- * `createGoogleAccounts` — the owner of the token store, and the one place that
- * turns a vault into a session.
- *
- * The properties worth protecting here are the ones a happy path hides: that two
- * explicitly linked vaults share physical refresh but keep fenced sessions,
- * and that unlinking or removing one vault's connection cannot remove another's.
- */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -59,7 +51,6 @@ function auth(overrides: Partial<StoredGoogleAuth> = {}): StoredGoogleAuth {
   }
 }
 
-/** This machine's own client, held in memory. */
 function memoryClients(initial: GoogleClient | null): GoogleClientStore {
   let held = initial
   const vaults = new Map<string, GoogleClient | null>()
@@ -115,7 +106,6 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-/** Independently gated code exchanges and refresh, with real persistence. */
 async function controlledConsent(
   seed: StoredGoogleAuth[] = [],
   vaults = createVaultAccounts(join(dir, 'google-vault-accounts.json')),
@@ -193,7 +183,6 @@ async function controlledConsent(
 
 describe('sessionFor', () => {
   it('is null for a vault that has never connected, and does not throw', async () => {
-    // "Not connected" is a state the UI already renders; it is not an error.
     const accounts = await manager([auth()])
     expect(await accounts.sessionFor(VAULT)).toBeNull()
   })
@@ -372,7 +361,6 @@ describe('a grant Google refuses', () => {
       account: null,
     })
 
-    // The same account connected elsewhere does not hand this vault its mailbox.
     const again = await manager([auth()])
     expect(await again.sessionFor(VAULT)).toBeNull()
     expect(await again.overview(VAULT)).toMatchObject({ state: 'needs-reconnect' })
@@ -466,8 +454,6 @@ describe('a grant Google refuses', () => {
 
 describe('link', () => {
   it('refuses an account that is not in the store', async () => {
-    // A dangling mapping would resolve to null forever and look like a bug in
-    // the connection rather than in the link.
     const accounts = await manager([auth()])
     await expect(accounts.link(VAULT, 'sub-nope')).rejects.toThrow()
     expect(await accounts.sessionFor(VAULT)).toBeNull()
@@ -532,17 +518,6 @@ describe('onChange', () => {
 })
 
 describe('the client credentials', () => {
-  /**
-   * `electron.ts` builds the manager with an empty own-client store, so the
-   * client comes from the resolver. Every rig above sets its own client, which
-   * is exactly how an empty-string fallback once shipped: consent died at
-   * Google with `Missing required parameter: client_id` before the user ever
-   * saw a consent screen.
-   *
-   * So this builds the manager the way production does, and asserts both halves.
-   * The secret is the half that fails later and reads differently — at the token
-   * exchange, after consent has already been given.
-   */
   async function productionManager(
     exchange: { calls: Array<Record<string, string>> },
     clients: GoogleClientStore = memoryClients(null),
@@ -555,12 +530,9 @@ describe('the client credentials', () => {
       store,
       vaults,
       clients,
-      // Not the shell's: a developer's HOLI_GOOGLE_CLIENT_ID must not decide it.
       env: {},
       listen: async () => ({
         port: 45123,
-        // Echoes back whatever state the authorization URL carried, so the
-        // exchange is reached without hardcoding a state the flow invented.
         waitForRedirect: async () => ({ code: 'auth-code', state }),
         close: () => {},
       }),
@@ -661,7 +633,6 @@ describe('the client credentials', () => {
     const first = accounts.setClient(VAULT, one)
     await readStarted.promise
     const second = accounts.setClient(VAULT, two)
-    // Let a ready read finish while the initial read is still held.
     await new Promise<void>((resolve) => setImmediate(resolve))
     releaseRead.resolve()
     await Promise.all([first, second])
@@ -780,10 +751,6 @@ describe('a grant that lands after it was let go', () => {
   const TOKEN_URL = 'https://oauth2.googleapis.com/token'
   const REVOKE = 'https://oauth2.googleapis.com/revoke'
 
-  /**
-   * A connect whose code exchange hangs until `release`, the moment a cancel
-   * or a client change cannot stop: the request is already at Google.
-   */
   async function hangingExchange() {
     let state = ''
     let release = () => {}
@@ -955,7 +922,6 @@ describe('a grant that lands after it was let go', () => {
 
       expect(old.account).toBeNull()
       await expect(old.getAccessToken()).rejects.toThrow(/expired or been revoked/)
-      // A stale handle must not delete the replacement, either.
       await old.disconnect()
       const current = (await rig.accounts.sessionFor(WORK))!
       expect(current).not.toBe(old)
@@ -1058,8 +1024,6 @@ describe('a grant that lands after it was let go', () => {
           await originalWrite(value)
         })
       }
-      // A separate account's write holds the queue so B owns a grant whose
-      // persist callback has not even run when A's stale result arrives.
       let blocker: Promise<unknown> | undefined
       if (stage === 'queued') {
         const blocking = await rig.accounts.connect('another/vault')
@@ -1073,8 +1037,6 @@ describe('a grant that lands after it was let go', () => {
       const exchange = rig.exchanges.at(-1)!
       await exchange.started.promise
       if (stage === 'queued') {
-        // Queue stale revocation first; B then reserves the same token before
-        // either queued operation can run. Drain microtasks, not a timed wait.
         rig.exchanges[0]!.reply.resolve(auth({ accessToken: 'at-stale' }))
         await new Promise<void>((resolve) => setImmediate(resolve))
       }
@@ -1320,7 +1282,6 @@ describe('resolveClient', () => {
   })
 
   it('prefers the environment over the shipped client, secret and all', () => {
-    // Never the env id with the shipped secret: Google refuses a mixed pair.
     expect(resolveClient(null, ENV)).toEqual({
       id: ENV.HOLI_GOOGLE_CLIENT_ID,
       source: 'environment',

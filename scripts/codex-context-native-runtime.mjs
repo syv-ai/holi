@@ -15,7 +15,6 @@ const clean = (text) =>
     .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '')
     .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
 
-/** Own isolated native setup, bounded observation and verified cleanup for a context scenario. */
 export async function runNativeContextFixture(scenario) {
   const evidence = {
     scenario: 'initialTUI',

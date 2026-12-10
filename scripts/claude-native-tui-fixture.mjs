@@ -36,9 +36,6 @@ export function isolatedEnvironment({ root, home, config }) {
   }
 }
 
-/** Consent only to a fixture-created workspace through the native selector.
- * Stops at API-key consent, never approves a credential or a tool permission.
- */
 export async function consentToSyntheticWorkspace({
   tui,
   deadline,
@@ -96,7 +93,6 @@ export async function consentToSyntheticWorkspace({
     if (requestCount()) throw new Error('Unexpected request before native trust selection')
     if (currentScreen().replace(/\s/g, '').includes('❯Yes,Itrustthisfolder'))
       throw new Error('Ambiguous native workspace selector before input')
-    // Native key negotiation must finish before selector input can be interpreted.
     const readinessStart = tui.output.length
     for (const [query, response] of [
       ['\u001b[?u', '\u001b[?0u'],
@@ -120,7 +116,6 @@ export async function consentToSyntheticWorkspace({
       if (Date.now() >= deadline) throw new Error('Native input readiness deadline exceeded')
       await delay(20)
     }
-    // Allow native terminal negotiation to settle before the next paced key.
     await delay(200)
     await flushTerminal()
     const beforeNavigation = currentScreen().replace(/\s/g, '')
@@ -157,7 +152,6 @@ export async function consentToSyntheticWorkspace({
       await delay(20)
     }
     if (requestCount()) throw new Error('Unexpected request before native trust confirmation')
-    // Recheck the selected screen after a paced native key interval.
     await delay(150)
     await flushTerminal()
     const confirmScreen = currentScreen().replace(/\s/g, '')
@@ -188,7 +182,6 @@ export async function consentToSyntheticWorkspace({
   }
 }
 
-/** Exercise disposable workspace consent; later permissions and identity stay unverified. */
 export async function runClaudeNativeTuiFixture({
   install,
   version,
@@ -208,7 +201,6 @@ export async function runClaudeNativeTuiFixture({
       execFileSync('git', ['status', '--porcelain'], { cwd: repository, encoding: 'utf8' }).trim(),
     ),
   }
-  // Validate artifact confinement before creating a process or runtime directory.
   publishFixtureArtifacts({ artifactDirectory, result: { outcome: 'unverified', source } })
   const processes = [],
     processReceipts = [],
@@ -270,7 +262,6 @@ export async function runClaudeNativeTuiFixture({
       config = join(root, 'config')
     for (const directory of [home, config, join(root, 'vault')])
       await mkdir(directory, { mode: 0o700 })
-    // Onboarding/theme preferences are not workspace trust or permission grants.
     await writeFile(
       join(config, '.claude.json'),
       JSON.stringify({

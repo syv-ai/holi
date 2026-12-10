@@ -1,8 +1,3 @@
-/**
- * The vault's Holis a card can be sent to, while the Holis plugin offers
- * `holis.send`; none otherwise, and Send goes to the vault's agent alone. Asked once per
- * view.
- */
 import { HOLIS_READY, type PickableHoli } from '@holi/shared'
 import { useAtomValue } from 'jotai'
 import { useEffect, useState } from 'react'

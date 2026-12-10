@@ -83,7 +83,6 @@ export async function encodeScreencast(frames, { root, evidence, filename, run =
   for (const [index, frame] of frames.entries()) {
     assert(Number.isFinite(frame.timestamp), 'native screencast supplies frame timestamps')
     manifest.push(`file '${index}.png'`)
-    // CDP emits only changed frames; keep elapsed interaction time.
     manifest.push(
       `duration ${Math.max(0.001, (frames[index + 1]?.timestamp ?? frame.timestamp + 0.1) - frame.timestamp)}`,
     )

@@ -1,6 +1,5 @@
 import { vaultAssetUrl } from '@/lib/vault-asset'
 
-/** Resolve a document-relative media URL without changing remote or vault URLs. */
 export function portableImageSrc(src: string, sourceFolder: string, targetFolder: string): string {
   if (/^(https?:|data:|holi-vault:)/.test(src) || src.startsWith('//') || src.includes('\\\\'))
     return src

@@ -1,61 +1,3 @@
-/**
- * Automations (docs/features/scheduled-agents.md): a file in the vault says
- * what and when, and Holi starts a background session at those times on this
- * machine while the vault is open. One may name a Holi to carry it out: the
- * run gets that Holi's soul, memory, model and rules (`holis.context`).
- *
- * **The definition is a vault file; running it is this machine's choice.** A
- * schedule is one person's (it reads their mail, speaks for them), so it is a
- * `.local.md` file that never syncs; a committed `x.md` beside them is listed
- * as invalid with its rename. Even so it runs only once someone turned it on.
- * Turning it on records a fingerprint of what it approves (the prompt, the
- * model, the rules it may run without asking, the events that start it:
- * `scheduleApprovalText`), and a schedule whose file no longer matches waits
- * to be turned on again. Otherwise a prompt edited by the agent in one of its
- * own runs would run unattended unread.
- *
- * **The approvals live outside the vault**, in `userData`, for the same
- * reason: anything in the clone the agent can write, and an approval it could
- * write would be no approval. Nor can it ask for one: `enable` opens only the
- * UI door (`capabilities.ts`).
- *
- * **One check every half minute** rather than a timer per schedule: a laptop
- * that sleeps through its runs wakes to a check, which finds the first missed
- * moment and runs once (`dueRun`), however many it missed.
- *
- * **A run is a session like any other**, named for its schedule, which the
- * sidebar lists and the turn bracket pauses sync for. **It closes when it is
- * done**: when its turn ends (Claude Code's `Stop` hook, through the turn
- * coordinator) with nothing pending (the Stop input's `background_tasks` and
- * `session_crons`, which Claude Code documents as telling done from paused)
- * and the listing reads it idle, Holi stops it, and its conversation stays in
- * the agents list. Paused on background work, it is not done: that work wakes
- * it, and its next Stop asks again. A Stop Holi never heard (it finished while
- * Holi was closed or restarting) is caught by the half-minute check: a run a
- * minute old that reads idle, with no Stop heard saying it is paused, is
- * closed the same way. A run waiting on you is not done; a
- * run someone has a window on was taken over, and is theirs to close. A run
- * does not start while the previous one is still working or waiting on you,
- * and an idle one left open is stopped first, unless someone has a window on
- * it. So each schedule holds at most one live session.
- *
- * **A run leaves a line in the work log** (the agent's `inbox/work-log.ts`,
- * through `deps.workLog`) when it is
- * done or fails to start, so a quiet run, one that notified nobody, still
- * shows in "what ran this week?".
- *
- * **Events start runs too** (a schedule's `on:`): what the vault's plugins
- * tell each other goes through the trigger router (`router.ts`), which
- * dedupes and batches it per schedule, and the same check starts the batch
- * that is due. A batch due while the previous run is still working waits
- * and grows: it is the one run that follows, never dropped and never a pile.
- * A file that changed while the run worked is set aside rather than heard,
- * and when the run is done it is weighed against the span the run could have
- * written in (`settleRun`): one changed outside it is someone else's, and is
- * the cause of a follow-up run.
- *
- * NOTE: no `electron` import, so this loads under vitest.
- */
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -90,7 +32,6 @@ import {
   type RoutedSchedule,
 } from './router'
 
-/** A live session as the agent publishes it: what a run's state is read from. */
 export interface SessionSummary {
   id: string
   name: string
@@ -99,7 +40,6 @@ export interface SessionSummary {
   error?: string
 }
 
-/** What the Holis plugin says of a Holi an automation names (`holis.context`). */
 export interface HoliContext {
   id: string
   name: string
@@ -110,106 +50,64 @@ export interface HoliContext {
   system: string
 }
 
-/** How often the open vault's schedules are checked. */
 const TICK_MS = 30_000
-/** The first check after a vault opens, once the agent has attached. */
 const FIRST_TICK_MS = 5_000
-/** Runs remembered per schedule. */
 const RUNS_KEPT = 20
-/** After a run's turn ends, how often to look for the listing to read it idle,
- *  and how many times: the `Stop` hook fires a moment before Claude Code's
- *  own state settles, and a background shell it left running keeps it busy. */
 const CLOSE_POLL_MS = 2_000
 const CLOSE_POLLS = 15
-/** How old a run must be before the check closes it without having heard its
- *  Stop: a session just started can read idle before its first turn begins. */
 const MISSED_STOP_MS = 60_000
-/** How many checks a finished run waits for its last turn's record before
- *  its set-aside file events are dropped: the record is written a moment after
- *  the turn ends, once its settle commit has landed. */
 const SETTLE_CHECKS = 4
-/** Turn ends remembered, newest kept. */
 const TURN_ENDS_KEPT = 200
 
 type RunTrigger = 'schedule' | 'manual' | 'event'
 
 export interface RunRecord {
-  /** ISO time it was due to start, or asked to. */
   at: string
   trigger: RunTrigger
   outcome: 'started' | 'skipped' | 'failed'
-  /** The session it started. */
   jobId?: string
-  /** Why it was skipped or failed. */
   message?: string
-  /** For a run events started: what they were, as its first line says. */
   cause?: string
-  /** ISO time the run was done: its turn ended and it was stopped, or its
-   *  process had already gone. */
   finishedAt?: string
-  /** Done, but left open: someone had a window on it. */
   kept?: true
 }
 
 interface ScheduleState {
-  /** sha256 of `scheduleApprovalText` when it was turned on. */
   approved?: string
-  /** ISO time it was turned on: the first run looks for moments after it. */
   approvedAt?: string
-  /** ISO time of the last run, started or skipped. */
   lastRun?: string
-  /** Per timed trigger source, the ISO time up to which its moments have
-   *  been routed: none fires twice, across restarts too. */
   momentsSince?: Partial<Record<MomentSource, string>>
-  /** Newest first. */
   runs: RunRecord[]
 }
 
-/** Every vault's schedules on this machine: remote, then schedule path. */
 export type SchedulesFile = Record<string, Record<string, ScheduleState>>
 
-/** `on`: runs here. `off`: never turned on, or turned off. `changed`: turned
- *  on, but the file approves something else now. `invalid`: does not parse. */
 type ScheduleStatus = 'on' | 'off' | 'changed' | 'invalid'
 
 export interface ScheduleSummary {
   path: string
-  /** What the CLI takes: the file's name without `.md` or `.local`. */
   slug: string
-  /** In a `.local.` file: this machine's alone. */
   local: boolean
   name: string
   status: ScheduleStatus
-  /** Why it does not parse. */
   error?: string
-  /** When it runs, in words. */
   when?: string
-  /** Each trigger's cron as written, for the editor; absent for an `at`. */
   crons?: string[]
-  /** The `on:` events that start it, for the editor. */
   on?: Trigger[]
-  /** A one-off's local time, as written. */
   at?: string
-  /** The Holi that carries it out: its id, and its name when it reads. */
   holi?: string
   holiName?: string
   model?: string
   allow?: string[]
   catchUpMinutes?: number
   prompt?: string
-  /** What switching it on approves, as the row shows it: `enable` takes it
-   *  back and refuses if the file has changed since. */
   fingerprint?: string
-  /** ISO time of the next run, while it is on. */
   nextRun?: string
   lastRun?: string
   runs: RunRecord[]
-  /** The latest run's session, while it is alive. */
   live?: { id: string; state: SessionSummary['state'] }
 }
 
-/** The file on disk, read leniently: a hand edit gone wrong costs the entries
- *  it broke, not every vault's. */
 export function parseSchedulesFile(raw: unknown): SchedulesFile {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const out: SchedulesFile = {}
@@ -262,9 +160,7 @@ interface SchedulerVault {
 export interface SchedulerDeps {
   activationSignal?: AbortSignal
   store: JsonFileStore<SchedulesFile>
-  /** The open vault's sessions, through the agent. */
   provider(root: string): Promise<AgentProviderId>
-  /** Owned Google connection ids; null means Google is temporarily unavailable. */
   googleAccounts?: (vault: SchedulerVault) => Promise<ReadonlySet<string> | null>
   sessions: {
     launch(args: {
@@ -278,23 +174,12 @@ export interface SchedulerDeps {
     sessions(): SessionSummary[]
     stop(id: string): Promise<{ ok: true } | { ok: false; message: string }>
     watched(id: string): boolean | Promise<boolean>
-    /** Hear each session's turn end, by job id, with what its Stop said was
-     *  pending (null when unsaid). Returns the undo. */
     onTurnEnd(listener: (id: string, pending: number | null) => void): () => void
   }
-  /** When the session's latest recorded turn ended (ms; the turn log's `at`,
-   *  written after its settle commit and the pre-commit transforms), or null
-   *  when none is recorded. Absent, a run's set-aside file events are dropped. */
   lastTurnAt?: (jobId: string) => Promise<number | null>
-  /** Tell the renderer the vault's schedules moved. */
   emit(remote: string, name: string, payload: unknown): void
-  /** The Holi an automation names, or why it cannot run one: the Holis
-   *  plugin is off, or the Holi is gone or does not parse. */
   holi?(vault: SchedulerVault, id: string): Promise<HoliContext | { error: string }>
-  /** Add a line to the vault's work log (the agent's, `.holi/state/log/`).
-   *  Absent, a run leaves none. */
   workLog?: (root: string, at: Date, text: string) => Promise<void>
-  /** Tell the vault's plugins what the approved schedules listen for. */
   tell?: (event: VaultEvent) => void
   now?: () => Date
   tickMs?: number
@@ -304,46 +189,27 @@ export interface SchedulerDeps {
 }
 
 export interface Scheduler {
-  /** Start checking the vault's schedules; until `detach`, this is the vault
-   *  that runs. */
   attach(vault: SchedulerVault): void
   detach(): void
   list(vault: SchedulerVault): Promise<ScheduleSummary[]>
-  /** Turn a schedule on here, approving what its file says now; with `seen`,
-   *  only if that is still the fingerprint the person was shown. */
   enable(vault: SchedulerVault, ref: string, seen?: string): Promise<ScheduleSummary>
   disable(vault: SchedulerVault, ref: string): Promise<ScheduleSummary>
-  /** Run an approved schedule now, whatever its times say. */
   run(vault: SchedulerVault, ref: string): Promise<RunRecord>
-  /** Write an automation from the editor: a new file, or `path` in place. */
   save(vault: SchedulerVault, draft: ScheduleDraft, path?: string): Promise<ScheduleSummary>
-  /** Take an automation's file out of the vault. */
   remove(vault: SchedulerVault, ref: string): Promise<void>
-  /** One check, as the timer runs it. */
   tick(): Promise<void>
-  /** A session's turn ended, with what its Stop said was still pending: if
-   *  it is a run of a schedule, close it once it is done. Resolves when it has
-   *  settled one way or the other. */
   turnEnded(jobId: string, pending?: number | null): Promise<void>
-  /** A pushed session snapshot may contain a terminal Pi process failure. */
   sessionsChanged(sessions: readonly SessionSummary[]): void
-  /** An event one of the vault's plugins told: for the trigger router. */
   hear(event: VaultEvent): void
-  /** A scan of the attached vault: the files added and changed since the
-   *  last one are events. */
   snapshot(snapshot: VaultSnapshot): void
-  /** Stop checking and stop hearing turn ends: when the vault is left. Resolves after an active check settles. */
   dispose(): Promise<void>
 }
 
 interface FileEntry {
   path: string
   parsed: ReturnType<typeof parseScheduleFile>
-  /** The provider whose choice this entry's approval covers. */
   provider?: AgentProviderId
-  /** The Holi it names, read now; or why it cannot run it. */
   holi?: HoliContext | { error: string }
-  /** Account ownership was unavailable during this read. */
   accountsUnavailable?: boolean
 }
 
@@ -352,8 +218,6 @@ type ValidEntry = FileEntry & {
   provider: AgentProviderId
 }
 
-/** What turning it on approves: its own text and, when a Holi carries it
- *  out, what approving that Holi approves (its soul, model and rules). */
 const fingerprint = (entry: ValidEntry): string =>
   createHash('sha256')
     .update(scheduleApprovalText(entry.parsed.def))
@@ -361,7 +225,6 @@ const fingerprint = (entry: ValidEntry): string =>
     .update(entry.holi !== undefined && 'approval' in entry.holi ? `\n${entry.holi.approval}` : '')
     .digest('hex')
 
-/** Why an entry cannot run, or null. */
 const errorOf = (entry: FileEntry): string | null =>
   !entry.parsed.ok
     ? entry.parsed.error
@@ -371,8 +234,6 @@ const errorOf = (entry: FileEntry): string | null =>
         ? entry.holi.error
         : null
 
-/** The last moment at or before `now` that the schedule names after `since`:
- *  how late a missed run would be. Bounded, since a cron can be dense. */
 function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {
   let last: Date | null = null
   let from = since
@@ -385,10 +246,6 @@ function latestDue(when: ScheduleWhen, since: Date, now: Date): Date | null {
   return last
 }
 
-/** The vault's schedule files, parsed. A missing directory is none. Only
- *  regular files: a link could point a schedule at anything. A committed
- *  `x.md` beside them is listed as invalid with the rename that makes it one,
- *  so a file an older skill told the agent to write does not just vanish. */
 async function readSchedules(root: string): Promise<FileEntry[]> {
   const dir = join(root, SCHEDULES_DIR)
   const names = await readdir(dir).catch(() => [] as string[])
@@ -419,8 +276,6 @@ function statusOf(entry: FileEntry, state: ScheduleState | undefined): ScheduleS
   return state.approved === fingerprint(entry as ValidEntry) ? 'on' : 'changed'
 }
 
-/** One schedule by its path or its slug. A slug a committed `x.md` shares
- *  with `x.local.md` names the local one, the only one that can run. */
 function find(entries: readonly FileEntry[], ref: string): FileEntry {
   const matches = entries.filter((e) => e.path === ref || scheduleSlug(e.path) === ref)
   const found = matches.find((e) => isScheduleFilePath(e.path)) ?? matches[0]
@@ -433,15 +288,6 @@ const clock = (d: Date): string => `${pad(d.getHours())}:${pad(d.getMinutes())}`
 const localTime = (d: Date): string =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${clock(d)}`
 
-/**
- * The run's first turn: one line of where it comes from, then the file's
- * prompt. The previous run's time is what lets a prompt say "since last time"
- * (mail, a feed) without keeping a record of its own.
- *
- * Only what the approval covers reaches the run: the path (the approval's
- * key) and the prompt, never the `name`, which is a label anyone can change
- * without asking (`scheduleApprovalText`).
- */
 function runPrompt(
   def: ScheduleDef,
   path: string,
@@ -460,12 +306,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   let attached: SchedulerVault | null = null
   let timer: ReturnType<typeof setInterval> | null = null
   let first: ReturnType<typeof setTimeout> | null = null
-  /** Schedules starting a run now, by path: a slow start must not start two. */
   const firing = new Set<string>()
-  /** Runs being closed now, by job id: one wait per run. */
   const closing = new Set<string>()
-  /** Runs whose last Stop said background work or crons were still pending:
-   *  paused, so the check leaves them to the Stop that ends that work. */
   const paused = new Set<string>()
   let activation = 0
   let disposed = false
@@ -491,7 +333,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     })
   let ticking: Promise<void> | null = null
   const sleepers = new Set<() => void>()
-  /** Every asynchronous effect admitted by this activation; disposal joins it. */
   const admitted = new Set<Promise<unknown>>()
   const track = <T>(work: Promise<T>): Promise<T> => {
     admitted.add(work)
@@ -520,14 +361,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
   }
   const router = createTriggerRouter()
-  /** The schedules on here that have triggers, as of the last check. */
   let routed: RoutedSchedule[] = []
-  /** The attached vault's last scan, to tell file events from. */
   let lastScan: VaultSnapshot | null = null
-  /** Per run, by job id, when Holi last heard one of its turns end. */
   const turnEnds = new Map<string, number>()
-  /** Finished runs whose set-aside file events wait on their last turn's
-   *  record, by schedule path. */
   const settling = new Map<
     string,
     { jobId: string; from: number; turnEnd: number | undefined; checks: number }
@@ -557,7 +393,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   const changed = (remote: string): void => deps.emit(remote, 'schedules', null)
 
-  /** The vault's automations, each with the Holi it names read now. */
   async function readAll(vault: SchedulerVault): Promise<FileEntry[]> {
     const entries = await readSchedules(vault.root)
     const needsGoogle = entries.some(
@@ -662,7 +497,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return found
   }
 
-  /** Start one run of `entry`, recording what happened. */
   async function fire(
     vault: SchedulerVault,
     entry: ValidEntry,
@@ -675,8 +509,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const admittedNow = (): boolean =>
       valid(epoch) && (generations.get(entry.path) ?? 0) === generation
     const def = entry.parsed.def
-    // A Google connection may retire while a previous run is being stopped or
-    // while launch is pending. Re-read ownership and approval at those seams.
     const stillApproved = async (): Promise<boolean> => {
       if (!def.on.some((trigger) => trigger.source === 'mail' || trigger.source === 'calendar'))
         return true
@@ -715,7 +547,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             : 'The previous run is still working.',
       }
     } else {
-      // Done, and nobody is reading it: out of the sidebar, into the list.
       if (prior !== undefined && !(await deps.sessions.watched(prior.id))) {
         if (!admittedNow())
           return {
@@ -734,12 +565,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           }
         if (!stopped.ok) throw new Error(stopped.message)
       }
-      // The Holi that carries it out, read as the run starts: its memory now.
       const holi = entry.holi !== undefined && 'system' in entry.holi ? entry.holi : undefined
       const { provider } = entry
       const requestedModel = def.model ?? holi?.model
-      // Pi overrides use provider/model-id pairs. Legacy Claude aliases mean
-      // use Pi's configured default model.
       const model = provider === 'pi' && !requestedModel?.includes('/') ? undefined : requestedModel
       if (!(await stillApproved().catch(() => false)) || !admittedNow())
         return { at: at.toISOString(), trigger, outcome: 'skipped' }
@@ -754,8 +582,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         ),
         provider,
         ...(model === undefined ? {} : { model }),
-        // Pi does not enforce them; Codex's job in the vault takes its
-        // writable folders from them.
         ...(provider === 'pi'
           ? {}
           : { allow: [...new Set([...def.allow, ...(holi?.allow ?? [])])] }),
@@ -774,9 +600,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         ? { at: at.toISOString(), trigger, outcome: 'started', jobId: res.sessionId }
         : { at: at.toISOString(), trigger, outcome: 'failed', message: res.message }
       if (cause !== undefined) record.cause = cause
-      // Whatever started it, what it writes is not news to it. A previous
-      // run's events still waiting to settle are dropped, not mixed into this
-      // one's.
       if (res.ok) {
         if (settling.delete(entry.path)) router.settle(entry.path, null, at.getTime())
         router.running(entry.path, true)
@@ -805,7 +628,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return record
   }
 
-  /** The schedule a still-open run belongs to, by its job id. */
   async function runOf(remote: string, jobId: string): Promise<string | null> {
     for (const [path, s] of Object.entries(await stateOf(remote))) {
       const run = s.runs.find((r) => r.jobId === jobId)
@@ -814,7 +636,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return null
   }
 
-  /** The run's line in the work log. Best-effort: the run is over either way. */
   async function logRun(root: string, name: string, path: string, outcome: string) {
     if (deps.workLog === undefined) return
     await deps
@@ -822,20 +643,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       .catch((err: unknown) => log(`${path}: work log: ${String(err)}`))
   }
 
-  /** The schedule's name, as its file says now. */
   async function nameOf(root: string, path: string): Promise<string> {
     const entry = (await readSchedules(root)).find((e) => e.path === path)
     return entry?.parsed.ok === true ? entry.parsed.def.name : scheduleSlug(path)
   }
 
-  /**
-   * Weigh a finished run's set-aside file events, once its last turn's record
-   * is in: the span it could have written in runs from its start to that
-   * turn's end, and a file last changed outside it is a follow-up's cause. No
-   * turn end heard (it closed without one), no record after the last one
-   * heard within `SETTLE_CHECKS` checks, or no turn log: no span, and they are
-   * dropped, as they always were.
-   */
   async function settleRun(path: string): Promise<void> {
     const run = settling.get(path)
     if (run === undefined) return
@@ -850,15 +662,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (held > 0) log(`${path}: ${held} file(s) changed during run ${run.jobId} by someone else`)
       return
     }
-    // No record yet, or only an earlier turn's: the last one is still being
-    // written, so wait for a later check.
     const waiting = run.turnEnd !== undefined && deps.lastTurnAt !== undefined
     if (waiting && ++run.checks < SETTLE_CHECKS) return
     settling.delete(path)
     router.settle(path, null, now().getTime())
   }
 
-  /** Mark a run done, and how. */
   async function finish(vault: SchedulerVault, path: string, jobId: string, kept: boolean) {
     const { remote } = vault
     const at = now().toISOString()
@@ -888,7 +697,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     changed(remote)
   }
 
-  /** A Pi process failure is terminal and does not have a Claude turn-end. */
   async function failRun(
     vault: SchedulerVault,
     path: string,
@@ -915,12 +723,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     })
   }
 
-  /**
-   * Close a run whose turn just ended, once the listing agrees it is idle.
-   * Its Stop naming background work or crons still pending, it is paused, not
-   * done; waiting on you, likewise; still busy after the last look, the same.
-   * The next turn end asks again in each case.
-   */
   async function closeWhenDone(jobId: string, pending: number | null = null): Promise<void> {
     const vault = attached
     const epoch = activation
@@ -962,15 +764,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   const unhear = deps.sessions.onTurnEnd((id, pending) => {
     turnEnds.set(id, now().getTime())
-    // Every session's turns are heard, a run's or not: the oldest go first.
     if (turnEnds.size > TURN_ENDS_KEPT) turnEnds.delete(turnEnds.keys().next().value!)
     void track(closeWhenDone(id, pending)).catch((err: unknown) =>
       log(`closing ${id} failed: ${String(err)}`),
     )
   })
 
-  /** Close the runs whose Stop Holi missed: open, a minute old, idle, and
-   *  not paused by a Stop it did hear. */
   async function closeMissed(
     vault: SchedulerVault,
     state: Record<string, ScheduleState>,
@@ -985,8 +784,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         if (paused.has(run.jobId) || closing.has(run.jobId)) continue
         if (at.getTime() - new Date(run.at).getTime() < MISSED_STOP_MS) continue
         const session = live.find((l) => l.id === run.jobId)
-        // Gone, or idle: done either way, as far as anything says. Working or
-        // waiting on you: not yet.
         if (session !== undefined && session.state !== 'idle') continue
         if (attached !== vault) return
         await closeWhenDone(run.jobId)
@@ -1022,7 +819,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const due = dueRun(when, since, at)
       if (due === null) continue
       if (attached !== vault) return
-      // Missed by more than its catch-up window: not run late, only noted.
       const late = latestDue(when, since, at) ?? due
       if (
         def.catchUpMinutes !== undefined &&
@@ -1065,12 +861,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     )
   }
 
-  /**
-   * The event half of a check: tell the sources what the approved schedules
-   * listen for, route the moments that came due, and start each batch that
-   * is due, unless the previous run is still working or waiting on you, when
-   * the batch waits for a later check (and keeps growing).
-   */
   async function routeEvents(
     vault: SchedulerVault,
     entries: readonly FileEntry[],
@@ -1101,7 +891,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (attached !== vault || !valid(epoch)) return
       const s = state[entry.path]
       const start = s?.approvedAt ?? at.toISOString()
-      // A run still working writes files of its own: not events for it.
       const latest = s?.runs.find((r) => r.outcome === 'started')
       router.running(entry.path, latest !== undefined && latest.finishedAt === undefined)
       const moved = router.sweep(
@@ -1135,7 +924,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         started?.jobId === undefined
           ? undefined
           : deps.sessions.sessions().find((x) => x.id === started.jobId)
-      // Still going: the batch is its follow-up, at a later check.
       if (prior !== undefined && prior.state !== 'idle') continue
       router.take(entry.path)
       firing.add(entry.path)
@@ -1165,9 +953,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     },
 
     detach() {
-      // Invalidate before clearing listeners so already-admitted work cannot
-      // make another consequential call for this activation.
-      // Nothing listens now: a source stops its polling.
       if (attached !== null) deps.tell?.({ type: 'interest', interest: NO_INTEREST })
       activation++
       for (const wake of [...sleepers]) wake()
@@ -1231,8 +1016,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       unhear()
       this.detach()
       for (const wake of [...sleepers]) wake()
-      // Work may admit cleanup while settling (for example a late session
-      // returned by launch), so drain until the activation is truly quiescent.
       deps.activationSignal?.removeEventListener('abort', abort)
       while (admitted.size > 0) await Promise.allSettled([...admitted])
       if (cleanupFailures.length)
@@ -1281,15 +1064,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           ...s,
           approved: newApproval,
           approvedAt: at.toISOString(),
-          // Turned on now: the moments before this are not missed runs, and
-          // neither are the triggers' (they count from `approvedAt` again).
           lastRun: at.toISOString(),
         }),
         () => valid(epoch) && (generations.get(entry.path) ?? 0) === approvalGeneration,
       )
       changed(vault.remote)
-      // A check now, so its triggers listen from this moment rather than
-      // from the next check: a file dropped in between would go unheard.
       if (attached?.remote === vault.remote) await this.tick()
       return one(vault, entry.path)
     },
@@ -1409,7 +1188,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     },
 
     async tick() {
-      // One check at a time: a slow start must not overlap the next tick.
       if (ticking !== null) return ticking
       ticking = track(tickNow().catch((err: unknown) => log(`check failed: ${String(err)}`)))
       try {

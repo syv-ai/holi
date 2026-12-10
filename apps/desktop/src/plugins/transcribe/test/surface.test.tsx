@@ -1,15 +1,3 @@
-/**
- * The Meetings tab with a meeting mid-call: one header row with the assistant's
- * status, its problems and the recording reminder; the minutes as topics,
- * with the decisions and open questions above them and Now last; the
- * captions folded into a strip until the transcript is shown, which reads
- * under the topics' headings; the Tasks rail, whose rows open in a wide
- * panel to edit and send, to Claude or a Holi; a quote finding its line;
- * caption lines corrected in place; and asking the assistant to change the topics.
- *
- * Each test renders the whole tab, so each has 15 s, as `file-view.test.tsx`
- * does: a loaded machine is slow, not wrong.
- */
 import { act, cleanup, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore, type PrimitiveAtom } from 'jotai'
@@ -25,7 +13,6 @@ import {
 } from '../renderer/state'
 import { meeting, profile } from './meeting-fixture'
 
-/** The send button's words while main has not named the vault's agent. */
 const SEND_TO_AGENT = 'Send to the agent'
 
 const run = vi.hoisted(() => vi.fn())
@@ -34,8 +21,6 @@ vi.mock('@/lib/trpc', () => ({
 }))
 vi.mock('../renderer/audio/capture', () => ({ startCapture: vi.fn() }))
 
-// The agent's live sessions, "show this session" and which capabilities the
-// vault offers, which core answers, as plain values a test can set and read.
 const shown = vi.hoisted((): unknown[] => [])
 const caps = vi.hoisted(() => new Set<string>())
 vi.mock('@/plugin-api', async (original) => {
@@ -114,13 +99,10 @@ function show(rows: readonly AgentSessionRow[] = [], state: MeetingState = meeti
   return store
 }
 
-// By label rather than by role: a role query walks the whole tab, which is slow.
 const cardNamed = (title: string) => screen.getByLabelText(title, { selector: '[data-card]' })
 const topicNamed = (title: string) => screen.getByLabelText(title, { selector: '[data-topic]' })
-/** A topic's header, which opens and folds it. */
 const headerOf = (topic: HTMLElement) =>
   topic.querySelector('[data-slot="collapsible-trigger"]') as HTMLElement
-/** Open a task's row: its panel. */
 async function expand(title: string): Promise<HTMLElement> {
   await userEvent.click(within(cardNamed(title)).getAllByRole('button')[0]!)
   return screen.findByRole('dialog', { name: title })
@@ -137,25 +119,21 @@ function deferred<T>() {
 
 test('a meeting shows its topics as the minutes, its last lines in a strip, and its Tasks as rows', async () => {
   show()
-  // The captions fold into a strip with the last two lines.
   expect(screen.queryByRole('list', { name: 'Transcript' })).toBeNull()
   const strip = screen.getByRole('region', { name: 'Latest captions' })
   expect(within(strip).getByText('Line 11 of the call')).toBeInTheDocument()
   expect(within(strip).getByText('Line 10 of the call')).toBeInTheDocument()
   expect(within(strip).queryByText('Line 9 of the call')).toBeNull()
 
-  // One bar per topic at a glance, the open one last.
   expect(
     within(screen.getByRole('list', { name: 'Topics at a glance' })).getAllByRole('button'),
   ).toHaveLength(3)
 
-  // A closed topic folds to a row: number, title, gist, time.
   const budget = topicNamed('Budget')
   expect(within(budget).getByText('0:00–0:38')).toBeInTheDocument()
   expect(within(budget).getByText('The pilot costs too much as planned.')).toBeInTheDocument()
   expect(within(budget).queryByRole('list', { name: 'Keywords' })).toBeNull()
 
-  // Opened: keywords, bullets, decisions, questions, suggestions.
   await userEvent.click(headerOf(budget))
   expect(
     within(within(budget).getByRole('list', { name: 'Keywords' })).getByText('licences'),
@@ -170,7 +148,6 @@ test('a meeting shows its topics as the minutes, its last lines in a strip, and 
   const ask = within(budget).getByRole('group', { name: 'Ask finance for the licence quote' })
   expect(within(ask).getByLabelText('To-do')).toBeInTheDocument()
   expect(within(ask).getByRole('button', { name: 'Send' })).toBeInTheDocument()
-  // The first topic has none before it to merge with.
   await userEvent.click(within(budget).getByRole('button', { name: 'Topic actions' }))
   expect(screen.getByRole('menuitem', { name: 'Edit topic' })).toBeInTheDocument()
   expect(screen.queryByRole('menuitem', { name: 'Merge with the previous' })).toBeNull()
@@ -179,14 +156,12 @@ test('a meeting shows its topics as the minutes, its last lines in a strip, and 
   expect(screen.getByRole('menuitem', { name: 'Merge with the previous' })).toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
 
-  // Every decision and open question above the topics, with its topic, folded.
   const rollup = screen.getByRole('region', { name: 'Decisions and open questions' })
   await userEvent.click(within(rollup).getByText('1 decision, 2 open questions'))
   expect(
     within(within(rollup).getByRole('list', { name: 'Open questions' })).getByText('(Export)'),
   ).toBeInTheDocument()
 
-  // The open topic last, as Now, with what is being said.
   const now = screen.getByRole('region', { name: 'Now' })
   expect(within(now).getByText('Now: Release plan')).toBeInTheDocument()
   expect(within(now).getByText('from 1:20')).toBeInTheDocument()
@@ -194,7 +169,6 @@ test('a meeting shows its topics as the minutes, its last lines in a strip, and 
     within(within(now).getByRole('list', { name: 'Said now' })).getAllByRole('listitem'),
   ).toHaveLength(3)
 
-  // Tasks: sent or made, not dismissed and not an old suggestion.
   const rail = screen.getByRole('region', { name: 'Tasks' })
   expect(within(rail).getByRole('heading', { name: 'Tasks' })).toBeInTheDocument()
   const titles = [...rail.querySelectorAll('[data-card]')]
@@ -228,15 +202,12 @@ test('the header is one row: the topics’ status and the orange recording remin
   const row = header()
   expect(within(row).getByRole('button', { name: /Topics writing/ })).toBeInTheDocument()
   const pill = within(row).getByText('Recording · tell everyone')
-  // Solid warning orange, not a quiet line.
   expect(pill).toHaveClass('bg-warning')
-  // One row, and nothing under it.
   expect(row.parentElement!.children).toHaveLength(1)
   expect(within(row).getByRole('toolbar', { name: 'Audio to record' })).toBeInTheDocument()
   expect(screen.queryByText(/Copy Danish|Copy English/)).toBeNull()
   expect(screen.queryByRole('note')).toBeNull()
   expect(screen.queryByText('Scribe writing')).toBeNull()
-  // Nothing is wrong, so there is no row of alerts under it.
   expect(screen.queryByRole('alert')).toBeNull()
 }, 15_000)
 
@@ -281,7 +252,6 @@ test('problems are loud: a badge in the header, and the fix under it', async () 
 }, 15_000)
 
 test('topics that stopped, or that the vault’s agent cannot write, say which part and what to do', async () => {
-  // The meeting as main has it, when the view loads it again.
   let state: MeetingState = { ...meeting, scribeState: 'gone' }
   const base = run.getMockImplementation()!
   run.mockImplementation(async (c: { name: string }) =>
@@ -310,7 +280,6 @@ test('Show transcript opens the captions column, and the choice is kept on this 
   expect(within(captions).getByText('Line 0 of the call')).toBeInTheDocument()
   expect(within(captions).getAllByText('Mic audio').length).toBeGreaterThan(0)
   expect(within(captions).getAllByText('System audio').length).toBeGreaterThan(0)
-  // The column reads under the topics' headings.
   expect(within(captions).getByText('Export')).toBeInTheDocument()
   expect(within(captions).getByText('Release plan')).toBeInTheDocument()
   expect(screen.queryByRole('region', { name: 'Latest captions' })).toBeNull()
@@ -443,7 +412,6 @@ test('a quote shows the transcript, finds its line and marks it', async () => {
   const transcript = await screen.findByRole('list', { name: 'Transcript' })
   const marked = transcript.querySelector('[aria-current="true"]')
   expect(marked?.getAttribute('data-segment')).toBe('3')
-  // Shown for the quote, not kept.
   expect(localStorage.getItem('holi.meetings.show-transcript')).toBeNull()
 }, 15_000)
 
@@ -477,9 +445,7 @@ test('a caption line is corrected in place: Enter saves, Escape puts it back', a
     { meetingId: 'm1', i: 3, text: 'Export, as said' },
   ])
   const words = within(captions).getByRole('button', { name: 'Export, as said' })
-  // `edited` follows the words, not the row's far edge.
   expect(words.nextElementSibling).toHaveTextContent('edited')
-  // Main's next state has the task quoting the correction (its own rule).
   act(() =>
     store.set(meetingStatesAtom, (all) => ({
       m1: {
@@ -509,7 +475,6 @@ test('Ask the assistant asks for a change to the topics and waits for its next w
     await within(minutes).findByText('The assistant is updating the topics…'),
   ).toBeInTheDocument()
   expect(within(minutes).getByLabelText('Ask the assistant')).toHaveValue('')
-  // The assistant writing a topic ends the wait.
   act(() =>
     transcribeEvents.meeting!(
       { remote: 'syv/vault', payload: { ...meeting, minutesAt: Date.now() } },

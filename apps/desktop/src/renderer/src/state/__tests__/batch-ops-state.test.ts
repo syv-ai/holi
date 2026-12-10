@@ -1,9 +1,3 @@
-/**
- * The renderer half of the batch note ops. What matters is the ORDER — flush,
- * commit a clean restore point, run the batch, commit again — so a whole batch
- * lands as one commit-pair on safe ground. The open tabs following a move and
- * closing on a delete are the shell's, done by the caller (the file tree).
- */
 import { createStore } from 'jotai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { VaultSnapshot } from '@holi/shared'

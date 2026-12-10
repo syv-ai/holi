@@ -29,9 +29,6 @@ async function proveAbsent(pid, probePresence) {
   }
 }
 
-// Own only the direct ChildProcess and its pipes. POSIX group checks are read-only
-// and include zombies. A group check cannot account for separately detached leases:
-// the caller must also validate the worker's settlement evidence before removing a root.
 export function runProducerCommand(
   command,
   args,
@@ -84,8 +81,6 @@ export function runProducerCommand(
       requestStop('SIGTERM')
       escalation = setTimeout(() => requestStop('SIGKILL'), 200)
       finalizer = setTimeout(() => {
-        // Exit alone doesn't join inherited pipes. Bound the wait, but don't
-        // confuse closing our pipe ends with proof that their writers exited.
         child.stdout.destroy()
         child.stderr.destroy()
         if (!exited) child.unref()
@@ -143,7 +138,6 @@ export function runProducerCommand(
     child.on('error', (error) => {
       if (!spawned) {
         result.error = error.message
-        // Node reported an actual exec failure, not merely a missing PID.
         if (child.pid === undefined && ['ENOENT', 'EACCES', 'ENOEXEC'].includes(error.code))
           result.notStarted = true
       } else result.stopError ??= error.message

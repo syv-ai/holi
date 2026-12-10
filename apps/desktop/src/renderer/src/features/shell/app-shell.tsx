@@ -32,8 +32,6 @@ import {
   type EntryCloseIntent,
   type EntryCloseRequest,
 } from '@/state/shell-close'
-// Split tabs (docs/features/tabs-panes.md): one strip, a split being one
-// entry of it.
 import {
   activeSplit,
   entryIds,
@@ -76,7 +74,6 @@ import { usePanelTerminals } from '@/state/panel-terminals'
 
 import { CommandMenu } from '@/features/command-menu/command-menu'
 import { ShortcutsDialog } from '@/features/command-menu/shortcuts-dialog'
-// The status bar and the bottom panel (docs/features/status-bar.md).
 import { BottomPanel } from '@/features/bottom-panel/bottom-panel'
 import { StatusBar } from '@/features/status-bar/status-bar'
 import { AppSidebar } from '@/features/sidebar/app-sidebar'
@@ -105,20 +102,16 @@ import { useShellRequests } from './use-shell-requests'
 import { useShellShortcuts } from './use-shell-shortcuts'
 import { useFrontPage } from './use-front-page'
 
-/** Split tabs: the view slot of an empty strip, which shows the New tab's
- *  view. No tab key reads this way (`holi:` keys name a known kind). */
 const NO_TAB = 'holi:none'
 
 export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const isMobile = useIsMobile()
-  /** The tab strip and its splits, this vault's (`state/shell-tabs.ts`). */
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const snapshotLoaded = useAtomValue(snapshotLoadedAtom)
   const revealRequest = useAtomValue(revealInFilesRequestAtom)
   const navigationKey = useAtomValue(vaultNavigationKeyAtom)
-  // The sidebar's activity popover reads it; kept here so it is live and ready.
   useActivityFeedSync()
   const showFilesForReveal =
     revealRequest?.directory === true &&
@@ -155,29 +148,17 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const folders = useAtomValue(folderSurfacesAtom)
   const claims = useAtomValue(claimsAtom)
   const vaultFiles = useAtomValue(snapshotAtom).files
-  /** The key a sidebar row, a search hit or a plugin's request opens: a view's
-   *  own key (the board), or a vault path's tab, which a plugin's folder
-   *  document (a deck) opens as its surface. */
-  // Resolved from the store as it is now, not as it was at the last render:
-  // a caller that just made or renamed a folder document opens it in the
-  // same tick its snapshot arrived.
   const keyFor = (id: string): string =>
     parseTabKey(id)?.kind === 'doc' || id.endsWith('.app')
       ? tabKey(store.get(shellTabForPathAtom)(id))
       : id
-  /** Split tabs: the active split, when the active entry is one. */
   const split = activeSplit(ws)
-  /** The view in front (the active tab, or the split's focused member):
-   *  what the sidebar marks and the keys act on. */
   const focusedKey = focusedTab(ws)
   const activeTab = focusedKey === null ? null : parseTabKey(focusedKey)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
-  /** Pointer x at press, so a drag does not also register as a click. */
   const pressX = useRef<number | null>(null)
   const apps = useSidebarApps()
-  /** The app in front (Mail, Calendar): the focused pane's tab, when it is
-   *  one. An app folds the files sidebar to its rail while it is in front. */
   const app = activeTab?.kind === 'app' ? activeTab.id : null
   const {
     sidebarOpen,
@@ -193,7 +174,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     onPanelResize,
     onLayoutChanged,
   } = useSidebarFold(app)
-  /** Kept for plugins that still report their navigation preference. */
   const setSection = useSetAtom(appModeAtom)
   const running = useAtomValue(runningPluginsAtom)
   const hasAgents = running.some((plugin) => plugin.agentsMode !== undefined)
@@ -201,14 +181,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   useSettingsHotkey()
   useSessionTabs(focusedKey)
 
-  // Split tabs: a split, or a member count, this vault has not laid out in
-  // this session opens at the widths it last had for that count.
   const splitId = split?.id ?? null
   const memberCount = split?.views.length ?? 1
   const seeded = useRef(new Set<string>())
   const seenVaults = useRef(new Set<string | null>())
-  // Existing layouts (including restored ones) already own their widths.
-  // Only splits made after this vault first appears use the count preference.
   if (!seenVaults.current.has(remote)) {
     seenVaults.current.add(remote)
     for (const entry of ws.entries) {
@@ -221,12 +197,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     if (seeded.current.has(seen)) return
     seeded.current.add(seen)
     const stored = readShares(remote, memberCount)
-    // A drop placed its widths already, as its preview showed them.
     if (placedByDrop(splitId, memberCount)) return
     if (stored !== null) setWs((w) => setShares(w, splitId, stored))
   }, [splitId, memberCount, remote, setWs])
 
-  /** An app opens as a tab, or comes forward where it is. */
   function openApp(id: string) {
     setMobileNavOpen(false)
     setWs((w) => openTabIn(w, tabKey({ kind: 'app', id })))
@@ -242,14 +216,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     setMobileNavOpen(false)
     showSettings()
   }
-  /** Settings' Back goes to another tab, so on mobile the sheet that held
-   *  its nav closes, as it does for any other tab opened from it. */
   function leaveSettings() {
     setMobileNavOpen(false)
     backFromSettings()
   }
 
-  /** + and ⌘T follow the focused view, not a retired sidebar mode. */
   function openNewTab() {
     if (isAgentTab(activeTab) && hasAgents) {
       if (newAgentSession()) return
@@ -315,16 +286,12 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     })
   }
 
-  /** Open a vault path, the board, or any tab key: as a tab, or in the
-   *  active split's focused member (`openTab`). */
   function openTabKey(id: string) {
     store.set(advanceNavigationEpochAtom)
     const key = keyFor(id)
-    // A vault path, whatever tab it opens as (a deck is a surface tab).
     if (parseTabKey(id)?.kind === 'doc' || id.endsWith('.app')) {
       setSection('documents')
     }
-    // ⌥-click (or ⌥↩) opens it beside what is in front.
     const beside = openingBeside()
     setWs((w) => (beside ? openInSplit(w, key) : openTabIn(w, key)))
     setMobileNavOpen(false)
@@ -335,13 +302,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     openNewTab: (beside) => setWs(beside ? splitActive : openNewTabIn),
   })
 
-  /** A moved file's tab follows it to its new path, splits included. */
   function retargetTabs(moves: Move[]) {
     setWs((w) => retargetTabsIn(w, moves, folders))
   }
 
-  /** Split tabs: a sized member of the active split was resized; it takes
-   *  `share`, and the member that fills takes the rest. */
   function resizeMember(key: string, share: number) {
     setWs((w) => {
       const s = activeSplit(w)
@@ -374,7 +338,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     void createDocument()
   }
 
-  /** The Documents side forward and open: the sheet on mobile, else the panel. */
   function showFiles() {
     if (isMobile) return setMobileNavOpen(true)
     showSidebar()
@@ -390,16 +353,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   useShortcutDispatcher()
   useHoliLinkPaste()
-  // The activity log and the panel's shells are followed from here, for the
-  // window's life, so the Output collects while the panel is closed.
   const retryActivity = useActivityLog()
   usePanelTerminals()
-  // Which hidden document tabs changed, for the strip's Updated.
   useDocChangeMarks()
   useClaudeFirstRun(openTabKey)
   useShellShortcuts({
-    // Split tabs: ⌘1–9 go over strip entries, and ⌘W closes the view in
-    // front (a split's focused member).
     tabIds: entryIds(ws),
     activeTabId: focusedKey,
     newTab: openNewTab,
@@ -420,10 +378,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     openApp,
     setSearchOpen,
   })
-  /** Settings in front: its nav takes the sidebar's place. */
   const settingsActive = activeTab?.kind === 'settings'
 
-  /** In the sheet the header button closes it; on desktop it collapses the panel. */
   const sidebar =
     settingsActive && !showFilesForReveal ? (
       <SettingsNav onBack={leaveSettings} />
@@ -459,18 +415,12 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     />
   )
 
-  // Split tabs: the active entry's views side by side, a split's members
-  // each under a header of its own; one strip, always in the title band.
   const multi = !isMobile && split !== null
-  /** The views in front: the split's members, else the active tab, else
-   *  the New tab's view of an empty strip. */
   const members: MemberSlot[] =
     split !== null
       ? split.views.map((key, i) => ({ key, share: split.shares[i]! }))
       : [{ key: focusedKey ?? NO_TAB, share: 1 }]
 
-  /** One view: its header in a split, then what it shows. Focus follows a
-   *  press or keyboard focus into a split's member. */
   function memberBody(key: string, visible: boolean) {
     const tab = key === NO_TAB ? null : key
     const isFocused = tab === focusedKey
@@ -486,9 +436,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         data-pane-focused={(multi && isFocused) || undefined}
         onPointerDownCapture={focus}
         onFocusCapture={focus}
-        // No header of its own: the view's own top row is its header, and
-        // the split's pill in the strip names, closes and moves its members.
-        // A hairline over the focused member says where an open lands.
         className="data-pane-focused:before:bg-ring relative flex min-h-0 min-w-0 flex-1 flex-col data-pane-focused:before:absolute data-pane-focused:before:inset-x-0 data-pane-focused:before:top-0 data-pane-focused:before:z-10 data-pane-focused:before:h-px"
       >
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -561,9 +508,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     (key) => {
       const descriptor = parseTabKey(key)
       if (isLauncherSurfaceKey(key)) return true
-      // TabView routes every markdown document to DocumentView before claims
-      // or file-kind dispatch, so retain it by the same rule even while its
-      // snapshot entry is absent.
       if (descriptor?.kind === 'doc' && /\.md$/i.test(descriptor.path)) {
         return true
       }
@@ -597,16 +541,12 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   const main = (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      {/* On desktop the header rides in the title band above both columns. */}
+      {}
       {isMobile ? <div className="bg-background flex h-12 shrink-0 border-b">{header}</div> : null}
-      {/* The landmark stays with the shell, so whatever fills the view
-          inherits it. */}
-      {/* The main area, then the running plugins' right-hand drawers (the
-          agent's turn review, the Holis' dialogs), each deciding whether it
-          is open, as the old shell mounted them. */}
+      {}
+      {}
       <div className="flex min-h-0 flex-1">
-        {/* The views, then the bottom panel under all of them: one column,
-            so the panel spans every split and stays put across tabs. */}
+        {}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             {isMobile ? (
@@ -626,8 +566,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
           drawers.map((Drawer, i) => <Drawer key={`${info.id}:${i}`} />),
         )}
       </div>
-      {/* The status bar: the column's foot, under the drawers too, on
-          desktop only. */}
+      {}
       {isMobile ? null : <StatusBar />}
     </div>
   )
@@ -641,14 +580,12 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       {retained.content}
       {isMobile ? (
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          {/* The brand bar is global chrome and the header below is this
-                chat's toolbar, so both stay pinned while the column scrolls. */}
+          {}
           <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
             <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
             {main}
           </div>
-          {/* No stock close button: it would sit on the sidebar's Search
-                  button, and the sidebar header carries Close chats instead. */}
+          {}
           <SheetContent side="left" showCloseButton={false} className="w-72">
             <SheetHeader className="sr-only">
               <SheetTitle>Chats</SheetTitle>
@@ -673,8 +610,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
             onLayoutChanged={onLayoutChanged}
             className="group/panels min-h-0 flex-1"
           >
-            {/* One mounted panel that animates between rail and full width, the
-                way the shadcn sidebar transitions. */}
+            {}
             <ResizablePanel
               panelRef={sidebarPanel}
               defaultSize={defaultWidth}
@@ -708,7 +644,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
               </div>
             </ResizablePanel>
 
-            {/* One hairline divider: drag resizes, a still click toggles. */}
+            {}
             <ResizableHandle
               withHandle
               data-shell-divider=""
@@ -764,9 +700,6 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   )
 }
 
-/** Admission belongs to each mounted view, not the whole vault: recovery must
- * retain dirty editors without admitting a newly selected plugin surface.
- * The selection revision resets admission even for an A→B→A transition. */
 function VaultReadyView({
   ready,
   children,

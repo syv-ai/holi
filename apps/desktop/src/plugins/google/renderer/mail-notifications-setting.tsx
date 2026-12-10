@@ -20,7 +20,6 @@ import {
 } from '@/plugin-api'
 import { GOOGLE_INFO } from '../info'
 
-/** The machine-local opt-in for native notices; sidebar attention is independent. */
 export function MailNotificationsSetting(): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)

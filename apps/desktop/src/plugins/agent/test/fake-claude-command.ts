@@ -3,8 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createClaudeCli } from '../main/claude/cli'
 
-/** A real, credential-free command through the production CLI runner. Its
- * child is owned only by this fixture; neither listing nor name proves that. */
 export async function fakeClaudeCommand(output: string) {
   const root = await mkdtemp(join(tmpdir(), 'holi-claude-command-'))
   const bin = join(root, 'claude.mjs')
@@ -43,7 +41,6 @@ if (process.argv.includes('--fixture-worker')) {
   )
   let commandBin = bin
   if (process.platform === 'win32') {
-    // Exercise the same real npm command shim fixture as launch.test.ts.
     const shim = await readFile(
       new URL('../../../../test/fixtures/npm-node-shim.cmd', import.meta.url),
       'utf8',
@@ -66,7 +63,6 @@ if (process.argv.includes('--fixture-worker')) {
         .split('\n')
         .map((line) => JSON.parse(line) as string[]),
     async close() {
-      // Fixture-owned pid, never a native session inferred from a name/listing.
       try {
         const pid = Number(await readFile(pidFile, 'utf8'))
         if (pid > 1) process.kill(pid, 'SIGKILL')

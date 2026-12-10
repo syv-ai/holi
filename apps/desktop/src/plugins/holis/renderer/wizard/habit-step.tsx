@@ -1,4 +1,3 @@
-/** The wizard's optional habit step: an automation the Holi carries out. */
 import { Clock, ShieldCheck } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { DAYS, habitCron, nextHabitRun, TIMES, type WizardDraft } from './draft'
@@ -124,5 +123,3 @@ export function HabitStep({
     </div>
   )
 }
-
-// ── 7. Review and create ──────────────────────────────────────────────────

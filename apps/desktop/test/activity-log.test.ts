@@ -1,7 +1,3 @@
-/**
- * The activity log (docs/features/status-bar.md): a bounded ring of what Holi
- * did in the background, scrubbed of credentials as it is written.
- */
 import { describe, expect, it } from 'vitest'
 import { createActivityLog, errorText, scrubSecrets } from '../src/main/activity/log'
 import { GitError } from '../src/main/git'

@@ -15,6 +15,9 @@ on still run.
 
 ## How it works
 
+The plugin boundary and capability rationale is recorded in
+[ADR 0013](../adr/0013-plugin-capability-seams.md).
+
 **A schedule is one local file**, `.holi/schedules/<name>.local.md`. It is one person's: it reads
 their mail with their Google account and writes in their name, so it never syncs, nobody else sees
 it in their Automations view, and nobody else can edit or break it. A committed `.holi/schedules/<name>.md` is not

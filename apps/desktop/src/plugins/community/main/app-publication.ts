@@ -146,9 +146,7 @@ export async function publishApps(
       )
         return
       await rm(stageRoot, { recursive: true, force: true })
-    } catch {
-      /* retain uncertain material rather than follow a replaced path */
-    }
+    } catch {}
   }
   try {
     for (let index = 0; index < apps.length; index++) {

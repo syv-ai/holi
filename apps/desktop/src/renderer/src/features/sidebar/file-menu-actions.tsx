@@ -11,14 +11,8 @@ import type { ActiveDialog } from '@/state/dialogs'
 import { NOTE_ACTIONS } from '@/state/document-runs'
 import type { ClaimCreate, PathClaim } from '@/state/plugin-types'
 
-/** What a New menu item makes: the plugin's claim, and the folder document
- *  entry its path ends in, which opening strips. */
 export type FileCreate = ClaimCreate & { entry?: string }
 
-/**
- * The actions on one row: what right-click on it, or ⋯ with it focused,
- * offers. Declarative; `on` is what each one does.
- */
 export function rowActions({
   item,
   dirs,
@@ -30,17 +24,11 @@ export function rowActions({
   on,
 }: {
   item: ItemInstance<TreeItemData>
-  /** Every folder in the vault, for Move to. */
   dirs: readonly string[]
   remote: string | null
   vaultApp: (id: string) => boolean
-  /** The row is a file the large-file gate held back: it offers the gate's
-   *  two ways out. */
   heldBack: boolean
-  /** How many files a session started from this row takes as its context
-   *  (the selection, when the row is in it); 0 when no agent can start one. */
   session: number
-  /** What plugin claims add (`pluginRowActions`). */
   pluginActions: MenuAction[]
   on: {
     openBeside: (id: string) => void
@@ -70,11 +58,7 @@ export function rowActions({
   const destinations = ['', ...dirs].filter(
     (dir) => dir !== here && dir !== id && !dir.startsWith(`${id}/`),
   )
-  // A file or an app opens beside what is in front, as ⌥-click does; a
-  // folder has nothing to open.
   const openable = !item.isFolder()
-  // Holi links open files or folders on a teammate's machine; local paths have
-  // none (docs/features/holi-links.md).
   const linkable = remote !== null && isHoliLinkable(id)
   const note = openable && /\.md$/i.test(id)
   const keepable =
@@ -203,8 +187,6 @@ export function rowActions({
   ]
 }
 
-/** What a plugin's claim adds to a row's menu (an app's "Finish this app"),
- *  asked of each item's `when` as the menu opens. */
 export function pluginRowActions({
   id,
   remote,
@@ -234,11 +216,6 @@ export function pluginRowActions({
   ]
 }
 
-/**
- * The New menu: what can be made in a folder, a document and a folder first,
- * then each enabled claim's (New task, New Link, New app). The Files header's
- * + opens it alone; the ⋯ and right-click menus show it above `viewActions`.
- */
 export function newActions({
   creates,
   remote,
@@ -272,7 +249,6 @@ export function newActions({
   ]
 }
 
-/** The view switches the ⋯ and right-click menus end with. */
 export function viewActions({
   showTasks,
   showHidden,

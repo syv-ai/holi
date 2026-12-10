@@ -294,7 +294,6 @@ function leaveInsert(view: EditorView) {
   setMode(view, 'normal')
 }
 
-/** Leave insert mode when an owning UI must claim Escape before document capture. */
 export function handleRichTextVimEscape(view: EditorView): boolean {
   const state = KEY.getState(view.state)
   if (
@@ -731,7 +730,6 @@ function handleNormal(
   return false
 }
 
-/** Normal/insert Vim routing over the editor's actual ProseMirror state. */
 export const RichTextVim = Extension.create<VimSettings>({
   name: 'richTextVim',
   priority: 1100,

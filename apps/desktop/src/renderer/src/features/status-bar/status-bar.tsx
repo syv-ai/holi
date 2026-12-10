@@ -21,17 +21,6 @@ import { isMac } from '@/lib/platform'
 import { BranchPicker } from './branch-picker'
 import { activeRemoteAtom, historyEpochsAtom, syncStateAtom } from '@/state/vaults'
 
-/**
- * The status bar (docs/features/status-bar.md), VS Code's: one thin row at
- * the foot of the main column, under every view, split and the bottom panel,
- * and the same whichever tab is in front. Left, the vault's branch and its
- * sync; right, what plugins add (the agent's sessions), then the Terminal and
- * Output toggles. Only what is true: an item with nothing to say is not drawn.
- */
-
-/** One item: a compact ghost button with its tooltip. Plugins draw theirs
- *  with it too (`@/plugin-api`). Other button props pass through, so an item
- *  can be a popover's trigger (the branch picker). */
 export function StatusBarItem({
   tooltip,
   onClick,
@@ -42,9 +31,7 @@ export function StatusBarItem({
 }: Omit<ComponentProps<typeof Button>, 'onClick'> & {
   tooltip: string
   onClick?: ComponentProps<typeof Button>['onClick']
-  /** Its accessible name, when the visible text is not enough. */
   label?: string
-  /** A toggle's state, for the panel's two. */
   pressed?: boolean
   children: ReactNode
 }) {
@@ -69,10 +56,8 @@ export function StatusBarItem({
   )
 }
 
-/** What `sync.info` answers: the branch, the tree, ahead and behind. */
 interface SyncInfoView {
   branch: string
-  /** `origin/HEAD`'s target; null when the remote never published one. */
   defaultBranch: string | null
   dirty: boolean
   ahead: number
@@ -81,10 +66,7 @@ interface SyncInfoView {
   lastError: string | null
 }
 
-/**
- * "Synced just now", "Synced 4m ago", for the last time the remote answered.
- * @public exported for its test
- */
+/** @public */
 export function syncedAgo(iso: string, now: number): string {
   const seconds = Math.max(0, Math.round((now - Date.parse(iso)) / 1000))
   if (Number.isNaN(seconds)) return ''
@@ -96,15 +78,10 @@ export function syncedAgo(iso: string, now: number): string {
   return `Synced ${Math.round(hours / 24)}d ago`
 }
 
-/** The sync item's look for a state: whether it turns, whether it warns,
- *  and what clicking it does.
- * @public exported for its test
- */
+/** @public */
 export function syncItemView(state: SyncState): {
   busy: boolean
   problem: 'offline' | 'warn' | null
-  /** `sync`: run a sync now. `output`: the state needs reading, not a retry
-   *  (a conflict, a pause, no access): open the log. */
   click: 'sync' | 'output'
 } {
   switch (state.kind) {
@@ -129,7 +106,6 @@ export function syncItemView(state: SyncState): {
   }
 }
 
-/** The newest git or sync line's id, or 0. */
 function lastGitLine(entries: readonly ActivityEntry[]): number {
   for (let i = entries.length - 1; i >= 0; i--) {
     const e = entries[i]!
@@ -138,16 +114,13 @@ function lastGitLine(entries: readonly ActivityEntry[]): number {
   return 0
 }
 
-/** How often the bar rereads the branch and counts when nothing pushed. */
 const INFO_INTERVAL_MS = 30_000
 
-/** The branch and counts, reread whenever sync or history moves. */
 function useSyncInfo(): SyncInfoView | null {
   const remote = useAtomValue(activeRemoteAtom)
   const state = useAtomValue(syncStateAtom)
   const epochs = useAtomValue(historyEpochsAtom)
   const entries = useAtomValue(activityEntriesAtom)
-  /** The newest git or sync line: a commit or a push moves the counts. */
   const lastGit = lastGitLine(entries)
   const [info, setInfo] = useState<SyncInfoView | null>(null)
   const [tick, setTick] = useState(0)
@@ -179,8 +152,6 @@ function useSyncInfo(): SyncInfoView | null {
   return info
 }
 
-/** Now, every half minute: enough for "Synced 2m ago". `Date.now()` is the
- *  real wall clock here, which that sentence is measured against. */
 function useNow(): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
@@ -214,8 +185,6 @@ function SyncItems() {
   const label = syncLabel(state)
   const busy = view.busy || running
   const counts = info.ahead > 0 || info.behind > 0 ? `${info.behind}↓ ${info.ahead}↑` : null
-  // The branch is git's business until the vault leaves its default one; with
-  // no default known, the branch it is on is taken as the default, as sync does.
   const offDefault = info.branch !== (info.defaultBranch ?? info.branch)
   const pending = state.kind === 'unsynced' || info.ahead > 0 || info.behind > 0
   const tooltip = [
@@ -263,9 +232,6 @@ function SyncItems() {
             className={cn(
               'size-3.5',
               busy && 'animate-spin motion-reduce:animate-none',
-              // Holi syncs in the background, so the glyph only shows when
-              // there is something to sync; hidden, it keeps its room so
-              // the items beside it do not move when it appears.
               !busy && !pending && 'invisible',
             )}
           />

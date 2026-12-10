@@ -1,5 +1,4 @@
 const INTEGRATION_CHECKPOINTS = [
-  // The first registered private artifact represents preparation before its bytes are written.
   { name: 'artifact-writing', phase: 'artifact-writing', occurrence: 1 },
   { name: 'staged', phase: 'staged' },
   { name: 'lock-acquired', phase: 'lock-acquired', path: 'index.lock' },
@@ -31,7 +30,6 @@ const RECLAMATION_CHECKPOINTS = [
   { phase: 'journal-proof-moved', reinterrupt: true },
 ]
 
-/** Select approved integration crashes from observed native checkpoints. */
 export function selectIOSIntegrationCases(
   integrationCases,
   observedCheckpoints = integrationCases,
@@ -68,7 +66,6 @@ export function selectIOSIntegrationCases(
   })
 }
 
-/** Select commit publication deaths only from observed native checkpoints. */
 export function selectIOSCommitCases(commitCases, observedCheckpoints = commitCases) {
   return COMMIT_CHECKPOINTS.map((wanted) => {
     const candidates = commitCases.filter(
@@ -83,7 +80,6 @@ export function selectIOSCommitCases(commitCases, observedCheckpoints = commitCa
   })
 }
 
-/** Select approved reclamation crashes from observed native checkpoints. */
 export function selectIOSReclamationCases(reclamationWindows) {
   return RECLAMATION_CHECKPOINTS.map((wanted) => {
     const found = reclamationWindows.filter(

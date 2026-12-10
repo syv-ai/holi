@@ -185,7 +185,6 @@ describe.skipIf(process.platform === 'win32')('Pi durable ownership', () => {
         const [entry] = scope.entries()
         const retired = `${entry}.retired`
         if (mode === 'retire') {
-          // Fail the real operation after the ownership directory moved.
           vi.mocked(rmSync).mockImplementation((path, options) => {
             if (path === retired) throw original
             fs.rmSync(path, options)
@@ -368,7 +367,6 @@ describe.skipIf(process.platform === 'win32')('Pi durable ownership', () => {
         expect(readFileSync(join(entry!, 'link'), 'utf8')).toContain(`explicit ${run.sessionId}\n`)
         const outcome = '{"type":"agent_settled"}\n'
         if (route === 'leave') {
-          // The RPC turn completes live, but the process exits before its reply.
           rpc.stdout.write(outcome)
           await vi.advanceTimersByTimeAsync(0)
           expect(bracket).toHaveBeenCalledWith(run.sessionId, 'end')
@@ -465,7 +463,6 @@ describe.skipIf(process.platform === 'win32')('Pi durable ownership', () => {
         if (mode !== 'finalizer') {
           rpc.stdout.destroy(mode === 'stdout-error' ? original : undefined)
           await tick()
-          // Native is still pending and the child has not emitted close.
           expect(readFileSync(failed, 'utf8')).toContain(
             mode === 'stdout-error' ? String(original) : 'Pi RPC stdout closed before end.',
           )
@@ -559,7 +556,7 @@ describe.skipIf(process.platform === 'win32')('Pi durable ownership', () => {
     const nonLaunch = vi.fn()
     const manager = createPiBackground({
       activationSignal: scope.controller.signal,
-      bin: () => '', // Real core preflight rejects this without starting a child.
+      bin: () => '',
       allocateOwnership: (id, proof) => {
         const record = scope.registry.allocate('pi', id, proof)
         expect(existsSync(record.ownershipRecordPath!)).toBe(false)
@@ -976,7 +973,6 @@ describe('Pi background runs', () => {
     answer('[]')
     await vi.advanceTimersByTimeAsync(0)
     expect(manager.reply(started.sessionId)).toBe('[]')
-    // Kept past the usual window, and each answer is that turn's alone.
     await vi.advanceTimersByTimeAsync(5 * 60_000)
     expect(rpc.wasKilled()).toBe(false)
     await manager.message(started.sessionId, 'second')
@@ -1235,7 +1231,7 @@ describe('Pi background runs', () => {
       const parent = mode === 'settled' ? ledger.root : join(ledger.root, 'missing-parent')
       const path = join(parent, randomUUID())
       const manager = createPiBackground({
-        bin: () => '', // Core positively refuses this before native spawn.
+        bin: () => '',
         allocateOwnership: () => ({
           ownershipRecordPath: path,
           nonLaunch: vi.fn(),
@@ -1264,7 +1260,7 @@ describe('Pi background runs', () => {
           await expect(leaving).rejects.toBe(startup)
         }
       } finally {
-        await ledger.remove() // No child can be admitted by this preflight.
+        await ledger.remove()
       }
     },
   )
@@ -1313,8 +1309,6 @@ describe('Pi background runs', () => {
     const left = vi.fn()
     void leaving.then(left, left)
     await new Promise((resolve) => setImmediate(resolve))
-    // Reject only after observing that teardown is still waiting. Observe the
-    // fixture itself on red, when the owner has not yet adopted the receipt.
     void cleanup.catch(() => {})
     rejectCleanup(failure)
     expect(left).not.toHaveBeenCalled()
@@ -1842,8 +1836,6 @@ describe('Pi background runs', () => {
         if (!launched.ok) throw new Error(launched.message)
         id = launched.sessionId
         answer('first reply', 10)
-        // In success, send at the synchronous RPC result edge; the other
-        // cases enter after background has already started waiting on history.
         if (mode !== 'success') await entered
         const ack = vi.fn()
         const followUp = manager.message(id, 'second')

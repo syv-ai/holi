@@ -11,8 +11,6 @@ import { leaseBuildScript } from './producer-command.mjs'
 async function checkFixture(t, params, adapter) {
   const roots = new Set()
   t.after(() => {
-    // Every adapter is an in-memory ChildProcess fake. No kernel resources
-    // were admitted; the test that owns these roots can remove them.
     for (const root of roots) rmSync(root, { recursive: true, force: true })
   })
   const result = await checkPiRpcProducer({
@@ -439,8 +437,6 @@ posixTest('a failing worker receipt cannot omit the last registered lease', asyn
     input,
     artifactRunner(evidence, {
       code: 1,
-      // Two leases would be enough for a failure in the first RPC run, but the
-      // independently recorded third lease makes this receipt incomplete.
       change: (receipt) => ({ ...receipt, leases: receipt.leases.slice(0, 2) }),
     }),
   )

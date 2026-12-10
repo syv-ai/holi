@@ -5,7 +5,6 @@ export interface SenderEvent {
   readonly senderFrame: WebFrameMain | null
 }
 
-/** Authorizes one message from the current Holi document, not merely its origin. */
 export function isApplicationSender(
   event: SenderEvent,
   current: WebContents | null,
@@ -34,8 +33,6 @@ export function isApplicationSender(
     ) {
       return false
     }
-    // Only configured local application documents are acceptable. Query and
-    // fragment are intentionally not pinned: the renderer uses both at runtime.
     return (
       (expected.protocol === 'file:' && actual.host === expected.host) ||
       (['http:', 'https:'].includes(expected.protocol) && actual.origin === expected.origin)

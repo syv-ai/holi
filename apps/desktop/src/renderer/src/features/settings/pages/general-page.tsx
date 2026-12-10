@@ -1,4 +1,3 @@
-/** General: what the vault is and where it lives, its agents and its repo's size. */
 import { useAtomValue, useSetAtom } from 'jotai'
 import {
   VAULT_SETTING_DESCRIPTORS,
@@ -32,12 +31,6 @@ const SYNC_BADGE: Record<SyncLabel['tone'], 'success' | 'info' | 'warning'> = {
   warn: 'warning',
 }
 
-/**
- * What the repo weighs on GitHub against the 10 GB GitHub recommends
- * (docs/features/vaults-sync.md, Repo size). GitHub recomputes the size on
- * its own schedule, so it is asked at most every ten minutes, and the row
- * says it is waiting rather than guess.
- */
 function RepoSizeRow({ remote }: { remote: string }) {
   const visible = useSettingsVisible()
   const sizeKb = useRepoSize(visible ? remote : null)
@@ -127,9 +120,7 @@ export function GeneralPage() {
             ) : null}
           </div>
         </SettingsFieldRow>
-        {/* Each machine's Claude Code asks once to trust the vault's folder and
-          to sign in, and refuses background work until it has: a colleague
-          who cloned the vault approves it here (state/claude-first-run.ts). */}
+        {}
         <SettingsFieldRow
           title="Claude Code"
           description={

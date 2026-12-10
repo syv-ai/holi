@@ -1,11 +1,3 @@
-/**
- * The frame a vault app runs in: the renderer half of the boundary.
- *
- * What these tests are about is identity and isolation, not rendering: the frame
- * must be sandboxed in the exact way that leaves its origin opaque, it must
- * answer only the frame it mounted, and it must pass the vault its own idea of
- * which app is speaking rather than the app's.
- */
 import { emptyVaultSnapshot } from '@holi/shared'
 import { leasedAppHost } from '../shared/bundle'
 import { getDefaultStore } from 'jotai'
@@ -51,7 +43,6 @@ const frameLeaseMock = vi.hoisted(() => vi.fn())
 const frameLeaseValidMock = vi.hoisted(() => vi.fn(() => Promise.resolve(true)))
 const releaseLeaseMock = vi.hoisted(() => vi.fn((..._args: unknown[]) => Promise.resolve(true)))
 
-/** Main's side of the app door, answering the way the registry would. */
 const bridgeMock = vi.fn((input: { remote: string; method: string }): Promise<unknown> => {
   if (input.method === 'docs.read') return Promise.resolve('# A')
   if (input.method === 'docs.list') {
@@ -63,7 +54,6 @@ const bridgeMock = vi.fn((input: { remote: string; method: string }): Promise<un
 vi.mock('../renderer/apps-cap', () => ({
   appsCap: {
     call: (remote: string, input: { method: string }) => bridgeMock({ remote, ...input }),
-    // No `dangerously-allow` reads to approve, so the frame mounts at once.
     grants: (...args: unknown[]) => grantsMock(...args),
     grant: (...args: unknown[]) => grantMock(...args),
     capturePreview: (...args: unknown[]) => captureMock(...args),
@@ -91,7 +81,6 @@ const commandsMock = vi.hoisted(() =>
   vi.fn((..._args: unknown[]) => Promise.resolve([{ bundle: 'Team/Retro.app', name: 'format' }])),
 )
 
-/** The tabs the tombstone's button closed, as `[surface, id]`. */
 const closed = vi.hoisted(() => [] as [string, string][])
 vi.mock('@/plugin-api', async (original) => ({
   ...(await original<typeof import('@/plugin-api')>()),
@@ -110,7 +99,6 @@ function withApps(...bundles: string[]) {
   store.set(activeRemoteAtom, REMOTE)
   store.set(snapshotAtom, {
     ...emptyVaultSnapshot(),
-    // Both files: registration is the manifest plus the entry document.
     files: bundles
       .flatMap((b) => [`${b}/index.html`, `${b}/app.yaml`])
       .map((path) => ({ path, updatedAt: '' })),
@@ -157,8 +145,6 @@ beforeEach(() => {
 
 const frameOf = () => document.querySelector('iframe')!
 
-/** Mount the app and wait for its frame: the frame waits for main to say
- *  there is nothing to approve. */
 async function renderApp() {
   render(<AppFrame path="Team/Retro.app" />)
   await waitFor(() => expect(document.querySelector('iframe')).not.toBeNull())
@@ -195,7 +181,6 @@ test('approval Last changed by opens its exact history target', async () => {
   })
 })
 
-/** A message as the frame itself would send it. */
 function fromFrame(data: unknown, source: Window | null = frameOf().contentWindow) {
   const envelope =
     data !== null && typeof data === 'object' ? { nonce: FRAME_NONCE, ...data } : data
@@ -232,11 +217,6 @@ test('serves the app from its own origin, the host encoding its bundle', async (
 })
 
 test('is sandboxed WITHOUT allow-same-origin', async () => {
-  // The mail frame is the exact opposite (`allow-same-origin` and no scripts),
-  // and the pair of tests is what says these two are deliberate opposites.
-  // Granting both is the footgun that lets framed content drop its own sandbox;
-  // here it would also give the app a real origin, and with it localStorage,
-  // cookies, and a reachable holi-vault://.
   await renderApp()
   const sandbox = frameOf().getAttribute('sandbox')!.split(' ')
   expect(sandbox).toContain('allow-scripts')
@@ -245,8 +225,6 @@ test('is sandboxed WITHOUT allow-same-origin', async () => {
 
 test('ignores a message that did not come from the frame', async () => {
   await renderApp()
-  // `event.origin` is the string "null" for an opaque origin, so it is useless
-  // as identity. The source is what says who spoke.
   fromFrame({ id: '1', method: 'docs.list' }, window)
   await Promise.resolve()
   expect(bridgeMock).not.toHaveBeenCalled()
@@ -264,7 +242,6 @@ test('answers a docs.read with the value, addressed to the frame', async () => {
   const post = vi.spyOn(frameOf().contentWindow!, 'postMessage')
   fromFrame({ id: 'r1', method: 'docs.read', params: { path: 'a.md' } })
   await waitFor(() => expect(post).toHaveBeenCalled())
-  // The bundle is the one this frame was mounted with: the app never names itself.
   expect(bridgeMock).toHaveBeenCalledWith({
     remote: REMOTE,
     bundle: 'Team/Retro.app',
@@ -309,11 +286,9 @@ test('an unknown method is refused rather than ignored', async () => {
   fromFrame({ id: 'x', method: 'docs.delete', params: { path: 'a.md' } })
   await waitFor(() => expect(post).toHaveBeenCalled())
   expect(post.mock.calls[0]![0]).toMatchObject({ id: 'x', ok: false })
-  // Refused here, before main: a name that is not a bridge method never crosses.
   expect(bridgeMock).not.toHaveBeenCalled()
 })
 
-// The pane header's reload button and `holi apps open` both bump this count.
 test('reload rebuilds the frame rather than reusing it', async () => {
   await renderApp()
   const before = frameOf()
@@ -327,13 +302,11 @@ test('reload rebuilds the frame rather than reusing it', async () => {
 })
 
 test('a deleted app leaves a tombstone, not a frame', async () => {
-  withApps() // the app is gone — a teammate deleted it and the pull landed
+  withApps()
   render(<AppFrame path="Team/Retro.app" />)
   expect(document.querySelector('iframe')).toBeNull()
   expect(screen.getByText(/Retro/)).toBeTruthy()
   expect(screen.getByText(/deleted/i)).toBeTruthy()
-  // A tab that evaporates while you are looking at it reads as a crash, so
-  // closing it is the user's move, not ours.
   await userEvent.click(screen.getByRole('button', { name: /close/i }))
   expect(closed).toEqual([['app', 'Team/Retro.app']])
 })
@@ -584,7 +557,6 @@ test('command timeout rejects before logging, ignores late success, and releases
     expect.objectContaining({ text: '/format: took longer than 10 s', token: FRAME_TOKEN }),
   )
   expect(frame.isConnected).toBe(true)
-  // The main-process log batch starts flushing after a full second, not before it.
   await act(async () => vi.advanceTimersByTime(1_001))
   expect(frame.isConnected).toBe(true)
   expect(releaseLeaseMock).not.toHaveBeenCalled()
@@ -813,7 +785,6 @@ test.each(['hide', 'reload', 'path', 'remote', 'mode', 'code', 'dispose'] as con
       })
     }
     await act(async () => pending.resolve({ saved: true }))
-    // A detached old iframe's load must not schedule a picture of its successor.
     fireEvent.load(frame)
     await act(async () => vi.advanceTimersByTime(PREVIEW_SETTLE_MS + 100))
     expect(captureMock).toHaveBeenCalledTimes(1)
@@ -821,8 +792,6 @@ test.each(['hide', 'reload', 'path', 'remote', 'mode', 'code', 'dispose'] as con
   },
 )
 
-// These clocks are sampled in test steps to exercise main's wall-clock
-// deadlines, never to generate UI state during a render.
 test('an approved retained load expires while hidden and asks again before running', async () => {
   const expiresAt = Date.now() + 10_000
   grantsMock.mockResolvedValueOnce({ ...status(), expiresAt, affordances: [] })
@@ -832,8 +801,6 @@ test('an approved retained load expires while hidden and asks again before runni
   view.rerender(<AppFrame path="Team/Retro.app" visible={false} />)
   approvalStatus.needsApproval = true
   vi.useFakeTimers()
-  // Fake time starts after the expiry timer was scheduled; advance both the
-  // real deadline and the timer through the platform clock seam.
   vi.setSystemTime(expiresAt)
   fireEvent.focus(window)
   await act(async () => {})
@@ -908,7 +875,6 @@ test('a dependency-only scan invalidates a hidden approved frame through the rea
       ...status(),
       ...(await grants.status(REMOTE, root, bundle)),
     }))
-    // The vault scanner's real walk prunes dependencies before snapshot bucketing.
     const snapshot = {
       ...emptyVaultSnapshot(),
       files: (await listFiles(root)).map((path) => ({ path, updatedAt: '' })),
@@ -925,8 +891,6 @@ test('a dependency-only scan invalidates a hidden approved frame through the rea
     expect(signals).toEqual([])
     expect(runningFrame()).toBe(before)
     await put('node_modules/lib/index.js', 'window.version = 2')
-    // Exercise the same scanner used by watcher hints and onSnapshot healing.
-    // No dependency is invented in the snapshot, and no renderer stamp changes.
     await act(async () => code.scan())
     expect(before.isConnected).toBe(false)
     expect(runningFrame()).toBeNull()

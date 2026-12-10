@@ -70,10 +70,10 @@ type NativeObservations = {
   }
 }
 const treeRoles = ['helper', 'root', 'grandchild'] as const
-const setupMs = 15_000 // Includes the real helper's Add-Type and authentication.
-const operationMs = 5_000 // Independent wait budget after readiness.
-const revokeMs = setupMs + 2 * operationMs // Helper exit plus Job broker setup and drain.
-export const lifecycleBudgetMs = 75_000 // Observer, setup, operation, Job broker and finally.
+const setupMs = 15_000
+const operationMs = 5_000
+const revokeMs = setupMs + 2 * operationMs
+export const lifecycleBudgetMs = 75_000
 const proofDirectory = process.env.HOLI_WINDOWS_OWNED_PROCESS_PROOFS
 
 function waitFor<T>(probe: () => Promise<T | undefined>, until: number, label: string) {
@@ -152,7 +152,6 @@ export async function witnessLifecycle(
     )
   }
   if (proofDirectory) {
-    // A successful sidecar can only be written after all native checks and teardown.
     await writeFile(
       join(proofDirectory, `${id}.json`),
       JSON.stringify({ caseName, platformVersion: release(), receiptKind, ...verified }),
@@ -200,8 +199,6 @@ class Lifecycle {
   }
 
   async retained(stdio: TreeStdio) {
-    // Only the synthetic root's stdout changes. The real helper/controller still
-    // collect output and authenticate ownership; this line is not native proof.
     const providerReceipt = `backgrounded · ${this.nonce.slice(0, 8)} · Native fixture\n`
     const source = await readFile(this.tree, 'utf8')
     const originalWrite = `writeSync(1, 'fixture stdout\\n')`
@@ -233,7 +230,6 @@ class Lifecycle {
         },
       ) as PrivateManagedOwnedChild,
     )
-    // Retain cleanup authority even if readiness fails before the callback.
     this.retainedLease ??= ownedLaunchControl(child)?.lease
     await this.pinManagedTree(child)
     const result = () => callback.wait(operationMs, 'execProgram callback')
@@ -257,8 +253,6 @@ class Lifecycle {
         await this.assertExited('root')
         await this.assertExited('helper')
 
-        // Commit already has a bounded native broker join. Await its outcome
-        // before deciding whether teardown may revoke the original Job lease.
         await ownership.lease.commit()
         this.actualNativeObservations.commitVerified = true
         const grandchild = this.identity('grandchild')
@@ -330,8 +324,6 @@ class Lifecycle {
     this.started = true
     await this.mark('start-parent')
     const until = performance.now() + setupMs
-    // The surviving worker cannot read the disposable driver's launch WeakMap.
-    // Its private readiness record carries the authenticated HELLO identity.
     const { pid, birth, launchId } = await this.ready('helper', until)
     assert(typeof birth === 'string' && /^[1-9]\d{16,18}$/.test(birth), 'bad helper birth')
     assert(
@@ -378,7 +370,6 @@ class Lifecycle {
     await this.terminate('parent')
     await this.observeExit('parent')
     if (stage === 'precommit') {
-      // No cleanup broker can run: the dead driver held the only lease.
       await this.observeExit('grandchild')
       this.actualNativeObservations.parentLossCleanup = true
     } else {
@@ -505,7 +496,6 @@ class Lifecycle {
 
   private async pin(role: Role, request: PinRequest) {
     const entry = await this.observer.pin(request)
-    // Register before any assertion so finally can still act on verified handles.
     this.identities.set(role, entry)
     const creator = [...this.identities.values()].find((known) => known.pid === request.parentPid)
     assert(!creator || BigInt(creator.birth) <= BigInt(entry.birth), `bad ${role} creation order`)
@@ -578,7 +568,6 @@ class Lifecycle {
     assert(child.ownedCompletion, 'native ownership receipt unavailable')
     const control = ownedLaunchControl(child)
     assert(control, 'original native launch control unavailable')
-    // A deadline or command stderr is not a rejection from the controller.
     await assert.rejects(
       within(child.ownedCompletion, operationMs, 'ownership receipt did not settle'),
       (error: unknown) => {
@@ -623,8 +612,6 @@ class Lifecycle {
     await this.terminate('parent')
     await this.observeExit('parent', ...treeRoles)
     assert(performance.now() - launchedAt < 45_000, 'parent-loss cleanup reached fixture backstop')
-    // These are held kernel-handle exits after controlled termination, not an
-    // authenticated native cause. Control EOF can race the parent-handle wait.
     this.actualNativeObservations.parentLossCleanup = true
   }
 
@@ -662,12 +649,8 @@ class Lifecycle {
     }[] = []
     if (this.started && this.roles.some((role) => !this.identities.get(role)?.pinnedAlive)) {
       failures.push(new Error('fixture identity missing during cleanup'))
-      // Only for a failed setup. Signal exclusively this fixture's private
-      // watchdogs; never turn an unverified PID into a termination target.
       await attempt(() => this.mark('abort'))
       if (this.parentLaunchedAt !== undefined && !this.identities.has('helper')) {
-        // Give the driver a chance to close its own stable helper handle before
-        // the harness falls back to terminating the known parent handle.
         const parent = this.direct[0]
         if (parent) await attempt(() => fixtureChild(parent).join(operationMs, 'driver fallback'))
       }

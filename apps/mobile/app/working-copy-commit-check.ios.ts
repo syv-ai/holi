@@ -7,7 +7,6 @@ import { withVaultOperation } from './operation-gate'
 import { createVaultStorage } from './vault-storage'
 import { commitWorkingCopy } from './working-copy'
 
-/** Offline acceptance requests, all through the same gate as ordinary storage and commits. */
 export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
   const { runId, generation, sequence, caseId, expectedPid: pid } = request
   const parameters = request.command.parameters ?? {}
@@ -59,7 +58,6 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
       while (Date.now() < holdDeadline) NSThread.sleepForTimeInterval(0.01)
       throw new Error('Owned commit checkpoint hold expired without host termination')
     } catch (error) {
-      // Do not unwind a JavaScript exception through an Objective-C callback.
       checkpointFailure = error
     }
   }
@@ -113,7 +111,6 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
       ])
       let sameRootFinished = false
       const alias = { ...vault, root: `${vault.root}/.` }
-      // The public revision from an equal document is the expected saved revision.
       const markFinished = () => {
         sameRootFinished = true
       }

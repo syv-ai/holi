@@ -144,7 +144,6 @@ try {
     join(root, 'package.json'),
     JSON.stringify({ name: 'holi-pi-link-hints-805', main: 'main.cjs' }),
   )
-  // Let Electron allocate its own isolated debugging endpoint; no shared fixed port.
   const electron = createRequire(import.meta.url)('electron')
   const env = {
     PATH: process.env.PATH,
@@ -254,8 +253,6 @@ try {
   const proof = () => evaluate(`window.holi.trpc({path:'fixture.proof'}).then(r=>r.data)`)
   const link = `document.querySelector('[data-hint-target="https://example.invalid/fixture"]')`
   const hints = async () => {
-    // The producer's recovery prefix precedes its final redraw. Request only once
-    // that native redraw has reached the renderer and its paint has settled.
     let ready = false
     for (let n = 0; n < 100; n++) {
       const bytes = terminal.output.length

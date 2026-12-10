@@ -1,20 +1,8 @@
-/* Scoped styles for the OnboardingRitual component. All rules live under
- * `.onboarding-ritual` so the keyframes + utility classes can't leak into
- * the rest of the app.
- *
- * The ritual paints with the app's tokens (the seed theme, or the open
- * vault's in a dry run), so the first screen looks like the app it opens
- * into, over the window's tint and the arcade, as sign-in. `--brand` is its
- * accent, as text and as glow. Type is the app's own Geist, on one scale:
- * display headings, an 18px lede, 14px controls, 12px meta, nothing smaller. */
-
 .onboarding-ritual {
   position: fixed;
   inset: 0;
   z-index: 50;
   isolation: isolate;
-  /* Solid off macOS; there, the window's tint (index.css, Glass,
-     `data-glass-ground`), with the app it opens over blurred away. */
   background: var(--background);
   backdrop-filter: blur(40px);
   color: var(--foreground);
@@ -29,12 +17,10 @@
   box-sizing: border-box;
 }
 
-/* ── Frame ───────────────────────────────────────────────────────── */
 .onboarding-ritual .obrit-frame {
   position: relative;
   height: 100%;
   display: grid;
-  /* Header, progress, the act, footer. Only the act's row gives up height. */
   grid-template-rows: 4.5rem auto minmax(0, 1fr) 4.5rem;
   padding-inline: 2.5rem;
 }
@@ -44,8 +30,6 @@
   align-items: center;
   justify-content: space-between;
 }
-/* On macOS the window has no title bar: the header is its handle, and the
- * mark starts clear of the traffic lights (14px in, ending near 73px). */
 [data-platform='mac']:not([data-fullscreen]) .onboarding-ritual .obrit-head {
   padding-inline-start: 3rem;
 }
@@ -56,10 +40,7 @@
   gap: 1rem;
 }
 
-/* ── Progress ──────────────────────────────────────────────────────
- * Above the act it counts: the step count, then the stepper. */
 .onboarding-ritual .obrit-progress {
-  /* The step line runs from this step's dot to the next one's. */
   --step-line-start: calc(50% + 0.875rem);
   --step-line-width: calc(100% - 1.75rem);
   display: flex;
@@ -68,8 +49,6 @@
   gap: 0.75rem;
   padding-block: 0.5rem 1rem;
 }
-/* Off the counted acts (the greeting, the threshold) it fades out but keeps
- * its height, so the act below does not jump as it comes and goes. */
 .onboarding-ritual .obrit-progress {
   transition: opacity 300ms var(--ease-settle);
 }
@@ -81,8 +60,6 @@
     visibility 0s 300ms;
 }
 
-/* A short window keeps its height for the act: the numbers stay, the names
- * under them go. */
 @media (max-height: 600px) {
   .onboarding-ritual .obrit-progress [data-slot='stepper-title'] {
     display: none;
@@ -92,7 +69,6 @@
   }
 }
 
-/* ── Stage + act crossfade ───────────────────────────────────────── */
 .onboarding-ritual .obrit-stage {
   position: relative;
   display: grid;
@@ -104,8 +80,6 @@
   position: absolute;
   inset: 0;
   display: grid;
-  /* `safe`: an act taller than the stage (a short window, 200% zoom) starts
-   * at the top and scrolls, instead of centring with its top cut off. */
   place-items: safe center;
   overflow-y: auto;
   padding: 1rem 1.5rem;
@@ -128,12 +102,9 @@
 
 .onboarding-ritual .obrit-act-inner {
   width: 100%;
-  /* Wide enough that a medium vault title stays on one line: the threshold's
-   * "Welcome to <slug>." heading. The ledes keep their own narrower measure. */
   max-width: 54rem;
 }
 
-/* ── Shared typography ───────────────────────────────────────────── */
 .onboarding-ritual .obrit-eyebrow {
   font-size: 0.75rem;
   font-weight: 500;
@@ -156,7 +127,6 @@
   color: var(--muted-foreground);
 }
 
-/* ── Greeting ─────────────────────────────────────────────── */
 .onboarding-ritual .obrit-greeting .obrit-act-inner {
   text-align: center;
 }
@@ -192,7 +162,6 @@
   justify-content: center;
 }
 
-/* ── Naming ───────────────────────────────────────────────── */
 .onboarding-ritual .obrit-name .obrit-act-inner {
   display: flex;
   flex-direction: column;
@@ -207,22 +176,12 @@
   flex-direction: column;
   align-items: center;
   gap: 1rem;
-  /* The name's size is measured against this column (below). */
   container-type: inline-size;
 }
-/* As large as a heading while it fits, then shrinking with its length so a
- * long name never scrolls inside the field. `--name-len` is the character
- * count (at least 10), set by NamingAct; 0.62em is Geist's semibold average
- * advance with room to spare. */
 .onboarding-ritual .obrit-name-stage > [data-slot='input'] {
   font-size: min(4.5rem, calc(100cqi / (var(--name-len) * 0.62)));
 }
 
-/* The vault name is the stage's one Input, set as large as the heading it
- * stands in for, so it drops its box here: no border, fill, padding, ring or
- * fixed height, display tracking and tight leading for one short line,
- * centred. Plain CSS outranks the Input's utilities (they sit in a cascade
- * layer), so a look only this screen has needs no variant of the Input. */
 .onboarding-ritual .obrit-name-stage > [data-slot='input'] {
   height: auto;
   padding: 0;
@@ -254,8 +213,6 @@
   background: color-mix(in srgb, var(--brand) 60%, transparent);
 }
 
-/* The repo's address as a breadcrumb: `github.com / owner / slug · Private`,
- * the owner a switcher. Wraps at the slashes rather than overflowing. */
 .onboarding-ritual .obrit-path {
   display: flex;
   flex-wrap: wrap;
@@ -274,7 +231,6 @@
 .onboarding-ritual .obrit-slug-out {
   overflow-wrap: anywhere;
 }
-/* The default name, until one is typed: as quiet as the field's placeholder. */
 .onboarding-ritual .obrit-path .obrit-slug-out[data-default] {
   color: var(--muted-foreground);
 }
@@ -310,7 +266,6 @@
   color: var(--destructive);
 }
 
-/* ── Threshold ────────────────────────────────────────────── */
 .onboarding-ritual .obrit-threshold .obrit-act-inner {
   text-align: center;
 }
@@ -325,8 +280,6 @@
   font-size: 3.25rem;
   margin: 1rem 0 0.875rem;
 }
-/* The vault's own name, in the backdrop's warm gradient: the one word on the
- * screen that is the user's. Sign-in's headline marks its word the same way. */
 .onboarding-ritual .obrit-vault-name {
   background-image: linear-gradient(
     to right,
@@ -373,7 +326,6 @@
   color: var(--muted-foreground);
 }
 
-/* ── Footer + buttons ────────────────────────────────────────────── */
 .onboarding-ritual .obrit-foot {
   display: flex;
   align-items: center;
@@ -409,7 +361,6 @@
   background: color-mix(in srgb, var(--brand) 22%, transparent);
 }
 
-/* ── Join sub-view (overlays naming with the repo picker) ───────────── */
 .onboarding-ritual .obrit-join {
   width: 100%;
   max-width: 32rem;
@@ -417,8 +368,6 @@
 .onboarding-ritual .obrit-join-list {
   max-height: 46vh;
   overflow-y: auto;
-  /* Reserves the app scrollbar's gutter (index.css, Scrollbars) from the
-     start, so the list does not narrow when it grows long enough to scroll. */
   scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
@@ -427,15 +376,12 @@
 }
 .onboarding-ritual .obrit-join-remote {
   flex: 1 1 auto;
-  /* A button centres its text by default. */
   text-align: start;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* One account's vaults: its name over its rows, the rows set in by the same
- * step as the avatar so names align under the account. */
 .onboarding-ritual .obrit-join-group {
   display: flex;
   flex-direction: column;
@@ -486,8 +432,6 @@
   letter-spacing: 0.05em;
 }
 
-/* Join picker: repo-list load failure, with a retry (a timeout must not
- * tear down the ritual — it stays here). */
 .onboarding-ritual .obrit-join-error {
   display: flex;
   flex-direction: column;
@@ -496,22 +440,12 @@
   padding: 1.5rem 0;
 }
 
-/* ── Plugins and settings ───────────────────────────────── */
-/* The acts are `position:absolute; inset:0` with `place-items:center`, so the
- * inner box is content-height inside a definite one. That is what `max-height:
- * 100%` below resolves against. The vertical padding is this act's alone: the
- * prose acts are short enough to centre in empty space, and this one is not. */
 .onboarding-ritual .obrit-settings-act {
   padding-top: 1rem;
   padding-bottom: 1.25rem;
 }
 .onboarding-ritual .obrit-settings-act .obrit-act-inner {
-  /* Wider than the prose acts: two cards to a row, and a narrow column wraps
-   * every description onto three lines for no reason. */
   max-width: 48rem;
-  /* The stage is a fixed height and this list is the one act that can outgrow
-   * it. Bound it here and scroll, rather than letting the last row fall off the
-   * bottom edge at the window size Holi opens at. */
   display: flex;
   flex-direction: column;
   max-height: 100%;
@@ -522,23 +456,16 @@
   max-width: 38rem;
 }
 
-/* The cards (`OptionCard`, `SettingCard`). They are the flex child that
- * scrolls when the window is short: `min-height: 0` lets it, and the last
- * 1.25rem fades out, so a cut-off card reads as "more below". The same depth
- * of padding means that at the end of the list only empty space is faded. */
 .onboarding-ritual .obrit-cards {
   min-height: 0;
   margin-top: 1.5rem;
   overflow-y: auto;
-  /* Room for the scrollbar so it never sits on top of a checkbox. */
   padding-inline-end: 4px;
   padding-bottom: 1.25rem;
   mask-image: linear-gradient(to bottom, black calc(100% - 1.25rem), transparent);
   text-align: start;
 }
 
-/* "Change it later", once under the act rather than under every row:
- * reassurance, not instruction, so the quietest thing on screen. */
 .onboarding-ritual .obrit-settings-where {
   margin-top: 0.875rem;
   font-size: 0.75rem;
@@ -550,10 +477,6 @@
   font-family: var(--font-mono);
 }
 
-/* ── Arrival ──────────────────────────────────────────────────────────
- * Each act's one entrance: its pieces rise into place in turn, a short fade
- * and lift on the app's settle curve, 50ms apart. `both` holds each piece at
- * its start until its delay is up. */
 @keyframes obrit-rise {
   from {
     opacity: 0;
@@ -580,8 +503,6 @@
   animation-delay: 200ms;
 }
 
-/* "Create vault" acknowledging the first valid name: one ring of the brand
- * colour going out from the button, no change of size. */
 @keyframes obrit-wake {
   from {
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 45%, transparent);
@@ -594,23 +515,16 @@
   animation: obrit-wake 800ms var(--ease-settle);
 }
 
-/* Reduced motion: every piece is simply there, and the crossfade between acts
- * is the only movement left. */
 @media (prefers-reduced-motion: reduce) {
   .onboarding-ritual * {
     animation: none !important;
   }
 }
 
-/* ── The build ─────────────────────────────────────────────────────────
- * The threshold while the vault is being made: the steps in a column, each a
- * mark and a line. A step to come is quiet, the one under way spins, a done
- * one ticks and stays at full strength, so the column fills from the top. */
 .onboarding-ritual .obrit-build {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  /* Its own width, centred under the heading: the act's column is wider. */
   align-self: center;
   margin: 2rem auto 0;
   padding: 0;

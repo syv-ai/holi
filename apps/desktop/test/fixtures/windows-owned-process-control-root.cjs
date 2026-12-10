@@ -11,7 +11,6 @@ function mark(name) {
   renameSync(pending, path)
 }
 mark('root-started')
-// No natural success while the test is checking the live root. Bound even a lost fixture.
 setTimeout(() => process.exit(124), 90_000)
 
 function ready() {
@@ -31,7 +30,6 @@ if (mode === 'spoof') {
   process.stderr.write('E'.repeat(128) + '\n')
   ready()
 } else if (mode === 'inspect') {
-  // A real named pipe in this root provides a positive control for the object-name scan.
   const positive = `holi-test-probe-${nonce}`
   const server = createServer()
   server.listen(`\\\\.\\pipe\\${positive}`, () => {
@@ -40,8 +38,6 @@ if (mode === 'spoof') {
     command.once('line', (target) => {
       if (!/^holi-owned-[a-f0-9-]{36}$/.test(target)) process.exit(126)
       command.close()
-      // Pausing stdin can leave a Windows read pending and block the object-name scan.
-      // Wait for the handle to close; the positive-control server keeps the root live.
       stdin.once('close', () => {
         process.stdout.write(
           `probe-request:${JSON.stringify({ pid: process.pid, target, positive })}\n`,

@@ -1,52 +1,24 @@
-/**
- * The merge drivers for Holi's JSON files (docs/features/vaults-sync.md).
- *
- * A vault app's record is one JSON object in one file, and so is a note's
- * comment threads, so two people editing one would otherwise be a text conflict, and any conflict pauses the
- * vault's sync until someone reconciles. Git lets a repository name its own
- * merge program per path: each driver here claims a path pattern and merges
- * what it understands, so edits that do not collide both land and only a real
- * collision is a conflict.
- *
- * **Machine-local, like the pre-commit hook.** A driver's definition is in
- * `.git/config` and its path pattern in `.git/info/attributes`, neither of
- * which is committed, so it is written on every open and reaches every
- * existing vault without touching its content. A clone without it (an older
- * Holi, a terminal elsewhere) just gets git's text merge.
- *
- * **A thin shim, like the pre-commit hook**: one script posts the three
- * versions to the driver's route on Holi's bridge (`git-routes.ts`), and the
- * merge itself is in `@holi/shared`, where it is tested. Holi not answering is
- * a failed merge, which git records as an ordinary conflict: the safe way to
- * fail.
- */
 import { appendFile, chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runGit } from '../git'
 import { shellReadBridgeEnv } from '../bridge/env-file'
 
 interface MergeDriver {
-  /** Git's name for it, `merge=<name>` in the attributes. */
   name: string
-  /** What `git config` says it is. */
   label: string
-  /** The paths it merges, in gitattributes syntax. */
   pattern: string
-  /** The bridge route that merges one file's three versions. */
   route: string
 }
 
-/** @public exported for its test */
+/** @public */
 export const MERGE_DRIVERS: readonly MergeDriver[] = [
   {
     name: 'holi-record',
     label: 'Holi app record',
-    // The leading `**/` matches a bundle at the root as well as a nested one.
     pattern: '**/*.app/data/**/*.json',
     route: '/merge/record',
   },
   {
-    // A note's comment threads, unioned by id (docs/features/note-comments.md).
     name: 'holi-comments',
     label: 'Holi note comments',
     pattern: '.holi/comments/**/*.json',
@@ -54,14 +26,10 @@ export const MERGE_DRIVERS: readonly MergeDriver[] = [
   },
 ]
 
-/**
- * The attribute line naming the paths `driver` merges.
- * @public exported for its test
- */
+/** @public */
 export const attributesLine = (driver: MergeDriver): string =>
   `${driver.pattern} merge=${driver.name}`
 
-/** One script for every driver: the route is its fourth argument. */
 const SCRIPT = `#!/bin/sh
 # Holi's merge driver (auto-generated on vault open).
 # Git passes the base, ours and theirs versions of one file; Holi merges them
@@ -92,8 +60,6 @@ export async function installMergeDrivers(root: string): Promise<void> {
   await writeFile(scriptPath, SCRIPT, 'utf8')
   await chmod(scriptPath, 0o755)
 
-  // `git config` rather than editing the file: git owns its syntax. The path
-  // is quoted because a vault's path may hold spaces.
   for (const driver of MERGE_DRIVERS) {
     await runGit(root, ['config', '--local', `merge.${driver.name}.name`, driver.label])
     await runGit(root, [
@@ -104,7 +70,6 @@ export async function installMergeDrivers(root: string): Promise<void> {
     ])
   }
 
-  // Line-wise: the attributes file may hold someone else's lines.
   const info = join(root, '.git', 'info')
   await mkdir(info, { recursive: true })
   const attributesPath = join(info, 'attributes')

@@ -4,20 +4,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { trpc } from '@/lib/trpc'
 import { activeRemoteAtom, historyEpoch, historyEpochsAtom } from '@/state/vaults'
 
-/** One of a file's commits, as `history.list` gives it. */
 export interface FileCommit {
   sha: string
   subject: string
-  /** ISO 8601, author date. */
   date: string
   author: string
-  /** Lines this commit added to and removed from the file. */
   added: number
   removed: number
 }
 
-/** Someone who has committed to the file, matched to GitHub where git's
- *  author is a GitHub account. */
 export interface FileAuthor {
   login: string | null
   name: string
@@ -29,12 +24,6 @@ export type FileHistory =
   | { kind: 'error'; message: string }
   | { kind: 'ready'; commits: FileCommit[] }
 
-/**
- * A file's commits, newest first, following renames; read again whenever
- * the file's history moves (an autosave commit, a pull), so the header's
- * latest commit stays the latest. Asks nothing while `enabled` is false (a
- * closed dialog that has its own lookup).
- */
 export function useFileHistory(
   path: string,
   enabled = true,
@@ -72,9 +61,6 @@ export function useFileHistory(
   return { history, retry }
 }
 
-/** Who has written the file, with GitHub faces where there are some
- *  (`github.fileContributors`; local names when GitHub cannot answer), asked
- *  only while `enabled`. */
 export function useFileAuthors(path: string, enabled = true): FileAuthor[] {
   const remote = useAtomValue(activeRemoteAtom)
   const epoch = historyEpoch(useAtomValue(historyEpochsAtom), path)
@@ -95,7 +81,6 @@ export function useFileAuthors(path: string, enabled = true): FileAuthor[] {
   return authors
 }
 
-/** A commit's author among the file's authors, by git name or login. */
 export function authorFor(authors: readonly FileAuthor[], name: string): FileAuthor {
   const key = name.toLowerCase()
   return (

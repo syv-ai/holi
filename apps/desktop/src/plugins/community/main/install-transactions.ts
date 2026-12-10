@@ -58,7 +58,6 @@ export async function installOf(store: InstallStore, id: string): Promise<Instal
 
 export const installCommit = (i: Install) => (i.source.kind === 'release' ? i.source.commit : null)
 
-/** The machine install's reservation spans stop, drain and commit, but the owner queue does not. */
 export function installTransactions(
   deps: InstallDeps,
   { admit, ensureContext, signal }: AttachmentAdmission,
@@ -95,13 +94,10 @@ export function installTransactions(
             ensureContext(ctx)
             reservation = reserveInstall(deps.store, id)
             const fingerprint = canonicalJson(install)
-            // Stop and revoke all matching rows while still admitted. The
-            // reservation outlives the supervisor sweep, through the FS commit.
             const servers = deps.supervisor.stopAll((key) => serverKeyMatchesInstall(key, id))
             const checks = deps.forgetChecks?.(id) ?? deps.checks.forget(ctx.root, id)
             return { install, fingerprint, joined: Promise.allSettled([servers, checks]) }
           })
-          // No native receipt, including a sibling vault's check, owns the FIFO.
           for (const result of await joined) if (result.status === 'rejected') throw result.reason
           assertInstallProgramDrained(deps.store, id)
           return await work({
@@ -114,8 +110,6 @@ export function installTransactions(
               )
                 throw new CapabilityError('CONFLICT', `${id} installation changed during cleanup`)
               await validate?.(current)
-              // An already-started setup records its machine-wide outcome even
-              // when the initiating vault closes. This cannot authorize a launch.
               if (!recordOutcome) ensureContext(ctx)
               reservation!.assertCurrent()
               assertInstallProgramDrained(deps.store, id)
@@ -131,8 +125,6 @@ export function installTransactions(
       await after?.(value)
       return value
     } finally {
-      // Keep cross-vault link cleanup part of mutation completion, even on a
-      // failed drain. Refreshes do not hold the queue while checks run.
       await deps.notifyMutation?.()
     }
   }
@@ -141,8 +133,6 @@ export function installTransactions(
     ctx: CapabilityContext,
     { repo, path, version, expectId }: ReleaseRequest,
   ) => {
-    // Fetch into private staging: the plugin id may not be known yet.
-    // Do not touch the installed checkout until its reservation commits.
     await mkdir(deps.scratch, { recursive: true })
     const staging = await mkdtemp(join(deps.scratch, 'install-'))
     try {
@@ -172,7 +162,6 @@ export function installTransactions(
             manifest: fetched.manifest,
             setup: 'none',
           })
-          // A new release waits for consent; its commands go until then.
           await linkRunningCommands(ctx.root, deps)
           return (await listPlugins(ctx.root, deps)).find((row) => row.id === id)!
         }),
@@ -204,7 +193,6 @@ export function installTransactions(
     deps.mutate(async () => {
       assertInstallAvailable(deps.store, id)
       const install = await installOf(deps.store, id)
-      // The commit the dialog showed: a re-fetch in between asks again.
       if (installCommit(install) !== commit)
         throw new CapabilityError('BAD_REQUEST', `${id} changed since it was shown; look again`)
       ensureContext(ctx)
@@ -235,7 +223,6 @@ export function installTransactions(
         }
         const { completion } = await admit(async () => {
           await revalidate()
-          // Setup can partially change the machine even if it fails or is cancelled.
           await deps.store.setSetup(id, 'failed')
           await revalidate({ ...install!, setup: 'failed' })
           deps.emit(ctx.remote, 'setup-log', { id, line: null })
@@ -251,7 +238,6 @@ export function installTransactions(
             retainInstallProgramFailure(deps.store, id, error, deps.signal)
             throw error
           })
-          // The native wait is outside admission; the install is still reserved.
           void completion.catch(() => {})
           return { completion }
         })
@@ -268,8 +254,6 @@ export function installTransactions(
         return ok
       },
       async (ok) => {
-        // Our reservation has been released. A newer change may have taken
-        // it already; this targeted refresh must not fail on that conflict.
         if (ok && !signal?.aborted)
           await runChecks(
             ctx.root,

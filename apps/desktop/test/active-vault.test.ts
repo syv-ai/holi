@@ -1,17 +1,5 @@
 import { SETTINGS_FILE, syncLabel, type VaultSnapshot } from '@holi/shared'
 import { taskClaim } from '@holi/shared'
-/**
- * The open vault: what it sees, when it commits, and when it syncs.
- *
- * Every test runs against a real clone of a real bare repo, with a second clone
- * playing the teammate — the same rig `git.test.ts` uses, for the same reason.
- * Nothing here mocks git or the filesystem; the whole design rests on git's
- * refusal to merge and on the watcher's unreliability, and neither survives a
- * mock.
- *
- * Timings are shrunk per test. `fileParallelism: false` is what keeps these
- * honest — read the comment in vitest.config.ts before touching a wait.
- */
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -34,23 +22,8 @@ import { cleanupFixtures, makeClone, makeRemote, plainGit, tmp } from './helpers
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-/** Long enough that a fire would have landed. Used for ABSENCE assertions,
- *  where there is no condition to wait on. */
 const SETTLE = 400
 
-/**
- * Wait until `predicate` holds, or fail.
- *
- * Used instead of `sleep()` for every assertion that something *did* happen,
- * and the distinction is not stylistic. One commit cycle is `status()` →
- * `commitAll` → `status()`, which spawns roughly ten git processes; measured, it
- * frequently runs past 400 ms and occasionally past a second. A fixed sleep
- * either flakes or has to be padded to the worst case, and padding a wait to
- * hide a slow operation is how a suite becomes both slow and unreliable.
- *
- * Polling returns the moment the condition is true, so the common case stays
- * fast and the timeout only bounds the failure.
- */
 async function waitFor(
   what: string,
   predicate: () => Promise<boolean> | boolean,
@@ -63,28 +36,14 @@ async function waitFor(
     await sleep(25)
   }
 }
-/** See vault-watcher.test.ts: macOS replays FSEvents from just before a watcher
- * became ready, so a fixture must quiesce before it is watched. Measured. */
 const QUIESCE = 150
 
-/**
- * Vaults opened by the test that is currently running.
- *
- * Torn down after EACH test rather than at the end of the file, and that is not
- * tidiness. A live `ActiveVault` keeps a watcher and two timers running, each
- * tick spawning several git processes — so leaving 40 of them alive for the
- * length of the suite means the last tests run against dozens of vaults all
- * polling repositories that no longer exist. It surfaces as `git` failing to
- * spawn at all (reported, wonderfully, as "git was not found"), in whichever
- * test happens to be running at the time.
- */
 const open: ActiveVault[] = []
 afterEach(async () => {
   for (const v of open.splice(0)) await v.close().catch(() => {})
   await cleanupFixtures()
 })
 
-/** Collects the snapshots pushed to the renderer. */
 function snapshots() {
   const all: VaultSnapshotLike[] = []
   let wake: (() => void) | null = null
@@ -100,7 +59,6 @@ function snapshots() {
     get last() {
       return all.at(-1)!
     },
-    /** Resolves on the next push, rejects if none arrives. */
     next(ms = SETTLE): Promise<void> {
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('no snapshot was pushed')), ms)
@@ -117,7 +75,6 @@ type VaultSnapshotLike = {
   claimed: Record<string, { items: { path: string }[] }>
 }
 
-/** Tasks, still a core claim: what the scanner claims in every vault here. */
 const CLAIMS = async () => [{ ...taskClaim, plugin: 'tasks' }]
 
 const paths = (s: VaultSnapshotLike) => s.docs.map((d) => d.path).sort()
@@ -279,9 +236,6 @@ describe('ActiveVault — snapshot', () => {
     const before = Number(await plainGit(dir, ['rev-list', '--count', 'HEAD']))
     const actualWatchVault = vaultWatcher.watchVault
     const watchSpy = vi.spyOn(vaultWatcher, 'watchVault').mockImplementation(async (args) => {
-      // watchVault is reached only after openActiveVault's opening scan. Write
-      // before the watcher is constructed so the note is in the precise gap
-      // that the post-readiness rescan must close.
       await writeFile(join(dir, 'between-scan-and-watch.md'), '# Between\n', 'utf8')
       return actualWatchVault(args)
     })
@@ -291,7 +245,6 @@ describe('ActiveVault — snapshot', () => {
       repo: openRepo(dir),
       onSnapshot: snaps.push,
       onSyncState: () => {},
-      // No heal tick can rescue a missed opening note during this test.
       timings: {
         rescanDebounceMs: 60_000,
         commitQuietMs: 100,
@@ -382,7 +335,6 @@ describe('ActiveVault — snapshot', () => {
   })
 
   it('parses a task file into the snapshot, not just its path', async () => {
-    // Proves the push carries scanVault's work rather than a directory listing.
     const { snaps, dir } = await vault({ rescanDebounceMs: 30 })
 
     await writeFile(
@@ -390,7 +342,6 @@ describe('ActiveVault — snapshot', () => {
       '---\ntitle: Ship it\nstatus: todo\n---\n\nbody\n',
       'utf8',
     )
-    // Include a snapshot that was already pushed before this wait began.
     await waitFor(
       'the parsed task snapshot',
       () =>
@@ -411,11 +362,6 @@ describe('ActiveVault — snapshot', () => {
   })
 
   it('heals a change the watcher never reported', async () => {
-    // Why the watcher carries no payload, made into a test. The macOS backend
-    // genuinely drops add/unlink events, so correctness cannot rest on
-    // delivery. Rather than trying to make the OS drop one, the debounce is set
-    // beyond the lifetime of the test — an event that never fires and one that
-    // fires too late are the same thing to the caller.
     const { active, dir } = await vault({ rescanDebounceMs: 60_000, healIntervalMs: 80 })
 
     await writeFile(join(dir, 'unseen.md'), 'nobody told us\n', 'utf8')
@@ -436,8 +382,6 @@ describe('ActiveVault — snapshot', () => {
   })
 
   it('leaves no timer running after close()', async () => {
-    // A leaked heal interval keeps scanning a directory a test has already
-    // deleted, and the failure surfaces somewhere unrelated.
     const { active, snaps } = await vault({ healIntervalMs: 50 })
     await active.close()
     const before = snaps.count
@@ -447,8 +391,6 @@ describe('ActiveVault — snapshot', () => {
   })
 
   it('survives the vault directory disappearing under it', async () => {
-    // Not hypothetical: a user can delete a clone in Finder while Holi holds it.
-    // A rescan that throws must not take down the heal loop.
     const { active, dir } = await vault({ healIntervalMs: 50 })
     await rm(dir, { recursive: true, force: true })
     await sleep(300)
@@ -461,7 +403,6 @@ describe('ActiveVault — commit', () => {
   const count = async (dir: string) => Number(await plainGit(dir, ['rev-list', '--count', 'HEAD']))
   const subject = async (dir: string) => plainGit(dir, ['log', '-1', '--format=%s'])
 
-  /** Timings for a loop that commits promptly. */
   const quick = { rescanDebounceMs: 30, commitQuietMs: 60, healIntervalMs: 60_000 }
 
   it('commits a dirty tree once the edits stop', async () => {
@@ -475,11 +416,6 @@ describe('ActiveVault — commit', () => {
   })
 
   it('commits a tree that was ALREADY dirty when the vault opened', async () => {
-    // Found by running the app. Seeding writes AGENTS.md and friends before the
-    // watcher exists, so no filesystem event ever fires for them — and with the
-    // commit driven only by the watcher and the heal tick, the first open of
-    // every adopted repo left the tree unmergeable for up to a whole heal
-    // interval. A vault quit mid-edit reopens the same way.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await writeFile(join(dir, 'left-behind.md'), 'from before we were watching\n', 'utf8')
@@ -492,7 +428,6 @@ describe('ActiveVault — commit', () => {
       repo: openRepo(dir),
       onSnapshot: () => {},
       onSyncState: () => {},
-      // Both loops effectively off: if this commits, it is because opening did.
       timings: { commitQuietMs: 60_000, healIntervalMs: 60_000, pullIntervalMs: 60_000 },
     })
     open.push(active)
@@ -502,13 +437,10 @@ describe('ActiveVault — commit', () => {
   })
 
   it('holds an oversized file out of the commit, keeping the tree clean', async () => {
-    // Threshold 1 KB (via .holi/settings/app.yaml, read at open); a >1 KB file is
-    // held back while the ordinary note (and the settings file itself) commit.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await mkdir(join(dir, '.holi/settings'), { recursive: true })
     await writeFile(join(dir, SETTINGS_FILE), '{"maxCommittedFileBytes": 1024}', 'utf8')
-    // As in a seeded vault, so the held-back list Holi writes stays local.
     await writeFile(join(dir, '.gitignore'), '*.local.*\n', 'utf8')
     await writeFile(join(dir, 'note.md'), 'a thought\n', 'utf8')
     await writeFile(join(dir, 'big.bin'), 'x'.repeat(2000), 'utf8')
@@ -522,20 +454,15 @@ describe('ActiveVault — commit', () => {
       onSnapshot: () => {},
       onSyncState: () => {},
       onHeldBack: (f) => held.push(f),
-      // Loops off; if it commits, opening did. This pins the gate.
       timings: { commitQuietMs: 60_000, healIntervalMs: 60_000, pullIntervalMs: 60_000 },
     })
     open.push(active)
 
-    // The note + settings landed; big.bin is held back, still on disk, and the
-    // tree reads clean rather than perpetually dirty: one commit ahead, its
-    // coalesced push not due yet.
     expect((await active.repo.status()).dirtyPaths).toEqual(['big.bin'])
     expect(active.syncState()).toEqual({ kind: 'unsynced', ahead: 1, behind: 0 })
     expect(active.heldBack()).toEqual([{ path: 'big.bin', bytes: 2000, limit: 1024 }])
     expect(held.at(-1)).toEqual([{ path: 'big.bin', bytes: 2000, limit: 1024 }])
     await expect(readFile(join(dir, 'big.bin'), 'utf8')).resolves.toHaveLength(2000)
-    // Listed for the agent's prompt hook, and gone once nothing is held back.
     expect(JSON.parse(await readFile(join(dir, HELD_BACK_FILE), 'utf8'))).toEqual({
       paths: ['big.bin'],
     })
@@ -545,9 +472,6 @@ describe('ActiveVault — commit', () => {
   })
 
   it('applies a changed size cap to the next commit, not the next open', async () => {
-    // The settings pane edits the cap while the vault is open, and says it
-    // applies to every commit. So does the pre-commit hook the agent's own
-    // commits go through.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     const active = await openActiveVault({
@@ -591,15 +515,11 @@ describe('ActiveVault — commit', () => {
     open.push(active)
     const after = await count(dir)
 
-    // A forced commit with nothing but the held-back file left makes no commit.
     expect(await active.commitNow()).toBeNull()
     expect(await count(dir)).toBe(after)
   })
 
   it('commits nothing, and complains about nothing, when the tree is clean', async () => {
-    // The normal outcome of an idle timer. `commitAll` returns null here and
-    // that is not an error — logged as one, the console fills at 2 lines a
-    // minute on a vault nobody is touching.
     const { dir } = await vault({ ...quick, healIntervalMs: 60 })
     const before = await count(dir)
 
@@ -608,22 +528,17 @@ describe('ActiveVault — commit', () => {
   })
 
   it('coalesces a burst into ONE commit', async () => {
-    // An agent turn touching ten files is one commit, not ten.
     const { dir } = await vault({ rescanDebounceMs: 30, commitQuietMs: 120 })
     const before = await count(dir)
 
     for (let i = 0; i < 10; i++) await writeFile(join(dir, `n${i}.md`), `${i}\n`, 'utf8')
     await waitFor('the coalesced commit', async () => (await count(dir)) > before)
-    await sleep(SETTLE) // and then nothing further
+    await sleep(SETTLE)
 
     expect(await count(dir)).toBe(before + 1)
   })
 
   it('commits a file the watcher never reported', async () => {
-    // The test that would fail under a watcher-driven loop.
-    // git status is the truth about what needs committing; the watcher only
-    // decides how soon we ask. An uncommitted file breaks the clean tree,
-    // and a tree that is not clean is one the next pull cannot merge.
     const { dir } = await vault({ rescanDebounceMs: 60_000, healIntervalMs: 80 })
     const before = await count(dir)
 
@@ -640,8 +555,6 @@ describe('ActiveVault — commit', () => {
   })
 
   it('names a count in the message when several changed', async () => {
-    // Committed at once rather than by the quiet timer: on a slow machine the
-    // gap between two writes can outlast it, and the files land in two commits.
     const { active, dir } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
     for (const n of ['a', 'b', 'c']) await writeFile(join(dir, `${n}.md`), `${n}\n`, 'utf8')
     await active.commitNow()
@@ -650,7 +563,6 @@ describe('ActiveVault — commit', () => {
   })
 
   it('commitNow() commits without waiting for the timer', async () => {
-    // ⌘S is a real commit point, not a placebo.
     const { active, dir } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
     const before = await count(dir)
 
@@ -680,8 +592,6 @@ describe('ActiveVault — commit', () => {
   })
 
   it('commitNow() during a commit already running answers with that commit', async () => {
-    // A turn's settle commit asks right behind the commit the resume starts:
-    // that one holds the turn's work, and the turn needs to know which it is.
     const { active, dir } = await vault({ commitQuietMs: 60_000, healIntervalMs: 60_000 })
     const repo = active.repo
     const commit = repo.commitAll.bind(repo)
@@ -703,8 +613,6 @@ describe('ActiveVault — commit', () => {
     expect(sha).not.toBeNull()
     expect(await second).toBe(sha)
 
-    // A write that comes after the running commit read the status (a buffer
-    // ⌘S flushed) is committed too, rather than answered with that commit.
     const entered2 = new Promise<void>((resolve) => (started = resolve))
     const gate2 = new Promise<void>((resolve) => (release = resolve))
     repo.commitAll = async (...args) => {
@@ -726,8 +634,6 @@ describe('ActiveVault — commit', () => {
   })
 
   it('reports the paths a commit took, so open files can refresh their history', async () => {
-    // Nothing on disk changes when a file is committed, so no snapshot says
-    // so; a task opened before its first autosave commit showed no history.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     const committed: (string[] | null)[] = []
@@ -746,7 +652,6 @@ describe('ActiveVault — commit', () => {
     await active.commitNow()
     expect(committed).toEqual([['task.buy-milk.md']])
 
-    // A clean tree commits nothing and reports nothing.
     await active.commitNow()
     expect(committed).toHaveLength(1)
   })
@@ -808,8 +713,6 @@ describe('ActiveVault — commit', () => {
     )
     expect(await plainGit(origin, ['cat-file', '-e', 'main:note.md']).catch(() => '')).toBe('')
 
-    // The path reservation survives close/reopen; open-time auto-push must not
-    // publish the outstanding rejected commit.
     await active.close()
     const reopened = await openActiveVault({
       claims: CLAIMS,
@@ -828,8 +731,6 @@ describe('ActiveVault — commit', () => {
     await sleep(100)
     expect(await plainGit(origin, ['cat-file', '-e', 'main:note.md']).catch(() => '')).toBe('')
 
-    // Verifying another note must not release note.md's quarantine. Both
-    // commits remain local until the rejected path itself is corrected.
     await writeFile(join(dir, 'other.md'), 'unrelated\n')
     expect(
       await reopened.deliverNow(
@@ -944,11 +845,7 @@ describe('ActiveVault — commit', () => {
   })
 
   it('stops committing while paused, and resumes', async () => {
-    // Autosave pauses during a reconcile, and while paused the vault
-    // says so.
     const { active, dir } = await vault(quick)
-    // Opening schedules a post-listening rescan and its initial commit check.
-    // Let that startup work drain before taking the pause test's baseline.
     await sleep(SETTLE)
     const before = await count(dir)
 
@@ -958,9 +855,6 @@ describe('ActiveVault — commit', () => {
     expect(await count(dir)).toBe(before)
     expect(active.syncState()).toEqual({ kind: 'paused', reason: 'reconciling', manual: true })
 
-    // Queue both edits while paused, so resume owns one deterministic flush.
-    // Writing after resume would race retry()'s immediate maybeCommit(): two
-    // commits would then be valid, not evidence of a duplicate commit.
     await writeFile(join(dir, 'after.md'), 'y\n', 'utf8')
     active.resume()
     await waitFor('the work to be committed after resuming', async () => {
@@ -976,8 +870,6 @@ describe('ActiveVault — commit', () => {
   })
 
   it('commits on a branch that is not the default one: sync follows the branch', async () => {
-    // Sync follows the checked-out branch (docs/features/vaults-sync.md), so a
-    // branch is an ordinary place to work, not a reason to pause.
     const { active, dir } = await vault(quick)
     await plainGit(dir, ['checkout', '-b', 'spike/idea'])
     const before = await count(dir)
@@ -989,8 +881,6 @@ describe('ActiveVault — commit', () => {
   })
 
   it('refuses to commit mid-merge', async () => {
-    // A conflicted tree contains <<<<<<< markers and autosave would happily
-    // commit them. This is also the state a reconcile runs inside.
     const origin = await makeRemote()
     const ours = await makeClone(origin)
     const theirs = await makeClone(origin, 'teammate')
@@ -1002,7 +892,7 @@ describe('ActiveVault — commit', () => {
     await plainGit(ours, ['add', '-A'])
     await plainGit(ours, ['commit', '-m', 'ours'])
     await plainGit(ours, ['fetch', 'origin'])
-    await plainGit(ours, ['merge', 'origin/main']).catch(() => {}) // conflicts
+    await plainGit(ours, ['merge', 'origin/main']).catch(() => {})
     await sleep(QUIESCE)
 
     const active = await openActiveVault({
@@ -1022,9 +912,6 @@ describe('ActiveVault — commit', () => {
   })
 
   it('commits in an unborn repo — the first autosave of a new vault', async () => {
-    // The exception to the branch rule. `github.createRepo` makes an empty repo, so the
-    // clone has no commits at all, and its first autosave must land rather
-    // than be mistaken for a broken checkout.
     const base = await tmp('holi-unborn-')
     const dir = join(base, 'fresh')
     await plainGit(base, ['init', '-b', 'main', dir])
@@ -1045,7 +932,6 @@ describe('ActiveVault — commit', () => {
 
     await writeFile(join(dir, 'first.md'), 'hello\n', 'utf8')
     await waitFor('the first commit of a brand-new vault', async () => {
-      // `rev-list` fails outright on an unborn repo, so this cannot use count().
       return (await plainGit(dir, ['log', '--oneline']).catch(() => '')) !== ''
     })
 
@@ -1056,7 +942,6 @@ describe('ActiveVault — commit', () => {
 describe('ActiveVault — sync', () => {
   const count = async (dir: string) => Number(await plainGit(dir, ['rev-list', '--count', 'HEAD']))
 
-  /** A vault plus a second clone of the same bare repo, playing the teammate. */
   async function withTeammate(
     timings?: Parameters<typeof openActiveVault>[0]['timings'],
     onCommitted?: (paths: string[] | null) => void,
@@ -1073,28 +958,12 @@ describe('ActiveVault — sync', () => {
       onSnapshot: snaps.push,
       onSyncState: () => {},
       onCommitted,
-      // Pulling is off unless a test asks for it, so an unrelated fetch cannot
-      // change the repo under an assertion.
       timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000, ...timings },
     })
     open.push(active)
     return { active, snaps, dir, teammate }
   }
 
-  /**
-   * A git command run by someone *else* against a repo Holi is also using.
-   *
-   * Retries on `index.lock`, because that is what the contention actually looks
-   * like: Holi's loop holds the index for the length of a commit, and a command
-   * arriving inside that window fails outright rather than waiting. This test
-   * hit it about 40% of the time at an 80 ms heal interval.
-   *
-   * It is a real property of the design, not a test artifact — `features/vaults-sync.md`
-   * makes the clone deliberately legible, and the agent has Bash. In production
-   * the heal tick is 30 s and a commit is ~300 ms, so the window is small, but
-   * it is not zero and a person who just wanted to switch branch would simply
-   * try again. So does this.
-   */
   async function userGit(dir: string, args: string[]): Promise<void> {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -1107,7 +976,6 @@ describe('ActiveVault — sync', () => {
     }
   }
 
-  /** The teammate publishes. */
   async function theyPublish(teammate: string, rel: string, text: string) {
     await writeFile(join(teammate, rel), text, 'utf8')
     await plainGit(teammate, ['add', '-A'])
@@ -1159,8 +1027,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('pulls on the interval, and the tree updates itself', async () => {
-    // A teammate's work arrives without anyone remembering
-    // anything, and a clean merge is silent.
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'theirs.md', 'their note\n')
 
@@ -1188,8 +1054,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('pushes a landed commit to the remote on the coalesce timer', async () => {
-    // Push is automatic: a committed change reaches the remote without anyone
-    // clicking anything (`features/vaults-sync.md`).
     const { active, dir, teammate } = await withTeammate({
       rescanDebounceMs: 30,
       commitQuietMs: 60,
@@ -1206,9 +1070,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('an explicit push requested while another push is in flight follows it', async () => {
-    // The open-drain push can still be running when ⌘S asks for a push. That
-    // request must not be dropped: it resolves only once a second push has
-    // carried the commit that landed after the first one started.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
@@ -1243,7 +1104,6 @@ describe('ActiveVault — sync', () => {
       },
       onSnapshot: () => {},
       onSyncState: () => {},
-      // Neither timer may do the work: the explicit request has to.
       timings: {
         commitQuietMs: 60_000,
         pushQuietMs: 60_000,
@@ -1269,9 +1129,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('shows offline with the waiting count when a push cannot reach the remote', async () => {
-    // The one time unpushed commits are worth naming: the network is gone and
-    // they are piling up. The indicator must not say "synced" then, and a bare
-    // "offline" hides how much is waiting.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
@@ -1300,9 +1157,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('says ahead and behind, not up to date, while a pull keeps declining', async () => {
-    // A vault found stuck this way: the remote moved, every push is rejected, and the
-    // recovery pull never gets to merge. Nothing failed outright, and the vault
-    // is not up to date; `holi sync status` says the state's label.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     const teammate = await makeClone(origin, 'teammate')
@@ -1319,8 +1173,6 @@ describe('ActiveVault — sync', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      // git refusing up front, as when someone types mid-pull: transient, so
-      // no conflict latches and nothing reads as failed.
       repo: { ...real, pull: async () => ({ kind: 'conflict' as const, paths: [] }) },
       onSnapshot: () => {},
       onSyncState: () => {},
@@ -1359,8 +1211,6 @@ describe('ActiveVault — sync', () => {
       onSyncState: () => {},
       onSyncFailing: (text) => alerts.push(text),
       activity: (entry) => lines.push(entry.message),
-      // Count completed push attempts, not requests declined by an overlapping
-      // startup commit check. The startup timer otherwise fires after 3 seconds.
       timings: {
         commitQuietMs: 60_000,
         pushQuietMs: 60_000,
@@ -1370,12 +1220,10 @@ describe('ActiveVault — sync', () => {
     })
     open.push(active)
 
-    // The open-time push may already have failed once, so count up to the alert.
     for (let i = 0; i < SYNC_ALERT_FAILURES && alerts.length === 0; i++) await active.pushNow()
     expect(alerts).toHaveLength(1)
     expect(alerts[0]).toContain(`failed ${SYNC_ALERT_FAILURES} times`)
     expect(alerts[0]).toContain('no write access')
-    // Still failing is the same run: no second alert.
     await active.pushNow()
     expect(alerts).toHaveLength(1)
 
@@ -1391,7 +1239,6 @@ describe('ActiveVault — sync', () => {
     expect(alerts).toHaveLength(2)
   })
 
-  /** A vault whose pushes fail on the network while `failing()` says so. */
   async function withFlakyPush(
     failing: () => boolean,
     failingAlertMs?: number,
@@ -1431,8 +1278,6 @@ describe('ActiveVault — sync', () => {
   }
 
   it('times an outage rather than counting each push it fails', async () => {
-    // Offline, every autosave burst fails a push: a short outage while editing
-    // is not five failures.
     const { active, alerts } = await withFlakyPush(() => true)
     for (let i = 0; i <= SYNC_ALERT_FAILURES; i++) await active.pushNow()
     expect(alerts).toEqual([])
@@ -1470,16 +1315,12 @@ describe('ActiveVault — sync', () => {
     failing = true
     await active.pushNow()
     failing = false
-    // A pull reaches the remote, and no push follows it. Hold only the alert
-    // timer so fixture IO cannot race the retry's real pull.
     pullCompleted = false
     await active.retry()
     expect(pullCompleted).toBe(true)
     expect(alertTimeout).toBeDefined()
     expect(alerts).toEqual([])
 
-    // Even if the delayed callback runs after recovery, it must not report the
-    // cleared failure.
     alertTimeout!()
     expect(alerts).toEqual([])
   })
@@ -1489,10 +1330,6 @@ describe('ActiveVault — sync', () => {
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
     const real = openRepo(dir)
-    // Keep real filesystem, git and watcher timing, but hold only the failure
-    // alert until the real push and pull have completed. This proves the pull
-    // did not clear the permission failure without racing its alert timer
-    // against fixture IO. Use a distinct delay to leave the commit timer alone.
     const failingAlertMs = 12_345
     let alertTimeout: (() => void) | undefined
     const realSetTimeout = globalThis.setTimeout.bind(globalThis)
@@ -1540,8 +1377,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('alerts on a conflict left waiting, naming its files, once the time is up', async () => {
-    // A conflict stops the pulls and pushes that would count as failures, so
-    // the time trigger is what says it.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
@@ -1566,8 +1401,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('reports a permission rejection as no-access, not offline', async () => {
-    // "You lost write access" and "you are offline" send someone to two
-    // entirely different places, so they must never be the same word.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
@@ -1590,18 +1423,9 @@ describe('ActiveVault — sync', () => {
   })
 
   it('reports a conflict, leaves the tree clean, and stops retrying', async () => {
-    // The most important assertion here. A conflicted tree contains
-    // <<<<<<< markers and autosave would happily commit them, so the abort has
-    // already run by the time the state changes. Auto-pull then pauses for this
-    // vault, or it retries and re-aborts forever.
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    // Deliberately NOT committed here. The pull tick will land while the tree is
-    // still dirty, which is the ordinary case — there is always an autosave
-    // window — and the loop has to commit before merging. Getting this wrong
-    // reports a conflict with an EMPTY path list, because `git merge` refuses
-    // before starting and leaves no unmerged paths to name.
     await waitFor('the conflict to be reported', () => active.syncState().kind === 'conflict')
     expect(active.syncState()).toEqual({ kind: 'conflict', paths: ['README.md'] })
 
@@ -1610,14 +1434,11 @@ describe('ActiveVault — sync', () => {
     expect(status.dirty).toBe(false)
     expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe('# Ours\n')
 
-    // And it does not keep trying: the state stays put across several intervals.
     await sleep(500)
     expect(active.syncState().kind).toBe('conflict')
   })
 
   it('reconcile() re-materialises the conflict in the tree for the agent', async () => {
-    // pull() aborted, so the tree is clean with a sticky banner.
-    // reconcile() re-runs the merge so the agent has markers to resolve.
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
@@ -1630,10 +1451,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('reports a live reconcile as `reconciling`, naming the files being resolved', async () => {
-    // While the agent works, the vault
-    // is not merely "paused" — it is reconciling, and the editor needs the paths
-    // to lock. A merge in progress is a `blockedReason`, so without this the
-    // paths are lost behind a generic pause.
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
@@ -1644,9 +1461,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('calls a merge nobody asked Holi for `paused`, not `reconciling`', async () => {
-    // The distinction the state rests on. Someone merging in a terminal is a
-    // vault Holi must not touch, not a reconcile in progress — and the
-    // editor must not lock their files on the strength of it.
     const { active, dir, teammate } = await withTeammate({
       pullIntervalMs: 80,
       healIntervalMs: 120,
@@ -1655,7 +1469,6 @@ describe('ActiveVault — sync', () => {
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
     await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
 
-    // Their own merge, by hand, outside anything Holi initiated.
     await userGit(dir, ['fetch', 'origin']).catch(() => {})
     await userGit(dir, ['merge', 'origin/main']).catch(() => {})
     await waitFor('the merge to be in the tree', async () => (await active.repo.status()).merging)
@@ -1665,9 +1478,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('ends the reconcile by itself when the agent finishes the merge', async () => {
-    // A reconcile "resumes normal operation once the tree is clean". Nobody tells
-    // Holi the agent is done — the merge commit is the signal, and until it is
-    // read the vault stays latched with autosave and auto-pull off.
     const { active, dir, teammate } = await withTeammate({
       pullIntervalMs: 80,
       healIntervalMs: 120,
@@ -1680,7 +1490,6 @@ describe('ActiveVault — sync', () => {
     await active.reconcile()
     expect(active.syncState().kind).toBe('reconciling')
 
-    // What the agent does: resolve the markers, stage, finish the merge.
     await writeFile(join(dir, 'README.md'), '# Ours and Theirs\n', 'utf8')
     await userGit(dir, ['add', '-A'])
     await userGit(dir, ['commit', '--no-edit'])
@@ -1690,9 +1499,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('commits again once the reconcile is over', async () => {
-    // The other half of "resumes normal operation": the state going quiet is
-    // worth nothing if autosave stays off. The reconcile pauses it;
-    // this is the resume.
     const { active, dir, teammate } = await withTeammate({
       pullIntervalMs: 80,
       healIntervalMs: 120,
@@ -1709,15 +1515,11 @@ describe('ActiveVault — sync', () => {
     await userGit(dir, ['commit', '--no-edit'])
     await waitFor('the reconcile to end', () => active.syncState().kind !== 'reconciling')
 
-    // An ordinary edit afterwards, which only autosave can land.
     await writeFile(join(dir, 'notes.md'), '# After\n', 'utf8')
     await waitFor('the autosave commit', async () => !(await active.repo.status()).dirty)
   })
 
   it('abandon() takes the merge back out of the tree and restores the banner', async () => {
-    // The pre-reconcile state is a clean tree with a conflict still
-    // waiting, so that is what abandoning returns to — not "nothing is wrong",
-    // which would lose the teammate's change, and not a second reconcile.
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
@@ -1772,10 +1574,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('survives the agent turn ending — a turn is not the reconcile', async () => {
-    // Git coexistence pauses the vault for the assistant's turn and `resume()`
-    // lifts it, clearing the sticky conflict pause on the way out (the conflict
-    // pause's escape). A reconcile runs *through* the agent, so its first turn ending
-    // must not be read as the merge being done — the markers are still there.
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
@@ -1784,8 +1582,6 @@ describe('ActiveVault — sync', () => {
 
     active.pause('the assistant is working')
     active.resume()
-    // `resume()` kicks the commit and pull loops, both of which recompute the
-    // state — SETTLE is long enough that a wrong answer has landed by now.
     await sleep(SETTLE)
 
     expect(active.syncState()).toEqual({ kind: 'reconciling', paths: ['README.md'] })
@@ -1828,16 +1624,11 @@ describe('ActiveVault — sync', () => {
   })
 
   it('reconcile() clears the banner when the merge now applies cleanly', async () => {
-    // The conflict resolved itself before the user clicked (both sides ended up
-    // making the same edit). reconcile() must not strand a stale banner.
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
     await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
 
-    // Make our side match theirs, so the re-merge applies cleanly (identical
-    // changes merge without conflict). The tree is clean here (the conflict path
-    // committed "# Ours" before aborting); retry on the loop's index lock.
     await writeFile(join(dir, 'README.md'), '# Theirs\n', 'utf8')
     await userGit(dir, ['add', '-A'])
     await userGit(dir, ['commit', '-m', 'match theirs'])
@@ -1849,14 +1640,11 @@ describe('ActiveVault — sync', () => {
   })
 
   it('keeps a queued autosave after a conflicting pull settles', async ({ onTestFinished }) => {
-    // The banner is non-blocking — ignore it and you keep working on an
-    // unbroken vault. Only a reconcile pauses autosave.
     const { active, dir, teammate } = await withTeammate({
       pullIntervalMs: 80,
       rescanDebounceMs: 30,
       commitQuietMs: 60,
     })
-    // Hold the final status refresh while the pull still owns the git index.
     const realPull = active.repo.pull.bind(active.repo)
     const realStatus = active.repo.status.bind(active.repo)
     let conflictReturned = false
@@ -1879,30 +1667,21 @@ describe('ActiveVault — sync', () => {
       return realStatus()
     }
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    // Let the vault autosave our side before the teammate publishes. That
-    // establishes committed divergence before any pull can enter its cleanup
-    // gate, while still exercising the ordinary automatic autosave path.
     await waitFor('our edit to be autosaved', async () => !(await realStatus()).dirty)
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await statusEntered
 
     const before = await count(dir)
     await writeFile(join(dir, 'carrying-on.md'), 'still working\n', 'utf8')
-    // The watcher debounce expires while the pull is holding the index.
     await sleep(100)
     expect(await count(dir)).toBe(before)
     releaseStatus()
     await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
     await waitFor('the queued autosave', async () => (await count(dir)) === before + 1)
-    // The conflict remains visible after autosave retries.
     expect(active.syncState().kind).toBe('conflict')
   })
 
   it('keeps the conflict banner when someone checks out another branch by hand', async () => {
-    // The banner is sticky: a teammate's change is still waiting on main, and
-    // a checkout in the terminal does not deal with it. The picker refuses to
-    // switch here; this is the terminal's way round it.
-    // BOTH background loops are off and every step is driven explicitly.
     const { active, dir, teammate } = await withTeammate({
       pullIntervalMs: 60_000,
       healIntervalMs: 60_000,
@@ -1920,26 +1699,10 @@ describe('ActiveVault — sync', () => {
   })
 
   it('retry() clears the conflict and lets auto-pull start again', async () => {
-    // A reconcile "resumes normal operation once the tree is clean".
-    // The conflict pause is sticky by design, so if
-    // nothing ever clears it the vault is stranded — the banner stays up
-    // forever and no pull is ever attempted again, even after the conflict has
-    // actually been resolved. retry() ("Try again", and the end of an agent
-    // turn through resume()) is the way back, with or without an agent.
-    // Every git call here goes through `userGit`, because that is what it is:
-    // a second process acting on a repo Holi is also using. With the loop at
-    // 80 ms these collide on `index.lock` often enough to flake ~1 run in 3.
-    // Same reasoning as the test above: the conflict is established with an
-    // explicit pushNow() so the loop is not running git while the test is.
     const { active, dir, teammate } = await withTeammate({
       pullIntervalMs: 60_000,
       healIntervalMs: 60_000,
       commitQuietMs: 60_000,
-      // Unthrottled, because the final step drives focus in a loop. A single
-      // onFocus() is not enough: if one lands while retry()'s own pull is
-      // still in flight, the in-flight guard drops it — and the throttle window
-      // has already been spent. That is a real (small) wrinkle in the product
-      // too, noted in the plan's open questions rather than papered over here.
       focusThrottleMs: 0,
     })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
@@ -1948,21 +1711,15 @@ describe('ActiveVault — sync', () => {
     await active.pushNow()
     expect(active.syncState().kind).toBe('conflict')
 
-    // Resolve it the way a developer would, in a terminal.
     await plainGit(dir, ['fetch', 'origin'])
     await plainGit(dir, ['merge', '-X', 'ours', 'origin/main'])
 
-    // Until retry(), the vault is stranded: it will never look again.
     await sleep(300)
     expect(active.syncState().kind).toBe('conflict')
 
     await active.retry()
     await waitFor('sync to recover', () => active.syncState().kind !== 'conflict')
 
-    // And it really is syncing again, not just displaying differently. The
-    // interval is off in this test, so the next pull is driven by focus —
-    // which is itself a pull trigger, and would equally have been refused
-    // while the conflict pause was still latched.
     await theyPublish(teammate, 'after-recovery.md', 'arrived\n')
     await waitFor('a pull after recovering', async () => {
       active.onFocus()
@@ -1971,9 +1728,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('recovers from a non-fast-forward push by pulling then retrying', async () => {
-    // The remote moved under us. Rather than surface a rejection, pushNow pulls
-    // and retries — both sides survive (`features/vaults-sync.md`). A push
-    // rejection is just one more way to discover a divergence.
     const { active, dir, teammate } = await withTeammate()
     await theyPublish(teammate, 'theirs.md', 'theirs\n')
     await writeFile(join(dir, 'mine.md'), 'mine\n', 'utf8')
@@ -1988,12 +1742,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('does not call a lost index.lock "offline"', async () => {
-    // Every failure inside the pull lands in one catch, and that catch says
-    // offline — right for a laptop on a plane, wrong for a lock the user's own
-    // git held for 200 ms. Push has the same rule: a permission
-    // failure must never be confused with a network one, and the inverse is
-    // just as bad. Telling someone their vault is offline sends them to look at
-    // their wifi for a problem that is already over.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
@@ -2020,8 +1768,6 @@ describe('ActiveVault — sync', () => {
     open.push(active)
 
     active.onFocus()
-    // Both waits matter: the first proves the failing pull really happened, so
-    // the assertion cannot pass by never having pulled at all.
     await waitFor('the pull to fail', () => pulls === 1)
     await waitFor('the state to settle after it', () => active.syncState().kind !== 'pulling')
 
@@ -2029,10 +1775,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('a focus arriving during a pull does not spend the throttle window', async () => {
-    // `onFocus` stamped the throttle and only then hit `maybePull`'s in-flight
-    // guard, so a focus that achieved nothing still bought 30 s of silence —
-    // and pull "on window focus" quietly stopped holding for the next
-    // alt-tab, which is the one the user is waiting on.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
@@ -2057,25 +1799,15 @@ describe('ActiveVault — sync', () => {
     })
     open.push(active)
 
-    // The throttle reads `Date.now()`, so the clock is moved rather than waited
-    // on. With a real 300 ms throttle this test raced itself both ways: the
-    // pull after the last focus spawns `git status` twice before the stub
-    // counts it, which on a loaded machine outran a wait shorter than the
-    // throttle, and a release that took longer than the throttle let the bug
-    // through. Only Date is faked; the vault's own timers stay real.
     vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true })
     try {
       active.onFocus()
       await waitFor('the first pull to start', () => pulls === 1)
-      // Past the throttle, so this focus is entitled to a pull — and cannot
-      // have one, because the first is still fetching.
       vi.setSystemTime(Date.now() + 61_000)
       active.onFocus()
 
       release()
       await waitFor('the first pull to finish', () => active.syncState().kind !== 'pulling')
-      // Well inside a window the focus above would have stamped: with the bug
-      // it has been spent, and no amount of waiting produces a second pull.
       active.onFocus()
 
       await waitFor('a pull on the focus after the fetch', () => pulls === 2)
@@ -2085,18 +1817,11 @@ describe('ActiveVault — sync', () => {
   })
 
   it('does not strand the vault when a push-recovery pull conflicts but names no paths', async () => {
-    // A non-fast-forward push triggers a recovery pull; when that merge is
-    // refused before it starts — a tree that went dirty, an index.lock lost to
-    // the user's own git — it comes back naming nothing. `maybePull` already
-    // refuses to latch the sticky conflict pause on that, and pushNow inherits it by
-    // delegating: otherwise one transient race would disable auto-pull forever.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     const teammate = await makeClone(origin, 'teammate')
     await sleep(QUIESCE)
     const real = openRepo(dir)
-    // The push stays rejected non-fast-forward; the FIRST recovery pull names no
-    // paths (the transient race), later pulls are real so the vault can recover.
     let pulls = 0
     const active = await openActiveVault({
       claims: CLAIMS,
@@ -2119,7 +1844,6 @@ describe('ActiveVault — sync', () => {
     await active.pushNow()
     expect(active.syncState().kind).not.toBe('conflict')
 
-    // The harm is not the banner, it is that auto-pull never runs again.
     await theyPublish(teammate, 'after-the-race.md', 'arrived\n')
     await waitFor('a pull after the empty conflict', async () => {
       active.onFocus()
@@ -2128,8 +1852,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('pulls past a held-back file, so a rejected push still recovers', async () => {
-    // A held-back file is never committed, so a pull that waited for a clean
-    // tree never ran: every push failed non-fast-forward, under up to date.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     const teammate = await makeClone(origin, 'teammate')
@@ -2156,8 +1878,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('names a held-back file a teammate changed, rather than retrying in silence', async () => {
-    // git refuses the merge before it starts, naming no paths, and the held
-    // file will never be committed, so this refusal is not transient.
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     const teammate = await makeClone(origin, 'teammate')
@@ -2185,8 +1905,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('reports a real conflict during a push recovery and pushes nothing', async () => {
-    // The user's work stays local and intact, the remote is
-    // untouched, and the tree is left clean for the reconcile path.
     const { active, dir, teammate } = await withTeammate()
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
@@ -2199,7 +1917,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('pulls on window focus', async () => {
-    // Focus is the trigger that makes the interval nearly irrelevant.
     const { active, dir, teammate } = await withTeammate()
     await theyPublish(teammate, 'focus.md', 'arrived\n')
 
@@ -2213,9 +1930,6 @@ describe('ActiveVault — sync', () => {
   it('throttles focus so alt-tabbing does not fetch in a loop', async () => {
     const { active, dir, teammate } = await withTeammate({ focusThrottleMs: 60_000 })
 
-    // Wait on the ARRIVAL of a real file rather than on a state, because
-    // `up-to-date` is also the state the vault opens in — the first focus pull
-    // would otherwise be considered finished before it had started.
     await theyPublish(teammate, 'early.md', 'arrives\n')
     active.onFocus()
     await waitFor(
@@ -2223,7 +1937,6 @@ describe('ActiveVault — sync', () => {
       async () => (await readFile(join(dir, 'early.md'), 'utf8').catch(() => null)) !== null,
     )
 
-    // Publish AFTER that pull, then focus again inside the throttle window.
     await theyPublish(teammate, 'late.md', 'should not arrive yet\n')
     active.onFocus()
     await sleep(SETTLE)
@@ -2232,8 +1945,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('pulls the checked-out branch, not the default one', async () => {
-    // The branch is switched BEFORE the vault opens. A teammate's push to main
-    // does not reach a vault on spike/idea; their push to spike/idea does.
     const origin = await makeRemote()
     const teammate = await makeClone(origin, 'teammate')
     await plainGit(teammate, ['checkout', '-b', 'spike/idea'])
@@ -2354,8 +2065,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('does not pause when the branch changes under an open vault', async () => {
-    // A checkout in the terminal is followed, not refused: the state is
-    // derived fresh from `git status` and the branch is not part of it.
     const { active, dir } = await withTeammate({ pullIntervalMs: 60_000, healIntervalMs: 80 })
 
     await userGit(dir, ['checkout', '-b', 'spike/idea'])
@@ -2364,8 +2073,6 @@ describe('ActiveVault — sync', () => {
   })
 
   it('survives overlapping pull ticks', async () => {
-    // A pull slower than the interval must not start a second one on top of
-    // itself. Driven by an interval far shorter than a fetch takes.
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 10 })
     await theyPublish(teammate, 'theirs.md', 'theirs\n')
 
@@ -2379,7 +2086,6 @@ describe('ActiveVault — sync', () => {
 })
 
 describe('VaultHost', () => {
-  /** A registry holding two vaults, both real clones. */
   async function twoVaults() {
     const registry = new VaultRegistry(join(await tmp('holi-reg-'), 'vaults.json'))
     const a = await makeClone(await makeRemote(), 'vault-a')
@@ -2569,18 +2275,6 @@ describe('VaultHost', () => {
     return { h, snaps }
   }
 
-  /**
-   * Opening a vault must ANNOUNCE its sync state, even when that state is the
-   * boring one.
-   *
-   * `setState` only pushes on a change, and a fresh `ActiveVault` starts its
-   * local `state` at `up-to-date` — so opening a clean vault decided nothing had
-   * changed and pushed nothing at all. The renderer holds one sync state for the
-   * whole app, so it kept displaying the *previous* vault's: switching from a
-   * vault stuck offline to an empty one still read the offline count from the
-   * one before it. The indicator must never claim a state that is
-   * not true, and that cuts both ways.
-   */
   it('announces the opening sync state, even when nothing changed', async () => {
     const { registry } = await twoVaults()
     const seen: string[] = []
@@ -2679,9 +2373,6 @@ describe('VaultHost', () => {
   })
 
   it('lets go of what was running against a vault BEFORE it closes', async () => {
-    // The agent's sessions. A session teardown resumes the vault's sync
-    // loop and may take a settle commit, so it has to run while the vault it
-    // ran in is still the active one — not after the switch has moved on.
     const { registry } = await twoVaults()
     const leftFrom: Array<string | null> = []
     const h = createVaultHost({
@@ -2697,12 +2388,10 @@ describe('VaultHost', () => {
     hosts.push(h)
 
     await h.open('syv-ai/a')
-    expect(leftFrom).toEqual([]) // nothing to leave yet
+    expect(leftFrom).toEqual([])
     await h.open('syv-ai/b')
     expect(leftFrom).toEqual([])
 
-    // Re-opening the vault that is already open is the renderer asking for a
-    // fresh picture, not a switch: a session must survive it.
     await h.open('syv-ai/b')
     expect(leftFrom).toEqual([])
 
@@ -2739,9 +2428,6 @@ describe('VaultHost', () => {
   })
 
   it('does not force a commit when selecting another vault', async () => {
-    // Background runtimes retain their ordinary autosave schedule; selection
-    // itself must not flush the previous vault.
-    // to notice.
     const { registry, a } = await twoVaults()
     const { h } = host(registry, { commitQuietMs: 60_000 })
 
@@ -3438,9 +3124,6 @@ describe('VaultHost', () => {
   })
 
   it('serialises concurrent opens rather than racing two vaults into one slot', async () => {
-    // Two clicks in the switcher, or a click during a slow open. Unserialised,
-    // both openActiveVault calls run and only one is ever closed — leaking the
-    // other's watcher and timers for the life of the process.
     const { registry } = await twoVaults()
     const { h } = host(registry)
 

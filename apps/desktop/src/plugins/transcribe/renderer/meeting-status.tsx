@@ -1,13 +1,3 @@
-/**
- * How a recording meeting is doing, in the header's one row, each part named
- * for what it is, so a problem says which part needs fixing: a chip with a
- * dot and how the topics are doing, which opens the details (what records,
- * the transcription, how far the captions run behind, the topics and
- * the assistant's session, and what to do about a part that stopped); a loud badge
- * for each problem (transcription waiting for a key or refused one, failed
- * uploads, topics the vault's agent cannot write); and the recording reminder,
- * which stays for as long as the meeting records.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useState } from 'react'
 import { Circle, SquareArrowOutUpRight } from 'lucide-react'
@@ -31,7 +21,6 @@ import { SCRIBE_NAME, SCRIBE_TITLE } from './names'
 import { selectedRecorderAtom } from './recorder'
 import { scribeStateOf, unsupportedReason } from './scribe-ready'
 
-/** How the topics are doing: "Topics: listening". */
 const DOING: Record<ScribeState, string> = {
   off: 'off',
   starting: 'starting',
@@ -41,7 +30,6 @@ const DOING: Record<ScribeState, string> = {
   gone: 'stopped',
 }
 
-/** The chip's dot: well, busy, wants a look, or stopped. */
 const DOT: Record<ScribeState, string> = {
   off: 'bg-muted-foreground',
   starting: 'bg-info',
@@ -51,8 +39,6 @@ const DOT: Record<ScribeState, string> = {
   gone: 'bg-destructive',
 }
 
-/** What the meeting's chunks and scribe come to, for the chip, the badges
- *  and the details alike. */
 function useHealth(meeting: MeetingState) {
   const sessions = useAtomValue(agentSessionRowsAtom)
   const inState = (...states: ChunkState[]): ChunkInfo[] =>
@@ -78,7 +64,6 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
   )
 }
 
-/** The chip, its details, and the problem badges beside it. */
 export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX.Element {
   const show = useSetAtom(showAgentSessionAtom)
   const displayed = useMeetingsDisplayed()
@@ -103,8 +88,6 @@ export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX
       : null
   const unsupported = meeting.scribeUnsupported !== undefined
   const topics = unsupported ? 'off' : DOING[state]
-  /** What to do about topics that stopped or cannot run; the recording
-   *  and the captions go on either way. */
   const fix = unsupported
     ? `${unsupportedReason(agent)} Recording and captions go on. Choose one in Settings › General › Agents, then start the assistant under Now.`
     : state === 'gone'
@@ -183,8 +166,6 @@ export function MeetingStatus({ meeting }: { meeting: MeetingState }): React.JSX
   )
 }
 
-/** The reminder that the meeting is being recorded: loud, and there for as
- *  long as it records. */
 export function RecordingPill(): React.JSX.Element {
   return (
     <Tooltip>

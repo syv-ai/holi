@@ -21,7 +21,6 @@ import { VaultRegistry } from '../../src/main/vault/registry'
 
 export const REMOTE = 'syv-ai/1brain'
 export const TODAY = '2026-07-21'
-/** Tasks, still a core claim: what the scanner claims in these vaults. */
 export const TASKS = async () => [{ ...taskClaim, plugin: 'tasks' }]
 
 export const dirs: string[] = []
@@ -35,11 +34,6 @@ export const storage: SafeStorageLike = {
   decryptString: (buf) => Buffer.from(buf.toString('utf8').slice(4), 'base64').toString('utf8'),
 }
 
-/**
- * A session over a real store. Signed out unless `auth` is given — most suites
- * do not care, and the ones that do stub `session.api` directly rather than
- * scripting a network.
- */
 async function idleSession(base: string, auth?: StoredAuth): Promise<GitHubSession> {
   const store = new TokenStore(join(base, 'github-auth.enc'), storage)
   if (auth) await store.write(auth)
@@ -51,12 +45,6 @@ async function idleSession(base: string, auth?: StoredAuth): Promise<GitHubSessi
   })
 }
 
-/**
- * Hosts the running test built, closed after EACH test. Closing one with a vault
- * open commits, pushes and stops a watcher, about half a second; leaving them
- * all to one `afterAll` closed nineteen live vaults in a row and ran that hook
- * past its 10 s limit, with every one of them watching and ticking until then.
- */
 export const hosts: VaultHost[] = []
 
 afterEach(async () => {
@@ -89,9 +77,6 @@ export async function rig(
       await writeFile(join(root, rel), text, 'utf8')
     })
   }
-  // A real vault carries its seeded files, written at creation. Building the rig
-  // without them made every snapshot assertion here describe a vault that
-  // cannot exist.
   await mkdir(root, { recursive: true })
   await seedVault(root)
   const registry = new VaultRegistry(join(base, 'vaults.json'))
@@ -102,12 +87,8 @@ export async function rig(
     lastOpenedAt: '2026-07-01T00:00:00Z',
   })
   const session = await idleSession(base, auth)
-  // Timers are effectively off: these tests drive the vault explicitly, and a
-  // background loop firing mid-assertion is noise, not coverage. The loop's own
-  // behaviour is tested in active-vault.test.ts.
   const host = createVaultHost({
     registry,
-    // Status observations must not contend with the fixture's explicit writes.
     gitDeps: { env: { GIT_OPTIONAL_LOCKS: '0' } },
     claims: TASKS,
     onSnapshot: () => {},
@@ -117,7 +98,6 @@ export async function rig(
   hosts.push(host)
   const trashItem = vi.fn(async () => {})
   const showItemInFolder = vi.fn()
-  // Core's capabilities and the tasks', for `cap.run`.
   const capabilities = createCapabilityRegistry()
   capabilities.register(
     VAULT_NAMESPACES,

@@ -35,8 +35,6 @@ const lease = () => true
 
 const TARGET = { root: '/Users/ada/Holi/syv/vault', configDir: '/cfg/vault', binDir: '/holi/bin' }
 
-/** What a background session's terminal is opened with: Claude Code's list,
- *  or one session. */
 const on = (attach?: string, bin: string | null = '/usr/local/bin/claude') => ({
   lease,
   remote: 'syv/vault',
@@ -56,7 +54,6 @@ function setup() {
       spawns.push({ pty, file, args, opts })
       return pty
     },
-    // Never probe the real OS for a fake pid: it may be someone else's.
     probePid: () => 'alive',
     killGraceMs: 5,
     killBackstopMs: 10,
@@ -204,7 +201,6 @@ describe('agent terminals', () => {
       } finally {
         finishCallback()
       }
-      // Let natural exit finish before Stop or the activation disposer joins it.
       await new Promise((resolve) => setImmediate(resolve))
       expect(onExit).toHaveBeenCalledOnce()
       expect(atRetirement).toHaveBeenCalledExactlyOnceWith(opened.id)

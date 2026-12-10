@@ -1,15 +1,3 @@
-/**
- * The plugins this build has, and which of them the open vault runs
- * (docs/architecture.md, Plugins).
- *
- * `main.tsx` installs the list once at boot; nothing else in core imports a
- * plugin. Which ones run follows the vault's `plugins` setting, through the
- * same resolver main uses (`resolvePlugins`), so the two cannot disagree.
- *
- * Core's own surfaces, rail items and claims are installed the same way
- * (`coreContributionAtom`), beside the plugins': they render features, which
- * state does not import.
- */
 import { atom, type Atom, type createStore } from 'jotai'
 import {
   resolvePlugins,
@@ -33,26 +21,18 @@ import { activeRemoteAtom, openedRemoteAtom } from './vaults'
 
 export const installedPluginsAtom = atom<readonly RendererPlugin[]>([])
 
-/** The settings rows, with the commit transforms of core and of every
- *  installed plugin in the `hooks` row: what the settings tab and the
- *  onboarding act render. */
 export const settingDescriptorsAtom = atom((get) =>
   vaultSettingDescriptors(knownTransforms(get(installedPluginsAtom).map((p) => p.info))),
 )
 
-/** What core contributes the way a plugin does: its own surfaces, rail items
- *  and claims. Always on. */
 type CoreContribution = Pick<Required<RendererPlugin>, 'surfaces' | 'rail'> & {
   claims: readonly PathClaim[]
 }
 
-/** @public exported for its test */
+/** @public */
 export const coreContributionAtom = atom<CoreContribution>({ surfaces: [], rail: [], claims: [] })
 
-/** Which plugins the open vault runs and why each other one does not. Each
- *  plugin's default until its settings are read.
- * @public exported for its test
- */
+/** @public */
 export const pluginResolutionAtom = atom((get): PluginResolution => {
   const cached = get(vaultSettingsAtom)
   const settings =
@@ -65,10 +45,8 @@ export const pluginResolutionAtom = atom((get): PluginResolution => {
   )
 })
 
-/** The ids the open vault runs. */
 export const enabledPluginsAtom = atom((get) => get(pluginResolutionAtom).running)
 
-/** Core's path claims, then every enabled plugin's, in list order. */
 export const claimsAtom = atom((get): readonly PathClaim[] => {
   const enabled = get(enabledPluginsAtom)
   return [
@@ -80,12 +58,10 @@ export const claimsAtom = atom((get): readonly PathClaim[] => {
   ]
 })
 
-/** The claims that make directories documents (`PathClaim.folder`). */
 export const folderClaimsAtom = atom((get): readonly FolderDocumentClaim[] =>
   folderClaims(get(claimsAtom)),
 )
 
-/** The same, as the tabs need them to follow a moved one. */
 export const folderSurfacesAtom = atom((get): readonly FolderSurface[] =>
   get(folderClaimsAtom).map(({ claim, folder }) => ({
     surface: folder.surface,
@@ -94,22 +70,17 @@ export const folderSurfacesAtom = atom((get): readonly FolderSurface[] =>
   })),
 )
 
-/** Every enabled plugin, in list order. */
 export const runningPluginsAtom = atom((get): readonly RendererPlugin[] => {
   const enabled = get(enabledPluginsAtom)
   return get(installedPluginsAtom).filter((p) => enabled.has(p.info.id))
 })
 
-/** What the running plugins add to the document editor's slash menu, in
- *  list order (`RendererPlugin.slashCommands`). */
 export const pluginSlashCommandsAtom = atom((get): readonly SlashCommand[] =>
   get(runningPluginsAtom).flatMap((p) =>
     p.slashCommands === undefined ? [] : get(p.slashCommands),
   ),
 )
 
-/** What running plugins add to the ⌘K command menu, each with its plugin's
- *  id (`RendererPlugin.commandMenu`). */
 export const commandMenuEntriesAtom = atom(
   (get): readonly (CommandMenuEntry & { plugin: string })[] =>
     get(runningPluginsAtom).flatMap((p) =>
@@ -119,7 +90,6 @@ export const commandMenuEntriesAtom = atom(
     ),
 )
 
-/** Run a command menu row through the plugin that added it. */
 export const runCommandMenuEntryAtom = atom(
   null,
   (get, set, { plugin, id }: { plugin: string; id: string }): void => {
@@ -128,14 +98,11 @@ export const runCommandMenuEntryAtom = atom(
   },
 )
 
-/** Core's contribution, then every running plugin's, in list order. */
 const contributionsAtom = atom((get): readonly Pick<RendererPlugin, 'surfaces' | 'rail'>[] => [
   get(coreContributionAtom),
   ...get(runningPluginsAtom),
 ])
 
-/** What stopping each running plugin would cost now, by id: its
- *  `leaveGuard` sentence, for one that says something. */
 export const leaveReasonByPluginAtom = atom((get): ReadonlyMap<string, string> => {
   const reasons = new Map<string, string>()
   for (const p of get(runningPluginsAtom)) {
@@ -145,22 +112,15 @@ export const leaveReasonByPluginAtom = atom((get): ReadonlyMap<string, string> =
   return reasons
 })
 
-/** The first running plugin that provides an agent, or null with none. */
 const agentProviderAtom = atom(
   (get): RendererPlugin | null =>
     get(runningPluginsAtom).find((p) => p.agent !== undefined) ?? null,
 )
 
-/** The first running plugin's agent, or null with none. */
 export const agentSourceAtom = atom(
   (get): AgentServiceSource | null => get(agentProviderAtom)?.agent ?? null,
 )
 
-/**
- * Run each running plugin's `vault` hook while its vault is open: started
- * when a vault opens or the plugin starts running, undone when either stops.
- * Set up once, beside the event subscriptions, for the app's lifetime.
- */
 export function hostPluginVaults(store: ReturnType<typeof createStore>): () => void {
   const live = new Map<string, { remote: string; plugin: RendererPlugin; undo: () => void }>()
   const sync = (): void => {
@@ -197,8 +157,6 @@ export function hostPluginVaults(store: ReturnType<typeof createStore>): () => v
   }
 }
 
-/** Every surface there is right now, by kind. The first to name a kind wins,
- *  so a plugin cannot take over one of core's. */
 export const surfacesAtom = atom((get): ReadonlyMap<string, Surface> => {
   const byKind = new Map<string, Surface>()
   for (const c of get(contributionsAtom)) {

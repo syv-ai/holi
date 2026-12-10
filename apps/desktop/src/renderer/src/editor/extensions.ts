@@ -16,12 +16,6 @@ import { settingsCompletion } from './settings-completion'
 import { colorModeAware } from './color-mode'
 import { codeHighlighting, editorTheme } from './theme'
 
-/**
- * Markdown typing comforts with nothing that knows a vault exists, for text
- * that leaves the vault (a mail, written in the Google plugin). A separate
- * stack, not a parameterised notes stack: its markdown layers are about the
- * vault, and `[[wiki links]]` or `@`-mentions would paste vault paths into it.
- */
 export function plainMarkdownExtensions(): Extension[] {
   return [
     history(),
@@ -31,7 +25,6 @@ export function plainMarkdownExtensions(): Extension[] {
     bracketMatching(),
     indentUnit.of('    '),
     EditorView.lineWrapping,
-    // Same GFM base as the notes editor, fences highlighted too.
     markdown({
       base: markdownLanguage,
       codeLanguages: fenceLanguage,
@@ -39,7 +32,6 @@ export function plainMarkdownExtensions(): Extension[] {
     }),
     codeHighlighting,
     markdownTables(),
-    // Table completion only: `@` types an email address here.
     holiCompletion([markdownTableAutocompleter()]),
     EditorState.allowMultipleSelections.of(true),
     formattingKeymap,
@@ -51,17 +43,10 @@ export function plainMarkdownExtensions(): Extension[] {
       ...defaultKeymap,
     ]),
     editorTheme,
-    // …and which of `editorTheme`'s two halves CodeMirror should wear.
     colorModeAware(),
   ]
 }
 
-/**
- * A frontmatter block's YAML, edited in place above a document's text: the
- * YAML grammar and the editing keys, none of the markdown layers (an errant
- * ⌘B in YAML writes a file the parsers reject), and a field's padding rather
- * than a page's.
- */
 export function frontmatterYamlExtensions(): Extension[] {
   return [
     yaml(),
@@ -82,21 +67,11 @@ export function frontmatterYamlExtensions(): Extension[] {
   ]
 }
 
-/**
- * The editor stack for a plain (non-markdown) text file such as `.json`,
- * `.csv` or `.env`. Same theme and editing keys as the notes editor, none of
- * the markdown layers. `languageForPath` adds highlighting (and a validity
- * check) for known formats.
- */
 export function plainTextExtensions(path: string, readOnly = false): Extension[] {
   return [
-    // Reconcile locking applies here too: a conflicted `.gitignore` or
-    // `.holi/settings/app.yaml` is as common as conflicted prose.
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
     ...languageForPath(path),
-    // Settings keys and their values, from the schema. Colour swatches come
-    // from `languageForPath`'s CSS support.
     ...settingsCompletion(path),
     validityStatus(path),
     codeHighlighting,
@@ -109,8 +84,6 @@ export function plainTextExtensions(path: string, readOnly = false): Extension[]
     EditorView.lineWrapping,
     EditorState.allowMultipleSelections.of(true),
     keymap.of([
-      // First: Enter, Tab and the arrows are bound further down, and the popup
-      // would appear but be unusable.
       ...completionKeymap,
       { key: 'Mod-d', run: selectNextOccurrence, preventDefault: true },
       indentWithTab,
@@ -118,7 +91,6 @@ export function plainTextExtensions(path: string, readOnly = false): Extension[]
       ...defaultKeymap,
     ]),
     editorTheme,
-    // …and which of `editorTheme`'s two halves CodeMirror should wear.
     colorModeAware(),
   ]
 }

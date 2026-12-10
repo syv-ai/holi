@@ -142,9 +142,7 @@ export async function installWindowsCli(
   let same = false
   try {
     same = (await readFile(executable)).equals(incoming)
-  } catch {
-    /* first install */
-  }
+  } catch {}
   if (!same) await copyFile(native, executable)
   const descriptor = binding?.descriptorPath ?? join(userDataDir, 'cli-endpoint.json')
   const runtime = resolveBundledWindowsNode()

@@ -1,6 +1,3 @@
-// ABI sanity check: run with the Electron binary as node
-// (ELECTRON_RUN_AS_NODE=1 pnpm exec electron scripts/check-node-pty.cjs)
-// so a bad rebuild fails here instead of at app boot.
 const pty = require('node-pty')
 
 const child = pty.spawn(

@@ -1,11 +1,3 @@
-/**
- * The vault list, the open vault, and the snapshot that arrives unasked.
- *
- * The channel carries the WHOLE vault every time, so the interesting property
- * is not that an update lands — it is that a *removal* lands. Anything that
- * merged frames instead of replacing them would pass a "the new note appeared"
- * test and still leave deleted notes on screen forever.
- */
 import { atom, createStore } from 'jotai'
 import { flushAllBuffers, registerBuffer } from '@/lib/buffer-registry'
 import { toast } from 'sonner'
@@ -76,8 +68,6 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-// Model main's latest-IPC-wins epoch, not the renderer's selection. Awaiting
-// `entered` proves each intent reached IPC before the next intent is sent.
 function controlledOpens(count: number) {
   const opens = Array.from({ length: count }, () => ({
     entered: deferred<string>(),
@@ -484,8 +474,6 @@ describe('vaults', () => {
 
     holi.pushSnapshot('syv-ai/notes', snapshot('a.md'))
 
-    // The assertion that matters. A reducer that merged frames would leave
-    // `b.md` in the tree until the next vault switch.
     expect(store.get(snapshotAtom).docs.map((d) => d.path)).toEqual(['a.md'])
   })
 
@@ -672,7 +660,6 @@ describe('vaults', () => {
       expect(store.get(shellWorkspaceAtom)).toBe(workspace)
       expect(flush).toHaveBeenCalledOnce()
       expect(signal).toHaveBeenCalledOnce()
-      // The dirty buffer is still registered, not removed to evade the error.
       await expect(flushAllBuffers()).rejects.toThrow('write failed')
       expect(flush).toHaveBeenCalledTimes(2)
     } finally {
@@ -846,8 +833,6 @@ describe('vaults', () => {
       await beta!.entered.promise
       beta!.response.resolve(snapshot('beta.md'))
       await betaDocument.promise
-      // VaultHost did not start this open, but must recognize its ownership
-      // of the new selection revision even after readiness clears again.
       expect(store.get(activeRemoteAtom)).toBe('syv-ai/beta')
       expect(store.get(selectedVaultOpenAttemptedAtom)).toBe(true)
       holi!.pushOpen({ remote: 'syv-ai/gamma', path: 'stale-gamma.md' })
@@ -988,20 +973,11 @@ describe('vaults', () => {
     await store.set(openVaultAtom, 'syv-ai/other')
 
     expect(store.get(activeRemoteAtom)).toBe('syv-ai/other')
-    // `vaults.open` starts the watcher and the sync loop in main and hands back
-    // the snapshot of the vault that is now live — a second `vaults.snapshot`
-    // read could only disagree with it.
     expect(store.get(snapshotAtom).docs.map((d) => d.path)).toEqual(['other.md'])
     expect(holi.calls.map((c) => c.path)).toEqual(['vaults.open'])
   })
 })
 
-/**
- * Adopt and create. Both procedures existed, were tested, and had no caller at all
- * — the shell listed vaults and opened them, and offered no way for one to get
- * into the list. Found by signing in on a clean machine and finding nothing to
- * click.
- */
 describe('getting a vault in the first place', () => {
   it('adds an existing repo and makes it the open vault', async () => {
     holi = installFakeHoli((op) => {
@@ -1015,8 +991,6 @@ describe('getting a vault in the first place', () => {
 
     expect(store.get(activeRemoteAtom)).toBe('syv-ai/notes')
     expect(store.get(snapshotAtom).docs.map((d) => d.path)).toEqual(['README.md'])
-    // The list has to be re-read, or the vault that was just added is open and
-    // absent from the dropdown at the same time.
     expect(store.get(vaultsAtom).map((v) => v.remote)).toEqual(['syv-ai/notes'])
   })
 
@@ -1032,23 +1006,11 @@ describe('getting a vault in the first place', () => {
     const remote = await store.set(createVaultAtom, { name: 'fresh', owner: 'syv-ai' })
 
     expect(remote).toBe('syv-ai/fresh')
-    // **Activation used to happen here** and was moved out. Setting the active
-    // remote is what makes the Shell open and LAND a vault, so doing it at
-    // creation landed the vault before the ritual's settings act had asked
-    // anything: the answers were written to a vault that had already read the
-    // seeded defaults, and only took effect on the next launch. The ritual
-    // activates on "Open vault" instead.
     expect(store.get(activeRemoteAtom)).toBe('syv-ai/already-open')
-    // The list is deliberately NOT re-read here: the ritual shows a success
-    // step before entering, and refreshing would unmount it by flipping the
-    // first-run gate. Entry (loadVaults) is a separate, explicit step.
     expect(store.get(vaultsAtom)).toEqual([])
   })
 
   it('surfaces a refusal instead of leaving a half-open vault', async () => {
-    // `vaults.add` throws when the clone fails — no network, no access, a name
-    // that does not exist. Swallowing it would leave the dropdown unchanged and
-    // nothing on screen saying why.
     holi = installFakeHoli(() => {
       throw new Error('could not clone syv-ai/nope')
     })
@@ -1086,7 +1048,6 @@ describe('a failed open', () => {
     expect(store.get(vaultOpenFailureAtom)).toBeNull()
     expect(store.get(openedRemoteAtom)).toBe('syv-ai/alpha')
     expect(store.get(snapshotAtom).docs.map((doc) => doc.path)).toEqual(['note.md'])
-    // Main holds clicked reminders and links until the first open lands.
     expect(signal).toHaveBeenCalledTimes(1)
   })
 
@@ -1133,9 +1094,6 @@ describe('a failed open', () => {
     expect(store.get(vaultOpenFailureAtom)).toBeNull()
   })
 
-  // An open of another vault (a recording's, say) does not change the
-  // selection, and its caller reports it: the selected vault's own failure,
-  // if one is showing, stays.
   it('of another vault is not shown as the selected vault’s, and hides nothing', async () => {
     holi = installFakeHoli((op) => {
       if (op.path !== 'vaults.open') return undefined
@@ -1156,8 +1114,6 @@ describe('a failed open', () => {
 })
 
 describe('a failed open, with another on its way', () => {
-  // Retry takes the latest request's place, so offering it while a newer open
-  // is still saving buffers would cancel that open without a word.
   it('is not offered while the newer open saves, and returns if that one never reaches main', async () => {
     holi = installFakeHoli((op) => {
       if (op.path === 'vaults.open') throw new Error('locked')

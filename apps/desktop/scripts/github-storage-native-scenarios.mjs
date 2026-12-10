@@ -87,10 +87,6 @@ const digest = async (path) =>
     .update(await readFile(path))
     .digest('hex')
 
-/**
- * Run the isolated Linux keyring scenarios. Process creation and cleanup remain owned by
- * the entry runner; start/stop/electron are its supervised adapters and signal is run-wide.
- */
 export async function runGithubStorageScenarios({ root, start, stop, electron }) {
   assert.ok(root, 'isolated fixture root missing')
   const xdg = {

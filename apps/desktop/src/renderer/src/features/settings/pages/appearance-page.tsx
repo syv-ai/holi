@@ -1,4 +1,3 @@
-/** Appearance: how this machine's window looks (theme, glass). */
 import { VAULT_SETTING_DEFAULTS, type ColorScheme, type WindowGlass } from '@holi/shared'
 import { Switch } from '@/components/ui/switch'
 import { COLOR_SCHEMES } from '@/state/color-scheme'
@@ -51,7 +50,7 @@ export function AppearancePage() {
           onChange={(next) => void write('colorScheme', next)}
         />
       </SettingsFieldRow>
-      {/* The window is glass only on a Mac. */}
+      {}
       {isMac() ? (
         <SettingsFieldRow
           settingKey="windowGlass"

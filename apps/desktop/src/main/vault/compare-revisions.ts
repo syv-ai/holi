@@ -12,7 +12,6 @@ export type RevisionComparison =
   | { kind: 'text'; before: string; after: string }
   | { kind: 'unavailable'; reason: 'missing' | 'unsupported' | 'limit' | 'error' }
 
-/** Compare immutable snapshots without consulting refs, fetching, or recording seen state. */
 export async function compareRevisions(
   root: string,
   path: string,
@@ -67,7 +66,6 @@ async function git(
     killSignal: 'SIGKILL',
     env: { ...env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' },
   })
-  // Git may exit before consuming batch input; the process result remains authoritative.
   pending.child.stdin?.on('error', () => {})
   pending.child.stdin?.end(input)
   return pending
@@ -99,7 +97,6 @@ async function readEntry(
   let blobOid: string | undefined
   const segments = path.split('/')
   for (let index = 0; index < segments.length; index++) {
-    // Check each traversed tree explicitly: missing history is not an empty file or a command error.
     const treeInfo = (
       await git(
         root,

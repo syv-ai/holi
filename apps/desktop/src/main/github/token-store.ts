@@ -1,52 +1,17 @@
-/**
- * The GitHub token, on disk, encrypted by the OS keychain. The only file in the
- * app that knows a keychain exists.
- *
- * Two properties are load-bearing, and both are tested:
- *
- *   - **It never writes plaintext.** If the platform cannot encrypt, `write`
- *     throws rather than falling back: a fallback is how a token ends up in a
- *     readable file while every test still passes.
- *   - **A file it cannot read is a sign-out, not a crash.** Corrupt JSON, an
- *     envelope from a future version, a keychain re-keyed by an OS upgrade:
- *     all read as `null`, because "sign in again" is a recovery a user can
- *     perform and a bricked app is not.
- */
 import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import { renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
-/**
- * Everything sign-in produced, kept together and encrypted as one blob.
- *
- * The login and avatar are not secret; they are in here anyway because a second
- * plaintext file would exist only to leak them, and if the keychain cannot be
- * read the token is gone too — leaving nothing worth displaying.
- */
 export interface StoredAuth {
   token: string
-  /**
-   * GitHub's numeric account id, and the identity key. Never `login`: a login
-   * can be renamed by its owner and the freed name claimed by someone else, so
-   * a record keyed on it can silently come to mean a different person.
-   */
   accountId: number
   login: string
   name?: string
   avatarUrl?: string
-  /** What was actually granted, so a failure can name the missing scope
-   * instead of guessing at it. */
   scopes: string[]
 }
 
-/**
- * Electron `safeStorage`'s shape, exactly.
- *
- * Taken as an interface so this module — and every test of it — runs under
- * plain Node. Matching the shape rather than wrapping it means production
- * passes `safeStorage` straight through, and there is no adapter to drift.
- */
 export interface SafeStorageLike {
   isEncryptionAvailable(): boolean
   encryptString(plain: string): Buffer
@@ -54,10 +19,6 @@ export interface SafeStorageLike {
   getSelectedStorageBackend?(): string
 }
 
-/** The platform has no keychain to encrypt with. The message is advice — the
- * user can often fix this (install a keyring, unlock the login keychain) — so
- * it deserves its own type rather than a generic failure.
- */
 type TokenStoragePhase = 'availability' | 'encryption' | 'directory' | 'write' | 'replace'
 
 const BACKENDS = new Set([
@@ -69,7 +30,6 @@ const BACKENDS = new Set([
   'unknown',
 ])
 
-/** Safe, bounded diagnostics: never expose native error text or credential data. */
 class TokenStorageError extends Error {
   readonly phase: TokenStoragePhase
   readonly backend: string
@@ -103,18 +63,13 @@ class EncryptionUnavailableError extends TokenStorageError {
   }
 }
 
-/** The one format version we know how to read. Bump when the shape changes;
- * an unrecognised value reads as signed-out rather than as a guess. */
 const VERSION = 1
 
 interface Envelope {
   v: number
-  /** base64 of the ciphertext, so the file stays valid JSON and stays greppable
-   * as *not* containing a token. */
   data: string
 }
 
-/** A staged encrypted replacement: publish is synchronous, and discard cleans only its staging file. */
 export interface PreparedTokenWrite {
   publish(): void
   discard(): Promise<void>
@@ -176,7 +131,6 @@ export class TokenStore {
 
   async prepare(auth: StoredAuth): Promise<PreparedTokenWrite> {
     const backend = this.#backend()
-    // Never allow Electron's basic_text backend, even if it reports availability.
     if (backend === 'basic_text') throw new EncryptionUnavailableError(backend)
     try {
       if (!this.#storage.isEncryptionAvailable()) throw new EncryptionUnavailableError(backend)
@@ -198,8 +152,6 @@ export class TokenStore {
     } catch {
       throw new TokenStorageError('directory', backend)
     }
-    // Write-then-rename: a crash mid-write must not leave a truncated file that
-    // reads as a sign-out on next launch. The prior file remains until rename.
     const tmp = `${this.#file}.${randomUUID()}.tmp`
     let owned = false
     try {
@@ -237,8 +189,6 @@ export class TokenStore {
   }
 
   async clear(): Promise<void> {
-    // `force` because sign-out can be pressed twice, and the second press is
-    // not a failure.
     await rm(this.#file, { force: true })
   }
 }

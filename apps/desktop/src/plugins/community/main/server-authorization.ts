@@ -22,21 +22,17 @@ type ServerDeps = Pick<
   'store' | 'consent' | 'supervisor' | 'checks' | 'bridgeScript'
 >
 
-/** The server key: one per vault, plugin and file. */
 const serverKey = (root: string, id: string, path: string) => `${root}\0${id}\0${path}`
 
 export function serverKeyMatchesInstall(key: string, id: string): boolean {
   return key.split('\0')[1] === id
 }
 
-/** Authorize each server attempt from the current vault and publish only live leases. */
 export function serverAuthorization(
   deps: ServerDeps,
   { admit, ensureContext, signal }: AttachmentAdmission,
   catalog: { pluginEntries: ReadPluginEntries; listPlugins: typeof listPlugins },
 ) {
-  /** Each public lease drops only the supervisor reference its acquire took,
-   *  whatever has changed about the plugin since. */
   const leases = new Map<string, () => Promise<void>>()
 
   const acquire = async (ctx: CapabilityContext, path: string) => {
@@ -77,7 +73,6 @@ export function serverAuthorization(
         },
       }
     }
-    // Path canonicalization can yield past an attachment's stopAll sweep.
     const assertAdmission = (id: string) => {
       ensureContext(ctx)
       assertInstallLaunchable(deps.store, id)
@@ -95,14 +90,10 @@ export function serverAuthorization(
         authorizeSpawn: <T>(runSpawn: () => T) =>
           admit(async () => {
             assertSameGrant(await authorize())
-            // Spawn and publish the native join in the same turn as the final
-            // admission checks, with no intervening await.
             return runSpawn()
           }),
       }
       const ready = deps.supervisor.acquire(key, launchSpec, async (resume, retrySignal) => {
-        // EMPTY is only a drain receipt, not permission to start again. Box
-        // readiness: even a retry must pick its port outside this admission.
         const attempt = await admit(async () => {
           retrySignal.throwIfAborted()
           assertSameGrant(await authorize())
@@ -112,7 +103,6 @@ export function serverAuthorization(
       })
       return { id, assertSameGrant, ready }
     })
-    // Keep readiness outside the FIFO so a remove/update can stop this start.
     const acquired = await admitted.ready
     try {
       return await admit(async () => {
@@ -123,8 +113,6 @@ export function serverAuthorization(
         return { id: admitted.id, port: acquired.port, lease }
       })
     } catch (error) {
-      // Join the exact instance outside admission. An unknown drain keeps
-      // the supervisor row fenced and carries the denial as the first error.
       try {
         await acquired.release()
       } catch (cleanupError) {

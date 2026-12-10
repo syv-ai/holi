@@ -1,11 +1,3 @@
-/**
- * Branches: the status bar's picker (docs/features/status-bar.md) and sync
- * following the checked-out branch (docs/features/vaults-sync.md).
- *
- * Real git, as `git.test.ts` and `active-vault.test.ts`: a bare remote, our
- * clone and a teammate's. Nothing is mocked; what is under test is git's own
- * refusals and ref bookkeeping.
- */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { SETTINGS_FILE, taskClaim } from '@holi/shared'
@@ -30,7 +22,6 @@ async function waitFor(what: string, predicate: () => Promise<boolean> | boolean
     await sleep(25)
   }
 }
-/** See active-vault.test.ts: a fixture quiesces before it is watched. */
 const QUIESCE = 150
 
 const open: ActiveVault[] = []
@@ -41,8 +32,6 @@ afterAll(cleanupFixtures)
 
 const CLAIMS = async () => [{ ...taskClaim, plugin: 'tasks' }]
 
-/** A remote with `main` and a published `topic`, our clone (on main, with no
- *  local `topic`) and a teammate's. */
 async function rigRepos() {
   const origin = await makeRemote()
   const teammate = await makeClone(origin, 'teammate')
@@ -70,7 +59,6 @@ async function rigVault() {
       if (paths === null) committed++
     },
     activity: log.write,
-    // The loops are off; each test drives sync itself.
     timings: {
       commitQuietMs: 60_000,
       pushQuietMs: 60_000,
@@ -94,8 +82,6 @@ describe('branches()', () => {
     expect(list.current).toBe('main')
     expect(list.local).toContainEqual({ name: 'main', upstream: 'origin/main' })
     expect(list.local).toContainEqual({ name: 'local-only', upstream: null })
-    // `topic` is on origin and not here; `main` is here, so not listed twice;
-    // `origin/HEAD` is a pointer, not a branch.
     expect(list.remote).toEqual([{ name: 'topic' }])
   })
 
@@ -166,7 +152,7 @@ describe('switchBranch()', () => {
     await plainGit(teammate, ['push', 'origin', 'main'])
     await commitFile(dir, 'README.md', '# Ours\n')
     await plainGit(dir, ['fetch', 'origin'])
-    await plainGit(dir, ['merge', 'origin/main']).catch(() => {}) // conflicts
+    await plainGit(dir, ['merge', 'origin/main']).catch(() => {})
     await expect(openRepo(dir).switchBranch('topic')).rejects.toThrow(/merge is in progress/)
   })
 })
@@ -177,14 +163,12 @@ describe('sync follows the checked-out branch', () => {
     const repo = openRepo(dir)
     await repo.switchBranch('feat/new', { create: true })
     await commitFile(dir, 'new.md', 'new\n')
-    // Unpushed work on a branch with no upstream still counts as ahead.
     expect((await repo.status()).ahead).toBe(1)
 
     expect(await repo.push()).toEqual({ kind: 'pushed', commits: 1, branch: 'feat/new' })
     expect(await plainGit(dir, ['rev-parse', '--abbrev-ref', 'feat/new@{upstream}'])).toBe(
       'origin/feat/new',
     )
-    // main on the remote did not move.
     const check = await makeClone(origin, 'check')
     expect(await readFile(join(check, 'new.md'), 'utf8').catch(() => null)).toBeNull()
     expect((await repo.status()).ahead).toBe(0)
@@ -212,7 +196,6 @@ describe('ActiveVault.switchBranch', () => {
     await active.switchBranch('topic')
 
     expect(await head(dir)).toBe('topic')
-    // The draft was committed on main, so it is not in topic's tree.
     expect(await plainGit(dir, ['ls-tree', '--name-only', 'main'])).toContain('draft.md')
     expect(await readFile(join(dir, 'draft.md'), 'utf8').catch(() => null)).toBeNull()
     expect(lines()).toContain(
@@ -264,10 +247,7 @@ describe('ActiveVault.switchBranch', () => {
   })
 
   it('refuses a dirty tree autosave would not commit', async () => {
-    // An oversized file is held back by the size gate, so the tree stays
-    // dirty after the settle commit, and git would carry it to the new branch.
     const { dir, active } = await rigVault()
-    // Seeded vaults ignore machine-local files such as the held-back list.
     await writeFile(join(dir, '.gitignore'), '*.local.*\n', 'utf8')
     await mkdir(dirname(join(dir, SETTINGS_FILE)), { recursive: true })
     await writeFile(join(dir, SETTINGS_FILE), '{"maxCommittedFileBytes": 1024}', 'utf8')
@@ -275,7 +255,6 @@ describe('ActiveVault.switchBranch', () => {
 
     await expect(active.switchBranch('topic')).rejects.toThrow(/1 file is not committed/)
     expect(await head(dir)).toBe('main')
-    // The settle commit still took what it could.
     expect(await plainGit(dir, ['ls-tree', '-r', '--name-only', 'HEAD'])).toContain(SETTINGS_FILE)
   })
 

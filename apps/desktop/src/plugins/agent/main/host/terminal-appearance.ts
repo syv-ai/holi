@@ -41,7 +41,6 @@ function indexedColor(appearance: TerminalAppearance, index: number): string | n
   return `#${gray.toString(16).padStart(2, '0').repeat(3)}`
 }
 
-/** PTY-side appearance handling: terminal replies bypass user-input hooks. */
 export class TerminalAppearanceProtocol {
   private pending = ''
   private subscribed = false
@@ -99,7 +98,6 @@ export class TerminalAppearanceProtocol {
         }
         cursor = end + terminator.length
       } else if ('PX^_'.includes(kind!)) {
-        // DCS/SOS/PM/APC bodies are strings, not nested terminal commands.
         const end = this.pending.indexOf('\x1b\\', start + 2)
         if (end < 0) {
           cursor = start
@@ -112,8 +110,6 @@ export class TerminalAppearanceProtocol {
     }
     this.pending = this.pending.slice(cursor)
     if (this.pending.length > 8192) {
-      // Keep the string introducer until its terminator rather than parsing
-      // an escape-looking suffix of an oversized control string as a command.
       const kind = this.pending[1]
       this.pending = kind && ']PX^_'.includes(kind) ? `\x1b${kind}${this.pending.slice(-1)}` : ''
     }

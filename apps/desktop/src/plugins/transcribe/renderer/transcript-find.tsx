@@ -1,11 +1,3 @@
-/**
- * Find in a meeting's transcript, and replace what the speech model
- * misheard: the search finds lines with the words in any case (or the
- * speaker), and, opened, Replace corrects the first line it is in and
- * Replace all every line (`meeting.segment.replace`). Each changed line is a
- * correction, as one typed into the line is: quoted where it is cited, and
- * told to the scribe.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Replace, Search } from 'lucide-react'
 import { useState } from 'react'
@@ -28,9 +20,7 @@ export function TranscriptFind({
   meetingId: string
   query: string
   onQuery: (query: string) => void
-  /** How many lines the search finds. */
   matches: number
-  /** What sits at the row's end, such as Copy transcript. */
   actions?: React.ReactNode
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)

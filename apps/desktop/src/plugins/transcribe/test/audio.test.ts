@@ -78,7 +78,6 @@ describe('Resampler', () => {
   it.each([48_000, 44_100])('keeps a 1 kHz sine at %i Hz in time and in level', (from) => {
     const out = resampleAll(sine(from, 1, 1000), from, 16_000)
     const want = sine(16_000, 1, 1000)
-    // Away from the edges, where the filter sees silence beyond the signal.
     let worst = 0
     for (let i = 200; i < out.length - 200; i++)
       worst = Math.max(worst, Math.abs(out[i]! - want[i]!))
@@ -128,7 +127,6 @@ describe('rms and loudness', () => {
 })
 
 describe('the PCM tap worklet', () => {
-  /** Runs the worklet source against stand-ins for the AudioWorklet globals. */
   function load(): {
     tap: { process: (inputs: Float32Array[][]) => boolean; receive: (data: unknown) => void }
     posted: TapMessage[]

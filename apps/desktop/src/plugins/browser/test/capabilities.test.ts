@@ -1,8 +1,3 @@
-/**
- * `holi browser` and the tab's own controls (docs/features/browser.md): the
- * tab a verb means, what the agent is told, and what is refused. The pages
- * are a fake: Electron's are `pages.ts`.
- */
 import { describe, expect, it, vi } from 'vitest'
 import {
   createCapabilityRegistry,

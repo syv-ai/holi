@@ -2,8 +2,6 @@ import Module from 'node:module'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveBundledWindowsNode } from '../src/main/windows-node-runtime'
 
-// Vitest provides a module-local require. Intercept its resolution (and
-// createRequire's) at the Node loader, without installing the optional package.
 const loader = Module as typeof Module & {
   _resolveFilename(request: string, ...args: unknown[]): string
 }

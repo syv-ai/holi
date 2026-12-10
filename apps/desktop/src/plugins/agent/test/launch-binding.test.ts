@@ -10,7 +10,6 @@ import { PRESETS } from '../main/harness/record'
 
 const ownedDirectories: string[] = []
 afterEach(() => vi.unstubAllEnvs())
-// The activation rig joins child drainage in afterEach before directories vanish.
 afterAll(async () => {
   await Promise.all(
     ownedDirectories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
@@ -24,7 +23,6 @@ async function ownedDirectory(prefix: string) {
 }
 
 function hostileInheritedEnv(userData: string) {
-  // Keep host executables (git and the native process supervisor) available.
   vi.stubEnv(
     'PATH',
     [join(userData, 'wrong-bin'), process.env.PATH].filter(Boolean).join(delimiter),
@@ -36,8 +34,6 @@ async function fixture() {
   const userData = await ownedDirectory('holi-launch-binding-')
   const bins = { [A]: join(userData, 'commands-a'), [B]: join(userData, 'commands-b') }
   for (const bin of Object.values(bins)) await mkdir(bin)
-  // Model the prepared-bin contract at the plugin seam, without knowing core's
-  // descriptor or token layout. All agent activation and launch code is real.
   const result = await rig(userData, undefined, true, {
     retainedContexts: true,
     context: (ctx) => {
@@ -123,15 +119,12 @@ it('binds retained activation terminals and regenerated background settings afte
       await readFile(join(launched.env.CLAUDE_CONFIG_DIR!, 'settings.json'), 'utf8'),
     )
     binding(settings.env, bins[remote])
-    // A later configure must repair stale settings without dropping other keys.
     await writeFile(
       join(launched.env.CLAUDE_CONFIG_DIR!, 'settings.json'),
       JSON.stringify({
         env: { ...presetEnv, PATH: '/stale', HOLI_BIN: '/wrong/holi', EXTRA: 'kept' },
       }),
     )
-    // Opening another terminal reuses the existing activation's config; use the
-    // provider's public configure interface to model the later regeneration.
     await claudeProvider({
       userData,
       holiBin: () => join(bins[remote], 'holi'),
@@ -286,7 +279,6 @@ it.skipIf(process.platform === 'win32')(
     await writeFile(join(commands, 'community-probe'), '#!/bin/sh\nprintf "community"\n', {
       mode: 0o755,
     })
-    // Even a community command with the trusted name cannot replace our CLI.
     await writeFile(join(commands, 'holi'), '#!/bin/sh\nprintf "foreign"\n', { mode: 0o755 })
     const provider = claudeProvider({
       userData,
@@ -300,7 +292,6 @@ it.skipIf(process.platform === 'win32')(
     for (let attempt = 0; attempt < 2; attempt++) {
       const settings = JSON.parse(await readFile(settingsPath, 'utf8'))
       binding(settings.env, bin)
-      // Settings override the spawn environment: use only the stamped env here.
       for (const [command, answer] of [
         ['holi', 'own-vault'],
         ['community-probe', 'community'],

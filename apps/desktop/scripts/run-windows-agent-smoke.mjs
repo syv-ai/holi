@@ -173,7 +173,7 @@ try {
   } finally {
     if (!exited && child.pid !== undefined) {
       try {
-        child.kill('SIGKILL') // The exact Electron ChildProcess, not a rediscovered PID.
+        child.kill('SIGKILL')
         await within('Dependency Electron fallback exit', exit, 8_000)
       } catch (error) {
         failures.add(error)
@@ -181,7 +181,7 @@ try {
     }
     child.stdout.destroy()
     child.stderr.destroy()
-    child.unref() // A failed fallback must not hang the runner after reporting the failure.
+    child.unref()
   }
 } catch (error) {
   failures.add(error)

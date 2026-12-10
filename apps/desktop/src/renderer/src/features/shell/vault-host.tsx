@@ -1,11 +1,3 @@
-/**
- * The app, once someone is signed in: what keeps a vault alive (opening it in
- * main, settings that follow the disk, the clock), the shell
- * (`app-shell.tsx`, adapted from ReUI's app-shell-21 block) and the two flows
- * that leave the open vault, switching and adding one, which ask first when
- * leaving would stop something.
- *
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useState } from 'react'
 import { AppShell } from '@/features/shell/app-shell'
@@ -37,29 +29,21 @@ export function VaultHost() {
   useVaultMembers()
   usePlanningFiles()
 
-  // Keep `nowAtom` on the current minute (see `state/clock.ts`).
   const tickNow = useSetAtom(tickNowAtom)
   useEffect(() => {
     const id = setInterval(() => tickNow(), 30_000)
     return () => clearInterval(id)
   }, [tickNow])
 
-  // Open each selected vault once. Document intents and recovery also own
-  // opens, so their attempts live in vault state, not a shell-local ref.
   useEffect(() => {
     if (!activeRemote || openAttempted) return
-    // Landed: main may send the opens it held for a window that had not
-    // (a clicked reminder, `holi docs open`, a Holi link).
     void openVault(activeRemote)
       .then((landed) => {
         if (landed) window.holi.vault.openReady()
       })
-      // The views show why (`vaultOpenFailureAtom`); this is for the log.
       .catch((error: unknown) => console.error('[vault] open failed:', error))
   }, [activeRemote, activeRemoteRevision, openAttempted, openVault])
 
-  /** Adding a vault opens it, leaving this one as a switch does. Asked at the
-   *  trigger, before someone names a repo and waits for a clone. */
   const addVault = () => setShowAdd(true)
 
   return (

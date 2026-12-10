@@ -4,8 +4,6 @@ import { activeRemoteAtom } from '@/plugin-api'
 import { holiCap, type HoliFiles } from './holis-cap'
 import { holisEpochAtom, type HoliSummary } from './state'
 
-/** Its soul and memory as read, and what is on disk when a save found a run
- *  had written since. */
 export function useFiles(holi: HoliSummary) {
   const remote = useAtomValue(activeRemoteAtom)
   const epoch = useAtomValue(holisEpochAtom)

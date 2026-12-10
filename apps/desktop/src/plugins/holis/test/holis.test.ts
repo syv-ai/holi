@@ -1,16 +1,3 @@
-/**
- * Holis: a vault folder says who the agent is (its soul) and what it may do;
- * a person sends it a document, or an automation runs it, once this machine
- * approved exactly what it says now. Its memory is notes its runs keep.
- *
- * The cases that would catch a real bug: a Holi never runs unapproved or
- * changed (a pull or the agent can write its files, its soul included),
- * approval is the person's act at the UI door, a send carries the Holi's rules,
- * soul and memory and names the document, it takes only the documents it
- * accepts, a report lands on the run it is about, the memory commands keep
- * their file's shape, and the page's saves refuse to write over a run's. The
- * grammar is `packages/shared`'s tests.
- */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -173,7 +160,6 @@ describe('sending a document', () => {
     expect(run.system).toContain('<memory>')
     expect(run.system).toContain('Prices in DKK')
     expect(run.system).toContain('holi holis report proposal')
-    // The name is a label anyone may change: never what the run reads.
     expect(run.system).not.toContain('Proposal`')
     expect((await holis.list(vault()))[0]!.runs).toEqual([
       { jobId: 'job1', at: today.toISOString(), path: 'kunder/nordlys.md' },

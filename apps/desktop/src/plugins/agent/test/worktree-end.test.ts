@@ -1,7 +1,3 @@
-/**
- * Where a turn ends while the vault is paused: the working tree, written as a
- * tree object without touching the real index.
- */
 import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -44,7 +40,6 @@ describe('worktreeEnd', () => {
     expect(await runGit(root, ['show', `${end}:note.md`])).toBe('two')
     const changed = await runGit(root, ['diff', '--name-only', `HEAD..${end}`])
     expect(changed.split('\n').sort()).toEqual(['new.md', 'note.md'])
-    // Nothing staged, and the new file still untracked.
     expect(await runGit(root, ['diff', '--cached', '--name-only'])).toBe('')
     expect(await runGit(root, ['ls-files', '--others', '--exclude-standard'])).toBe('new.md')
   })
@@ -61,9 +56,6 @@ describe('worktreeEnd', () => {
     const indexStat = await stat(index)
     const noteMtimeMs = indexedFile.mtimeMs
 
-    // Make the file's cached timestamp later than the index timestamp. The
-    // edit then preserves that cached timestamp, triggering Git's racy check
-    // on the real index but not on a freshly copied index.
     await utimes(index, indexStat.atime, noteMtimeMs / 1000 - 1)
     await writeFile(note, 'two\n')
     await utimes(note, indexedFile.atime, noteMtimeMs / 1000)
@@ -75,8 +67,6 @@ describe('worktreeEnd', () => {
     expect(await readFile(index)).toEqual(realIndex)
     expect((await stat(index)).mtimeMs).toBe(realIndexMtime)
 
-    // Another same-size edit must also survive without refreshing the real
-    // index's stale stat cache.
     await writeFile(note, 'six\n')
     await utimes(note, indexedFile.atime, noteMtimeMs / 1000)
     const second = await worktreeEnd(root)
@@ -96,8 +86,6 @@ describe('worktreeEnd', () => {
     const index = join(root, '.git/index')
     const indexStat = await stat(index)
     const noteMtimeMs = indexedFile.mtimeMs
-    // Keep a sub-millisecond source time just before the cached file time.
-    // Restoring the scratch index must not round it past that file time.
     await utimes(index, indexStat.atime, noteMtimeMs / 1000 - 0.00025)
     expect((await stat(index, { bigint: true })).mtimeNs % 1_000_000n).not.toBe(0n)
     await writeFile(note, 'two\n')

@@ -4,7 +4,6 @@ import { recordCredentialCommand } from './credential-log.mjs'
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 
-/** Own a fresh simctl device by its exact identity even if create loses its stdout. */
 export function ownCredentialSimulator({ name, runtime, deviceType, command, cleanupCommand }) {
   let attempted = false
   let observed = false
@@ -53,7 +52,6 @@ export function ownCredentialSimulator({ name, runtime, deviceType, command, cle
     async create() {
       assert.ok(!attempted, 'Simulator creation already attempted')
       assert.equal(identify(await list(command)).status, 'absent', 'Simulator name already in use')
-      // simctl can lose its client after CoreSimulator accepts the create request.
       attempted = true
       const id = await command('xcrun', ['simctl', 'create', name, deviceType, runtime], {
         timeout: 60_000,
@@ -77,8 +75,6 @@ export function ownCredentialSimulator({ name, runtime, deviceType, command, cle
       if (!attempted) return result('not-attempted')
       try {
         let match = identify(await reconcile())
-        // After a lost create response, allow the service to finish publishing the
-        // device. No visible match in this window is uncertainty, not proof.
         for (let i = 0; !observed && match.status === 'absent' && i < 10; i++) {
           await sleep(500)
           match = identify(await reconcile())

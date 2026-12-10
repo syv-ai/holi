@@ -1,22 +1,3 @@
-/**
- * Captures a meeting in the renderer as stereo chunks for the transcribe
- * plugin's main side: the microphone on the left, the computer's sound on the
- * right (a silent channel when one is off), 16 kHz, each chunk a 16-bit WAV
- * cut at a pause (`chunker.ts`). Main mixes it down for speech recognition and
- * tells Me from Them by which side is louder.
- *
- * The computer's sound is a share of the main screen whose audio main answers
- * as `loopback` (`setDisplayMediaRequestHandler` in main's `index.ts`); the
- * share's video is never used. If the system refuses it, capture goes on with the microphone,
- * and the other way round; only when neither can be had does it fail. A source
- * that ends midway (a headset unplugged) leaves its side silent and the rest
- * running.
- *
- * Raw samples come from an AudioWorklet (`pcm-tap.ts`); resampling, cutting
- * and encoding happen here, a block at a time, and a chunk's memory is let go
- * once it has been handed on, so a long meeting does not grow the page.
- */
-
 import type { Capture, CaptureOptions } from '../../shared/meeting'
 import { Chunker, type ClosedChunk } from './chunker'
 import { PCM_TAP, PCM_TAP_SOURCE, type TapMessage } from './pcm-tap'
@@ -25,12 +6,9 @@ import { loudness } from './rms'
 import { encodeWav } from './wav'
 
 const RATE = 16_000
-/** Frames (20 ms each) per level report: about 25 a second. */
 const LEVEL_FRAMES = 2
-/** How long `stop` waits for the worklet's last samples. */
 const FLUSH_WAIT_MS = 500
 
-/** Why the computer's sound could not be had, almost always, in words the person can act on. */
 const NO_SCREEN =
   'Holi may not record the computer’s sound. On a Mac, allow Holi under System Settings › ' +
   'Privacy & Security › Screen & System Audio Recording, then restart Holi'
@@ -49,7 +27,6 @@ async function systemAudio(): Promise<MediaStream> {
     stopTracks(share)
     throw new Error('no system audio was shared')
   }
-  // The video is only the ticket to the audio: ask it to idle.
   for (const track of share.getVideoTracks()) {
     void track.applyConstraints({ frameRate: 1 }).catch(() => {})
   }
@@ -98,7 +75,6 @@ export async function startCapture(options: CaptureOptions): Promise<Capture> {
     } finally {
       URL.revokeObjectURL(url)
     }
-    // Each merger input is one channel: left the mic, right the computer.
     const merger = context.createChannelMerger(2)
     if (mic) context.createMediaStreamSource(mic).connect(merger, 0, 0)
     if (system) {
@@ -114,7 +90,6 @@ export async function startCapture(options: CaptureOptions): Promise<Capture> {
       channelInterpretation: 'discrete',
     })
     merger.connect(tap)
-    // The tap outputs silence; reaching the destination keeps the graph pulling it.
     tap.connect(context.destination)
 
     const left = new Resampler(context.sampleRate, RATE)
@@ -156,7 +131,6 @@ export async function startCapture(options: CaptureOptions): Promise<Capture> {
       problems,
       stop() {
         stopping ??= (async () => {
-          // The worklet's last block, then its 'flushed' (messages arrive in order).
           await new Promise<void>((done) => {
             flushed = done
             setTimeout(done, FLUSH_WAIT_MS)

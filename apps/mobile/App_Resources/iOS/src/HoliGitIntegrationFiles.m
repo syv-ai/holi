@@ -79,7 +79,6 @@ static BOOL HGIValidState(id state) {
   git_oid oid;
   return (mode == 33188 || mode == 33261) && git_oid_fromstr(&oid, [state[@"oid"] UTF8String]) == 0;
 }
-// A directory is reported separately, never mistaken for absent file bytes.
 static id HGIReadFileState(int directory, NSString *name, struct stat *identity, NSData **contents, NSError **error) {
   struct stat named, opened, final;
   if (fstatat(directory, name.fileSystemRepresentation, &named, AT_SYMLINK_NOFOLLOW)) {
@@ -394,8 +393,6 @@ static NSString *HGIAncestor(NSString *path, NSArray *changes, BOOL newFile) {
       return c[@"path"];
   return nil;
 }
-// Every retained parent is checked against its live chain AND its durable witness.
-// Traversal never creates directories and never follows symlinks.
 static int HGIParent(HoliGitIntegrationJournal *journal, NSString *path,
                      NSMutableDictionary *directories, BOOL capture, NSString **leaf,
                      NSError **error) {
@@ -488,8 +485,6 @@ static BOOL HGIPlan(HoliGitIntegrationJournal *journal, NSArray *changes, NSErro
              (c[@"new"] != NSNull.null && other[@"new"] != NSNull.null)))
           return HGIFail(error, EINVAL, @"Plan contains overlapping file images");
       }
-  // Budget the largest possible witness set before touching working files.
-  // Journal's bound is deliberately larger than this conservative expansion.
   NSData *encoded = [NSJSONSerialization dataWithJSONObject:changes options:0 error:error];
   return encoded && encoded.length <= 32768
              ? YES
@@ -523,7 +518,6 @@ static BOOL HGISourceStatus(HoliGitIntegrationJournal *journal, NSDictionary *c,
   } else if (errno != ENOENT)
     return HGIFail(error, errno, @"Cannot inspect publication source");
   else if (w[@"scratchIdentity"]) {
-    // No second inode may ever be generated after the claimed source vanished.
     if (![w[@"consumeIntent"] boolValue] && ![w[@"scratchCleaned"] boolValue])
       return HGIFail(error, EPERM, @"Unconsumed publication source disappeared");
     if (![w[@"scratchCleaned"] boolValue])
@@ -531,9 +525,6 @@ static BOOL HGISourceStatus(HoliGitIntegrationJournal *journal, NSDictionary *c,
   }
   return YES;
 }
-// Inventory a directory-to-file replacement using entry metadata only. Never
-// open a leaf for its bytes: even one unknown descendant refuses the entire
-// transition before any tracked inode can be displaced.
 static BOOL HGIReplacementInventory(HoliGitIntegrationJournal *journal, NSString *path,
                                     int parent, NSString *leaf, NSArray *changes,
                                     NSMutableDictionary *dirs, BOOL capture, NSError **error) {
@@ -594,7 +585,7 @@ static BOOL HGIPreflightEntryMetadata(HoliGitIntegrationJournal *journal, NSArra
     NSString *path = c[@"path"], *leaf = nil;
     int parent = HGIParent(journal, path, dirs, capture, &leaf, error);
     if (parent < 0) {
-      if (errno == ENOENT || errno == ENOTDIR) continue; // replay is witnessed below
+      if (errno == ENOENT || errno == ENOTDIR) continue;
       return NO;
     }
     struct stat st;
@@ -616,7 +607,6 @@ static BOOL HGIPreflightEntryMetadata(HoliGitIntegrationJournal *journal, NSArra
       ok = w && [w[@"displaced"] boolValue] && dirs[path] &&
            ![dirs[path][@"original"] boolValue] && HGIMatches(st, dirs[path][@"identity"]);
     } else {
-      // An untracked/replaced leaf is refused without hashing its contents.
       id owner = [w[@"displaced"] boolValue] || c[@"old"] == NSNull.null
                      ? w[@"scratchIdentity"] : w[@"oldIdentity"];
       BOOL authorized = c[@"old"] != NSNull.null || [w[@"consumeIntent"] boolValue];
@@ -639,8 +629,6 @@ BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,
                       *files = [p[@"files"] mutableCopy] ?: [NSMutableDictionary dictionary],
                       *dirs =
                           [p[@"fileDirectories"] mutableCopy] ?: [NSMutableDictionary dictionary];
-  // Materialize a conservative upper bound, including every parent which
-  // could be created later. Reject expansion before the first live mutation.
   NSMutableDictionary *budgetFiles = [files mutableCopy], *budgetDirs = [dirs mutableCopy];
   NSDictionary *identity = @{@"dev" : @(ULLONG_MAX), @"ino" : @(ULLONG_MAX), @"type" : @(S_IFREG)};
   for (NSDictionary *c in changes) {
@@ -704,12 +692,8 @@ BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,
                                                             error:error];
   if (!manifestBytes || manifestBytes.length > 8 * 1024 * 1024)
     return HGIFail(error, EFBIG, @"Plan expansion exceeds durable manifest budget");
-  // Inspect the entire replacement inventory before reading any leaf bytes.
-  // Capture nested directory identities too, so cleanup never adopts a new name.
   if (!HGIPreflightEntryMetadata(journal, changes, files, dirs,
                                  ![p[@"filesPrepared"] boolValue], error)) return NO;
-  // Capture all original parent chains before any displacement, including the
-  // directory leaf of a directory-to-file transition.
   for (NSDictionary *c in changes) {
     NSString *path = c[@"path"], *leaf = nil;
     NSMutableDictionary *w = [files[path] mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -757,8 +741,6 @@ BOOL HGIPreflightIntegrationFiles(HoliGitIntegrationJournal *journal,
                        @"Immutable publication image is unavailable or does not match the plan");
     }
   }
-  // Validate ownership, not just bytes/absence. A published ancestor file may
-  // hide a completed descendant deletion, but cannot authorize a new deletion.
   for (NSDictionary *c in changes) {
     if ([c[@"old"] isEqual:c[@"new"]])
       continue;
@@ -849,7 +831,6 @@ static BOOL HGIWriteScratch(HoliGitIntegrationJournal *journal, NSDictionary *c,
                : HGIFail(error, EPERM, @"Ready publication source was changed");
   }
   if (observer) observer(@"scratch-claimed", path);
-  // Only an unready, durably claimed single-link inode may be reconstructed.
   BOOL ok = [journal validateFence:error] &&
             fstatat(journal.transactionFD, scratch.fileSystemRepresentation, &named,
                     AT_SYMLINK_NOFOLLOW) == 0 &&
@@ -916,8 +897,6 @@ static BOOL HGIEnsureParents(HoliGitIntegrationJournal *journal, NSString *path,
       close(parent);
       return HGIFail(error, EBUSY, @"Known publication directory disappeared");
     }
-    // A previous mkdir without a recorded inode is ambiguous if a name exists;
-    // the exists branch above refuses it instead of adopting it.
     dw = [@{@"createIntent" : @YES} mutableCopy];
     dirs[prefix] = dw;
     if (!HGIStore(journal, progress, files, dirs, error) ||
@@ -1024,7 +1003,7 @@ BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journal, NSArray<NSDict
       observer(@"entry-start", path);
     NSMutableDictionary *w = [files[path] mutableCopy];
     if ([w[@"scratchConsumed"] boolValue])
-      continue; // preflight verified the exact installed inode and image
+      continue;
     if (c[@"new"] != NSNull.null && !HGIWriteScratch(journal, c, progress, files, dirs, observer, error))
       return NO;
     w = [files[path] mutableCopy];
@@ -1040,8 +1019,6 @@ BOOL HGIApplyIntegrationFiles(HoliGitIntegrationJournal *journal, NSArray<NSDict
         close(parent);
         return HGIFail(error, EBUSY, @"Old image changed before displacement");
       }
-      // The exact old inode and intent are durable before rename. An exit after
-      // rename but before the displaced flag can be recovered from the slot.
       w[@"displaceIntent"] = @YES;
       files[path] = w;
       if (!HGIStore(journal, progress, files, dirs, error) ||
@@ -1160,8 +1137,6 @@ BOOL HGICleanupIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **er
   NSMutableDictionary *files = [progress[@"files"] mutableCopy] ?: [NSMutableDictionary dictionary],
                       *dirs = [progress[@"fileDirectories"] mutableCopy]
                                   ?: [NSMutableDictionary dictionary];
-  // Cleanup deliberately never inspects or modifies working files. They may
-  // already contain post-commit edits, deletions or structural replacements.
   for (NSDictionary *c in changes) {
     NSString *path = c[@"path"];
     NSMutableDictionary *w = [files[path] mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -1179,8 +1154,6 @@ BOOL HGICleanupIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **er
                     AT_SYMLINK_NOFOLLOW)) {
           if (errno != ENOENT)
             return HGIFail(error, errno, @"Cannot inspect consumed source cleanup");
-          // Cleanup needs no claim about the current working destination. The
-          // pre-install intent and missing source prohibit any reconstruction.
           w[@"scratchConsumed"] = @YES;
           files[path] = w;
           if (!HGIStore(journal, progress, files, dirs, error))
@@ -1243,7 +1216,6 @@ BOOL HGICleanupIntegrationFiles(HoliGitIntegrationJournal *journal, NSError **er
         return NO;
     }
   }
-  // Immutable artifacts, manifest slots and the lease belong only to Journal.
   return [journal validateFence:error];
 }
 

@@ -1,5 +1,3 @@
-# Publish stable releases for new versions and dev prereleases for every main
-# commit (docs/features/updates.md).
 name: Release
 
 on:
@@ -19,8 +17,6 @@ on:
         required: false
 
 concurrency:
-  # Serialize reruns of the same commit, but never discard a later push while
-  # an earlier release is still building.
   group: release-${{ github.sha }}
   cancel-in-progress: false
 
@@ -47,7 +43,6 @@ jobs:
 
   build-mac:
     needs: version
-    # workflow_dispatch can run on any branch; only main publishes.
     if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
     runs-on: macos-latest
     steps:
@@ -55,9 +50,6 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      # electron-builder rebuilds node-pty for Electron, signs with the
-      # Developer ID certificate in CSC_LINK, and notarizes and staples the app
-      # before it makes the dmg and zip.
       - name: Package, sign and notarize
         working-directory: apps/desktop
         run: pnpm exec electron-builder --mac --arm64 --publish never
@@ -94,9 +86,6 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      # Unsigned: Linux has no platform signature for the updater to check.
-      # electron-builder rebuilds node-pty for Electron before the deb and
-      # AppImage.
       - name: Package
         working-directory: apps/desktop
         run: pnpm exec electron-builder --linux --x64 --publish never
@@ -122,8 +111,6 @@ jobs:
 
       - uses: ./.github/actions/setup
 
-      # Unsigned Windows builds can trigger SmartScreen on first install.
-      # Keep the dev build's native prebuild: node-pty is already Electron-ready.
       - name: Package
         working-directory: apps/desktop
         run: pnpm exec electron-builder --win nsis --x64 --publish never --config.npmRebuild=false
@@ -338,8 +325,6 @@ jobs:
 
   release:
     needs: [version, build-mac, build-linux, build-windows]
-    # Two commits with the same bumped version can build concurrently. Only
-    # one may create the stable tag; a later run observes it and stops.
     if: inputs.mode != 'connection-test'
     concurrency:
       group: stable-${{ needs.version.outputs.tag }}

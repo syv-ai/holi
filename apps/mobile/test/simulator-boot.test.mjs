@@ -23,8 +23,6 @@ const simulator = '11111111-1111-4111-8111-111111111111'
 const readEvents = async (root, name) =>
   (await readFile(join(root, name), 'utf8')).trim().split('\n').map(JSON.parse)
 
-// Projection and ordering cross the public command seam without paying for a host
-// process per probe. The real spawn/deadline/reaping adapter is exercised separately.
 function adapter(events, root, mode, onHang) {
   return async (exe, args, options) => {
     const action = args[0] === 'simctl' ? args[1] : exe
@@ -93,7 +91,6 @@ function adapter(events, root, mode, onHang) {
         eventMessage: `Device ${simulator} boot failed NSCocoaErrorDomain Code=4099 token=SECRET /Users/private/account`,
         messageType: 'Error',
       }
-      // Neither another device nor another process may enter the owned evidence.
       emit(
         JSON.stringify({
           ...entry,
@@ -122,8 +119,6 @@ for (const mode of ['failure', 'diagnostic-error', 'hang']) {
       probeStarted = resolve
     })
     const command = adapter(events, root, mode, probeStarted)
-    // Keep the diagnostic deadline independent of CI scheduling. Only the hang
-    // case advances it, after the probe has installed its abort listener.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     try {
       const rejected = assert.rejects(
@@ -295,11 +290,9 @@ test('process adapter caps noisy stdout, streams both pipes, and reaps a TERM-re
           reject(new Error(`Command closed before readiness (${code}, ${signal})`))
       })
     })
-    // The child's PID output is the readiness handshake; only then advance timers.
     await Promise.race([childReady, endedBeforeReady])
     vi.advanceTimersByTime(150)
     await timedOut
-    // runCommand's kill-grace callback can settle before the OS reaps the process.
     await childClosed
   } finally {
     vi.useRealTimers()

@@ -1,48 +1,15 @@
-/**
- * What wakes a scheduled agent besides the clock: a schedule file's `on:`
- * (docs/features/scheduled-agents.md, Triggers), and the events the vault's
- * plugins tell each other so a trigger can fire.
- *
- * ```yaml
- * on:
- *   - file: inbox/**            # a file added under inbox/
- *   - file: clients/*\/brief.md
- *     changed: true             # added or changed
- *   - task: overdue             # an open task's due moment has passed
- *   - task: due
- *     before: 60                # an hour before an open task is due
- *   - calendar: 30              # 30 minutes before each timed event
- *   - mail: 'from:@acme.com'    # a new mail in a thread the query finds
- * ```
- *
- * **An event never carries third-party text.** What reaches a run is the one
- * line Holi adds, which the trigger router builds from an event's structured
- * fields (source, kind, identifiers), each quoted; no source writes any of it
- * as text. The run reads the content itself, through `holi` commands.
- *
- * Pure and browser-safe: the settings tab reads `on:` the way main runs it.
- */
-
 export type TriggerSource = 'file' | 'task' | 'calendar' | 'mail'
 
 export type Trigger =
-  /** A file under `glob` added, or with `changed` also changed. */
   | { source: 'file'; glob: string; changed: boolean }
-  /** `due`: `before` minutes before an open task is due. `overdue`: once its
-   *  due moment has passed. */
   | { source: 'task'; when: 'due' | 'overdue'; before: number }
-  /** `before` minutes before each timed event on the vault's calendars. */
   | { source: 'calendar'; before: number; account?: string }
-  /** A new message, not one of yours, in a thread the Gmail `query` finds. */
   | { source: 'mail'; query: string; account?: string }
 
-/** The longest lead a trigger may name: a day. The sources publish no
- *  further ahead. */
 export const MAX_TRIGGER_LEAD_MINUTES = 24 * 60
 
 export type TriggersParse = { ok: true; triggers: Trigger[] } | { ok: false; error: string }
 
-/** One line of text fit for an identifier: no line breaks, not empty. */
 const oneLine = (v: unknown): v is string =>
   typeof v === 'string' && v.trim() !== '' && !/[\n\r]/.test(v)
 const validAccount = (v: unknown): v is string => oneLine(v) && !/[\u0000-\u001f\u007f]/.test(v)
@@ -116,9 +83,6 @@ function parseOne(raw: unknown): Trigger | string {
   }
 }
 
-/** A trigger as the file writes it, the form `parseTriggers` reads: what
- *  the editor saves, so the file and the editor say one thing. A lead of 0
- *  and `changed: false` are the defaults, left out. */
 export function triggerYaml(t: Trigger): Record<string, string | number | boolean> {
   switch (t.source) {
     case 'file':
@@ -132,7 +96,6 @@ export function triggerYaml(t: Trigger): Record<string, string | number | boolea
   }
 }
 
-/** Read a schedule's `on:`. Absent is no triggers. */
 export function parseTriggers(raw: unknown): TriggersParse {
   if (raw === undefined) return { ok: true, triggers: [] }
   if (!Array.isArray(raw) || raw.length === 0) {
@@ -149,7 +112,6 @@ export function parseTriggers(raw: unknown): TriggersParse {
 
 const minutes = (n: number): string => (n % 60 === 0 && n > 0 ? `${n / 60} h` : `${n} min`)
 
-/** One trigger, in words. */
 export function describeTrigger(t: Trigger): string {
   switch (t.source) {
     case 'file':
@@ -164,20 +126,15 @@ export function describeTrigger(t: Trigger): string {
   }
 }
 
-/** Every trigger of a schedule, in words: "On a file added in inbox/**, or a
- *  task overdue". */
 export function describeTriggers(triggers: readonly Trigger[]): string {
   return `On ${triggers.map(describeTrigger).join(', or ')}`
 }
 
-/** Whether a vault path matches a trigger's glob: `*` and `?` stay within a
- *  folder, `**` crosses them, and `dir/**` matches everything under `dir`. */
 export function matchesGlob(glob: string, path: string): boolean {
   let re = ''
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i]!
     if (c === '*' && glob[i + 1] === '*') {
-      // `**/` is any number of folders, none included.
       if (glob[i + 2] === '/') {
         re += '(?:.*/)?'
         i += 2
@@ -192,20 +149,6 @@ export function matchesGlob(glob: string, path: string): boolean {
   return new RegExp(`^${re}$`).test(path)
 }
 
-/**
- * What one source says happened or will happen, told to every plugin started
- * in the vault (`PluginCtx.events`). Two kinds:
- *
- * - **`happened`**: an occurrence, heard once, deduped by `id` and `version`
- *   (a file's path and its new mtime, a thread and its latest message).
- * - **`upcoming`**: the whole current list of a timed source's moments (a
- *   task's due moment, an event's start), replacing the last list. A trigger
- *   fires at a moment minus its `before`, once.
- *
- * The agent plugin tells the sources what it listens for with **`interest`**,
- * again at every check, so a source started later hears it too and a source
- * with nothing listening does no work (Google polls nothing).
- */
 export type VaultEvent =
   | { type: 'happened'; source: 'file'; kind: 'added' | 'changed'; id: string; version: string }
   | {
@@ -222,21 +165,13 @@ export type VaultEvent =
   | { type: 'upcoming'; source: 'calendar'; account: string; moments: Moment[] | null }
   | { type: 'interest'; interest: TriggerInterest }
 
-/**
- * A timed source's moment. Structured fields only: the run's line is built
- * from them by the trigger router, never from text a source wrote.
- */
 export interface Moment {
-  /** The task's path, the event's id. */
   id: string
-  /** `due`/`overdue` for a task, `starts` for an event. */
   kind: 'due' | 'overdue' | 'starts'
-  /** ISO instant. */
   at: string
   account?: string
 }
 
-/** What the approved schedules listen for, so a source does only that work. */
 export interface TriggerInterest {
   task: boolean
   calendar: string[]
@@ -245,7 +180,6 @@ export interface TriggerInterest {
 
 export const NO_INTEREST: TriggerInterest = { task: false, calendar: [], mail: [] }
 
-/** Explain why a Google trigger cannot be activated with the vault's connections. */
 export function triggerAccountError(
   trigger: Trigger,
   ownedIds: ReadonlySet<string>,
@@ -255,7 +189,6 @@ export function triggerAccountError(
   return ownedIds.has(trigger.account) ? null : `${trigger.source} Google connection is unavailable`
 }
 
-/** What a set of schedules' triggers listen for, together. */
 export function interestOf(triggers: readonly Trigger[]): TriggerInterest {
   const mail = new Map<string, { account: string; query: string }>()
   const calendar = new Set<string>()
@@ -275,8 +208,6 @@ export function interestOf(triggers: readonly Trigger[]): TriggerInterest {
   }
 }
 
-/** Whether `event` is something `t` fires on. Moments are `upcoming`, and the
- *  router times those (`momentFireAt`). */
 export function triggerHears(t: Trigger, event: VaultEvent & { type: 'happened' }): boolean {
   if (t.source === 'file' && event.source === 'file') {
     return (
@@ -289,7 +220,6 @@ export function triggerHears(t: Trigger, event: VaultEvent & { type: 'happened' 
   return false
 }
 
-/** When `t` fires for `moment`, or null when it does not listen for it. */
 export function momentFireAt(
   t: Trigger,
   source: 'task' | 'calendar',

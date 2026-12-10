@@ -1,4 +1,3 @@
-/** Run-change loaders consume bounded-history failures and never leave rejected promises. */
 import { createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom } from '@/plugin-api'

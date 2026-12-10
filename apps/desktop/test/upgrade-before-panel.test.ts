@@ -91,7 +91,6 @@ async function fixture(scenario: Scenario = 'ready') {
               return electron
             },
           })
-          // Model an oversized transport response separately from the Electron capture contract.
           return scenario === 'transport-too-large' && result
             ? { ...result, png: 'A'.repeat(24 * 1024 * 1024) }
             : result
@@ -323,8 +322,6 @@ describe('before-panel observation', () => {
   )
 })
 
-// Electron's registration contract: receiver-bound, one handler per channel,
-// duplicate registrations throw; invoke calls that handler with event and arguments.
 function ipcFixture() {
   const handlers = new Map<string, (...args: any[]) => any>()
   const ipc = {
@@ -452,7 +449,6 @@ describe('hosted upgrade UI diagnostics', () => {
     'classifies the exact unavailable-method refusal for %s in the injected observer',
     async (capability) => {
       const { ipc, invoke } = ipcFixture()
-      // The signed producer installs the observer from its serialized function body.
       const install = new Function(`return (${observeUpgradeUiRequests.toString()})`)()
       const snapshot = install(ipc, remote)
       const envelope = {

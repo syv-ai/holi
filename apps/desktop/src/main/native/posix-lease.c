@@ -12,8 +12,6 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Only anchor() signals. Once the controller acknowledges the reaper PID,
- * the reaper moves to a second group so it can wait for the killed anchor. */
 static int control, report, result, journal = -1;
 static int64_t grace;
 
@@ -28,8 +26,6 @@ static int receipt(const char *line) {
     return write(report, line, len) == (ssize_t)len;
 }
 
-/* One bounded append per record; no provider argv or environment goes here.
- * A short write leaves invalid framing, never a complete ownership proof. */
 static int record(const char *line) {
     if (journal < 0) return 1;
     size_t len = strlen(line);
@@ -50,11 +46,10 @@ static int record_pid(const char *kind) {
 static void failure(const char *phase, int error) {
     char line[128];
     snprintf(line, sizeof line, "ERROR %s %d\n", phase, error);
-    record(line); /* Persist the fault before any fallback or report to main. */
+    record(line);
     receipt(line);
 }
 
-/* Nonblocking even if a peer sends a partial frame or disappears. */
 static int receive(int fd, void *data, size_t size, int64_t deadline) {
     char *out = data;
     while (size) {
@@ -83,7 +78,6 @@ static void terminate(int sig) {
         int64_t end = now() + grace;
         for (int64_t left; (left = end - now()) > 0;) poll(NULL, 0, (int)left);
     }
-    /* SIGKILL also kills the sender: this is intent, NOT an execution ack. */
     receipt("KILL\n");
     if (kill(0, SIGKILL) < 0) failure("kill", errno);
     _exit(125);
@@ -99,7 +93,6 @@ static void anchor(pid_t group, int startup, int64_t deadline) {
         failure("membership", membership ? membership : EINVAL);
         _exit(125);
     }
-    /* No more identities can appear after COMPLETE. Only then allow GO. */
     if (!record("COMPLETE\n")) {
         failure("journal-complete", EIO);
         _exit(125);
@@ -138,9 +131,6 @@ static void anchor(pid_t group, int startup, int64_t deadline) {
             unsigned char sig;
             error = receive(control, &sig, 1, now() + 500);
             if (!error && sig > 0 && sig < NSIG && sig != SIGKILL) {
-                /* STOP is a ChildProcess control operation, not group teardown.
-                 * POSIX reserves the leader PID for the lifetime of its group;
-                 * this anchor pins that identity without stopping itself. */
                 pid_t target = sig == SIGSTOP ? group : 0;
                 if (kill(target, sig) == 0) {
                     snprintf(line, sizeof line, "SIGNAL %u\n", sig);
@@ -164,7 +154,6 @@ static void reaper(pid_t group, int startup, int64_t deadline, int fd_limit) {
         failure("journal-reaper", EIO);
         _exit(125);
     }
-    /* Block rather than ignore to preserve signal defaults in the exec root. */
     sigset_t mask;
     sigfillset(&mask);
     if (sigprocmask(SIG_BLOCK, &mask, NULL) < 0) {
@@ -174,8 +163,6 @@ static void reaper(pid_t group, int startup, int64_t deadline, int fd_limit) {
     for (int fd = 0; fd < fd_limit; fd++)
         if (fd != control && fd != report && fd != startup && fd != journal) close(fd);
 
-    /* Until RACK, even controller loss leaves this child in the root group.
-     * There is no anchor or provider to signal if this handoff fails. */
     char line[64], command;
     snprintf(line, sizeof line, "REAPER %ld\n", (long)getpid());
     if (!receipt(line)) _exit(125);
@@ -224,7 +211,6 @@ static char **environment(int64_t deadline, int *error) {
     for (uint32_t i = 0; i < length; i++) if (!data[i]) count++;
     char **env = calloc(count + 3, sizeof *env);
     if (!env) { *error = ENOMEM; return NULL; }
-    /* Node itself installs these for a real ipc stdio descriptor. */
     const char *channel = getenv("NODE_CHANNEL_FD");
     const char *serialization = getenv("NODE_CHANNEL_SERIALIZATION_MODE");
     size_t entries = count;
@@ -299,8 +285,6 @@ int main(int argc, char **argv) {
     error = receive(startup[0], &start, 1, deadline);
     close(startup[0]);
     if (error || start != 'S') {
-        /* A closed gate cannot launch the provider. Reap the helper ourselves
-         * when no startup writer remains; the anchor owns any signalling. */
         if (error == EPIPE) join_child(child);
         else failure("exec-gate", error ? error : EINVAL);
         return 125;

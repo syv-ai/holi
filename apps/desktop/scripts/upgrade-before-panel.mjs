@@ -34,7 +34,6 @@ const captureExpression = `(async () => {
   return { windowId: window.id, width: size.width, height: size.height, png: png.toString('base64') };
 })()`
 
-// execute is bound to the already-owned producer's main inspector, never a renderer or global screen.
 export async function retryBeforeGooglePanel({ execute, windowId }) {
   if (!Number.isSafeInteger(windowId) || windowId <= 0) return false
   return (
@@ -89,9 +88,7 @@ export async function waitForBeforePanel({
             Number.isSafeInteger(record.completionOrder) &&
             record.completionOrder > record.startOrder,
         ) === true
-    } catch {
-      // An unavailable observer is not evidence that the fixture vault opened.
-    }
+    } catch {}
     if (
       !retryAttempted &&
       matchingVaultOpen &&
@@ -101,9 +98,7 @@ export async function waitForBeforePanel({
       retryAttempted = true
       try {
         if ((await retryGoogle()) === true) receipt.before.manualGoogleRetryUsed = true
-      } catch {
-        // Keep observing under the original panel deadline; the timeout remains authoritative.
-      }
+      } catch {}
     }
     return false
   }
@@ -153,9 +148,6 @@ export async function waitForBeforePanel({
   }
 }
 
-// Self-contained so the hosted runner can install this in the paused signed app.
-// Verified at dev.275 and HEAD: preload/index.ts -> main/ipc.ts -> trpc-call.ts;
-// renderer lib/cap-client.ts sends cap.run mutations, not google.* procedure paths.
 export function observeUpgradeUiRequests(ipcMain, fixtureRemote) {
   const records = []
   const lifecycle = []
@@ -196,7 +188,6 @@ export function observeUpgradeUiRequests(ipcMain, fixtureRemote) {
         if (isVaultOpen) lifecycle.push(record)
         else records.push(record)
         const finish = (value, failure) => {
-          // Observation must never replace a handler outcome, even for an unexpected shape.
           try {
             if (record.completionOrder === undefined) record.completionOrder = ++sequence
             if (isVaultOpen) {
@@ -222,8 +213,6 @@ export function observeUpgradeUiRequests(ipcMain, fixtureRemote) {
                 ? value.code
                 : 'other'
               if (record.code === 'BAD_REQUEST') {
-                // dev.275 and HEAD registry refusals survive router cap.run and toEnvelope.
-                // This does not distinguish an absent door from a stale lease/lifetime.
                 record.refusalClass =
                   value.message === 'no such method: ' + capability ? 'method-unavailable' : 'other'
               }
@@ -248,7 +237,6 @@ export function observeUpgradeUiRequests(ipcMain, fixtureRemote) {
           throw error
         }
         if (result instanceof Promise) {
-          // Observe settlement without replacing the original promise or its rejection.
           Promise.prototype.then.call(
             result,
             (value) => finish(value),
@@ -266,8 +254,6 @@ export function observeUpgradeUiRequests(ipcMain, fixtureRemote) {
     [...records, ...lifecycle].sort((a, b) => a.order - b.order).map((record) => ({ ...record }))
 }
 
-// Persist while the inspector is live, including when the original observation throws.
-// The workflow error remains authoritative if diagnostics cannot be collected.
 export async function captureUpgradeUiRequests({ execute, receipt, persist }) {
   try {
     receipt.uiCapabilityRequests = await execute('globalThis.__holi565?.uiRequests?.() ?? []')

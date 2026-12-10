@@ -28,7 +28,6 @@ const rootForRemote = (remote: string): string | null =>
       : null
 protocol.registerSchemesAsPrivileged([{ scheme: 'holi-app', privileges: appScheme.privileges }])
 
-/** Exercises the production app scheme and lease authority in an actual Electron frame. */
 export async function runAppFrameSmoke(root: string, evidence: string): Promise<string[]> {
   const fixtureMarker: RendererFixtureMarker | undefined = undefined
   void fixtureMarker
@@ -232,7 +231,6 @@ export async function runAppFrameSmoke(root: string, evidence: string): Promise<
       resourceGate = undefined
       return response
     }
-    // Keep the classic script pending while the command document can send messages.
     if (new URL(request.url).pathname.endsWith('/command.js')) {
       await new Promise((resolve) => setTimeout(resolve, 350))
     }
@@ -387,8 +385,6 @@ export async function runAppFrameSmoke(root: string, evidence: string): Promise<
     active = vault('A')
     host.setDisplayed(active.remote)
     await host.reconcile(active, 'open')
-    // The initial window served the lease checks above; keep only the interaction
-    // fixture visible so native activation and keyboard input have one owner.
     win.hide()
     frameWindow = new BrowserWindow({
       width: 900,
@@ -663,8 +659,6 @@ export async function runAppFrameSmoke(root: string, evidence: string): Promise<
     await frameWindow.webContents.executeJavaScript(
       `new Promise((resolve,reject)=>{const end=Date.now()+8000;const poll=()=>{if((document.querySelector('#bridge-read-result')?.textContent??'').includes('owned-a'))resolve(true);else if(Date.now()>end)reject(new Error('returned vault A bridge result did not settle'));else setTimeout(poll,25)};poll()})`,
     )
-    // The old note stays in the host during reload. Readiness requires the
-    // new document's nonce, not identical note text or an assigned frame src.
     const beforeReplacementNonce =
       await frameWindow.webContents.executeJavaScript(`window.fixtureNonces?.a`)
     assert.equal(typeof beforeReplacementNonce, 'string')
@@ -807,7 +801,6 @@ export async function runAppFrameSmoke(root: string, evidence: string): Promise<
       assert.doesNotMatch(String(result.value), /owned-a/)
     }
     const stoppingA = host.stop('ada/a')
-    // Release admitted work after retirement begins so stop can finish draining.
     teardownCapture.release()
     releaseResource()
     await stoppingA

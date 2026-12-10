@@ -234,7 +234,6 @@ describe('community refresh-skills through the generated CLI and live bridge', (
 
   afterEach(async () => {
     try {
-      // Every scenario must leave unrelated vault and install state untouched.
       if (f) expect(await captureFacts(f)).toEqual(before)
     } finally {
       try {

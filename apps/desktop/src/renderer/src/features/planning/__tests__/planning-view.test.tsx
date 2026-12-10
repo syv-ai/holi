@@ -1,8 +1,3 @@
-/**
- * The planning view against a vault held in a store: the board draws the
- * vault's statuses as columns, shows a task whose status the vault does not
- * list, and every layout reaches the same tasks.
- */
 import {
   DEFAULT_STATUSES,
   emptyVaultSnapshot,
@@ -24,8 +19,6 @@ import { PlanningView } from '../planning-view'
 import { PlanningVisibilityContext } from '../planning-visibility'
 import { usePlanningBoardDrag } from '../use-planning-board-drag'
 
-// Base UI's scroll area asks the viewport for its running animations, which
-// jsdom does not implement.
 Element.prototype.getAnimations ??= () => []
 
 const activity = vi.fn()
@@ -39,7 +32,6 @@ vi.mock('@/lib/trpc', () => ({
   trpc: {
     history: { activity: { query: () => activity() } },
     sync: { commitNow: { mutate: () => Promise.resolve() } },
-    // The tasks plugin's verbs, as `capClient` sends them.
     cap: {
       run: {
         mutate: ({
@@ -258,9 +250,7 @@ test('the board has a column per status, and a card in each task’s column', ()
   expect(within(doing).getByText('Write the brief')).toBeInTheDocument()
   expect(within(doing).getByText('Urgent')).toBeInTheDocument()
   expect(within(doing).getByText('2d')).toBeInTheDocument()
-  // Overdue: due the 20th, and it is the 23rd.
   expect(within(doing).getByLabelText(/Due .*overdue/)).toBeInTheDocument()
-  // A status the vault does not list shows in the first unstarted column.
   const todo = screen.getByRole('region', { name: 'To do tasks' })
   expect(within(todo).getByText('Waiting on legal')).toBeInTheDocument()
 })
@@ -335,7 +325,6 @@ test.each(['{Enter}', ' '])(
   async (key) => {
     activity.mockResolvedValue([])
     const { onOpenTask } = setup('board')
-    // The card is a button named by its content too: ask inside it for the title.
     const card = document.querySelector('[data-value="task.ship.md"]') as HTMLElement
     const title = within(card).getByRole('button', { name: 'Ship it' })
     title.focus()
@@ -474,7 +463,6 @@ test('stats count progress by status and list recent activity', async () => {
     },
   ])
   setup('stats')
-  // One of three tasks is done.
   expect(screen.getByText('33%')).toBeInTheDocument()
   expect(screen.getByText('1 overdue')).toBeInTheDocument()
   expect(await screen.findByText('Ada Holm')).toBeInTheDocument()

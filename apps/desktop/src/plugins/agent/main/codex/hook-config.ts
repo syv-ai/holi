@@ -35,7 +35,6 @@ const SESSION_START_WINDOWS_COMMAND = LEGACY_SESSION_START_WINDOWS_COMMAND.repla
   'if ($response.IsSuccessStatusCode) { $outputText = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult(); [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::Out.Write($outputText) }; $response.Dispose();',
 )
 
-/** Merge the vault-local native SessionStart hook without touching personal Codex config. */
 export async function reconcileCodexSessionStart(
   vaultRoot: string,
   command: string = SESSION_START_COMMAND,

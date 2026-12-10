@@ -2,7 +2,6 @@ import { constants } from 'node:fs'
 import { lstat, open, readdir, realpath, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 
-// Opening a FIFO must not block before fstat can reject it.
 const evidenceOpenFlags = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW
 
 export async function readBoundedJson(path, maxBytes = 262_144) {
@@ -24,7 +23,6 @@ export async function readBoundedJson(path, maxBytes = 262_144) {
   }
 }
 
-/** Snapshot only caller-owned roots, never following links; record every bounded omission. */
 export async function captureStorageEvidence(
   roots,
   output,

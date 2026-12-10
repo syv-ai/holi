@@ -42,8 +42,6 @@ static BOOL HMAWrite(int directory, NSDictionary *manifest, NSError **error) {
   if (ok) ok = fsync(fd) == 0;
   close(fd);
   if (ok) ok = renameat(directory, temporary.fileSystemRepresentation, directory, ".holi-acquisition.json") == 0 && fsync(directory) == 0;
-  // Failed records stay in the owned container. Never remove a path whose
-  // contents may have changed after an interrupted write.
   return ok || HMAFail(error, errno ?: EIO, @"Cannot persist acquisition record");
 }
 static NSDictionary *HMARead(int directory, NSError **error) {

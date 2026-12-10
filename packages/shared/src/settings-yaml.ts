@@ -1,20 +1,3 @@
-/**
- * Reading and writing a settings file that explains itself.
- *
- * Every setting's label, explanation and legal values go into the file as
- * comments, generated from the same `VAULT_SETTINGS` schema the settings tab
- * renders, so a person or the agent editing the file by hand sees what each key
- * means and the two cannot disagree.
- *
- * YAML rather than JSONC or a `$schema` key because it is already the vault's
- * idiom for anything a person writes (frontmatter, `app.yaml`).
- *
- * **A write regenerates the whole document** (`writeSettingsText`), so a
- * comment a person wrote inside the file does not survive a write. Values do:
- * every known key is re-emitted, and an unknown key is kept as written.
- *
- * YAML is a superset of JSON, so a `.json` settings file also parses here.
- */
 import { parseDocument, stringify as stringifyYaml } from 'yaml'
 import { isBuiltInPlugin, type PluginInfo } from './plugins'
 import { PLUGINS_FILE, PLUGINS_LOCAL_FILE, type PluginSettingType } from './plugin-settings'
@@ -28,19 +11,10 @@ import {
   type SettingType,
 } from './vault-settings'
 
-/**
- * Parse a settings file into a plain object.
- *
- * Anything that is not a mapping reads as "no settings": a half-written file
- * must not stop a vault opening.
- */
 export function parseSettingsText(text: string | null): Record<string, unknown> {
   if (text === null || text.trim() === '') return {}
   try {
     const doc = parseDocument(text)
-    // **Errors as well as shape.** `parseDocument` does not throw on a broken
-    // file; it records the error and still hands back a map, so `{ not json`
-    // would read as the key `not json`.
     if (doc.errors.length > 0) return {}
     const value: unknown = doc.toJS()
     return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -51,13 +25,6 @@ export function parseSettingsText(text: string | null): Record<string, unknown> 
   }
 }
 
-/**
- * Every legal value for a setting, as the file should show them.
- *
- * **The options, not the type name**: "One of: mono, sans, serif", not "an
- * EditorFont". Derived from `SettingType` so a control, a validator and this
- * line cannot offer three different answers.
- */
 function legalValues(type: SettingType): string[] {
   if (type.kind === 'boolean') return ['One of: true, false']
   if (type.kind === 'flags') {
@@ -70,22 +37,12 @@ function legalValues(type: SettingType): string[] {
   }
   const shown = type.options.map((o) => `${inline(o.value)} (${o.label})`).join(', ')
   if (type.kind === 'number') {
-    // The options are what the PANE offers; the validator takes any positive
-    // number, so this list must not read as the whole legal range.
     return [`Any positive number of bytes. What the pane offers: ${shown}`]
   }
   if (type.kind === 'enum') return [`One of: ${shown}`]
-  // `agent`: the options, or one this machine added.
   return [`One of: ${shown}`, 'Or the id of an agent added in Settings, General, Agents.']
 }
 
-/**
- * A value small enough to sit on its key's line: `mono`, `{ kind: daily }`.
- *
- * **A map has to be written in flow style here, not block.** `stringify` gives
- * a one-entry map back as `kind: daily`, which is correct YAML on its own and
- * becomes `key: kind: daily`, a parse error, the moment it follows a key.
- */
 function inline(value: unknown): string {
   if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
     const pairs = Object.entries(value).map(([key, inner]) => `${key}: ${inline(inner)}`)
@@ -94,13 +51,8 @@ function inline(value: unknown): string {
   return stringifyYaml(value, { lineWidth: 0 }).trim()
 }
 
-/** How many entries a map may have before it is written under its key rather
- *  than beside it. A map of one or two reads as a value; `hooks` has five and
- *  reads as a list of switches, which is also how the settings tab shows it. */
 const FLOW_LIMIT = 2
 
-/** A value as indented block YAML, or `undefined` when `inline` should be used
- *  instead. */
 function block(value: unknown): string | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   if (!Array.isArray(value) && Object.keys(value).length <= FLOW_LIMIT) return undefined
@@ -111,8 +63,6 @@ function block(value: unknown): string | undefined {
     .join('\n')
 }
 
-/** Wrapped to something a terminal and a narrow editor pane can both read.
- *  A `{ ... }` is one word, so a small map is never split across lines. */
 function wrap(text: string, width = 76): string[] {
   const out: string[] = []
   let line = ''
@@ -128,31 +78,9 @@ function wrap(text: string, width = 76): string[] {
   return out
 }
 
-/**
- * A settings file's text, written out in full every time.
- *
- * **The vault's file lists every setting, whether or not this vault answers
- * one.** It holds the vault's value for each of them. A setting this vault has
- * not answered is a commented line, with its explanation and legal values
- * above it, so it is discoverable without the settings tab.
- *
- * **That is also what lets a default stay a default**: a commented line
- * is visible to a reader and invisible to the resolver, so a default can still
- * be raised later for vaults that never pinned it.
- *
- * **The local file lists only what it answers**: this machine's overrides of
- * the vault's values, each with its explanation. A key it does not hold
- * follows the vault.
- *
- * **Generated, not merged**, like `writeThemeText`: re-emitting keeps the list
- * complete when a setting is added to `VAULT_SETTINGS`, and the cost is that
- * hand-written comments are lost. A key no setting describes is kept as written:
- * the local file's `reminders` watermark is machine state that has to survive.
- */
 export function writeSettingsText(
   values: Record<string, unknown>,
   target: SettingTarget,
-  /** The plugins this build has, so the committed file lists each one. */
   known: readonly PluginInfo[],
 ): string {
   const committed = target === 'committed'
@@ -180,9 +108,6 @@ export function writeSettingsText(
     for (const hint of legalValues(setting.type)) {
       for (const line of wrap(hint, 72)) lines.push(`#   ${line}`)
     }
-    // The transforms' defaults include the installed plugins'.
-    // A view's default is no answer at all: its file holds a key, never both
-    // layers.
     const fallback =
       setting.type.kind === 'flags'
         ? transformDefaults(knownTransforms(known))
@@ -191,8 +116,6 @@ export function writeSettingsText(
           : setting.default
     const value = has ? values[setting.key] : fallback
     const nested = block(value)
-    // A commented line and a live one differ by the `# ` and nothing else, so
-    // uncommenting is the whole edit, including for a nested block like `hooks`.
     const mark = has ? '' : '# '
     if (nested === undefined) lines.push(`${mark}${setting.key}: ${inline(value)}`)
     else {
@@ -217,7 +140,6 @@ export function writeSettingsText(
   return lines.join('\n') + '\n'
 }
 
-/** A plugin setting's legal values, as its file line shows them. */
 function pluginLegalValues(type: PluginSettingType): string {
   switch (type.kind) {
     case 'boolean':
@@ -235,8 +157,6 @@ function pluginLegalValues(type: PluginSettingType): string {
   }
 }
 
-/** `key: value` at `indent`, as one line or a nested block, each line marked
- *  commented or not: uncommenting is the whole edit. */
 function entryLines(key: string, value: unknown, indent: string, mark: string): string[] {
   const isEmpty = typeof value === 'object' && value !== null && Object.keys(value).length === 0
   if (typeof value !== 'object' || value === null || isEmpty) {
@@ -246,13 +166,6 @@ function entryLines(key: string, value: unknown, indent: string, mark: string): 
   return [`${mark}${indent}${key}:`, ...nested.map((line) => `${mark}${indent}  ${line}`)]
 }
 
-/**
- * A plugins file's text, written out in full every time, like
- * `writeSettingsText`: the `plugins` block, then each installed plugin's own
- * settings for this file under its id, an unanswered one commented at its
- * default. A block for a plugin the build does not have, and any other key,
- * is kept as written.
- */
 export function writePluginSettingsText(
   values: Record<string, unknown>,
   target: SettingTarget,
@@ -276,7 +189,6 @@ export function writePluginSettingsText(
     const settings = (info.settings ?? []).filter((s) => s.target === target)
     if (settings.length === 0) continue
     const raw = values[info.id]
-    // Answered but not a map: kept as written, for the read to complain about.
     if (raw !== undefined && (typeof raw !== 'object' || raw === null || Array.isArray(raw))) {
       lines.push('', `# ── ${info.label}`, `${info.id}: ${inline(raw)}`)
       continue
@@ -296,13 +208,10 @@ export function writePluginSettingsText(
     for (const setting of settings) {
       const has = setting.key in answered
       const value = has ? answered[setting.key] : setting.default
-      // A live block's unanswered keys are commented inside it; a block with
-      // nothing answered is commented whole. Either way uncommenting is the edit.
       if (!live) lines.push(...entryLines(setting.key, value, '  ', '# '))
       else if (has) lines.push(...entryLines(setting.key, value, '  ', ''))
       else lines.push(...entryLines(setting.key, value, '', '  # '))
     }
-    // Keys this build's plugin does not declare for this file, kept.
     for (const [key, value] of Object.entries(answered)) {
       if (!settings.some((s) => s.key === key)) lines.push(...entryLines(key, value, '  ', ''))
     }
@@ -322,11 +231,6 @@ export function writePluginSettingsText(
 
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
-/**
- * The `plugins` block. The committed file lists every plugin the build has,
- * an unanswered one commented with its default. The local file can only turn
- * a plugin off, so it shows the block only when it answers one.
- */
 function pluginLines(
   values: Record<string, unknown>,
   target: SettingTarget,
@@ -334,8 +238,6 @@ function pluginLines(
 ): string[] {
   const has = Object.prototype.hasOwnProperty.call(values, 'plugins')
   const value = values.plugins
-  // An older Holi's pin of a built-in or retired part is dropped, as if
-  // never written.
   const answered =
     has && typeof value === 'object' && value !== null && !Array.isArray(value)
       ? Object.fromEntries(
@@ -368,12 +270,9 @@ function pluginLines(
     return out
   }
   const live = answered !== null && Object.keys(answered).length > 0
-  // A live block's unanswered ids are commented inside it; a block with
-  // nothing answered is commented whole. Either way uncommenting is the edit.
   const unset = (id: string, on: boolean) =>
     live ? `  # ${id}: ${inline(on)}` : `#   ${id}: ${inline(on)}`
   const entries: string[] = []
-  // A built-in part is not listed: it is not a plugin to turn on or off.
   const optional = known.filter((p) => p.builtIn !== true)
   for (const plugin of target === 'committed' ? optional : []) {
     if (answered === null || !(plugin.id in answered))
@@ -389,12 +288,6 @@ function pluginLines(
   return out
 }
 
-/**
- * A fresh file holding the answers a vault is born with.
- *
- * What the seed writes. Everything else in `VAULT_SETTINGS` still appears,
- * commented.
- */
 export function seedSettingsText(
   values: Record<string, unknown>,
   target: SettingTarget,

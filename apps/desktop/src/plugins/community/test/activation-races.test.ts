@@ -184,7 +184,6 @@ async function hostedRaceHarness() {
         },
       },
       {
-        // The host revokes community before this dependent's disposer runs.
         info: { id: 'hold-stop', label: 'Hold stop', default: true, requires: ['community'] },
         activate: (ctx) => async () => {
           if (ctx.remote !== a.remote) return
@@ -364,7 +363,6 @@ describe('production community activation races', () => {
     const codePath = (await h.call(h.activations[0]!, 'community.path', { id: 'sample' })) as string
     const releasing = h.call(h.activations[0]!, 'community.release', { lease: lease.lease })
     await waitFor(() => h.activations[0]!.origins.size === 0, 'origin was not revoked')
-    // Destructive removal must join the stop already started by the last release.
     const removeInstall = h.owner.store.remove
     let checkedRemoval = false
     h.owner.store.remove = async (id) => {
@@ -599,8 +597,6 @@ describe('production community activation races', () => {
         {
           ...spec,
           authorizeSpawn(runSpawn) {
-            // Hold a preceding turn in the real FIFO. The next call queues
-            // the original post-port authorization behind it.
             void h.owner.admit(async () => {
               beforeSpawnAdmission.resolve()
               await resumeAdmission.promise
@@ -636,7 +632,6 @@ describe('production community activation races', () => {
       .mockImplementation((child, platform) => {
         const completion = join(child, platform)
         if (child !== setupChild) return completion
-        // Hold delivery of the exact child's real join, not a synthetic exit or receipt.
         return completion.then(async (result) => {
           setupJoined.resolve(result)
           await releaseSetupJoin.promise
@@ -688,16 +683,12 @@ describe('production community activation races', () => {
       expect(supervisor.state(lateKey)).toBeNull()
       expect(h.frameOrigins.origins.size).toBe(0)
 
-      // Revocation alone also stops the already-admitted setup root; the
-      // community disposer has not run yet.
       await expect(setupJoined.promise).resolves.toMatchObject({
         code: null,
         signal: 'SIGKILL',
         error: null,
       })
       h.releaseDependent.resolve()
-      // A fresh sibling acquire takes the same owner queue while A's disposer
-      // and setup are still waiting on the admitted root's join.
       const beside = await callAcquire(sibling)
       expect(h.communityDisposing).toHaveBeenCalledExactlyOnceWith(original)
       expect(setupFinished).not.toHaveBeenCalled()

@@ -21,8 +21,6 @@ describe('dailyNoteStem / dailyNoteFilename', () => {
     expect(dailyNoteStem('2026-01-02')).toBe('02-01-2026')
   })
 
-  // The path is the idempotency key (unique index), so a malformed date must
-  // never reach the DB as `NaN-NaN-NaN.md` and claim a row.
   it('rejects a malformed or unreal date rather than emitting a junk path', () => {
     expect(() => dailyNoteStem('15-07-2026')).toThrow()
     expect(() => dailyNoteStem('2026-7-5')).toThrow()
@@ -38,8 +36,6 @@ describe('buildDailyNoteContent', () => {
     )
   })
 
-  // The seed and the stub heuristic are a matched pair — a note nobody has touched
-  // must classify as untouched, or the GC never reaps anything.
   it('produces content the stub heuristic calls untouched', () => {
     expect(isUntouchedDailyNote(buildDailyNoteContent(ISO), dailyNoteStem(ISO))).toBe(true)
   })
@@ -71,7 +67,6 @@ describe('isDailyNote', () => {
   it('ignores a note without it', () => {
     expect(isDailyNote('---\ntype: note\n---\n\n# x\n')).toBe(false)
     expect(isDailyNote('# just a note\n')).toBe(false)
-    // The key must be in the frontmatter, not merely mentioned in the body.
     expect(isDailyNote('# x\n\ntype: daily-note\n')).toBe(false)
   })
 })
@@ -94,14 +89,11 @@ describe('isUntouchedDailyNote', () => {
     expect(isUntouchedDailyNote(seeded('\nbought milk\n'), STEM)).toBe(false)
   })
 
-  // An edited title is a touch: the body no longer matches what was seeded.
   it('calls a retitled note touched', () => {
     expect(isUntouchedDailyNote(seeded('\n# groceries\n'), STEM)).toBe(false)
     expect(isUntouchedDailyNote(seeded('\n# 16-07-2026\n'), STEM)).toBe(false)
   })
 
-  // The ported guardrail: never delete what cannot be positively classified.
-  // Opposite policy to task-file.ts's strict parser, which throws on bad frontmatter.
   it('keeps anything it cannot positively classify', () => {
     expect(isUntouchedDailyNote('', STEM)).toBe(false)
     expect(isUntouchedDailyNote(`# ${STEM}\n`, STEM)).toBe(false)

@@ -1,8 +1,3 @@
-/**
- * What main runs in a page to read it (docs/features/browser.md, The agent):
- * the page as text in reading order, each control numbered, hidden things
- * left out, and the numbers finding their elements again.
- */
 import { beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { presentation } from './hint-presentation'
 import type { HintPresentation } from '@holi/shared'
@@ -80,9 +75,6 @@ beforeAll(() => {
     if (type === 'keydown' && typeof listener === 'function') {
       const captured = listener as EventListener
       keydownListeners.push(captured)
-      // jsdom cannot synthesize a trusted event. Only dispatched fixtures go
-      // through this test adapter; direct calls still exercise the untrusted
-      // production guard with their original event object.
       nativeAddEventListener(
         type,
         (event) =>

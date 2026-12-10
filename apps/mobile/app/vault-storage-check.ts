@@ -26,7 +26,6 @@ const bytes = (value: string) =>
   )
 const text = (value: Uint8Array) => decodeURIComponent(escape(String.fromCharCode(...value)))
 
-/** Portable adversarial acceptance run unchanged against each real filesystem adapter. */
 export async function runVaultStorageCheck(
   adapter: NativeFiles,
   root: string,
@@ -117,7 +116,6 @@ export async function runVaultStorageCheck(
   }
   if (!staleRejected) throw new Error('Stale revision was accepted')
 
-  // Bypass publishability policy only to plant real files at the filesystem seam.
   for (const path of storageFixturePaths)
     await adapter.create(await adapter.canonicalRoot(root), path, bytes(`fixture:${path}`))
   const listed = await first.list()

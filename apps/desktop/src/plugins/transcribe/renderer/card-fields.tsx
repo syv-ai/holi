@@ -1,8 +1,3 @@
-/**
- * A task's words, every one editable: title, why, acceptance
- * criteria and open questions (each added, edited or removed), and owner.
- * Controlled: the card holds the draft, so Send can save it first.
- */
 import { Plus, X } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -11,7 +6,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { IconButton } from '@/composites/icon-button'
 import type { Card } from '../shared/meeting'
 
-/** What a person edits of a card. */
 export type CardDraft = Pick<Card, 'title' | 'why' | 'acceptance' | 'openQuestions'> & {
   owner: string
 }
@@ -28,7 +22,6 @@ const Heading = ({ children }: { children: React.ReactNode }) => (
   <h3 className="type-eyebrow">{children}</h3>
 )
 
-/** A list of text, each item edited, added or removed in place. */
 export function ListField({
   title,
   item,
@@ -38,7 +31,6 @@ export function ListField({
   onChange,
 }: {
   title: string
-  /** One item's name, for its field and its remove button. */
   item: string
   add: string
   items: readonly string[]
@@ -91,7 +83,6 @@ export function CardFields({
   onChange,
 }: {
   draft: CardDraft
-  /** The meeting records: open questions can be asked now. */
   live: boolean
   onChange: (draft: CardDraft) => void
 }): React.JSX.Element {

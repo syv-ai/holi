@@ -108,7 +108,6 @@ test
     const result = retry.stdout.at(-1)
     const after = await inspectWorkingCopyCommit(fixture.root)
     if (afterRecovery.commitOID === before.commitOID) {
-      // Recovery may abandon a transaction that never published its branch.
       assert.equal(result.outcome, 'committed')
     } else {
       assert.equal(result.outcome, 'unchanged')

@@ -25,7 +25,6 @@ import { snapshotAtom } from '@/state/vaults'
 
 const glyph = () => null
 
-/** A community plugin's folder documents (Prezzi's decks) and a vault app. */
 const CLAIMS: PathClaim[] = [
   {
     match: (path) => path.endsWith('.deck'),

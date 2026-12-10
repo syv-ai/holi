@@ -1,10 +1,3 @@
-/**
- * `meeting.*` through the real registry and the CLI's argv reading: what the
- * UI and the scribe may each do (the scribe writes groups, a person reshapes
- * them and makes and sends tasks), the job id the `holi` script fills in,
- * and what is refused. The engine is real, over temporary folders; the agent and
- * the speech service are fakes.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveArgv } from '../../../main/bridge/cli'
 import { CapabilityError } from '../../../main/capabilities/error'
@@ -58,7 +51,6 @@ async function rig() {
   )
   const ctx = { remote: 'syv/vault', root: engine.root, bundle: null } as CapabilityContext
   const ui = (name: string, params: unknown = {}) => registry.run(name, 'ui', ctx, params)
-  /** A `holi meeting …` command as the script sends it from inside `job`. */
   const holi = async (argv: string[], stdin: string | null, job: string | null = SCRIBE) => {
     const request = resolveArgv(['meeting', ...argv], registry.commands(), stdin, job)
     if (request.kind !== 'run') throw new Error(`not a run: ${JSON.stringify(request)}`)
@@ -68,7 +60,6 @@ async function rig() {
   const meetingId = (value as { meetingId: string }).meetingId
   const meeting = (await ui('meeting.get', { meetingId })).value as MeetingState
   await until(() => meeting.scribeSessionId === SCRIBE)
-  // Six lines, [n] at 8n + 0.5 to 8n + 2.5 s, Me on the even ones.
   for (const n of [0, 1, 2, 3, 4, 5]) {
     await ui('meeting.chunk', {
       meetingId,
@@ -79,9 +70,7 @@ async function rig() {
     })
   }
   await until(() => meeting.segments.length === 6)
-  // As if a batch had carried them all to the scribe.
   meeting.scribeCursor = 5
-  /** The scribe writes a group. */
   const group = (over: Record<string, unknown> = {}) =>
     holi(['group'], groupJson(over)).then((r) => r as { value: { topic: Topic }; text: string })
   return { ...engine, registry, ui, holi, group, meetingId, meeting, ctx }
@@ -227,7 +216,6 @@ describe('the scribe’s verbs', () => {
       code: 'FORBIDDEN',
     })
     expect(await refusal(r.holi(['context'], null, OTHER))).toMatchObject({ code: 'FORBIDDEN' })
-    // Outside a session there is no job at all.
     expect(await refusal(r.holi(['context'], null, null))).toMatchObject({ code: 'BAD_REQUEST' })
     expect(r.meeting.topics[0]!.title).toBe('')
   })
@@ -278,7 +266,6 @@ describe('a group from the scribe', () => {
       ['t3', [3, 4, 5], true, undefined],
     ])
     expect(r.meeting.topics[0]!.end).toBe(18.5)
-    // Writing the closed one in full clears its mark.
     await r.group({ summary: ['Who wants a CSV'] })
     expect(r.meeting.topics[0]!.stale).toBeUndefined()
     expect(await refusal(r.group({ startIndex: 1 }))).toMatchObject({
@@ -307,13 +294,11 @@ describe('a group from the scribe', () => {
     expect(await bad({ keywords: ['csv'] })).toMatchObject({ code: 'BAD_REQUEST' })
     expect(await bad({ startIndex: -2 })).toMatchObject({ code: 'BAD_REQUEST' })
     expect(await refusal(r.holi(['group'], 'not json'))).toMatchObject({ code: 'BAD_REQUEST' })
-    // A line it was not sent yet.
     r.meeting.scribeCursor = 3
     expect(await bad({ startIndex: 4 })).toMatchObject({
       code: 'BAD_REQUEST',
       message: expect.stringContaining('not one you were sent'),
     })
-    // A suggestion citing a later group's line, or one the meeting does not have.
     r.meeting.scribeCursor = 5
     await r.group({ startIndex: 3, title: 'Budget' })
     const later = { kind: 'feature', title: 'X', why: '', segments: [4] }
@@ -505,8 +490,6 @@ describe('a task a person makes', () => {
 
   it(`keeps its first ${MAX_TASK_LINES} lines, and says how many it had`, async () => {
     const r = await rig()
-    // More lines than a task holds: the meeting's six, many times over, is not
-    // allowed (unknown lines), so pad the meeting itself.
     for (let i = 6; i < 450; i++) {
       r.meeting.segments.push({
         i,
@@ -528,7 +511,6 @@ describe('a task a person makes', () => {
 describe('related lines', () => {
   it('rank the meeting’s windows outside the ones excluded', async () => {
     const r = await rig()
-    // The fake service says "said N" on line N - 1.
     const { value } = await r.ui('meeting.related', {
       meetingId: r.meetingId,
       query: 'said',
@@ -605,10 +587,8 @@ describe('sending a task', () => {
     expect(args.allow).toBeUndefined()
     expect(args.prompt).toContain(`@${r.meeting.cards[0]!.taskPath}`)
     expect(args.prompt).toContain('## What the person asks\n\nBuild the CSV export')
-    // The group it came from, as it reads now.
     expect(args.prompt).toContain('**Export** (0:00–0:18)')
     expect(args.prompt).toContain('- Finance wants a CSV')
-    // Every line, in its stretches: 0–2, then 5.
     expect(args.prompt).toContain('## What was said, in 2 stretches of the meeting')
     for (const i of [0, 1, 2, 5]) expect(args.prompt).toContain(r.meeting.segments[i]!.text)
     expect(args.prompt).not.toContain(`(0:24): ${r.meeting.segments[3]!.text}`)
@@ -650,8 +630,6 @@ describe('the UI’s params', () => {
     expect(await refusal(r.ui('meeting.get', { meetingId: 'nope' }))).toMatchObject({
       code: 'NOT_FOUND',
     })
-    // A meeting needs no profile, but goes in no folder outside the vault,
-    // and in no other meeting.
     expect(await refusal(r.ui('meeting.start', { folder: '../out' }))).toMatchObject({
       code: 'BAD_REQUEST',
     })

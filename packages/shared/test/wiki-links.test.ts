@@ -40,9 +40,8 @@ describe('parseWikiLinks', () => {
 
   it('conforms to the old grammar: multiple links, no newline crossing, greedy lone [, empty bodies skipped', () => {
     expect(parseWikiLinks('[[a.md]] then [[b.md]]').map((l) => l.target)).toEqual(['a.md', 'b.md'])
-    expect(parseWikiLinks('[[a\nb.md]]')).toEqual([]) // bodies never span lines
-    expect(parseWikiLinks('[[ ]]')).toEqual([]) // a blank body resolves to nothing
-    // greedy body keeps a lone '[' inside the token (old editor behaviour):
+    expect(parseWikiLinks('[[a\nb.md]]')).toEqual([])
+    expect(parseWikiLinks('[[ ]]')).toEqual([])
     expect(parseWikiLinks('[[x [y.md]]')[0]).toMatchObject({
       raw: '[[x [y.md]]',
       target: 'x [y.md',
@@ -116,9 +115,6 @@ describe('rewriteWikiLinksLosslessly', () => {
 
 describe('rewriteWikiLinksMulti', () => {
   it('rewrites each targeted link once, from the ORIGINAL map (no chaining)', () => {
-    // a→b and b→c in the SAME batch: the [[a.md]] link must become [[b.md]],
-    // NOT be chained on to [[c.md]]. This is the property N sequential renames
-    // cannot hold — the whole reason move is one pass over a full map.
     const map = new Map([
       ['a.md', 'b.md'],
       ['b.md', 'c.md'],

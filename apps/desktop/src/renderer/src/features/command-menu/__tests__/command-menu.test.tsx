@@ -1,8 +1,3 @@
-/**
- * ⌘K's menu: the vault's documents, the places to go and the shell's live
- * actions, each doing what it says; `>` for actions only, and the notes whose
- * text matches.
- */
 import { emptyVaultSnapshot } from '@holi/shared'
 import userEvent from '@testing-library/user-event'
 import { atom, createStore, Provider } from 'jotai'
@@ -106,7 +101,6 @@ test('untyped, it offers the newest documents, places and live actions', () => {
   expect(options[0]).toContain('roadmap')
   expect(options).toEqual(expect.arrayContaining([expect.stringContaining('Board')]))
   expect(options).toEqual(expect.arrayContaining([expect.stringContaining('Split view')]))
-  // A shortcut nothing handles right now is not offered.
   expect(options.some((o) => o?.includes('Toggle terminal'))).toBe(false)
 })
 

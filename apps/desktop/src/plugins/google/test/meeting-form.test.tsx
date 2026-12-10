@@ -23,7 +23,6 @@ const cap = vi.hoisted(() => ({
 }))
 vi.mock('../renderer/google-cap', () => ({ googleCap: cap }))
 
-// Errors are toasts, never inline: the test reads what was raised.
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('sonner', async (original) => {
   const actual = await original<typeof import('sonner')>()

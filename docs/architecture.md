@@ -162,8 +162,10 @@ because it bound the session UI to one agent's protocol.
   and plain markdown CodeMirror (`editor/`).
 
 Across the seam a document is named by its vault-relative path, validated with
-`vaultRelPath`, never by an absolute path or a generated id. A binary the renderer draws
-itself (a PDF) crosses as bytes; `holi-vault://` serves `<img>` only, and `holi-page://`
+`vaultRelPath`, never by an absolute path or a generated id. Shared path grammar
+and main-process canonicalization are described in the
+[canonical path authority decision](adr/0008-canonical-path-authority.md). A binary
+the renderer draws itself (a PDF) crosses as bytes; `holi-vault://` serves `<img>` only, and `holi-page://`
 an html file's page to its sandboxed frame. Vault-scoped stores (the tree, the task set)
 mount in the app shell for the life of the active vault: a store loaded by whichever
 view reads it first cannot tell "not loaded" from "empty", and the failure looks like
@@ -365,6 +367,8 @@ The file tree is a walk plus a watcher. Folders are real directories. A file wit
 `.local.` marker is machine-local: it shows under _show hidden files_ and never syncs. A
 file changing under an open editor (the agent, a pull, another window) is one event: a
 clean buffer reloads, a dirty one takes a 3-way merge, and an overlap goes to reconcile.
+The [lossless editor sync decision](adr/0009-lossless-editor-sync.md) explains the
+flush and merge boundary.
 
 See [vaults-sync](features/vaults-sync.md), [history](features/history.md),
 [file-tree](features/file-tree.md), [settings](features/settings.md) and
@@ -542,5 +546,6 @@ compose file.
 Every structural rule is a tool, and `.github/workflows/ci.yml` runs them all on each
 push and pull request: `pnpm typecheck`, `pnpm lint` (layers, styling, motion, the
 plugin seam), `pnpm knip`, `pnpm rulecast` (names and folders), `pnpm test` and the
-commit-message check. A rule that is not in CI does not exist;
+commit-message check. The rationale for isolation, sequential watcher tests and explicit tooling entries is
+[ADR 0015](adr/0015-hermetic-verification.md). A rule that is not in CI does not exist;
 [renderer](renderer.md#rules) lists who owns which.

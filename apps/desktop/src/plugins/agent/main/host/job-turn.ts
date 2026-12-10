@@ -38,8 +38,6 @@ interface Output {
   readonly failure: string
 }
 
-/** One turn owns one retained control channel and its output. No provider or
- * file finalizer runs until `output` proves both phases complete. */
 export function startJobTurn({
   id,
   provider,
@@ -86,8 +84,6 @@ export function startJobTurn({
     refusal = invoked ? `${provider.label} did not start: ${describe(error)}` : describe(error)
     if (invoked && !windows) {
       typed = posixLaunchNonAdmission(error)
-      // Ambiguous throws may still carry a cleanup operation worth joining;
-      // its fulfillment alone never proves that launch did not occur.
       const pending = error as { cleanup?: Promise<void>; cleanupPromise?: Promise<void> } | null
       cleanup = typed?.cleanup ?? pending?.cleanup ?? pending?.cleanupPromise
     }
@@ -116,18 +112,13 @@ export function startJobTurn({
     resolveClose = resolve
     rejectClose = reject
   })
-  // A broken pipe can report failure before the physical lease settles.
   void closed.catch(() => {})
   function checkClose() {
     if (stdoutFailure !== undefined && !typed) {
-      // Before exec, let the core report a typed non-admission before native
-      // close. A pipe failure does not poison a proven pre-GO cancellation.
       if (
         !outputFailureRecorded &&
         (childClose !== undefined || (execObserved && (!windows || group)))
       ) {
-        // Record the first cause now, not after the retained lease settles.
-        // Drain still joins that lease, even if output is already lost.
         outputFailureRecorded = true
         rejectClose(rememberFailure(stdoutFailure))
       }
@@ -149,8 +140,6 @@ export function startJobTurn({
   let outputFinished = false
   let winTimer: ReturnType<typeof setTimeout> | undefined
 
-  // Register end after readline: its end handler emits the last unterminated
-  // line synchronously, and that line belongs to this clean output receipt.
   const lines = stdout == null ? undefined : createInterface({ input: stdout })
   lines?.on('error', failStdout)
   stdout?.on('error', failStdout)
@@ -185,8 +174,6 @@ export function startJobTurn({
       }
       if (missingLease)
         throw new Error(`Job ${id} has no POSIX launch lease; its owner is unresolved.`)
-      // Invoke the lease synchronously: a pre-GO Stop must close admission
-      // before any startup continuation can admit the provider.
       try {
         if (group) await group.drain()
         await (typed?.cleanup ?? cleanup)
@@ -194,8 +181,6 @@ export function startJobTurn({
       } catch (error) {
         throw rememberFailure(error, 'physical')
       }
-      // Only positive physical proof starts the output deadline. An already
-      // known physical error never waits for the pipes or a caller callback.
       try {
         await bounded(Promise.all([closed, pidWritten]), `Output of job ${id}`, outputMs)
       } catch (error) {
@@ -275,9 +260,7 @@ export function startJobTurn({
     if (child?.pid === undefined || childClose !== undefined) return
     try {
       child.kill(sig)
-    } catch {
-      /* The owned helper may already have exited. */
-    }
+    } catch {}
   }
   let stopRequested = false
   return {

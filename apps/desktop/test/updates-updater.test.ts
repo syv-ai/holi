@@ -67,7 +67,6 @@ beforeEach(() => {
     downloadUpdate: vi.fn(),
     quitAndInstall: vi.fn(),
   })
-  // electron-updater's channel setter enables downgrades automatically.
   Object.defineProperty(mocks.updater, 'channel', {
     configurable: true,
     get() {
@@ -163,7 +162,6 @@ describe('updater channel switching', () => {
     expect(mocks.updater.channel).toBe('latest')
     expect(updater.status()).toMatchObject({ channel: 'stable', state: 'ready' })
 
-    // electron-updater forwards the later native Squirrel failure as an error.
     mocks.updater.emit('error', new Error('native staging cancelled'))
     expect(installFailed).toHaveBeenCalledExactlyOnceWith('native staging cancelled')
     updater.dispose()
@@ -479,9 +477,6 @@ describe('updater channel switching', () => {
     updater.dispose()
   })
 
-  // electron-updater's deb install runs pkexec synchronously inside
-  // quitAndInstall: a cancelled prompt or a failed dpkg emits `error` there
-  // and returns without quitting, after Holi's teardown already ran.
   const failingInstall = () =>
     mocks.updater.quitAndInstall.mockImplementation(() => {
       mocks.updater.emit('error', new Error('pkexec: authorization dismissed'))
@@ -583,7 +578,6 @@ describe('updater channel switching', () => {
     expect(mocks.updater.quitAndInstall).toHaveBeenCalledOnce()
     expect(installFailed).not.toHaveBeenCalled()
 
-    // macOS reports native staging failures after quitAndInstall returns.
     mocks.updater.emit('error', new Error('net::ERR_INTERNET_DISCONNECTED'))
 
     expect(installFailed).toHaveBeenCalledExactlyOnceWith('net::ERR_INTERNET_DISCONNECTED')

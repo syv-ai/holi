@@ -31,8 +31,6 @@
     let node = document.activeElement
     while (node) {
       if (isEditable(node)) return true
-      // Closed roots hide their editor; only elements allowed to host author
-      // shadow roots need conservative handling when their root is inaccessible.
       if (closedShadowHost(node)) return true
       const root = node.shadowRoot
       if (!root?.activeElement) break

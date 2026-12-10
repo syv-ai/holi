@@ -1,4 +1,3 @@
-/** Numeric-only diagnostics for disposable, unpackaged demo profiling. */
 export type SnapshotMetric =
   'scans' | 'publications' | 'invalidations' | 'reconciliations' | 'pluginSnapshots'
 type Observation = { count: number; totalMs: number; maxMs: number; estimatedBytes: number }
@@ -13,7 +12,6 @@ const fresh = (): Profile =>
 
 export let snapshotProfileEnabled = false
 
-/** Enable diagnostics only after the actual demo profile has been accepted. */
 export function configureSnapshotProfile(isPackaged: boolean, demoActivated: boolean): void {
   snapshotProfileEnabled =
     !isPackaged &&
@@ -40,8 +38,7 @@ export function recordSnapshotMetric(
   value.estimatedBytes += estimatedBytes
 }
 
-/** Read detached values, or reset all counters at a measurement phase boundary.
- * @public Exported for the diagnostic interface tests. */
+/** @public */
 export function snapshotProfile(action: 'read' | 'reset' = 'read'): Profile | null {
   if (!snapshotProfileEnabled) return null
   if (action === 'reset') profile = fresh()

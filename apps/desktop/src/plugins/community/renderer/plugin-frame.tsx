@@ -1,12 +1,3 @@
-/**
- * A file a community plugin opens, as its tab: the plugin's own server for
- * that file, framed (docs/features/community-plugins.md).
- *
- * The tab holds the server while it is mounted: it acquires on mount and
- * releases on unmount, and main stops the server when the last tab on the
- * file lets go. While the server starts the tab shows its output, and if it
- * fails or stops, the output and a way to start it again.
- */
 import { useAtomValue, useStore } from 'jotai'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { pluginServerOrigin, servedFile } from '@holi/shared'
@@ -62,7 +53,6 @@ export function PluginFrame({
   const server: ServerState | undefined = useAtomValue(serversAtom)[path]
   const currentRows = rows?.remote === remote ? rows.rows : []
   const row = servingRow(currentRows, path)
-  // Non-running claims explain unavailability, but never choose the lease's owner.
   const unavailableRow =
     row === null ? (currentRows.find((item) => servedFile(item, path) !== null) ?? null) : null
   const rowId = row?.id
@@ -77,7 +67,6 @@ export function PluginFrame({
   const eligible =
     remote !== null && row !== null && row.on && row.running && row.status === 'ready'
   const [phase, setPhase] = useState<Phase>({ kind: 'starting' })
-  /** Bumped by Restart: a fresh acquire, and a fresh document. */
   const [attempt, setAttempt] = useState(0)
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null)
@@ -173,15 +162,12 @@ export function PluginFrame({
     )
     return () => {
       live = false
-      // Released once its acquire answers, never before: a release that
-      // overtook its acquire would leave the server held.
       void acquired
         .then(({ lease }) => communityCap.release(remote, { lease }))
         .catch(() => undefined)
     }
   }, [remote, path, attempt, eligible, rowId, rowIdentity, remoteRevision])
 
-  // A server that stops on its own while the tab shows it.
   const exited = server?.state === 'exited' ? server : null
   const name = row?.name ?? unavailableRow?.name ?? 'The plugin'
   const log = server?.log ?? []
@@ -194,15 +180,9 @@ export function PluginFrame({
         src={`${pluginServerOrigin(running.port)}/`}
         aria-label={`${name}: ${path}`}
         inert={!visible}
-        // `allow-same-origin` is safe here, unlike a vault app's frame: the
-        // server's loopback origin is never the renderer's, so the frame
-        // cannot reach Holi's document with it. It is needed because a dev
-        // server's module scripts fail CORS from an opaque origin.
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
         allow="fullscreen; clipboard-read; clipboard-write"
         onLoad={() => {
-          // Invalidate synchronously at every document replacement, even when
-          // the lease key is unchanged (reload and same-URL navigation).
           adapterRef.current?.invalidate?.()
           setDocumentGeneration((generation) => generation + 1)
           setLoadedKey(documentKey)
@@ -273,7 +253,6 @@ export function PluginFrame({
   )
 }
 
-/** Use a non-running claim only to explain the next step, not to select a server. */
 function unavailableReason(row: PluginRow | null): string {
   if (row === null) return 'No installed or pinned plugin claims this file.'
   if (!row.on) return `${row.name} is turned off in this vault.`

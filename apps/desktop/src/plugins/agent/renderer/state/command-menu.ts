@@ -1,9 +1,3 @@
-/**
- * The agent's rows in the ⌘K command menu (`RendererPlugin.commandMenu`,
- * docs/features/command-palette.md): the Inbox, History and Memory to go
- * to, and every conversation in the session list, found by its title once
- * something is typed. Opening one is what picking its row in the sidebar does.
- */
 import { atom } from 'jotai'
 import { Brain, History, Inbox, MessageSquare } from 'lucide-react'
 import { activeVaultSettingsAtom, type CommandMenuEntry } from '@/plugin-api'

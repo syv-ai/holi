@@ -86,8 +86,6 @@ async function setup(
   disposals.push(() => rm(root, { recursive: true, force: true }))
   const store = createStore()
   store.set(activeRemoteAtom, REMOTE)
-  // The same resolved, remote-keyed settings snapshot core receives on vault open.
-  // Leave the explicit new-session pick unset in the machine-default cases.
   const resolved = resolvePluginSettings('plugins: {}\n', null, [AGENT_INFO])
   store.set(vaultSettingsAtom, {
     remote: REMOTE,
@@ -144,8 +142,6 @@ async function setup(
         : claudeAccess(),
     capabilities: {
       background: {
-        // Only the external supervisor's command interface is substituted.
-        // Real CLI receipt/list parsing and the real session manager stay in use.
         cli: createClaudeCli({
           resolveBin: () => binary('claude'),
           log: () => {},
@@ -220,7 +216,6 @@ async function setup(
     await terminals.closeAll()
     expect(claudeAccess).not.toHaveBeenCalled()
   }
-  // Close the host before removing the temporary vault and watcher directory.
   disposals.unshift(dispose)
   await background?.ensure({
     remote: REMOTE,
@@ -297,7 +292,6 @@ async function setup(
         expect(receivedPrompts).toEqual([REQUEST.prompt])
         expect(processes[0]!.args).toEqual(['attach', sessions[0]!.id])
       } else {
-        // Pi and Codex consume the first prompt in argv, not via a held PTY paste.
         const args = processes[0]!.args
         expect(args.slice(args.indexOf('--'))).toEqual(['--', REQUEST.prompt])
       }

@@ -1,8 +1,3 @@
-/**
- * The connected-Google account, shared: the Connections section, which changes
- * it, and the nav menu, which decides whether Mail and Agenda show at all, must
- * not disagree.
- */
 import { Provider, createStore } from 'jotai'
 import { StrictMode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -12,7 +7,6 @@ import { activeRemoteAtom, readyVaultAtom } from '@/plugin-api'
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
 
-/** A complete google.status transport response, including vault membership. */
 function statusResult(value: {
   account: { email: string } | null
   currentSub: string | null
@@ -45,9 +39,7 @@ vi.mock('@/lib/trpc', () => ({
         mutate: async ({ name }: { name: string }) =>
           name === 'google.status'
             ? statusMock()
-            : // The same read also asks which accounts exist and which one
-              // this vault uses. Mocked here so these stay about the shared atom.
-              name === 'google.allAccounts'
+            : name === 'google.allAccounts'
               ? accountsMock()
               : Promise.reject(new Error(`unexpected ${name}`)),
       },
@@ -104,8 +96,6 @@ test('starts unknown, then reports the connected account', async () => {
 
   const { getByTestId } = await renderProbe()
 
-  // Unknown is a third state on purpose: the shell hides the chips until the
-  // answer is in, so a disconnected app never flashes them on launch.
   expect(getByTestId('account').textContent).toBe('unknown')
   await waitFor(() => expect(getByTestId('account').textContent).toBe('ada@syv.ai'))
 })
@@ -367,8 +357,6 @@ test('asks once, however many components read it', async () => {
 })
 
 test('carries the scopes a stored grant is missing — connected is not the same as sufficient', async () => {
-  // The state a widened GOOGLE_SCOPES produces: the grant still works, mail
-  // still lists, and only the new calls fail.
   statusMock.mockResolvedValue(
     statusResult({
       account: { email: 'ada@syv.ai' },
@@ -380,7 +368,6 @@ test('carries the scopes a stored grant is missing — connected is not the same
   const { getByTestId } = await renderProbe()
 
   await waitFor(() => expect(getByTestId('missing').textContent).toBe('1'))
-  // Connected AND insufficient, at the same time.
   expect(getByTestId('account').textContent).toBe('ada@syv.ai')
 })
 
@@ -563,7 +550,6 @@ test('a refresh is visible to every reader: connecting lights the nav up', async
   await waitFor(() => expect(getByTestId('account').textContent).toBe('none'))
   expect(store.get(googleConnectedAtom)).toBe(false)
 
-  // What the Connections section does after a successful connect.
   statusMock.mockResolvedValue(
     statusResult({
       account: { email: 'ada@syv.ai' },

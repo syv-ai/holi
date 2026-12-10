@@ -314,7 +314,7 @@ describe('owned process completion controller', () => {
       expect(writes).not.toHaveBeenCalled()
       allowAuth()
       expect(await f.receive()).toEqual({ ...auth, mode })
-      expect(f.manager.stop('SIGKILL')).toBe(true) // First STOP owns the decision.
+      expect(f.manager.stop('SIGKILL')).toBe(true)
       expect(writes).toHaveBeenCalledTimes(1)
       await f.register('SIGINT')
       expect(f.manager.stop()).toBe(true)
@@ -488,7 +488,6 @@ describe('owned process completion controller', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(f.killHelper).toHaveBeenCalledExactlyOnceWith('SIGKILL')
     expect(f.child.kill).not.toHaveBeenCalled()
-    // A successful TerminateProcess request is not itself verified helper exit.
     expect(f.control.destroyed).toBe(false)
     f.child.emit('exit', null, 'SIGKILL')
     await expectReleased(f)

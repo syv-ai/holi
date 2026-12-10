@@ -16,11 +16,6 @@ import type { ClaimCreate } from '@/plugin-api/types'
 import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 
-/**
- * The name a New menu item asks for before it makes anything (a link's
- * address), in a field that says the item's placeholder. A refusal stays in
- * the dialog, under the field, with what was typed.
- */
 export function AskNameDialog({
   asking,
   onClose,

@@ -49,8 +49,6 @@ export function createMdxSmokeUi(signal) {
     }
   }
 
-  // Bound one operation at a time: an already-sent CDP call cannot be withdrawn,
-  // but its late acknowledgement must not start another operation.
   function untilDeadline(operation, deadline, label = 'native MDX operation') {
     return bounded(operation, deadline, () => new Error(`Timed out waiting for ${label}`))
   }
@@ -80,7 +78,6 @@ export function createMdxSmokeUi(signal) {
           try {
             return await fn()
           } catch {
-            // A probe can fail while the renderer is changing. Retry within the budget.
             return last
           }
         },
@@ -92,7 +89,6 @@ export function createMdxSmokeUi(signal) {
     }
   }
 
-  // hitTest must read whether these coordinates still hit the original logical target.
   async function clickPointerAt(
     page,
     point,

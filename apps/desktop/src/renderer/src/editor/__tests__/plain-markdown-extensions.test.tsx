@@ -1,11 +1,3 @@
-/**
- * The plain markdown editor stack, which the mail composer writes in.
- *
- * The point of this stack is what it does *not* carry: `[[wiki links]]` as
- * chips and `@` completion against vault notes are meaningless to a recipient,
- * and the second would paste vault paths into an email. These tests assert the
- * absences.
- */
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -31,8 +23,6 @@ afterEach(() => {
 
 describe('plainMarkdownExtensions', () => {
   it('leaves a [[wiki link]] as literal text, with no chip', () => {
-    // The assertion the whole stack exists for. In the notes editor this
-    // becomes a `.cm-wikilink` widget pointing at a vault path.
     const editor = mount('see [[projects/q2.md]] for the numbers')
 
     expect(editor.dom.querySelector('.cm-wikilink')).toBeNull()
@@ -51,10 +41,6 @@ describe('plainMarkdownExtensions', () => {
   })
 
   it('wraps long lines rather than scrolling sideways', () => {
-    // Mail is prose in a narrow pane; horizontal scrolling would be a bug the
-    // user meets on the first long sentence.
-    // Asserted through the class CodeMirror actually puts on the content —
-    // `EditorView.lineWrapping` is an Extension, not a readable facet.
     const editor = mount('x')
 
     expect(editor.dom.querySelector('.cm-lineWrapping')).not.toBeNull()

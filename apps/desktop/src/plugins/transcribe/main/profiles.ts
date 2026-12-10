@@ -1,28 +1,11 @@
-/**
- * Meeting profiles: what a kind of meeting is about (platform, focus, what to
- * ignore, a glossary, the scribe's extra brief) and how it runs (language,
- * speech model, the models and MCP config its sessions get).
- *
- * They live on this machine, in `userData`, never in the vault: a profile says
- * which MCP config and models the scribe and build sessions start with, and a
- * file the agent can write is no approval of that (docs/features/holis.md's
- * approval convention). One store for every vault, like the Holis' approvals.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { createHash, randomBytes } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
 import type { GlossaryEntry, MeetingProfile } from '../shared/meeting'
 
-/** The speech model when a profile names none. */
 export const DEFAULT_ASR_MODEL = 'syv-transcribe'
 
-/**
- * What a machine starts with, and what an empty store reads as.
- *
- * @public exported for its test
- */
+/** @public */
 export const DEFAULT_PROFILE: MeetingProfile = {
   id: 'default',
   name: 'Default',
@@ -86,10 +69,6 @@ function glossary(raw: unknown): GlossaryEntry[] {
   })
 }
 
-/**
- * A profile as the UI sent it, checked: every field typed, the paths
- * absolute, the MCP config a `.json`. A missing id is a new profile.
- */
 export function profileParam(raw: unknown): MeetingProfile {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) bad('profile is required')
   const p = raw as Record<string, unknown>
@@ -130,15 +109,11 @@ export function profileParam(raw: unknown): MeetingProfile {
   }
 }
 
-/** The file on disk, read leniently: a profile a hand edit broke is dropped,
- *  not the whole file, and an empty file is the default profile. */
 export function parseProfilesFile(raw: unknown): ProfilesFile {
   const list =
     typeof raw === 'object' && raw !== null && Array.isArray((raw as ProfilesFile).profiles)
       ? (raw as ProfilesFile).profiles
       : []
-  // One written by hand without an id gets one from its name, the same on
-  // every read, so it can be found and saved by it.
   const named = (p: unknown): unknown =>
     typeof p === 'object' && p !== null && !('id' in p) && 'name' in p && typeof p.name === 'string'
       ? { ...p, id: createHash('sha256').update(p.name).digest('hex').slice(0, 8) }

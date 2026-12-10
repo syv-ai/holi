@@ -61,7 +61,6 @@ const entry = join(app.getAppPath(), 'renderer/index.html')
 const entryDocument = pathToFileURL(entry).href
 const otherDocument = join(app.getAppPath(), 'renderer/other.html')
 const otherDocumentUrl = pathToFileURL(otherDocument).href
-// This never exists. Only the current fixture window can request this one local file.
 const missingDocument = pathToFileURL(join(profile, 'missing-navigation.html')).href
 const preload = join(app.getAppPath(), 'preload.cjs')
 let win: BrowserWindow | null = null
@@ -88,15 +87,11 @@ const navigation =
     ? createMdxNavigationProbes(executionHost, trustStore, () => win)
     : null
 const consent = createMdxConsentStore(join(profile, 'mdx-consent.json'))
-// The store supports only the MDX dependency diagnostics purpose. Match the rest
-// of its scope here; the runner supplies the canonical isolated fixture root.
 const isFixtureScope = (scope: Parameters<typeof consent.grant>[0]) =>
   scope.root === vault && scope.remote === remote && scope.accountId === String(fixtureAccountId)
 const observedConsent: typeof consent = {
   ...consent,
   async grant(scope, stillOwned) {
-    // Pause a router-admitted approval at the consent seam. Forward its original
-    // ownership check to the real store; don't fabricate a write or a rejection.
     const race = missingNavigation
     if (race) {
       race.approvalAdmitted.resolve()
@@ -105,7 +100,6 @@ const observedConsent: typeof consent = {
     return consent.grant(scope, stillOwned)
   },
   revoke(scope) {
-    // The store blocks new access synchronously at admission, not at disk removal.
     const removal = consent.revoke(scope)
     if (isFixtureScope(scope)) observedNetwork.admittedRevocation(scope.origin)
     return removal
@@ -132,8 +126,6 @@ const observedCompiler: typeof compiler = {
   },
 }
 
-// Keep the original injected local graph/guest scenarios separate from the
-// application router. The FileView and external driver never call this instance.
 const legacyScenarios = createNativeMdxScenarios({
   vault,
   remote,
@@ -198,8 +190,6 @@ invoke('smoke:status', async () => ({
     })),
   ),
 }))
-// Use the same preload and a real local document in a different WebContents.
-// The production IPC guard must reject it even when handed valid current IDs.
 invoke('smoke:other-document', async (operation: unknown) => {
   const other = new BrowserWindow({ show: false, webPreferences })
   try {
@@ -373,9 +363,6 @@ async function exerciseErrorPage(
     ])
     assert(senderCurrent(), 'The provisional load lost the current application sender')
     const input = { remote, path: 'notes/probe.mdx', context: priorContext }
-    // Use the real routes on the main side for these two outstanding results:
-    // Electron discards replies to the old renderer when its document commits away.
-    // The context came from the still-current renderer via the guarded IPC route.
     const { lease } = await routes.acquireDiagnosticsLease(input)
     const source = await readFile(file, 'utf8')
     assert((await routes.compile({ lease, generation: 1, source })).length > 0)
@@ -502,8 +489,6 @@ app
         details.resourceType === 'mainFrame'
       ) {
         race.requested.resolve()
-        // Let Chromium read the real missing file only after the original
-        // document has acquired fresh work during the provisional navigation.
         void race.releaseRequest.promise.then(() => callback({}))
         return
       }
@@ -511,9 +496,7 @@ app
       try {
         if (details.url.startsWith('file://'))
           localPath = decodeURIComponent(new URL(details.url).pathname)
-      } catch {
-        // Malformed URL, still denied below.
-      }
+      } catch {}
       if (details.method === 'GET' && rendererAssets.has(localPath)) callback({})
       else {
         blockedRequests.push(details.resourceType)
@@ -592,8 +575,6 @@ app
     await writeFile(join(vault, 'notes/probe.mdx'), '# Isolated diagnostics ownership probe\n')
     const registry = new VaultRegistry(join(profile, 'vaults.json'))
     await registry.add({ remote, path: vault, name: 'isolated-mdx', lastOpenedAt: '2026-01-01' })
-    // Synthetic, ephemeral credential only. Never open an OS keychain or allow
-    // the unrelated GitHub API to contact the network from the fixture.
     const token = new TokenStore(join(profile, 'synthetic-auth.enc'), {
       isEncryptionAvailable: () => true,
       encryptString: (plain) => Buffer.from(plain),
@@ -676,7 +657,7 @@ app
     const host = {
       active: () => active,
       get: (requested: string) => runtimes.get(requested) ?? null,
-      prepare: async () => {}, // The fixture vault already exists and never syncs.
+      prepare: async () => {},
       open: async (requested: string) => {
         const selected = runtimes.get(requested)
         assert(selected, 'Unknown synthetic vault')

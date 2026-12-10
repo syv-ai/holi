@@ -1,13 +1,3 @@
-/**
- * The agent's renderer side (docs/features/agent-sessions.md): the sidebar's
- * Agents mode (its sidebar with the Inbox and the sessions, its main view and
- * the status the mode toggle reports), with a slot other plugins fill without
- * the agent knowing them (Automations, Holis); its home, the new-session
- * page, and the session view, each session in its terminal;
- * its terminal tab, the surface `agent`, kept mounted, one per
- * terminal; its nav item; its turn review drawer; leaving a vault asks while a
- * session is busy; and it provides the agent service.
- */
 import { atom } from 'jotai'
 import { Astroid } from 'lucide-react'
 import type { RendererPlugin, SurfaceTabLook } from '@/plugin-api'
@@ -49,12 +39,6 @@ import {
 import { TurnReview } from './turn-review'
 import { AgentStatusItem } from './sessions/agent-status-item'
 
-/**
- * Each terminal's tab, in Holi's names so a tab and its sidebar row agree. A
- * tab opened for a session that is still live carries its state: the same
- * dot and sentence, from the same derivation, as its row. Anything else (the
- * list, or a session that has gone) keeps the surface's glyph.
- */
 const tabLooksAtom = atom((get): readonly SurfaceTabLook[] => {
   const sessions = get(agentSessionsAtom)
   return get(agentTerminalsAtom).map((t) => {
@@ -66,9 +50,6 @@ const tabLooksAtom = atom((get): readonly SurfaceTabLook[] => {
   })
 })
 
-// The policy is synchronous and receives no store. The vault lifecycle owns
-// this lookup, so it reads this window's current sessions, not Jotai's default
-// store (the app supplies its own). Claude and Pi RPC can share the id grammar.
 let sessionInVault: ((id: string) => AgentSession | undefined) | undefined
 
 export const agentRenderer: RendererPlugin = {
@@ -113,14 +94,11 @@ export const agentRenderer: RendererPlugin = {
   drawers: [TurnReview],
   statusItems: [{ id: 'sessions', side: 'right', order: 10, Component: AgentStatusItem }],
   leaveGuard: agentLeaveGuardAtom,
-  // The agent's terminals and the session list's turn ends while the vault
-  // is open.
   vault: (remote, store) => {
     const lookup = (id: string) => store.get(agentSessionsAtom).find((session) => session.id === id)
     sessionInVault = lookup
     const offAgent = agentVault(remote, store)
     const offList = sessionListVault(store)
-    // The inbox's entries: `holi agent notify`, needs-you, mentions.
     const offInbox = inboxVault(remote, store)
     void store.set(loadProvidersAtom)
     return () => {
@@ -132,8 +110,6 @@ export const agentRenderer: RendererPlugin = {
       store.set(pickedProviderAtom, null)
     }
   },
-  // The command menu's Ask the agent and an app card's Ask about this app: a
-  // session whose first turn is the ask, in the machine's default agent.
   agentsSlot: { start: startConversationViewAtom },
   documentSession: {
     available: documentSessionAvailableAtom,

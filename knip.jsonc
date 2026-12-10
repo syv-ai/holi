@@ -1,38 +1,20 @@
-// Dead files, unused exports and unused/unlisted dependencies. Run: `pnpm knip`
-// (everything, tests count as users) and `pnpm knip:production` (only what the app
-// itself reaches from its entries; this is the one that finds code kept alive by
-// its own tests). Registered in .agents/skills/holi-rules/SKILL.md.
-//
-// An entry ending in `!` is also an entry in production mode. Exempt one export
-// with a `/** @public */` tag, or add a path to a workspace's `ignore` with a
-// comment saying why. A package installed ahead of the code that imports it goes
-// in `ignoreDependencies`, one line saying which change deletes it again.
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
     ".": {
       "entry": ["scripts/*.mjs"],
       "project": ["scripts/**/*.mjs"],
-      // Run by the pre-commit hook that scripts/install-hooks.mjs writes, as a string
-      // knip cannot follow.
       "ignoreDependencies": ["lint-staged"],
-      // scripts/ui-add.mjs runs the shadcn CLI from apps/desktop, which lists it.
       "ignoreBinaries": ["shadcn"],
     },
     "apps/desktop": {
       "entry": [
-        // electron-vite's three targets (main, preload, renderer main.tsx) come
-        // from its knip plugin; only the HTML shell is named here.
         "src/renderer/index.html!",
-        // Plugin lists, imported by the composition roots above; named here so a
-        // plugin that is dropped from the list shows as dead.
         "src/plugins/main.ts!",
         "src/plugins/renderer.ts!",
-        // Loaded with `new Worker(new URL(...))`, which the import graph cannot see.
         "src/**/*.worker.ts!",
         "src/mdx-runtime/runtime.ts!",
         "scripts/*.{mjs,cjs,mts}",
-        // Vite's disposable Electron smoke entry is selected by a filesystem path.
         "scripts/windows-agent-smoke.ts",
         "scripts/browser-display-smoke.ts",
         "scripts/browser-frame-addressing-smoke.ts",
@@ -43,7 +25,6 @@
         "scripts/browser-display-fixture/index.html",
         "scripts/browser-display-fixture/entry.tsx",
         "scripts/browser-display-fixture/preload.cjs",
-        // The baseline benchmark bundles these isolated entries by filesystem path.
         "scripts/browser-placement-bench-main.ts",
         "scripts/browser-placement-fixture/index.html",
         "scripts/browser-placement-fixture/entry.tsx",
@@ -52,20 +33,15 @@
         "scripts/mail-markers-smoke-main.ts",
         "scripts/mail-notification-smoke-main.ts",
         "scripts/mail-markers-smoke-renderer.tsx",
-        // Native file-subscription smoke entries are built by the disposable MJS runner.
         "scripts/files-subscriptions-smoke-main.ts",
         "scripts/files-subscriptions-smoke-renderer.tsx",
-        // Vite's disposable #542 Electron smoke entry is selected by filesystem path.
         "scripts/agent-inbox-542-smoke-main.ts",
         "scripts/agent-inbox-542-smoke-renderer.tsx",
         "scripts/agent-inbox-codex-native-main.ts",
         "scripts/agent-inbox-claude-native-main.ts",
-        // Native IPC smoke is selected by the Node runner's filesystem path.
         "scripts/ipc-sender-native-smoke.ts",
-        // Native Electron smoke: the TS entry and isolated renderer are built by its MJS runner.
         "scripts/terminal-hints-native-smoke-main.ts",
         "scripts/terminal-hints-native-smoke.tsx",
-        // Isolated #510 community iframe smoke entries are selected by its runner.
         "scripts/community-hints-native-smoke-main.ts",
         "scripts/community-hints-native-smoke.tsx",
         "scripts/community-hints-native-smoke-serve.cjs",
@@ -73,22 +49,16 @@
         "scripts/pdf-vim-native-smoke.tsx",
         "scripts/mail-vim-native-smoke-main.ts",
         "scripts/mail-vim-native-smoke.tsx",
-        // Full-shell Backspace main fixture is selected by the MJS runner's build input.
         "scripts/backspace-shell-smoke-main.ts",
         "scripts/folder-subscriptions-native-smoke-main.ts",
         "scripts/folder-subscriptions-native-smoke.tsx",
         "scripts/rich-text-vim-native-smoke-main.ts",
         "scripts/rich-text-vim-native-smoke.tsx",
-        // Native packaged MDX diagnostics and resource acceptance entries.
         "scripts/mdx-diagnostics-native-smoke-main.ts",
         "scripts/mdx-diagnostics-native-smoke.tsx",
-        // Native GitHub safeStorage entry is built as an Electron SSR fixture.
         "scripts/github-storage-native-smoke-main.ts",
-        // History comparison smoke bundles these isolated real-UI entries by path.
         "scripts/history-comparison-smoke-main.ts",
         "scripts/history-comparison-smoke-renderer.tsx",
-        // PR demo recordings: `pnpm demo` runs Playwright on this config; the
-        // example spec is documentation.
         "playwright.demo.config.ts",
         "scripts/demo/example.demo.ts",
       ],
@@ -96,68 +66,44 @@
         "src/**/*.{ts,tsx,css}!",
         "test/**/*.ts",
         "scripts/**",
-        // Left out of the project, so production mode does not report them as
-        // unreached: test helpers, which only tests import (the renderer's and
-        // each plugin's own), and the seeded theme, which is read through
-        // `import.meta.glob` with `?raw` and imported by `index.css`, neither an
-        // import knip follows in production mode.
         "!src/renderer/src/test/**",
         "!src/plugins/*/test/**",
         "!src/main/vault/seed/vault/once/.holi/settings/theme.css",
       ],
-      // The gate self-test and the public MDX fixture consume inert source inputs.
-      // Mail's row menu lost its only caller with the old Mail view; the live
-      // list adopts it next, and that change deletes this line.
       "ignore": [
         "test/fixtures/**",
         "scripts/fixtures/mdx-external/**",
         "src/plugins/google/renderer/thread-menu.tsx",
       ],
-      // plugin-api.ts is the facade plugins import core through. It re-exports
-      // more than any one plugin uses today, deliberately.
       "ignoreIssues": {
         "src/main/plugin-api.ts": ["exports", "types"],
-        // Stock shadcn and ReUI files, installed by the CLI and edited in place:
-        // they export a component's whole API whether or not Holi uses it yet.
         "src/renderer/src/components/ui/**": ["exports", "types"],
       },
-      // System binaries used by smoke tests, native video inspection and macOS
-      // baseline-benchmark power-source/thermal context (pmset).
       "ignoreBinaries": ["pgrep", "ffmpeg", "ffprobe", "pmset", "script"],
     },
     "apps/mobile": {
       "entry": [
         "nativescript.config.ts!",
         "webpack.config.js!",
-        // The Simulator driver is run by the package's test:ios script.
         "scripts/ios-simulator.mjs!",
-        // Credential-only native acceptance is invoked by test:ios:credentials.
         "scripts/credential-simulator.mjs!",
         "scripts/shell-simulator.mjs!",
-        // build:ios invokes this standalone native-dependency build entry.
         "scripts/build-libgit2-ios.mjs!",
-        // archive:ios invokes this standalone unsigned device-build entry.
         "scripts/archive-ios.mjs!",
-        // GitHub's mobile device-auth session is a protocol entrypoint consumed by the native sign-in flow at runtime.
         "app/device-auth.ts!",
         "app/github-repositories.ts!",
-        // NativeScript's runtime HTTP binding is the mobile production composition seam.
         "app/github-http.native.ts!",
-        // Native vault-picker persistence composition entry, like the auth/HTTP entries above.
         "app/vault-selection-settings.ios.ts!",
         "test/*.test.mjs",
       ],
       "project": ["app/**/*.ts!", "scripts/*.{mjs,cjs}!", "test/*.test.mjs"],
       "ignoreBinaries": ["mkfifo"],
-      // NativeScript discovers the pinned platform runtime, not a JS import.
       "ignoreDependencies": ["@nativescript/ios"],
     },
     "packages/shared": {
       "project": ["src/**/*.ts!", "test/**/*.ts"],
     },
   },
-  // Every finding is an error: a dead file, dependency, export, type or
-  // duplicate export fails the gate.
   "rules": {
     "exports": "error",
     "types": "error",

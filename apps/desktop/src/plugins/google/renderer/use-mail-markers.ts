@@ -10,7 +10,6 @@ type StateMap = Record<string, MailMarkerStatus>
 
 const BATCH_SIZE = 100
 
-/** Loads display annotations in bounded, account-owned batches for a mail surface. */
 export function useMailMarkers({
   remote,
   accountSub,
@@ -122,7 +121,6 @@ export function useMailMarkers({
           })
         })
     }
-    // `entries` is the rendered snapshot; `revision` deliberately retries only invalidated ids.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remote, accountSub, idsKey, revision, requestGeneration])
 

@@ -54,8 +54,6 @@ const offVaults = hostPluginVaults(store)
 let navigationCount = 0
 const offCommand = bridge.onCommand((request) => {
   navigationCount++
-  // The actual application subscription owns switching vaults and dispatching
-  // inbox-open. Do not shortcut it with a plugin event.
   fake.pushNavigate(request)
 })
 const offEvent = bridge.onEvent((event) => fake.pushPluginEvent('agent', event))
@@ -108,8 +106,6 @@ const api = {
 }
 ;(window as unknown as { smoke542: typeof api }).smoke542 = api
 
-// Only the frame is a fixture. Rows, canonical session selections, lifecycle,
-// and session/xterm views below are production modules. No invented UI states.
 function Demo() {
   useVaultSettings()
   const remote = useAtomValue(activeRemoteAtom)

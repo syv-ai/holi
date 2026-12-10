@@ -1,4 +1,3 @@
-/** The transcript as text to paste: one `[m:ss] Speaker: text` line each. */
 import { speakerName, type Segment } from '../shared/meeting'
 import { clock } from '../shared/scribe-prompt'
 

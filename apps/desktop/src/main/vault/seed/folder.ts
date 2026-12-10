@@ -1,26 +1,3 @@
-/**
- * A contribution's seed folder, turned into its `once` and `shipped` tables.
- *
- * A contributor keeps the files it seeds as real files under `vault/once/**`
- * and `vault/shipped/**` beside its module, at the path they get in the vault,
- * and hands this function two eager `import.meta.glob`s over that folder: the
- * text files as `?raw`, the binaries as `?inline`. The globs must be written
- * in the contributor's own module, because Vite resolves them statically and
- * relative to the file they are in:
- *
- * ```ts
- * seedFolder(
- *   import.meta.glob(['./vault/**', '!**\/*.{ttf,png}', '!**\/.DS_Store'],
- *     { query: '?raw', import: 'default', eager: true, exhaustive: true }),
- *   import.meta.glob('./vault/**\/*.{ttf,png}',
- *     { query: '?inline', import: 'default', eager: true, exhaustive: true }),
- * )
- * ```
- *
- * `exhaustive: true` is what lets the glob see `.holi/` and `.claude/`, which
- * it skips otherwise. `?inline` is a base64 data URL in both the build and
- * the tests, decoded here to the file's exact bytes.
- */
 export function seedFolder(
   raw: Record<string, unknown>,
   inline: Record<string, unknown> = {},
@@ -36,14 +13,12 @@ export function seedFolder(
   }
   for (const [key, url] of Object.entries(inline)) {
     const { kind, rel } = place(key)
-    // A shipped file is 3-way merged on update, which only text can be.
     if (kind === 'shipped') throw new Error(`shipped seed file ${key} must be text`)
     once[rel] = decodeDataUrl(key, url)
   }
   return { once, shipped }
 }
 
-/** `./vault/once/.holi/vault` -> once, `.holi/vault`. */
 function place(key: string): { kind: 'once' | 'shipped'; rel: string } {
   const match = /^\.\/vault\/(once|shipped)\/(.+)$/.exec(key)
   if (!match) throw new Error(`seed file ${key} is not under vault/once/ or vault/shipped/`)

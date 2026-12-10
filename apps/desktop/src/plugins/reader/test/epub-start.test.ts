@@ -2,9 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { View } from '../renderer/vendor/foliate/view.js'
 import { startReading } from '../renderer/epub-start'
 
-/** What one `init` does in foliate: shows a page, resolves showing none (a
- *  chapter that failed to load, a place past the spine), or rejects (a saved
- *  place whose node is gone). */
 type Outcome = 'page' | 'blank' | 'throws' | 'loads-then-throws'
 
 function fakeView(...outcomes: Outcome[]) {

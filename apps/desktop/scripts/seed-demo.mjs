@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-/**
- * Fill a vault clone with demo content that shows Holi's features: the editor's
- * blocks and marks, the board's tasks, a daily note, Holis to send documents
- * to, and automations, one of them a Holi's.
- *
- *   node apps/desktop/scripts/seed-demo.mjs <vault clone> [--yes]
- *
- * Tables are written padded, the way the editor's table widget keeps them, so
- * they open as tables rather than as markdown (docs/features/editor.md).
- *
- * It only adds files: one that already exists is left alone, so running it
- * twice is safe. Dates are relative to today, so the board always has
- * something due, something late and something done.
- *
- * Holi autosaves, commits and pushes a managed clone, so whatever this writes
- * reaches the vault's remote. It refuses a clone whose remote is on GitHub
- * unless `--yes` says that is meant.
- */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -37,9 +19,7 @@ try {
   remote = execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], {
     encoding: 'utf8',
   }).trim()
-} catch {
-  // No remote: nothing to push to, nothing to guard.
-}
+} catch {}
 if (/github\.com/i.test(remote) && !args.includes('--yes')) {
   console.error(
     `${root} pushes to ${remote}.\nHoli would sync this demo content there. Re-run with --yes if that is meant.`,
@@ -47,7 +27,6 @@ if (/github\.com/i.test(remote) && !args.includes('--yes')) {
   process.exit(1)
 }
 
-// ── Dates, relative to today ──────────────────────────────────────────────
 const today = new Date()
 const pad = (n) => String(n).padStart(2, '0')
 const day = (offset) => {
@@ -68,10 +47,7 @@ const task = ({ status, due, priority, tags, recurrence }, body) => {
   return lines.join('\n')
 }
 
-// ── The files ─────────────────────────────────────────────────────────────
 const files = {
-  // A tour of the editor: every block and mark the slash menu and the
-  // selection bubble make, as the markdown they write.
   'Welcome to Holi.md': `# Welcome to Holi
 
 This vault is demo content. Every note is plain markdown in a GitHub repository, so what you see here is what is on disk. Type \`/\` on an empty line for blocks, select text for the formatting bubble, or press Space on an empty line to ask the agent.
@@ -124,7 +100,6 @@ flowchart LR
 3. Switch to **Agents** at the top of the sidebar to see the Holis.
 `,
 
-  // Today's daily note, so the tree marks it and Home can open on it.
   [`${dmy(today)}.md`]: `---
 type: daily-note
 date: ${iso(today)}
@@ -136,7 +111,6 @@ date: ${iso(today)}
 - ==Follow up with Nordlys== about the onboarding call.
 `,
 
-  // Customers: what the Proposal Holi takes.
   'kunder/acme/Acme.md': `# Acme
 
 - **Contact:** Jane Doe, head of operations
@@ -178,7 +152,6 @@ Nordlys runs field service in three regions. They want their technicians' notes 
 This one is late, so the Board's count turns red.`,
   ),
 
-  // A meeting: what the Meeting Holi takes.
   'Meetings/Kickoff with Acme.md': `# Kickoff with Acme
 
 **When:** ${iso(day(-2))} · **Who:** Jane, Ada, Bo
@@ -197,7 +170,6 @@ This one is late, so the Board's count turns red.`,
 Send this note to the **Meeting** Holi to file a task for each action item.
 `,
 
-  // The rest of the board.
   'Projects/task.write-launch-post.md': task(
     { status: 'todo', due: iso(day(3)), priority: 'low', tags: ['marketing'] },
     `# Write the launch post
@@ -222,7 +194,6 @@ Every week. Completing it makes the next one.`,
 Done: Settings → Theme.`,
   ),
 
-  // A layout the Proposal Holi follows.
   'Templates/Proposal layout.md': `# Proposal for {customer}
 
 ## The problem
@@ -237,8 +208,6 @@ Done: Settings → Theme.`,
 ## Next steps
 `,
 
-  // Holis: agents with a soul and a memory, sent a document or run by an
-  // automation (docs/features/holis.md). Each is a folder.
   '.holi/holis/proposal/holi.yaml': `# Sent a customer note, writes a proposal next to it.
 name: Proposal
 mascot: captain
@@ -292,8 +261,6 @@ allow:
 - Fix wiki-links that point at a moved or renamed note.
 `,
 
-  // Automations on this machine (docs/features/scheduled-agents.md). They do
-  // nothing until someone turns them on in the Agents view.
   '.holi/schedules/morning-brief.md': `---
 name: Morning brief
 cron: '0 8 * * 1-5'
@@ -305,7 +272,6 @@ allow:
 Read today's daily note and the board. Write a short brief at the top of the
 daily note: what is due today, what is late, and what changed since yesterday.
 `,
-  // One a Holi carries out: its habit.
   '.holi/schedules/sunday-tidy.md': `---
 name: Sunday tidy
 cron: '0 20 * * 0'
@@ -316,7 +282,6 @@ Find done tasks older than 30 days and move them to Archive/.
 `,
 }
 
-// ── Write ─────────────────────────────────────────────────────────────────
 let created = 0
 for (const [path, text] of Object.entries(files)) {
   const target = join(root, path)

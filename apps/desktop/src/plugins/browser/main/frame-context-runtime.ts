@@ -9,7 +9,6 @@ type RuntimeContext = FrameContext
 
 const worldNamesByContents = new WeakMap<WebContents, Map<string, string>>()
 
-/** Adapter-local authenticated context indices plus a persistent, non-authoritative world namespace. */
 function createFrameContextRuntime(contents: WebContents) {
   let names = worldNamesByContents.get(contents)
   if (!names) worldNamesByContents.set(contents, (names = new Map()))
@@ -27,7 +26,6 @@ function createFrameContextRuntime(contents: WebContents) {
   return { metadata, worldNames }
 }
 
-/** Immutable host-owned identity that must change whenever its owner departs. */
 export type FrameCapture = Readonly<{
   tab: object
   document: object
@@ -62,7 +60,6 @@ type AddressState = {
   address?: FrameAddress
 }
 
-/** Main-private correlation between native frames and their browser-authenticated CDP identities. */
 export function createFrameAddressingRuntime(
   contents: WebContents,
   current: (capture: FrameCapture) => boolean,
@@ -117,8 +114,6 @@ export function createFrameAddressingRuntime(
         !metadata.isLive(sessionId, context.contextId)
       )
         throw new Error('frame document context is no longer current')
-      // Bind even a replayed world through Chromium's current-document lookup.
-      // Reusing its stable name does not allocate another native world.
       const waiterKey = `${identity(sessionId)}\0${context.frameId}\0${worldName}`
       let resolveWorld!: (world: Context) => void
       const worldReady = new Promise<Context>((resolve) => {
@@ -140,9 +135,6 @@ export function createFrameAddressingRuntime(
         if (!created || typeof created.executionContextId !== 'number')
           throw new Error('frame document context is no longer current')
 
-        // Chromium may reuse a named world and return its ID without emitting a new
-        // executionContextCreated event. Runtime.enable can also replay that event
-        // before this waiter is installed; bind by the exact response ID first.
         const existing = metadata.lookup(sessionId, created.executionContextId)
         const worldContext =
           existing ??
@@ -192,8 +184,6 @@ export function createFrameAddressingRuntime(
     if (binding?.state !== state) return
     focusBindings.delete(key)
     if (state.address) focusInitialized.delete(state.address)
-    // Unique context and registration token prevent delayed cleanup from
-    // removing a replacement document's or returning owner's observation.
     void send(
       'Runtime.evaluate',
       {
@@ -310,7 +300,6 @@ export function createFrameAddressingRuntime(
         for (const descriptor of metadata.takePending(session, c.auxData.frameId))
           rememberWorld(session, c.auxData.frameId, descriptor)
       } else if (typeof c.auxData?.frameId === 'string') {
-        // CDP can replay an isolated world before its authenticated default descriptor.
         rememberWorld(session, c.auxData.frameId, c)
       }
     } else if (method === 'Runtime.bindingCalled') {
@@ -363,11 +352,8 @@ export function createFrameAddressingRuntime(
           return
         for (const observer of focusObservers.get(binding.state.address!) ?? [])
           observer(event.type === 'focus')
-      } catch {
-        // A malformed page-world payload has no effect.
-      }
+      } catch {}
     } else if (method === 'Page.frameResized') {
-      // A viewport can change and return before DOM geometry observers report it.
       for (const binding of [...geometryBindings.values()])
         if (binding.source.sessionId === session && isCurrentAddress(binding.state.address!))
           binding.dirty()
@@ -439,8 +425,6 @@ export function createFrameAddressingRuntime(
       !isLive(frame)
     )
       throw new Error('frame address capture is no longer current')
-    // The first resolve validates a native handle before attaching this adapter's debugger.
-    // Once owned or externally attached, retain the strict ownership check.
     if (disposed) throw new Error('frame addressing is no longer available')
     if (owner.owned) assertOpen()
     else if (owner.terminal) throw new Error('frame addressing is no longer available')
@@ -589,8 +573,6 @@ export function createFrameAddressingRuntime(
         group.add(state)
         return address
       } catch (error) {
-        // A revoked capture may still have an in-flight CDP command. Its late
-        // failure must not make the session unavailable to a replacement capture.
         if (
           !revoked.has(capture as object) &&
           current(capture) &&
@@ -888,7 +870,6 @@ export function createFrameAddressingRuntime(
       return false
     if (!currentGuard() || !isCurrentAddress(address)) return false
     if (expected && (rootPoint.x !== expected.x || rootPoint.y !== expected.y)) return false
-    // The caller must verify its target hit/nonce before invoking this method.
     contents.focus()
     if (!currentGuard() || !isCurrentAddress(address)) return false
     const finalGeometry = await enqueue(() => measureDirect(state, [actualLocalPoint]))
@@ -916,8 +897,6 @@ export function createFrameAddressingRuntime(
     let released = false
     try {
       if (!currentGuard() || !isCurrentAddress(address)) return false
-      // Set before dispatch: Chromium may deliver the press even if its command
-      // acknowledgement rejects or cancellation wins the acknowledgement race.
       pressMayBeDown = true
       await input('mousePressed', x, y)
       if (!currentGuard() || !isCurrentAddress(address)) return false
@@ -926,9 +905,6 @@ export function createFrameAddressingRuntime(
       return true
     } finally {
       if (pressMayBeDown && !released) {
-        // This path runs after cancellation or an uncertain input acknowledgement.
-        // The press may have reached Chromium, so never release over the target.
-        // Move the held pointer outside the viewport before draining the button.
         try {
           await input('mouseMoved', -1, -1)
         } finally {

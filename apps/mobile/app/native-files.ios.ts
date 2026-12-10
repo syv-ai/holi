@@ -70,7 +70,6 @@ function equal(left: Uint8Array, right: Uint8Array): boolean {
   return left.length === right.length && left.every((byte, index) => byte === right[index])
 }
 
-/** Trusted staging is outside vault content, namespaced by the exact canonical root bytes. */
 function privateStages(root: string): string {
   const library = nativeIO.canonical(knownFolders.ios.library().path)
   let stageRoot = `${library}/HoliVaultStorage`
@@ -85,8 +84,6 @@ function privateStages(root: string): string {
     const parent = stageRoot
     stageRoot += `/${segment}`
     directory(stageRoot)
-    // Confirm even pre-existing directories: a prior mkdir may have outlived a
-    // failed parent fsync, so existence alone is not a durability guarantee.
     nativeIO.syncDirectory(parent)
     nativeIO.syncDirectory(stageRoot)
   }
@@ -94,8 +91,6 @@ function privateStages(root: string): string {
   return stageRoot
 }
 
-/** Move only direct, recognized legacy artifacts; unknown entries (including sibling-root
- * hex directories) remain untouched. A conflicting destination refuses recovery. */
 function migrateLegacyArtifacts(legacy: string, target: string): void {
   if (legacy === target || nativeIO.kind(legacy) !== 'directory') return
   for (const name of nativeIO.names(legacy)) {
@@ -119,7 +114,6 @@ function migrateLegacyArtifacts(legacy: string, target: string): void {
   }
 }
 
-/** The store serializes operations per canonical root, including first-use recovery. */
 export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
   const recovered = new Map<string, string>()
   const stages = (root: string): string => {
@@ -218,8 +212,6 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
     },
     async privateList(root) {
       const path = stages(root)
-      // Reconfirm deletion durability even when this adapter already cached the namespace.
-      // A prior unlink may have succeeded while this sync failed; absence is not yet durable.
       nativeIO.syncDirectory(path)
       return nativeIO.names(path).filter((name) => !stageNamePattern.test(name))
     },

@@ -99,7 +99,6 @@ test('Claude registry admission requires an exact official HTTPS lock and SRI', 
   const recorded = await claudeNativeTuiProvenance(root, locked)
   assert.equal(recorded.origin.packages.length, 2)
   assert.match(recorded.origin.lockfileSha256, /^[a-f0-9]{64}$/)
-  // A constructed lock records origin claims; it is not independent registry attestation.
   assert.equal(recorded.origin.verified, false)
   packages['node_modules/@anthropic-ai/claude-code'].resolved =
     'http://registry.npmjs.org/package.tgz'

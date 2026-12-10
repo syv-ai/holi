@@ -13,7 +13,6 @@ type PreferenceEvent = CustomEvent<{
 const PREFERENCES_EVENT = 'holi:mail-marker-preferences-changed'
 const SETTLED_OVERLAY_MS = 1_000
 
-/** Shared primary-marker interaction for both Gmail list/reader implementations. */
 export function useMailMarkerActions({
   remote,
   accountSub,

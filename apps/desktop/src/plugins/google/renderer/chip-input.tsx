@@ -1,9 +1,3 @@
-/**
- * A recipient field: committed addresses as chips, plus somewhere to type.
- *
- * A typo is refused where it was made: an unmailable address never becomes a
- * chip, so the send path checks recipients for presence, never shape.
- */
 import * as React from 'react'
 import { X } from 'lucide-react'
 import { cn, useVimField, VimFieldMode } from '@/plugin-api'
@@ -16,32 +10,20 @@ import { recipientSuggestions } from './recipient-suggestions'
 export interface ChipInputProps {
   value: ChipAddress[]
   onChange: (next: ChipAddress[]) => void
-  /** Already ranked by the caller: filtered here, never re-sorted. */
   suggestions?: ChipAddress[]
   matchingMode?: 'substring' | 'fuzzy'
   placeholder?: string
   label: string
   disabled?: boolean
-  /** Resets native-field mode when its account, draft or overlay context changes. */
   vimIdentity?: string
-  /** The text field's id, for a label that names it. */
   id?: string
-  /** What is typed and not yet a chip: a form whose action depends on there
-   *  being recipients counts it too. */
   onTextChange?: (text: string) => void
-  /** Controlled uncommitted text, for a draft that outlives this field. */
   text?: string
-  /** Its box in the caller's layout: `flex-1` to fill a field. */
   className?: string
 }
 
-/**
- * Deliberately loose: a typo check (`ada@`, `ada syv.ai`), not RFC 5322. The
- * mail server is the authority, and stricter would refuse legal addresses.
- */
 const PLAUSIBLE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-/** `Ada Holm <ada@syv.ai>` or a bare address. `null` when neither. */
 function parseOne(text: string): ChipAddress | null {
   const trimmed = text.trim().replace(/,$/, '')
   if (trimmed === '') return null
@@ -55,11 +37,9 @@ function parseOne(text: string): ChipAddress | null {
   }
 
   if (!PLAUSIBLE.test(trimmed)) return null
-  // No display name, so the address is the name.
   return { name: trimmed, email: trimmed.toLowerCase() }
 }
 
-/** A separator takes the highlighted suggestion as Enter does: `ada,` adds Ada. */
 const PICK_KEYS = ['Enter', ',', ';']
 
 function has(value: ChipAddress[], email: string): boolean {
@@ -98,8 +78,6 @@ export function ChipInput({
     setInvalid(false)
   }
 
-  /** Returns whether anything was committed, so callers can decide whether to
-   *  swallow the key that asked for it. */
   const commit = (raw: string): boolean => {
     if (raw.trim() === '') {
       setInvalid(false)
@@ -107,7 +85,6 @@ export function ChipInput({
     }
     const parsed = parseOne(raw)
     if (parsed === null) {
-      // Left in the field so the user can fix it.
       setInvalid(true)
       return false
     }
@@ -115,8 +92,6 @@ export function ChipInput({
     return true
   }
 
-  /** Runs after the suggestions had their turn: a highlighted one was taken
-   *  on these keys before they arrive here. */
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
     if (event.key === 'Enter' || event.key === ',' || event.key === ';') {
       event.preventDefault()
@@ -124,7 +99,6 @@ export function ChipInput({
       return
     }
     if (event.key === 'Tab') {
-      // Not prevented: Tab still moves on, after committing.
       commit(text)
       return
     }
@@ -145,7 +119,6 @@ export function ChipInput({
     for (const part of parts) {
       if (part.trim() === '') continue
       const parsed = parseOne(part)
-      // An unparseable fragment stays as text rather than being lost.
       if (parsed === null) leftover.push(part.trim())
       else if (!has(value, parsed.email) && !has(added, parsed.email)) added.push(parsed)
     }
@@ -164,14 +137,11 @@ export function ChipInput({
           className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
         >
           <span data-testid="chip-name">{address.name || address.email}</span>
-          {/* The address for screen readers. Not `title=` (banned), nor a
-              Tooltip, which would force every consumer to supply a
-              TooltipProvider. */}
+          {}
           {address.name && address.name !== address.email && (
             <span className="sr-only">{address.email}</span>
           )}
-          {/* No tooltip, for the same reason; boxed to the chip's line
-              height so it never makes the chip taller than its name. */}
+          {}
           <Button
             variant="ghost"
             size="icon-xs"

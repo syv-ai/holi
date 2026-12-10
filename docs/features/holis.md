@@ -33,6 +33,9 @@ does not disable its backend.
 
 ## How it works
 
+The plugin boundary and capability rationale is recorded in
+[ADR 0013](../adr/0013-plugin-capability-seams.md).
+
 **A Holi is a folder**, `.holi/holis/<id>/`:
 
 ```

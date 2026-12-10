@@ -109,7 +109,6 @@ it.skipIf(process.platform === 'win32')(
           await proofGate
         }
       }
-      // Cache the proof, including the identities, before Main can retire the journal.
       let proof: Promise<void> | undefined
       lease.drain = () => (proof ??= retained())
       ledger.retain(pid, lease.drain, closed, 'vault job control')
@@ -194,8 +193,6 @@ it.each([
     if (platform === 'posix')
       Object.assign(child, { [processApi.ownedProcessDrain]: { drain: async () => {} } })
     else {
-      // The simulated native adapter proves its owned set empty on completion;
-      // an exit/close event alone is no longer Windows ownership proof.
       Object.assign(child, {
         ownedCompletion: new Promise<'empty'>((resolve) => {
           child.once('close', () => resolve('empty'))

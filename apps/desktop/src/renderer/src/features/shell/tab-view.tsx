@@ -17,11 +17,6 @@ import { PlanningView } from '@/features/planning/planning-view'
 import { NewTabView } from './new-tab-view'
 import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
 
-/**
- * What one tab shows (docs/features/tabs-panes.md): the view switch the shell
- * used to make for its one main area, now made once per pane for the pane's
- * active tab. A null tab is an empty pane, which shows the New tab's view.
- */
 export function TabView({
   tab,
   visible = true,
@@ -35,28 +30,18 @@ export function TabView({
   onOpenSearch,
 }: {
   tab: string | null
-  /** Whether this tab is displayed; all split members are visible together. */
   visible?: boolean
-  /** Whether this is the focused member that may publish active UI state. */
   focused?: boolean
-  /** Whether the sidebar carries Settings' nav for this tab; otherwise the
-   *  view draws its own. */
   settingsNavInSidebar: boolean
-  /** Open a vault path or the board, the way the shell opens one. */
   onOpen: (key: string) => void
-  /** Open it beside this tab, in a split: where the graph opens a note and
-   *  the board a task, so either stays in sight. */
   onOpenBeside: (key: string) => void
-  /** The document open beside this tab in its split, if any. */
   reading?: string | null
-  /** A document moved (a task given another project): its tabs follow. */
   onMoved: (from: string, to: string) => void
   onNewDocument: () => void
   onOpenSearch: () => void
 }) {
   const running = useAtomValue(runningPluginsAtom)
   const surfaces = useAtomValue(surfacesAtom)
-  /** The vault's non-markdown files, which open in the file viewer. */
   const vaultFiles = useAtomValue(snapshotAtom).files
   const apps = useSidebarApps()
   const AgentsMain = running.find((plugin) => plugin.agentsMode)?.agentsMode?.main
@@ -80,8 +65,6 @@ export function TabView({
     case 'apps':
       return <AppsView visible={visible} onOpen={onOpen} />
     case 'surface': {
-      // A tab onto another registered surface: the trust terminal after
-      // onboarding, as the agent's surface on its terminal.
       const Surface = surfaces.get(descriptor.surface)?.render
       if (Surface !== undefined) {
         return <Surface key={tab} id={descriptor.id ?? ''} visible={visible} />
@@ -115,8 +98,6 @@ export function TabView({
           />
         )
       }
-      // An app arrives from the rail's edge, where the files just folded
-      // away: once per switch, keyed on the tab.
       return (
         <div key={tab} className="motion-in-rise flex min-h-0 flex-1 flex-col">
           <AppView visible={visible} focused={focused} />
@@ -149,8 +130,6 @@ export function TabView({
         />
       )
     case 'vault-app':
-      // A vault app is the `app` surface, by its bundle's path, under its
-      // header (Reload, the log, Edit source).
       return (
         <VaultAppTab
           key={tab}
@@ -172,7 +151,6 @@ export function TabView({
           />
         )
       }
-      // Any other file: css, yaml, json, an image, a PDF.
       if (vaultFiles.some((file) => file.path === descriptor.path)) {
         return <FileView key={tab} path={descriptor.path} visible={visible} focused={focused} />
       }
