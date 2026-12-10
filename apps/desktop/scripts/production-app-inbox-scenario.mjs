@@ -552,7 +552,7 @@ export async function runProductionInboxScenario({
         )
       await wait('Pi native editor after trust cancellation', async () => {
         const events = await observed()
-        return events.tail.includes('Use /trust to save a trust decision')
+        return terminalSays(events.tail, 'Use /trust to save a trust decision')
       })
       const draft = `UNSUBMITTED-${randomUUID()}`
       assert(await focused(), 'Pi editor lost native input focus after trust cancellation')
@@ -775,4 +775,20 @@ export async function runProductionInboxScenario({
     result.capture.video = null
     result.capture.fallback = `Production PNG sequence; WebM unavailable: ${error.message.slice(0, 300)}`
   }
+}
+
+/**
+ * Whether raw terminal output carries `text`, however the program wrapped it.
+ * A TUI wraps to the terminal's width, and that width follows the window's
+ * layout (the sidebar, the navigation rail), so a sentence can arrive split by
+ * a newline or by cursor movement. Escape sequences and all whitespace are
+ * left out of both sides.
+ */
+function terminalSays(output, text) {
+  const squash = (value) =>
+    value
+      // CSI (colours, cursor movement) and OSC (titles, links) sequences.
+      .replace(/\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu, '')
+      .replace(/\s+/gu, '')
+  return squash(output).includes(squash(text))
 }
