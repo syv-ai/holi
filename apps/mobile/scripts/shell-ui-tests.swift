@@ -830,7 +830,7 @@ final class HoliShellAcceptance: XCTestCase {
         launchOffline("notes-checkout-unavailable-once")
         openShellBrowser()
         try notesRow("folder-Projects").tap()
-        let search = app.searchFields.firstMatch
+        let search = app.descendants(matching: .any)["notes-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         XCTAssertTrue(search.isHittable)
         XCTAssertFalse(search.label.isEmpty)
@@ -893,7 +893,7 @@ final class HoliShellAcceptance: XCTestCase {
     func testNativeNotesSearchNavigationRetryPreservesContext() throws {
         launchOffline("notes-search-navigation-error-once")
         openShellBrowser()
-        let search = app.searchFields.firstMatch
+        let search = app.descendants(matching: .any)["notes-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
         search.typeText("Searchable.md")
@@ -920,7 +920,7 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         launchOffline()
         openShellBrowser()
-        let search = app.searchFields.firstMatch
+        let search = app.descendants(matching: .any)["notes-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
         search.typeText("needle body")
@@ -939,7 +939,7 @@ final class HoliShellAcceptance: XCTestCase {
     func testNativeNotesSearchRetryAndDelayedCompletionDrain() throws {
         launchOffline("notes-search-enumeration-error-once")
         openShellBrowser()
-        let search = app.searchFields.firstMatch
+        let search = app.descendants(matching: .any)["notes-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
         search.typeText("needle body")
@@ -957,7 +957,7 @@ final class HoliShellAcceptance: XCTestCase {
 
         launchOffline("notes-search-read-error-once")
         openShellBrowser()
-        let partialSearch = app.searchFields.firstMatch
+        let partialSearch = app.descendants(matching: .any)["notes-search"]
         partialSearch.tap()
         partialSearch.typeText("Searchable.md")
         XCTAssertTrue(app.staticTexts["notes-search-incomplete"].waitForExistence(timeout: 20))
@@ -987,7 +987,7 @@ final class HoliShellAcceptance: XCTestCase {
 
         launchOffline("notes-search-delayed-read")
         openShellBrowser()
-        let delayedSearch = app.searchFields.firstMatch
+        let delayedSearch = app.descendants(matching: .any)["notes-search"]
         delayedSearch.tap()
         delayedSearch.typeText("needle body")
         XCTAssertTrue(app.activityIndicators["notes-search-loading"].waitForExistence(timeout: 20))
