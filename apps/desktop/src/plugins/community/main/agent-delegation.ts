@@ -77,6 +77,9 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     }
   >()
   let closed = false
+  const generations = new Map<string, number>()
+  const generationFor = (id: string) => generations.get(id) ?? 0
+  const invalidate = (id: string) => generations.set(id, generationFor(id) + 1)
   const fingerprint = async (id: string) => {
     const snap = await deps.snapshot(id)
     if (!snap) return null
@@ -126,10 +129,12 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     stop: deps.stop,
   })
   const active = async (id: string) => {
+    const generation = generationFor(id)
     if (closed) return null
     const current = await fingerprint(id)
-    if (!current) return null
+    if (closed || generation !== generationFor(id) || !current) return null
     const persisted = (await file.read())[keyFor(id)]
+    if (closed || generation !== generationFor(id)) return null
     if (!persisted || persisted.fingerprint !== current.value || !persisted.nonce) return null
     let state = states.get(id)
     if (
@@ -153,8 +158,15 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     return state
   }
   const approval = async (id: string): Promise<AgentDelegationGrant> => {
+    const generation = generationFor(id)
+    if (closed)
+      return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
     const current = await fingerprint(id)
+    if (closed || generation !== generationFor(id))
+      return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
     const stored = (await file.read())[keyFor(id)]
+    if (closed || generation !== generationFor(id))
+      return { provider: '', token: '', approved: false, error: 'Plugin is not authorized to run.' }
     const token = current
       ? createHash('sha256')
           .update(`${id}\0${current.value}\0${stored?.nonce ?? ''}`)
@@ -195,11 +207,17 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     if (states.get(id) === state) states.delete(id)
   }
   const grant = async (id: string, displayedToken: string) => {
+    const generation = generationFor(id)
+    const currentGeneration = () => !closed && generation === generationFor(id)
+    if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     const before = await approval(id)
+    if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     if (!before.token || before.token !== displayedToken)
       throw new Error('Plugin approval changed; refresh and try again.')
     const current = await fingerprint(id)
+    if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     const persisted = (await file.read())[keyFor(id)]
+    if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     if (!current) throw new Error('Plugin is not authorized to run.')
     if (!supported(current.provider))
       throw new Error(`Unsupported agent provider: ${current.provider}`)
@@ -211,16 +229,25 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       throw new Error('Plugin approval changed; refresh and try again.')
     const prior = states.get(id)
     if (prior) await drainState(id, prior)
-    if (closed || states.get(id)?.revoked) throw new Error('Community agent access is revoked.')
+    if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     const after = await fingerprint(id)
+    if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     if (!after || after.value !== current.value)
       throw new Error('Plugin approval changed; refresh and try again.')
-    if (closed) throw new Error('Community agent access is revoked.')
+    if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     const nonce = randomBytes(32).toString('hex')
-    await file.update((all) => {
-      if (closed) throw new Error('Community agent access is revoked.')
-      return { ...all, [keyFor(id)]: { fingerprint: current.value, nonce } }
-    })
+    await file.update(
+      (all) => {
+        if (!currentGeneration()) throw new Error('Community agent access is revoked.')
+        const existing = all[keyFor(id)]
+        if ((existing?.nonce ?? '') !== (persisted?.nonce ?? ''))
+          throw new Error('Plugin approval changed; refresh and try again.')
+        return { ...all, [keyFor(id)]: { fingerprint: current.value, nonce } }
+      },
+      currentGeneration,
+      currentGeneration,
+    )
+    if (!currentGeneration()) throw new Error('Community agent access is revoked.')
     states.set(id, {
       fingerprint: current.value,
       nonce,
@@ -232,6 +259,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     return approval(id)
   }
   const revoke = async (id: string) => {
+    invalidate(id)
     const state = states.get(id)
     if (state) {
       state.revoked = true
@@ -316,6 +344,7 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
   }
   const close = async () => {
     closed = true
+    for (const id of states.keys()) invalidate(id)
     const drains = [...states].map(([id, state]) => drainState(id, state))
     await Promise.all([runs.close(), ...drains])
   }

@@ -139,6 +139,23 @@ describe('community agent delegation', () => {
     },
   )
 
+  it('does not let revoke race a pending approval into a new grant', async () => {
+    const provider = deferred<string>()
+    let holdProvider = false
+    const { delegation } = setup(await directory(), {
+      provider: async () => (holdProvider ? provider.promise : 'claude'),
+    })
+    const pending = await delegation.approval('plugin')
+    holdProvider = true
+    const granting = delegation.grant('plugin', pending.token)
+    await Promise.resolve()
+    await delegation.revoke('plugin')
+    provider.resolve('claude')
+    await expect(granting).rejects.toThrow()
+    expect((await delegation.approval('plugin')).approved).toBe(false)
+    await delegation.close()
+  })
+
   it('rejects stale approval tokens after the displayed provider changes', async () => {
     let provider = 'claude'
     const { delegation } = setup(await directory(), { provider: async () => provider })
