@@ -143,6 +143,42 @@ describe('parsePluginManifest', () => {
       expect(isCommandName(name)).toBe(false)
   })
 
+  it('accepts sidebar-only plugins and defaults their icon', () => {
+    const plugin = {
+      id: 'mailbox',
+      name: 'Mailbox',
+      version: '1.0.0',
+      sidebar: { label: 'Mail', serve: ['node', 'server.mjs', '{vault}', '{port}'] },
+    }
+    expect(parsePluginManifest(plugin)).toEqual({
+      ok: true,
+      value: { ...plugin, opens: [], sidebar: { ...plugin.sidebar, icon: 'plug' } },
+    })
+    expect(
+      problems({
+        ...plugin,
+        sidebar: { ...plugin.sidebar, serve: ['node', 'server.mjs', '{vault}'] },
+      }),
+    ).toContain('sidebar.serve must pass {port}')
+    expect(problems({ ...plugin, sidebar: { ...plugin.sidebar, icon: 'external-url' } })).toContain(
+      'sidebar.icon must be a supported bundled icon',
+    )
+  })
+
+  it('validates static agent delegation rules', () => {
+    const plugin = {
+      id: 'mailbox',
+      name: 'Mailbox',
+      version: '1.0.0',
+      sidebar: { label: 'Mail', serve: ['node', 'server.mjs', '{port}'] },
+      agent: { allow: ['Read inbox messages'] },
+    }
+    expect(parsePluginManifest(plugin).ok).toBe(true)
+    expect(problems({ ...plugin, agent: { allow: [3] } })).toContain(
+      'agent.allow must be a list of one-line rules',
+    )
+  })
+
   it('needs semver and a kebab-case id', () => {
     expect(problems({ ...prezzi, version: 'v1' })).toHaveLength(1)
     expect(problems({ ...prezzi, id: 'Prezzi' })).toHaveLength(1)
