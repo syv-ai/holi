@@ -941,6 +941,7 @@ export function createMdxExecutionProbes({
       chooserCancellationInstalled: boolean
       acknowledgedTheme: string | null
       renderPause?: RenderPause
+      nativeThemeGate?: Promise<unknown>
       css?: ReturnType<typeof observeCssResources>
     }
   >()
@@ -1167,6 +1168,58 @@ export function createMdxExecutionProbes({
       case 'release-render':
         assert(record.renderPause?.paused)
         record.renderPause.release()
+        return true
+      case 'pause-native-theme': {
+        const paused = new Promise<void>((resolve) => {
+          const onMessage = (_event: Electron.Event, method: string) => {
+            if (method !== 'Debugger.paused') return
+            contents.debugger.off('message', onMessage)
+            resolve()
+          }
+          contents.debugger.on('message', onMessage)
+        })
+        await contents.debugger.sendCommand('Debugger.enable')
+        await contents.debugger.sendCommand('Debugger.pause')
+        await paused
+        return true
+      }
+      case 'start-native-theme-gate': {
+        assert(!record.nativeThemeGate)
+        record.nativeThemeGate = contents.debugger.sendCommand('Runtime.evaluate', {
+          expression: `new Promise(resolve => {
+            const query = matchMedia('(prefers-color-scheme:dark)');
+            query.addEventListener('change', event => resolve({
+              dark: matchMedia('(prefers-color-scheme:dark)').matches,
+              trusted: event.isTrusted,
+            }), { once: true });
+          })`,
+          awaitPromise: true,
+          returnByValue: true,
+        })
+        return true
+      }
+      case 'drain-native-theme-gate': {
+        assert(record.nativeThemeGate)
+        const { result } = (await record.nativeThemeGate) as { result: { value: unknown } }
+        record.nativeThemeGate = undefined
+        return result.value
+      }
+      case 'native-theme-snapshot': {
+        const { result } = await contents.debugger.sendCommand('Runtime.evaluate', {
+          expression: `(() => {
+            const theme = document.querySelector('[data-theme]')?.dataset.theme;
+            return {
+              theme,
+              dark: theme === 'dark',
+              nativeDark: matchMedia('(prefers-color-scheme:dark)').matches,
+            };
+          })()`,
+          returnByValue: true,
+        })
+        return result.value
+      }
+      case 'resume-native-theme':
+        await contents.debugger.sendCommand('Debugger.resume')
         return true
       case 'css-resources': {
         const view = nativeViews().find((view) => view.webContents === contents)
