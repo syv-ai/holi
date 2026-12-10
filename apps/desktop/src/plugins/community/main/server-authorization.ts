@@ -19,7 +19,7 @@ import type { ServerState } from './supervisor'
 
 type ServerDeps = Pick<
   CommunityDeps,
-  'store' | 'consent' | 'supervisor' | 'checks' | 'bridgeScript'
+  'store' | 'consent' | 'supervisor' | 'checks' | 'bridgeScript' | 'delegation'
 >
 
 const fileServerKey = (root: string, id: string, path: string) => `${root}\0${id}\0${path}`
@@ -77,6 +77,9 @@ export function serverAuthorization(
           fingerprint: canonicalJson({ install, pin, cwd, kind, file, bridge }),
           argv: (port: number) =>
             expandCommand(command, { ...(file ? { file } : {}), vault: ctx.root, port }),
+          prepare: deps.delegation?.environment
+            ? () => deps.delegation!.environment!(row.id)
+            : undefined,
           env: (port: number) =>
             pluginEnv({
               HOLI_VAULT_ROOT: ctx.root,
