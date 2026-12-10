@@ -452,7 +452,7 @@ export function createNotesBrowserView(navigation: Navigation) {
               !root,
               root ? (props.remote.split('/').at(-1) ?? props.remote) : 'Vaults',
             ),
-            h('GridLayout', { rows: 'auto,*' }, [
+            h('GridLayout', { rows: 'auto,auto,*' }, [
               h('SearchBar', {
                 row: 0,
                 text: state.query,
@@ -462,7 +462,8 @@ export function createNotesBrowserView(navigation: Navigation) {
                 onTextChange: (event: { value?: string; object?: { text?: string } }) =>
                   void search.setQuery(event.value ?? event.object?.text ?? ''),
               }),
-              h('GridLayout', { row: 1, rows: '*' }, [
+              h('StackLayout', { row: 1 }, [nav.recovery()]),
+              h('GridLayout', { row: 2, rows: '*' }, [
                 h(
                   'GridLayout',
                   {
@@ -533,7 +534,6 @@ export function createNotesBrowserView(navigation: Navigation) {
                   },
                   [
                     h('StackLayout', { row: 0 }, [
-                      nav.recovery(),
                       root ? label(props.remote, 'notes-vault-identity') : null,
                       root
                         ? h('StackLayout', [
