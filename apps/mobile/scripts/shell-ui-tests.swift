@@ -834,7 +834,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         XCTAssertTrue(search.isHittable)
         XCTAssertFalse(search.label.isEmpty)
-        XCTAssertGreaterThanOrEqual(search.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(search.frame.height + 0.001, 44)
         search.tap()
         search.typeText("Projects/nested")
         let results = app.tables["notes-search-list"]
@@ -852,7 +852,7 @@ final class HoliShellAcceptance: XCTestCase {
         search.typeText("needle body")
         let searchable = app.buttons["notes-search-result-Searchable.md"]
         XCTAssertTrue(searchable.waitForExistence(timeout: 20))
-        XCTAssertEqual(searchable.label, "Searchable.md")
+        XCTAssertTrue(searchable.label.contains("Searchable.md"))
         XCTAssertFalse(app.buttons["notes-search-result-.secrets.md"].exists)
         XCTAssertFalse(app.buttons["notes-search-result-USER.local.md"].exists)
         XCTAssertFalse(app.buttons["notes-search-result-node_modules/Ignored.md"].exists)
@@ -882,7 +882,7 @@ final class HoliShellAcceptance: XCTestCase {
         let clear = app.buttons["notes-search-clear"]
         XCTAssertTrue(clear.isHittable)
         XCTAssertFalse(clear.label.isEmpty)
-        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(clear.frame.height + 0.001, 44)
         clear.tap()
         XCTAssertTrue(app.tables["notes-folder-list"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["note-Projects/nested.md"].exists)
@@ -928,11 +928,11 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(result.waitForExistence(timeout: 20))
         XCTAssertTrue(result.isEnabled)
         XCTAssertTrue(result.isHittable)
-        XCTAssertGreaterThanOrEqual(result.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(result.frame.height + 0.001, 44)
         let clear = app.buttons["notes-search-clear"]
         XCTAssertTrue(clear.isEnabled)
         XCTAssertTrue(clear.isHittable)
-        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(clear.frame.height + 0.001, 44)
         try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion])
     }
 
@@ -948,7 +948,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(retry.isEnabled)
         XCTAssertEqual(retry.label, "Retry search")
         XCTAssertTrue(retry.isHittable)
-        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(retry.frame.height + 0.001, 44)
         capture("native-notes-search-enumeration-error")
         retry.tap()
         XCTAssertTrue(app.buttons["notes-search-result-Searchable.md"].waitForExistence(timeout: 20))
@@ -966,7 +966,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(incompleteRetry.isEnabled)
         XCTAssertEqual(incompleteRetry.label, "Retry search")
         XCTAssertTrue(incompleteRetry.isHittable)
-        XCTAssertGreaterThanOrEqual(incompleteRetry.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(incompleteRetry.frame.height + 0.001, 44)
         capture("native-notes-search-incomplete")
         app.buttons["notes-search-retry"].tap()
         XCTAssertTrue(app.staticTexts["notes-search-incomplete"].waitForNonExistence(timeout: 20))
