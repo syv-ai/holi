@@ -1,10 +1,4 @@
-import {
-  Label,
-  type EventData,
-  type Frame,
-  type ItemEventData,
-  type Page,
-} from '@nativescript/core'
+import type { EventData, Frame, ItemEventData, Page } from '@nativescript/core'
 import {
   $navigateTo,
   ActionBar,
@@ -109,10 +103,10 @@ export function createNotesBrowserView(navigation: Navigation) {
     }
     return {
       run,
-      header: (title: string, nested: boolean, vaultLabel: string, titleView?: Label) =>
+      header: (title: string, nested: boolean, vaultLabel: string) =>
         h(
           ActionBar,
-          { title: titleView?.accessibilityLabel ?? title, titleView },
+          { title },
           {
             default: () => [
               nested
@@ -143,14 +137,6 @@ export function createNotesBrowserView(navigation: Navigation) {
     setup(props) {
       const nav = pageNavigation()
       const path = vaultRelPath(props.path)
-      const titleView = new Label()
-      titleView.text = name(path)
-      titleView.accessibilityLabel = `Note: ${name(path).replace(/\.md$/i, '')}`
-      titleView.accessible = true
-      titleView.style.iosAccessibilityAdjustsFontSize = true
-      titleView.style.fontSize = 17
-      titleView.style.fontWeight = 'bold'
-      titleView.style.textAlignment = 'center'
       const text = ref<string | null>(null)
       const loading = ref(true)
       const contentError = ref(false)
@@ -227,7 +213,7 @@ export function createNotesBrowserView(navigation: Navigation) {
             onUnloaded: leave,
           },
           [
-            nav.header(name(path), true, 'Vaults', titleView),
+            nav.header(name(path), true, 'Vaults'),
             h('GridLayout', { rows: 'auto,*' }, [
               h('StackLayout', { row: 0 }, [
                 nav.recovery(),
