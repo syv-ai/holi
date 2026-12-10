@@ -103,6 +103,8 @@ export interface PluginRow {
   /** The folders it opens as one document (`.deck` holding `slides.md`). */
   folder?: { suffix: string; entry: string }
   status: PluginStatus
+  sidebar?: PluginManifest['sidebar']
+  agent?: PluginManifest['agent']
   /** The vault's `plugins.<id>` says on. */
   on: boolean
   /** On, and able to serve here: its files open in its tab. */
@@ -252,6 +254,8 @@ function rowOf(
     ...(manifest.folder === undefined ? {} : { folder: manifest.folder }),
     status,
     on,
+    sidebar: manifest.sidebar,
+    agent: manifest.agent,
     running: on && status === 'ready',
     pin:
       pin === null
@@ -336,6 +340,7 @@ async function pluginEntries(
         check,
         folderAdoptionToken,
       )
+      row.running = communityOn && on && !localOff.has(id) && status === 'ready'
       const cleanupError = installProgramFailure(deps.store, id)
       if (cleanupError) row.check = { ok: false, hint: cleanupError.message }
       return {
@@ -1102,6 +1107,18 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       doors: ['ui'],
       params: pathParam,
       run: (ctx, { path }) => servers.acquire(ctx, path),
+    }),
+
+    'community.sidebarAcquire': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: (ctx, { id }) => servers.sidebarAcquire(ctx, id),
+    }),
+
+    'community.sidebarServer': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: (ctx, { id }) => servers.sidebarServer(ctx, id),
     }),
 
     'community.release': cap({

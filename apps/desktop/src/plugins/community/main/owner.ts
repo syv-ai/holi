@@ -130,8 +130,10 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       const root = key.split('\0', 1)[0]!
       const attachment = attached.get(root)
       if (attachment?.isLive()) {
-        const [, id, path] = key.split('\0')
-        attachment.emit(attachment.remote, 'server', { id, path, state })
+        const [, id, marker] = key.split('\0')
+        if (key.split('\0').length === 4 && marker === 'sidebar')
+          attachment.emit(attachment.remote, 'server', { id, sidebar: true, state })
+        else attachment.emit(attachment.remote, 'server', { id, path: marker, state })
       }
     },
     frameOrigin(origin, key) {
