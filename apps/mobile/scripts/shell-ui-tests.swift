@@ -534,6 +534,7 @@ final class HoliShellAcceptance: XCTestCase {
         }
         XCTAssertFalse(visibleRows.isEmpty)
         for cell in visibleRows {
+            if cell.buttons.count != 1 { print(cell.debugDescription) }
             XCTAssertEqual(cell.buttons.count, 1)
         }
         capture("native-notes-edge-back")
