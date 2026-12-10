@@ -6,6 +6,7 @@ import {
   MAX_MDX_ARTIFACT_BYTES,
   MAX_MDX_ARTIFACT_GRAPH_BYTES,
   type MdxArtifactModule,
+  type MdxArtifactResource,
   isAgentSurfacePath,
   isLocalOnlyPath,
   isMachineStatePath,
@@ -14,7 +15,7 @@ import {
   type MdxDiagnostic,
 } from '@holi/shared'
 import { MdxExternalDataError } from './mdx-external-data'
-import { resolveMdxExternalResource } from './mdx-external-policy'
+import { mdxAssetMime, mdxMediaMime, resolveMdxExternalResource } from './mdx-external-policy'
 import { inspectMdxCssResources } from './mdx-css-resources'
 import type { MdxExternalResourceKind } from './mdx-external-policy'
 import type { MdxResourceOwner, MdxInspectResult } from './mdx-resources'
@@ -26,7 +27,7 @@ const DEPTH_LIMIT = 16
 const REQUEST_LIMIT = 10_000
 const ASSET_SUFFIX = /\.(?:png|jpe?g|gif|webp|avif|svg|woff2?|ttf|otf|eot|mp4|webm|mp3|wav)$/i
 
-type ModuleFormat = 'mdx' | 'jsx' | 'js' | 'css' | 'asset'
+type ModuleFormat = 'mdx' | 'jsx' | 'js' | 'css' | 'asset' | 'image' | 'media'
 type RemoteProvenance = {
   hops: Set<string>
   parents: Set<RemoteProvenance>
@@ -69,6 +70,7 @@ export interface MdxDependencyOptions {
 export interface MdxCompiledDependencies {
   diagnostics: MdxDiagnostic[]
   modules: MdxArtifactModule[]
+  resources: MdxArtifactResource[]
   current(): boolean
 }
 
@@ -122,6 +124,7 @@ async function inspectGraph(
       return node
     }
     const modules: MdxArtifactModule[] = []
+    const resources = new Map<string, MdxArtifactResource>()
     let artifactBytes = 0
     let remoteAttempts = 0
     let readBudget = TOTAL_LIMIT - Buffer.byteLength(options.source)
@@ -197,6 +200,11 @@ async function inspectGraph(
       line: Math.max(1, line),
       column: Math.max(1, column),
     })
+    const accountArtifact = (payload: string) => {
+      artifactBytes += Buffer.byteLength(payload, 'utf8')
+      return artifactBytes <= MAX_MDX_ARTIFACT_BYTES
+    }
+    const artifactLimit = () => failure('Compiled module graph exceeds its size limit', 1)
     const visit = async (
       path: string,
       source: string | Uint8Array,
@@ -222,7 +230,18 @@ async function inspectGraph(
       try {
         await check()
         await validateRootAndAncestors()
-        if (format === 'asset') {
+        if (format === 'asset' || format === 'image' || format === 'media') {
+          if (emitArtifacts) {
+            const mime =
+              format === 'media'
+                ? mdxMediaMime(remote ? decodeURIComponent(remote.url.pathname) : path)
+                : mdxAssetMime(remote ? decodeURIComponent(remote.url.pathname) : path)
+            if (!mime || typeof source === 'string')
+              return [failure(`Unsupported MDX asset format at ${safe}`, 1)]
+            const base64 = Buffer.from(source).toString('base64')
+            if (!accountArtifact(base64)) return [artifactLimit()]
+            resources.set(key, { path: key, kind: 'binary', mime, base64 })
+          }
           completed.add(key)
           return []
         }
@@ -237,14 +256,20 @@ async function inspectGraph(
         await check()
         const diagnostics = [...result.diagnostics]
         const imports: MdxArtifactModule['imports'] = Object.create(null)
+        const stylesheet: Extract<MdxArtifactResource, { kind: 'stylesheet' }> | undefined =
+          format === 'css'
+            ? { path: key, kind: 'stylesheet', source, imports: Object.create(null) }
+            : undefined
+        const targets = stylesheet?.imports ?? imports
         if (emitArtifacts && diagnostics.length === 0) {
-          const artifact = 'artifact' in result ? result.artifact : undefined
-          if (typeof artifact !== 'string') {
-            diagnostics.push(failure('Compiled module is unavailable', 1))
+          if (stylesheet) {
+            if (!accountArtifact(source)) diagnostics.push(artifactLimit())
+            else resources.set(key, stylesheet)
           } else {
-            artifactBytes += Buffer.byteLength(artifact, 'utf8')
-            if (artifactBytes > MAX_MDX_ARTIFACT_BYTES)
-              diagnostics.push(failure('Compiled module graph exceeds its size limit', 1))
+            const artifact = 'artifact' in result ? result.artifact : undefined
+            if (typeof artifact !== 'string') {
+              diagnostics.push(failure('Compiled module is unavailable', 1))
+            } else if (!accountArtifact(artifact)) diagnostics.push(artifactLimit())
             else modules.push({ path: key, code: artifact, imports })
           }
         }
@@ -257,25 +282,40 @@ async function inspectGraph(
             continue
           }
           const resourcePath = spec.split(/[?#]/, 1)[0] ?? ''
+          const binding =
+            'binding' in dep && typeof dep.binding === 'string' ? dep.binding : undefined
+          const documentResource = Boolean(binding?.startsWith('holi:document-resource:'))
           const kind: MdxExternalResourceKind =
-            'kind' in dep && (dep.kind === 'css' || dep.kind === 'asset')
-              ? dep.kind
-              : /\.css$/i.test(resourcePath)
-                ? 'css'
-                : ASSET_SUFFIX.test(resourcePath)
-                  ? 'asset'
-                  : 'module'
+            documentResource && dep.kind === 'asset'
+              ? 'image'
+              : 'kind' in dep &&
+                  (dep.kind === 'css' || dep.kind === 'asset' || dep.kind === 'media')
+                ? dep.kind
+                : /\.css$/i.test(resourcePath)
+                  ? 'css'
+                  : 'kind' in dep && dep.kind === 'media'
+                    ? 'media'
+                    : /\.(?:mp4|webm|mp3|wav)$/i.test(resourcePath)
+                      ? 'media'
+                      : ASSET_SUFFIX.test(resourcePath)
+                        ? 'asset'
+                        : 'module'
           const absolute = /^https:\/\//i.test(spec)
-          if (emitArtifacts && kind !== 'module') {
+          if (
+            emitArtifacts &&
+            (kind === 'asset' || kind === 'image' || kind === 'media') &&
+            format !== 'css' &&
+            !documentResource
+          ) {
             diagnostics.push(
-              failure('Only ECMAScript modules are available for compilation', line, dep.column),
+              failure('Direct asset imports are unavailable for compilation', line, dep.column),
             )
             continue
           }
           if (remote || absolute) {
             // Validate the raw spelling before consulting either canonical graph cache.
             const destination =
-              absolute || (remote && (format === 'css' || relativeUrl(spec)))
+              absolute || (remote && (format === 'css' || relativeUrl(spec) || documentResource))
                 ? resolveMdxExternalResource(spec, kind, remote?.url)
                 : null
             if (!destination || 'error' in destination) {
@@ -285,10 +325,29 @@ async function inspectGraph(
               continue
             }
             const target = destination.url
+            if (
+              emitArtifacts &&
+              (kind === 'asset' || kind === 'image' || kind === 'media') &&
+              !(kind === 'media'
+                ? mdxMediaMime(decodeURIComponent(target.pathname))
+                : kind === 'image'
+                  ? /\.(?:png|jpe?g|gif|webp|avif|svg)$/i.test(decodeURIComponent(target.pathname))
+                  : mdxAssetMime(decodeURIComponent(target.pathname)))
+            ) {
+              diagnostics.push(failure('Unsupported external MDX asset format', line, dep.column))
+              continue
+            }
             const resolved = redirects.get(target.href) ?? target.href
+            if (documentResource && kind !== 'image' && kind !== 'media') {
+              diagnostics.push(failure('Unsupported document resource format', line, dep.column))
+              continue
+            }
             const cycle = active.has(resolved)
             if (cycle || completed.has(resolved)) {
-              if (emitArtifacts) imports[spec] = { path: resolved }
+              if (emitArtifacts)
+                targets[documentResource ? binding! : spec] = documentResource
+                  ? { resource: resolved }
+                  : { path: resolved }
               recordRemotePath(resolved, remote?.provenance)
               if (cycle)
                 diagnostics.push(
@@ -344,7 +403,10 @@ async function inspectGraph(
             }
             await check()
             const destinationAfterRedirects = resolveMdxExternalResource(fetched.url, kind)
-            const data = kind === 'asset' ? fetched.bytes : fetched.text
+            const data =
+              kind === 'asset' || kind === 'image' || kind === 'media'
+                ? fetched.bytes
+                : fetched.text
             if (data === undefined) {
               readBudget -= FILE_LIMIT
               diagnostics.push(
@@ -363,7 +425,10 @@ async function inspectGraph(
               continue
             }
             const { url: final } = destinationAfterRedirects
-            if (emitArtifacts) imports[spec] = { path: final.href }
+            if (emitArtifacts)
+              targets[documentResource ? binding! : spec] = documentResource
+                ? { resource: final.href }
+                : { path: final.href }
             const childFormat =
               destinationAfterRedirects.kind === 'module'
                 ? destinationAfterRedirects.format
@@ -386,11 +451,21 @@ async function inspectGraph(
           }
           const ext = kind === 'module' ? spec.match(/\.(mdx|jsx|js)$/i)?.[1]?.toLowerCase() : kind
           if (
-            (format !== 'css' && !spec.startsWith('./') && !spec.startsWith('../')) ||
+            (format !== 'css' &&
+              !documentResource &&
+              !spec.startsWith('./') &&
+              !spec.startsWith('../')) ||
             spec.startsWith('/') ||
             /[\\?#]/.test(spec) ||
             /^[a-z][a-z\d+.-]*:/i.test(spec) ||
-            (kind === 'asset' && !ASSET_SUFFIX.test(spec)) ||
+            (kind === 'asset' && emitArtifacts && !mdxAssetMime(spec)) ||
+            (kind === 'image' &&
+              emitArtifacts &&
+              !/\.(?:png|jpe?g|gif|webp|avif|svg)$/i.test(spec)) ||
+            (kind === 'media' && emitArtifacts && !mdxMediaMime(spec)) ||
+            ((kind === 'asset' || kind === 'image' || kind === 'media') &&
+              !emitArtifacts &&
+              !ASSET_SUFFIX.test(spec)) ||
             (kind === 'css' && !/\.css$/i.test(spec)) ||
             !ext
           ) {
@@ -399,7 +474,10 @@ async function inspectGraph(
           }
           let child: string
           try {
-            child = vaultRelPath(posix.normalize(posix.join(posix.dirname(safe), spec)))
+            const decoded = decodeURIComponent(spec)
+            if (/[\\\u0000-\u001f\u007f]/u.test(decoded) || /%2f/i.test(spec))
+              throw new Error('unsafe')
+            child = vaultRelPath(posix.normalize(posix.join(posix.dirname(safe), decoded)))
           } catch {
             diagnostics.push(failure('Unsupported local MDX module specifier', line, dep.column))
             continue
@@ -410,7 +488,10 @@ async function inspectGraph(
             )
             continue
           }
-          if (emitArtifacts) imports[spec] = { path: child }
+          if (emitArtifacts)
+            targets[documentResource ? binding! : spec] = documentResource
+              ? { resource: child }
+              : { path: child }
           if (active.has(child)) {
             diagnostics.push(failure(`Dependency cycle involving ${child}`, line, dep.column))
             continue
@@ -489,7 +570,9 @@ async function inspectGraph(
                 throw new Error('changed')
               const body = Buffer.concat(chunks)
               data =
-                kind === 'asset' ? body : new TextDecoder('utf-8', { fatal: true }).decode(body)
+                kind === 'asset' || kind === 'image' || kind === 'media'
+                  ? body
+                  : new TextDecoder('utf-8', { fatal: true }).decode(body)
               await check()
             } finally {
               await handle.close()
@@ -534,15 +617,18 @@ async function inspectGraph(
       }
     }
     if (remoteAttempts > 0) options.external?.retainSnapshot(localTreeCurrent)
+    const publishedResources = [...resources.values()]
     if (
       emitArtifacts &&
-      Buffer.byteLength(JSON.stringify(modules), 'utf8') > MAX_MDX_ARTIFACT_GRAPH_BYTES
+      Buffer.byteLength(JSON.stringify({ modules, resources: publishedResources }), 'utf8') >
+        MAX_MDX_ARTIFACT_GRAPH_BYTES
     )
       result.push(failure('Compiled module graph exceeds its transport limit', 1))
     if (emitArtifacts && !localTreeCurrent()) throw new Error('MDX dependency graph changed')
     return {
       diagnostics: result,
       modules: result.length === 0 ? modules : [],
+      resources: result.length === 0 ? publishedResources : [],
       current: localTreeCurrent,
     }
   } finally {

@@ -518,6 +518,198 @@ describe('the calendar view', () => {
     expect(new Date(window.from).getDay()).toBe(1)
   })
 
+  test('preserves the viewed date until a hidden absence reaches thirty seconds', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView visible />)
+    try {
+      await screen.findAllByText('Focus block')
+      const initial = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() => {
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+      })
+
+      vi.useFakeTimers()
+      rerender(<CalendarView visible={false} />)
+      await act(async () => vi.advanceTimersByTimeAsync(29_999))
+      rerender(<CalendarView visible />)
+      vi.useRealTimers()
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+
+      vi.useFakeTimers()
+      rerender(<CalendarView visible={false} />)
+      await act(async () => vi.advanceTimersByTimeAsync(30_000))
+      rerender(<CalendarView visible />)
+      vi.useRealTimers()
+      await waitFor(() => {
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).toBe(initial.from)
+      })
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+    }
+  })
+
+  test('resets after a long blur or hidden-document absence', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    try {
+      await screen.findAllByText('Focus block')
+      const initial = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from),
+      )
+      vi.useFakeTimers()
+
+      focused.mockReturnValue(false)
+      fireEvent.blur(window)
+      await act(async () => vi.advanceTimersByTimeAsync(30_000))
+      focused.mockReturnValue(true)
+      fireEvent.focus(window)
+      vi.useRealTimers()
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).toBe(initial.from),
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from),
+      )
+      vi.useFakeTimers()
+      visibility.mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+      await act(async () => vi.advanceTimersByTimeAsync(30_000))
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      vi.useRealTimers()
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).toBe(initial.from),
+      )
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+      visibility.mockRestore()
+    }
+  })
+
+  test('keeps one absence open across overlapping blur and hidden signals', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView />)
+    try {
+      await screen.findAllByText('Focus block')
+      const initial = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from),
+      )
+      vi.useFakeTimers()
+
+      focused.mockReturnValue(false)
+      fireEvent.blur(window)
+      visibility.mockReturnValue('hidden')
+      fireEvent(document, new Event('visibilitychange'))
+      rerender(<CalendarView visible={false} />)
+      await act(async () => vi.advanceTimersByTimeAsync(20_000))
+      rerender(<CalendarView visible />)
+      fireEvent.blur(window)
+      fireEvent(document, new Event('visibilitychange'))
+      focused.mockReturnValue(true)
+      fireEvent.focus(window)
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+      await act(async () => vi.advanceTimersByTimeAsync(20_000))
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+      rerender(<CalendarView visible={false} />)
+      visibility.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange'))
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+      rerender(<CalendarView visible />)
+      vi.useRealTimers()
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).toBe(initial.from),
+      )
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+      visibility.mockRestore()
+    }
+  })
+
+  test('a focused visible idle period does not count toward a later short absence', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    try {
+      await screen.findAllByText('Focus block')
+      const initial = agendaMock.mock.calls.at(-1)![0] as { from: string }
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await waitFor(() =>
+        expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from),
+      )
+      vi.useFakeTimers()
+      await act(async () => vi.advanceTimersByTimeAsync(40_000))
+      focused.mockReturnValue(false)
+      fireEvent.blur(window)
+      await act(async () => vi.advanceTimersByTimeAsync(10_000))
+      focused.mockReturnValue(true)
+      fireEvent.focus(window)
+      vi.useRealTimers()
+      expect((agendaMock.mock.calls.at(-1)![0] as { from: string }).from).not.toBe(initial.from)
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+    }
+  })
+
+  test('returns to the new today across midnight without changing the selected view', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 13, 23, 59, 50))
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView />)
+    try {
+      await user.click(await screen.findByRole('button', { name: 'Select view' }))
+      await user.click(screen.getByText('Day', { exact: true }))
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      await user.click(screen.getByRole('button', { name: 'Next' }))
+      expect(screen.getByRole('group', { name: /Tuesday.*15.*2026/ })).toBeVisible()
+      rerender(<CalendarView visible={false} />)
+      vi.setSystemTime(new Date(2026, 11, 14, 0, 0, 20))
+      rerender(<CalendarView visible />)
+      expect(screen.getByRole('group', { name: /Monday.*14.*2026/ })).toBeVisible()
+      expect(screen.getByRole('button', { name: 'Select view' })).toHaveTextContent('Day')
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+    }
+  })
+
+  test('keeps an unsent event draft when returning to today', async () => {
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const user = userEvent.setup()
+    const { rerender } = render(<CalendarView />)
+    try {
+      await user.click(await screen.findByRole('button', { name: 'Next' }))
+      await user.click(screen.getByRole('button', { name: 'New event' }))
+      await user.type(await screen.findByRole('textbox', { name: 'Title' }), 'Unsent workshop')
+      vi.useFakeTimers({ toFake: ['Date'] })
+      const departed = new Date().getTime()
+      rerender(<CalendarView visible={false} />)
+      vi.setSystemTime(departed + 30_000)
+      rerender(<CalendarView visible />)
+      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Unsent workshop')
+      expect(scheduleMock).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      focused.mockRestore()
+    }
+  })
+
   test('hiding the calendar cancels its in-flight and blocked gestures', async () => {
     const { container, rerender } = render(<CalendarView visible />)
     await screen.findAllByText('Focus block')

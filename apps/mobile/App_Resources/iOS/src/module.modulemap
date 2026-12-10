@@ -14,6 +14,10 @@ module HoliManagedAcquisition {
   header "HoliManagedAcquisition.h"
   export *
 }
+module HoliGitCancellation {
+  header "HoliGitCancellation.h"
+  export *
+}
 module HoliNativeGit {
   header "HoliNativeGit.h"
   export *

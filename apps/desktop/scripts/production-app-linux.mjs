@@ -9,15 +9,17 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createOwnedProcesses } from './owned-processes.mjs'
+import { stageProductionClaude } from './production-app-claude.mjs'
 import { stageProductionCodex } from './production-app-codex.mjs'
 import { stageProductionPi } from './production-app-pi.mjs'
 import { listNativeProcesses, listPidNamespace } from './production-native-processes.mjs'
+import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
+import { startOwnedLinuxDisplay } from './owned-linux-display.mjs'
 
 const scriptsDir = dirname(fileURLToPath(import.meta.url))
 
@@ -43,6 +45,7 @@ export async function runLinuxProductionWorker({
   const runtime = await mkdtemp(join(await realpath(tmpdir()), 'pa-'))
   const workerOwned = createOwnedProcesses()
   const workerTemp = join(runtime, 'w')
+  let claudeInstall
   let codexInstall
   let piInstall
   let workerStarted = false
@@ -51,19 +54,26 @@ export async function runLinuxProductionWorker({
   let primary
   let result
   let evidenceOwned = false
+  let desktopProbe
   let drained = false
   let removed = false
   try {
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
-    if (scenario === 'pi-inbox') {
+    if (scenario === 'claude-inbox') {
+      claudeInstall = await stageProductionClaude({
+        root: runtime,
+        run: (command, args, options) => owned.run(command, args, options),
+        signal: bounded,
+      })
+    } else if (['pi-inbox', 'pi-banner'].includes(scenario)) {
       piInstall = await stageProductionPi({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
         signal: bounded,
       })
-    } else if (scenario === 'codex-inbox') {
+    } else if (['codex-inbox', 'codex-banner'].includes(scenario)) {
       codexInstall = await stageProductionCodex({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -88,82 +98,142 @@ export async function runLinuxProductionWorker({
       { signal: bounded, timeoutMs: 30000 },
     )
     await chmod(policy, 0o700)
-    const display = await startDisplay(runtime, owned, bounded)
+    const display = ['codex-banner', 'pi-banner', 'desktop-bootstrap'].includes(scenario)
+      ? null
+      : await startOwnedLinuxDisplay({
+          runtime,
+          owned,
+          signal: bounded,
+          environment: { ...process.env, HOME: home },
+        })
     bounded.throwIfAborted()
-    const emergency = new AbortController()
-    let timer
-    let forward
-    const abort = () => {
-      forward = writeFile(join(workerTemp, 'cancel'), '', { mode: 0o600, flag: 'wx' }).catch(
-        (error) => emergency.abort(error),
-      )
-      timer = setTimeout(
-        () => emergency.abort(new Error('worker cancellation grace expired')),
-        55_000,
-      )
-    }
-    bounded.addEventListener('abort', abort, { once: true })
-    workerStarted = true
-    try {
-      await workerOwned.run(
-        'unshare',
-        [
-          '--user',
-          '--map-current-user',
-          '--net',
-          '--pid',
-          '--fork',
-          '--kill-child=KILL',
-          '--mount-proc',
-          '--keep-caps',
-          '/bin/bash',
-          '-c',
-          'ip link set lo up && { "$@" & child=$!; wait "$child"; }; exit "$?"',
-          'holi-worker',
-          process.execPath,
-          join(scriptsDir, 'run-production-app-acceptance.mjs'),
-          '--evidence',
-          resolve(evidence),
-          ...(['codex-inbox', 'pi-inbox'].includes(scenario) ? ['--scenario', scenario] : []),
-          ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),
-        ],
-        {
-          env: {
-            PATH: process.env.PATH,
-            HOME: home,
-            USERPROFILE: home,
-            LANG: 'C.UTF-8',
-            HOLI_LINUX_WORKER: '1',
-            HOLI_LINUX_POLICY: policy,
-            HOLI_LINUX_EVIDENCE_PREPARED: '1',
-            ...(codexInstall ? { HOLI_CODEX_INSTALL: codexInstall.installation } : {}),
-            ...(piInstall ? { HOLI_PI_INSTALL: join(runtime, 'pi-install') } : {}),
-            TMPDIR: workerTemp,
-            DISPLAY: display.name,
-            XAUTHORITY: display.auth,
-          },
-          signal: emergency.signal,
-          timeoutMs: timeoutMs + 55_000,
-          outputLimit: 65536,
-          failOnOutputLimit: true,
-          label: 'contained Linux acceptance',
-          stopGraceMs: 10000,
-          killGraceMs: 5000,
+    if (scenario === 'desktop-bootstrap') {
+      desktopProbe = await startOwnedLinuxDesktop({
+        owned,
+        signal: bounded,
+        runtime,
+        evidence: resolve(evidence),
+        xresHelper: process.env.HOLI_XRES_HELPER,
+        environment: {
+          PATH: process.env.PATH,
+          ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}),
+          ...(process.env.XDG_DATA_DIRS ? { XDG_DATA_DIRS: process.env.XDG_DATA_DIRS } : {}),
+          ...(process.env.XDG_CONFIG_DIRS ? { XDG_CONFIG_DIRS: process.env.XDG_CONFIG_DIRS } : {}),
+          HOME: home,
+          USERPROFILE: home,
+          LANG: 'C.UTF-8',
+          TMPDIR: workerTemp,
         },
-      )
-    } finally {
-      bounded.removeEventListener('abort', abort)
-      clearTimeout(timer)
-      await forward
+      })
+      await desktopProbe.close()
+      result = {
+        schema: 1,
+        scenario,
+        status: 'passed',
+        desktop: {
+          ready: desktopProbe.ready,
+          processes: desktopProbe.processes,
+          pidNamespace: desktopProbe.pidNamespace,
+          daemonPidNamespace: desktopProbe.daemonPidNamespace,
+        },
+      }
+    } else {
+      const emergency = new AbortController()
+      let timer
+      let forward
+      const abort = () => {
+        forward = writeFile(join(workerTemp, 'cancel'), '', { mode: 0o600, flag: 'wx' }).catch(
+          (error) => emergency.abort(error),
+        )
+        timer = setTimeout(
+          () => emergency.abort(new Error('worker cancellation grace expired')),
+          55_000,
+        )
+      }
+      bounded.addEventListener('abort', abort, { once: true })
+      workerStarted = true
+      try {
+        await workerOwned.run(
+          'unshare',
+          [
+            '--user',
+            '--map-current-user',
+            '--net',
+            '--pid',
+            '--fork',
+            '--kill-child=KILL',
+            '--mount-proc',
+            '--keep-caps',
+            '/bin/bash',
+            '-c',
+            'ip link set lo up && { "$@" & child=$!; wait "$child"; }; exit "$?"',
+            'holi-worker',
+            process.execPath,
+            join(scriptsDir, 'run-production-app-acceptance.mjs'),
+            '--evidence',
+            resolve(evidence),
+            ...(['claude-inbox', 'codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(
+              scenario,
+            )
+              ? ['--scenario', scenario]
+              : []),
+            ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),
+          ],
+          {
+            env: {
+              PATH: process.env.PATH,
+              ...(process.env.LD_LIBRARY_PATH
+                ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH }
+                : {}),
+              ...(process.env.XDG_DATA_DIRS ? { XDG_DATA_DIRS: process.env.XDG_DATA_DIRS } : {}),
+              ...(process.env.XDG_CONFIG_DIRS
+                ? { XDG_CONFIG_DIRS: process.env.XDG_CONFIG_DIRS }
+                : {}),
+              HOME: home,
+              USERPROFILE: home,
+              LANG: 'C.UTF-8',
+              HOLI_LINUX_WORKER: '1',
+              HOLI_LINUX_POLICY: policy,
+              HOLI_LINUX_EVIDENCE_PREPARED: '1',
+              ...(process.env.HOLI_XRES_HELPER
+                ? { HOLI_XRES_HELPER: process.env.HOLI_XRES_HELPER }
+                : {}),
+              ...(claudeInstall
+                ? {
+                    HOLI_CLAUDE_INSTALL: claudeInstall.installation,
+                    HOLI_CLAUDE_BASELINE_SHA256: claudeInstall.baselineSha256,
+                  }
+                : {}),
+              ...(codexInstall ? { HOLI_CODEX_INSTALL: codexInstall.installation } : {}),
+              ...(piInstall ? { HOLI_PI_INSTALL: join(runtime, 'pi-install') } : {}),
+              TMPDIR: workerTemp,
+              ...(display ? { DISPLAY: display.name, XAUTHORITY: display.auth } : {}),
+            },
+            signal: emergency.signal,
+            timeoutMs: timeoutMs + 55_000,
+            outputLimit: 65536,
+            failOnOutputLimit: true,
+            label: 'contained Linux acceptance',
+            stopGraceMs: 10000,
+            killGraceMs: 5000,
+          },
+        )
+      } finally {
+        bounded.removeEventListener('abort', abort)
+        clearTimeout(timer)
+        await forward
+      }
     }
     bounded.throwIfAborted()
-    result = JSON.parse(await readFile(join(evidence, 'receipt.json'), 'utf8'))
+    if (scenario !== 'desktop-bootstrap')
+      result = JSON.parse(await readFile(join(evidence, 'receipt.json'), 'utf8'))
     if (
-      result.status !== 'passed' ||
-      !result.cleanup?.confirmed ||
-      !result.cleanup.runtimeRemovalDeferred ||
-      (codexInstall && !result.cleanup.codexTransportClosed) ||
-      (piInstall && !result.cleanup.piTransportClosed)
+      scenario !== 'desktop-bootstrap' &&
+      (result.status !== 'passed' ||
+        !result.cleanup?.confirmed ||
+        !result.cleanup.runtimeRemovalDeferred ||
+        (codexInstall && !result.cleanup.codexTransportClosed) ||
+        (piInstall && !result.cleanup.piTransportClosed))
     )
       throw new Error('Linux worker did not confirm acceptance and deferred runtime cleanup')
     if (cancelWhenNativeReady && (!result.cancellation || !result.interaction?.cleanup?.confirmed))
@@ -186,8 +256,8 @@ export async function runLinuxProductionWorker({
         if (error.code === 'ENOENT') return null
         throw error
       })
-      if (!namespace && (codexInstall || piInstall) && workerStarted)
-        throw new Error('Cannot confirm Codex worker drainage without its PID namespace identity')
+      if (!namespace && (claudeInstall || codexInstall || piInstall) && workerStarted)
+        throw new Error('Cannot confirm native worker drainage without its PID namespace identity')
       if (namespace) {
         if (!/^pid:\[\d+\]$/.test(namespace) || namespace === (await readlink('/proc/self/ns/pid')))
           throw new Error('Worker PID namespace was not distinct from its parent')
@@ -195,8 +265,12 @@ export async function runLinuxProductionWorker({
         namespaceBackstop = { namespace, remaining }
         if (remaining.length) throw new Error('Owned PID namespace still has residents')
       }
-      if ((codexInstall || piInstall) && workerStarted) {
-        const executable = piInstall ? process.execPath : codexInstall.provenance.executable
+      if ((claudeInstall || codexInstall || piInstall) && workerStarted) {
+        const executable = piInstall
+          ? process.execPath
+          : claudeInstall
+            ? claudeInstall.executable
+            : codexInstall.provenance.executable
         const native = piInstall
           ? await listNativeProcesses({ executable, script: piInstall.provenance.executable })
           : await listNativeProcesses({ executable })
@@ -228,9 +302,11 @@ export async function runLinuxProductionWorker({
         return { schema: 1, status: 'failed' }
       })
       const orderlyTransport =
-        result.cleanup?.codexTransportClosed ?? result.cleanup?.piTransportClosed
+        result.cleanup?.claudeTransportClosed ??
+        result.cleanup?.codexTransportClosed ??
+        result.cleanup?.piTransportClosed
       const codexDrainage =
-        (codexInstall || piInstall) &&
+        (claudeInstall || codexInstall || piInstall) &&
         workerStarted &&
         (orderlyTransport !== undefined || !result.cleanup)
           ? !drained
@@ -273,37 +349,4 @@ export async function runLinuxProductionWorker({
   }
   if (primary) throw primary
   return result
-}
-
-async function startDisplay(runtime, owned, signal) {
-  const auth = join(runtime, 'Xauthority')
-  const cookie = randomBytes(16).toString('hex')
-  await writeFile(auth, '', { mode: 0o600, flag: 'wx' })
-  await owned.run('xauth', ['-f', auth, 'add', ':0', 'MIT-MAGIC-COOKIE-1', cookie], {
-    signal,
-    label: 'prepare display authentication',
-  })
-  const server = owned.start(
-    'Xvfb',
-    ['-displayfd', '1', '-screen', '0', '1280x900x24', '-nolisten', 'tcp', '-auth', auth],
-    { outputLimit: 4096 },
-  )
-  let display = ''
-  server.child.stdout.on('data', (chunk) => {
-    display = (display + chunk.toString()).slice(-128)
-  })
-  const bounded = AbortSignal.any([signal, AbortSignal.timeout(10000)])
-  for (;;) {
-    bounded.throwIfAborted()
-    if (server.child.exitCode !== null || server.child.signalCode !== null)
-      throw new Error('owned Xvfb exited before readiness: ' + server.output)
-    if (/^\d+\n$/.test(display)) break
-    await sleep(25, undefined, { signal: bounded })
-  }
-  const name = ':' + Number(display.trim())
-  await owned.run('xauth', ['-f', auth, 'add', name, 'MIT-MAGIC-COOKIE-1', cookie], {
-    signal,
-    label: 'bind display authentication',
-  })
-  return { name, auth }
 }

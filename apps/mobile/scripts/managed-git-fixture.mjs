@@ -12,6 +12,7 @@ import {
   lstat,
   copyFile,
   rename,
+  symlink,
 } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
@@ -122,7 +123,9 @@ export async function createManagedGitFixture(parent) {
   const requests = [],
     listenerSockets = new Set(),
     collectorSockets = new Set(),
-    children = new Set()
+    children = new Set(),
+    stalledResponses = new Set(),
+    transports = new Map()
   let collectorRequests = 0,
     backendFailures = 0
   let collectorConnections = 0
@@ -137,14 +140,24 @@ export async function createManagedGitFixture(parent) {
     socket.on('close', () => collectorSockets.delete(socket))
   })
   await new Promise((resolve) => collector.listen(0, '127.0.0.1', resolve))
+  const additionalRemotes = new Map()
   const server = createServer(tls, (request, response) => {
     const url = new URL(request.url, 'https://127.0.0.1')
     if (url.pathname.startsWith('/fixture/drop.git/')) {
       request.socket.destroy()
       return
     }
+    const repositoryPath = url.pathname.replace(
+      /\/(?:info\/refs|git-upload-pack|git-receive-pack)$/,
+      '',
+    )
+    const additionalRemote = additionalRemotes.get(repositoryPath)
     const authenticated = request.headers.authorization === authorization
-    requests.push({ path: url.pathname, method: request.method, authenticated })
+    const observed = { path: url.pathname, method: request.method, authenticated, closed: false }
+    requests.push(observed)
+    request.socket.once('close', () => {
+      observed.closed = true
+    })
     if (url.pathname.startsWith('/fixture/redirect.git/')) {
       response.writeHead(302, {
         Location: `https://127.0.0.1:${collector.address().port}/fixture/collector.git/info/refs${url.search}`,
@@ -157,13 +170,30 @@ export async function createManagedGitFixture(parent) {
       response.end()
       return
     }
+    const transport = additionalRemote?.transport ?? transports.get(repositoryPath) ?? 'normal'
+    const stalled =
+      (transport === 'stall-advertisement' && url.pathname.endsWith('/info/refs')) ||
+      (transport === 'stall-pack' && url.pathname.endsWith('/git-upload-pack'))
+    if (transport === 'drop') {
+      request.socket.destroy()
+      return
+    }
+    if (stalled) {
+      stalledResponses.add(response)
+      response.once('close', () => stalledResponses.delete(response))
+      request.resume()
+      return
+    }
     if (url.pathname.startsWith('/fixture/forbidden.git/')) {
       response.writeHead(403)
       response.end()
       return
     }
     if (
-      !/^\/fixture\/vault\.git\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(url.pathname)
+      !/^\/fixture\/vault\.git\/(info\/refs|git-upload-pack|git-receive-pack)$/.test(
+        url.pathname,
+      ) &&
+      !additionalRemote
     ) {
       response.writeHead(404)
       response.end()
@@ -186,11 +216,24 @@ export async function createManagedGitFixture(parent) {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     children.add(child)
+    const truncate =
+      (transport === 'partial' || additionalRemote?.partial) &&
+      url.pathname.endsWith('/git-upload-pack')
+    let truncated = false
+    const send = (chunk) => {
+      if (!truncate) {
+        response.write(chunk)
+        return
+      }
+      if (truncated || !chunk.length) return
+      truncated = true
+      response.write(chunk.subarray(0, Math.min(8, chunk.length)), () => response.destroy())
+    }
     let headers = Buffer.alloc(0),
       sent = false
     child.stdout.on('data', (chunk) => {
       if (sent) {
-        response.write(chunk)
+        send(chunk)
         return
       }
       headers = Buffer.concat([headers, chunk])
@@ -211,7 +254,7 @@ export async function createManagedGitFixture(parent) {
         else fields[name] = value
       }
       response.writeHead(status, fields)
-      response.write(headers.subarray(boundary + 4))
+      send(headers.subarray(boundary + 4))
       sent = true
     })
     child.stderr.resume()
@@ -223,7 +266,8 @@ export async function createManagedGitFixture(parent) {
       children.delete(child)
       if (code !== 0) backendFailures++
       if (!sent && !response.headersSent) response.writeHead(502)
-      response.end()
+      if (!truncate) response.end()
+      else response.destroy()
     })
     child.stdin.on('error', () => {})
     request.pipe(child.stdin)
@@ -297,14 +341,39 @@ export async function createManagedGitFixture(parent) {
     env,
     git,
     gitBytes,
+    async addRemote(remote, { partial = false } = {}) {
+      if (!/^[a-z0-9-]+\/[a-z0-9-]+$/.test(remote) || additionalRemotes.has(`/${remote}.git`))
+        throw new Error('Invalid disposable remote alias')
+      const target = join(root, 'repos', `${remote}.git`)
+      await mkdir(dirname(target), { recursive: true })
+      await symlink(bare, target)
+      additionalRemotes.set(`/${remote}.git`, {
+        partial,
+        transport: partial ? 'partial' : 'normal',
+      })
+      return `${origin}/${remote}.git`
+    },
+    setTransport(remote, mode) {
+      if (!['normal', 'partial', 'drop', 'stall-advertisement', 'stall-pack'].includes(mode))
+        throw new Error('Invalid disposable Git transport mode')
+      const repositoryPath = remote === 'fixture/vault' ? '/fixture/vault.git' : `/${remote}.git`
+      if (repositoryPath !== '/fixture/vault.git' && !additionalRemotes.has(repositoryPath))
+        throw new Error('Unknown disposable remote alias')
+      transports.set(repositoryPath, mode)
+      const additionalRemote = additionalRemotes.get(repositoryPath)
+      if (additionalRemote) additionalRemote.transport = mode
+    },
     async withCanonicalOrigin({ root: checkout, remote }, action) {
+      const expectedEndpoint = additionalRemotes.has(`/${remote}.git`)
+        ? `${origin}/${remote}.git`
+        : endpoint
       const config = join(checkout, '.git/config')
       const info = await lstat(config)
       if (
         !info.isFile() ||
         info.nlink !== 1 ||
         (await git(checkout, 'config', '--file', config, '--get-all', 'remote.origin.url')) !==
-          endpoint
+          expectedEndpoint
       )
         throw new Error('Expected the disposable managed fixture origin')
       const scratch = await mkdtemp(join(dirname(checkout), '.holi-ordinary-origin-'))
@@ -600,6 +669,20 @@ export async function createManagedGitFixture(parent) {
     },
     async close() {
       const owned = [...children]
+      for (const response of stalledResponses) response.destroy()
+      stalledResponses.clear()
+      for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
+      await Promise.all(
+        [server, collector]
+          .filter((item) => item.listening)
+          .map(
+            (item) =>
+              new Promise((resolve, reject) =>
+                item.close((error) => (error ? reject(error) : resolve())),
+              ),
+          ),
+      )
+      available = false
       for (const child of owned) {
         try {
           process.kill(-child.pid, 'SIGTERM')
@@ -639,15 +722,6 @@ export async function createManagedGitFixture(parent) {
       while (owned.some(groupAlive) && Date.now() < drainDeadline)
         await new Promise((resolve) => setTimeout(resolve, 25))
       if (owned.some(groupAlive)) throw new Error('Managed Git backend process group did not drain')
-      for (const socket of [...listenerSockets, ...collectorSockets]) socket.destroy()
-      await Promise.all(
-        [...(available ? [server] : []), collector].map(
-          (item) =>
-            new Promise((resolve, reject) =>
-              item.close((error) => (error ? reject(error) : resolve())),
-            ),
-        ),
-      )
       await rm(key, { force: true })
     },
   }

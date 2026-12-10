@@ -10,6 +10,31 @@ import {
 import { withVaultLock } from './vault-lock'
 import { withVaultOperation } from './operation-gate'
 import type { NativeFiles } from './native-files'
+import { createCancellation } from './device-auth'
+
+export type AcquisitionSignal = NonNullable<ReturnType<typeof createCancellation>['signal']>
+export type AcquisitionOptions = { signal?: AcquisitionSignal }
+
+export class AcquisitionCancelled extends Error {
+  readonly cancelled = true
+  constructor() {
+    super('Vault acquisition cancelled')
+  }
+}
+
+export function throwIfAcquisitionCancelled(signal?: AcquisitionSignal): void {
+  if (signal?.aborted) throw new AcquisitionCancelled()
+}
+
+export function isAcquisitionCancelled(error: unknown): boolean {
+  return (
+    error instanceof AcquisitionCancelled ||
+    (typeof error === 'object' &&
+      error !== null &&
+      'cancelled' in error &&
+      error.cancelled === true)
+  )
+}
 
 export type WorkingCopyChange = {
   path: VaultRelPath
@@ -158,6 +183,7 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     remote: string,
     branch: string,
     credential: string,
+    signal?: AcquisitionSignal,
   ): Promise<ManagedWorkingCopyIdentity>
   binding(root: string): Promise<ManagedWorkingCopyIdentity>
   reopen(root: string): Promise<ManagedWorkingCopyIdentity>
@@ -371,10 +397,10 @@ export async function prepareWorkingCopyTree(
 export function createManagedWorkingCopy(
   native: ManagedWorkingCopyNative,
   vault: { remote: string; root: string; branch: string },
-  credential: string,
+  credential?: string,
 ) {
   const { remote, root, branch } = vault
-  if (!isRemote(remote) || !isValidWorkingCopyBranch(branch) || !credential)
+  if (!isRemote(remote) || !isValidWorkingCopyBranch(branch))
     throw new Error('Invalid working copy request')
   let canonical: Promise<string> | undefined
   let acquiredNativeId: string | undefined
@@ -397,22 +423,33 @@ export function createManagedWorkingCopy(
       throw new Error('Working copy identity does not match vault')
     acquiredNativeId ??= identity.nativeId
   }
+  const requireCredential = () => {
+    if (!credential) throw new Error('GitHub credential is required')
+    return credential
+  }
   const operate = async (action: 'fetch' | 'publish') => {
+    const token = requireCredential()
     const root = await rootPath()
     return withVaultLock(root, async () => {
       await recover(root)
       const identity = await native.reopen(root)
       assertIdentity(identity)
-      const result = await native[action](root, identity, credential)
+      const result = await native[action](root, identity, token)
       if (result) throw Object.assign(new Error(result.message), { refusal: result })
     })
   }
   return {
-    async acquire() {
+    async acquire(options: AcquisitionOptions = {}) {
+      const { signal } = options
+      throwIfAcquisitionCancelled(signal)
+      const token = requireCredential()
       const root = await rootPath()
+      throwIfAcquisitionCancelled(signal)
       return withVaultLock(root, async () => {
+        throwIfAcquisitionCancelled(signal)
         await recover(root)
-        const identity = await native.prepare(root, remote, branch, credential)
+        throwIfAcquisitionCancelled(signal)
+        const identity = await native.prepare(root, remote, branch, token, signal)
         assertIdentity(identity)
         return identity
       })
@@ -445,12 +482,13 @@ export function createManagedWorkingCopy(
       const frozenRequest =
         request &&
         Object.freeze({ message: request.message, author: Object.freeze({ ...request.author }) })
+      const token = requireCredential()
       const root = await rootPath()
       return withVaultLock(root, async () => {
         await recover(root)
         const identity = await native.reopen(root)
         assertIdentity(identity)
-        const fetched = await native.fetch(root, identity, credential)
+        const fetched = await native.fetch(root, identity, token)
         if (fetched) throw Object.assign(new Error(fetched.message), { refusal: fetched })
         const integrated = await native.integrate(root, identity, frozenRequest)
         if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })

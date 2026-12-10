@@ -136,6 +136,13 @@ export function createGitHubCredentials(store: CredentialStore) {
       }
     },
 
+    cancelAuthorization(): void {
+      generation++
+      const previous = active
+      active = undefined
+      previous?.()
+    },
+
     signOut(): void {
       generation++
       const previous = active

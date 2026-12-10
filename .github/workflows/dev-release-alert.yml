@@ -36,11 +36,13 @@ jobs:
           # syv-ai's native Priority issue field (not a project field).
           PRIORITY_FIELD_ID: '28446238'
         run: |
-          JOB_RESULT=$(gh run view "$RUN_ID" --json jobs --jq '[.jobs[] | select(.name == "build-prerelease-mac") | .conclusion][0] // ""')
-          # A cancelled workflow can stop before the macOS job is created, in
-          # which case GitHub has no job conclusion to report. Only infer
-          # cancellation for that exact case; other missing jobs are ignored.
-          if [ -z "$JOB_RESULT" ] && [ "$RUN_CONCLUSION" = cancelled ]; then
+          JOB_RESULT=$(gh run view "$RUN_ID" --json jobs --jq '
+            [.jobs[] | select(.name == "prerelease-version" or .name == "build-prerelease-mac" or .name == "publish-prerelease")] as $required |
+            if any($required[]; .conclusion == "failure") then "failure"
+            elif any($required[]; .conclusion == "cancelled") then "cancelled"
+            else [$required[] | select(.name == "publish-prerelease") | .conclusion][0] // ""
+            end')
+          if { [ -z "$JOB_RESULT" ] || [ "$JOB_RESULT" = skipped ]; } && [ "$RUN_CONCLUSION" = cancelled ]; then
             JOB_RESULT=cancelled
           fi
           if [ "$JOB_RESULT" != success ] && [ "$JOB_RESULT" != failure ] && [ "$JOB_RESULT" != cancelled ]; then

@@ -327,12 +327,18 @@ describe('managed working copy transport', () => {
     expect(calls.map(({ method }) => method)).toEqual(['fetch'])
   })
 
-  it('rejects invalid vault credentials before native preparation', () => {
-    const { native } = transport()
+  it('allows offline construction without credentials and refuses network operations', async () => {
+    const { native, calls } = transport()
     expect(() =>
       createManagedWorkingCopy(native, { ...vault, remote: 'not a remote' }, 'token'),
     ).toThrow()
-    expect(() => createManagedWorkingCopy(native, vault, '')).toThrow()
+    const copy = createManagedWorkingCopy(native, vault)
+    await expect(copy.reopen()).resolves.toMatchObject({ remote: vault.remote })
+    await expect(copy.fetch()).rejects.toThrow('GitHub credential is required')
+    await expect(copy.publish()).rejects.toThrow('GitHub credential is required')
+    await expect(copy.acquire()).rejects.toThrow('GitHub credential is required')
+    await expect(copy.fetchAndIntegrate()).rejects.toThrow('GitHub credential is required')
+    expect(calls).toEqual([])
   })
 })
 
@@ -456,4 +462,29 @@ describe('working copy status', () => {
     const { native } = adapter()
     expect(() => createWorkingCopy(native, { ...vault, remote: 'not-a-remote' })).toThrow()
   })
+})
+
+it('keeps the acquisition signal with the native preparation until it settles', async () => {
+  let finish: (() => void) | undefined
+  let receivedSignal: AbortSignal | undefined
+  const native: ManagedWorkingCopyNative = {
+    ...adapter().native,
+    recover: async () => {},
+    prepare: (_root, _remote, _branch, _token, signal) => {
+      receivedSignal = signal as AbortSignal
+      return new Promise((resolve) => {
+        finish = () =>
+          resolve({ remote: vault.remote, branch: vault.branch, nativeId: 'checkout-1' })
+      })
+    },
+  }
+  const controller = new AbortController()
+  const acquire = createManagedWorkingCopy(native, vault, 'token').acquire({
+    signal: controller.signal,
+  })
+  while (!finish) await new Promise((resolve) => setTimeout(resolve, 0))
+  controller.abort()
+  expect(receivedSignal?.aborted).toBe(true)
+  finish?.()
+  await expect(acquire).resolves.toMatchObject({ remote: vault.remote })
 })

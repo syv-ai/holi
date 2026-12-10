@@ -418,6 +418,7 @@ export function TabStrip({
             <TabsList
               ref={listRef}
               variant="line"
+              scrollable
               aria-label="Tabs"
               onKeyDownCapture={() => {
                 keyboardNavigation.current = true
@@ -427,7 +428,7 @@ export function TabStrip({
               }}
               // No bar: the app's would take 10px of the strip's height. It
               // still scrolls, and the tab count says when it holds more.
-              className="no-scrollbar min-w-0 flex-1 justify-start overflow-x-auto group-data-horizontal/tabs:h-9"
+              className="no-scrollbar min-w-0 flex-1 justify-start group-data-horizontal/tabs:h-9"
               onDragOver={(event) => {
                 const next = stripDrop(event)
                 setPreview(next)
@@ -567,10 +568,7 @@ export function TabStrip({
                               {/* Transparent, not invisible: Chromium must keep the same native drag target. */}
                               <span className="relative flex min-w-0 flex-1 items-center gap-2">
                                 {shortcutModifierHeld && shortcutNumber !== null ? (
-                                  <Kbd
-                                    aria-hidden="true"
-                                    className="absolute start-0 top-1/2 z-10 -translate-y-1/2"
-                                  >
+                                  <Kbd aria-hidden="true" variant="tab-shortcut">
                                     {shortcutNumber}
                                   </Kbd>
                                 ) : null}

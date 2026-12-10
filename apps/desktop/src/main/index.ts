@@ -450,14 +450,13 @@ async function main(): Promise<void> {
    * cover Holi. A click brings the window forward before `onClick` acts. The
    * plugins' `notify` and the sync alert both come through here.
    */
-  const notifyUnfocused = ({ title, body, onClick }: NativeNotice): boolean => {
+  const notifyUnfocused = (notice: NativeNotice): boolean => {
     if (BrowserWindow.getFocusedWindow() !== null) return false
     showNotification({
-      title,
-      body,
+      ...notice,
       onClick: () => {
         openWindow()
-        onClick?.()
+        notice.onClick?.()
       },
     })
     return true
@@ -1277,14 +1276,11 @@ async function main(): Promise<void> {
   if (launchLink !== null) heldLinks.push(launchLink)
   for (const url of heldLinks.splice(0)) openLink(url)
 
-  // Create-or-focus the one window: the dock/`activate` path and the tray's
-  // Open Holi both funnel through here. The window it made, or null when it
-  // brought the open one forward.
-  const openWindow = (): BrowserWindow | null => {
+  const openWindow = (): BrowserWindow => {
     const existing = mainWindow
     if (existing !== null && !existing.isDestroyed()) {
       bringForward(existing)
-      return null
+      return existing
     }
     const fresh = createWindow()
     fresh.on('focus', () => host.active()?.onFocus())

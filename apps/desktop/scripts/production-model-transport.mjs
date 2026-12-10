@@ -4,8 +4,9 @@ function sanitizedRoute(target) {
   try {
     const pathname = target.startsWith('/') ? target.split(/[?#]/, 1)[0] : new URL(target).pathname
     const route =
-      pathname.match(/(?:\/v1)?\/(?:responses|chat\/completions|generate(?:content)?)(?=\/|$)/i) ??
-      pathname.match(/(?:\/v1)?\/models(?=\/|$)/i)
+      pathname.match(
+        /(?:\/v1)?\/(?:responses|chat\/completions|messages|generate(?:content)?)(?=\/|$)/i,
+      ) ?? pathname.match(/(?:\/v1)?\/models(?=\/|$)/i)
     return route?.[0].toLowerCase() ?? '<other>'
   } catch {
     return '<other>'

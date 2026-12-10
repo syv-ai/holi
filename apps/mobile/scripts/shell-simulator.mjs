@@ -1,0 +1,827 @@
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { buildCredentialApp } from './credential-build.mjs'
+import { validateCredentialBuildIdentity } from './credential-evidence.mjs'
+import { ownCredentialSimulator } from './credential-device.mjs'
+import { runCommand } from './host-checks.mjs'
+import { bootSimulator } from './simulator-boot.mjs'
+import { runIOSLifecycle } from './ios-run-lifecycle.mjs'
+import { createManagedGitFixture } from './managed-git-fixture.mjs'
+import { publishShellEvidence, validateRequestedTests } from './shell-evidence.mjs'
+export { validateRequestedTests } from './shell-evidence.mjs'
+
+const cwd = fileURLToPath(new URL('..', import.meta.url))
+const bundleId = 'ai.syv.holi.compatibility'
+
+export async function finalizeShellResources({ cleanup, resources, device, fixture, buildRoot }) {
+  let simulatorCleanup
+  const [fixtureDrained] = await Promise.all([
+    fixture ? cleanup('managed-git-fixture', () => fixture.close()) : Promise.resolve(true),
+    device
+      ? cleanup('owned-simulator', async () => {
+          simulatorCleanup = await device.cleanup()
+          assert.equal(simulatorCleanup.simulatorRemoved, true)
+        })
+      : Promise.resolve(true),
+  ])
+  await cleanup('owned-build-and-project', async () => {
+    assert.ok(fixtureDrained, 'Owned build retained because fixture drainage is unconfirmed')
+    assert.ok(
+      !resources.some(
+        ({ resource, status }) =>
+          resource.startsWith('work-command-drain:') && status !== 'confirmed',
+      ),
+      'Owned build retained because process drainage is unconfirmed',
+    )
+    await rm(buildRoot, { recursive: true, force: true })
+  })
+  return simulatorCleanup
+}
+
+async function runShellSimulator() {
+  assert.equal(process.platform, 'darwin', 'Shell acceptance requires macOS and Xcode')
+  const runId = randomUUID()
+  const repository = await realpath(
+    await runCommand('git', ['rev-parse', '--show-toplevel'], { cwd, drainProcessGroup: true }),
+  )
+  const artifacts = process.env.HOLI_IOS_ARTIFACTS ?? (await mkdtemp('/tmp/holi-shell-evidence-'))
+  const privateArtifacts =
+    process.env.HOLI_IOS_PRIVATE ?? (await mkdtemp('/tmp/holi-shell-private-'))
+  await mkdir(privateArtifacts, { recursive: true, mode: 0o700 })
+  assert.ok(resolve(artifacts).startsWith('/tmp/'))
+  assert.ok(resolve(privateArtifacts).startsWith('/tmp/'))
+  const buildRoot = `/tmp/holi-shell-build-${runId}`
+  const receipts = []
+  const signalController = new AbortController()
+  const interrupt = () => signalController.abort(new Error('Shell acceptance interrupted'))
+  process.on('SIGINT', interrupt)
+  process.on('SIGTERM', interrupt)
+  const receipt = (name, data) =>
+    writeFile(join(privateArtifacts, name), JSON.stringify(data, null, 2), { mode: 0o600 })
+  let device
+  let simulator
+  let fixture
+  let project
+  let projectRoot
+  let appData
+  let provenance
+  let primaryError
+  const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',') ?? []
+  const expectedTests = []
+  let cleanupResult
+  let finalizationCommand
+  try {
+    await runIOSLifecycle(
+      {
+        runId,
+        cwd,
+        signal: signalController.signal,
+        workBudgetMs: Number(process.env.HOLI_IOS_WORK_BUDGET_MS ?? 60 * 60_000),
+        finalizationBudgetMs: Number(process.env.HOLI_IOS_FINALIZATION_BUDGET_MS ?? 2 * 60_000),
+        artifacts: privateArtifacts,
+        writeReceipt: (value) => receipt('whole-run-cleanup.json', value),
+        finalize: async ({ cleanup, command, resources }) => {
+          finalizationCommand = command
+          cleanupResult = await finalizeShellResources({
+            cleanup,
+            resources,
+            device,
+            fixture,
+            buildRoot,
+          })
+        },
+      },
+      async ({ command, signal }) => {
+        const sourceHead = await command('git', ['rev-parse', 'HEAD'], { drainProcessGroup: true })
+        assert.match(sourceHead, /^[0-9a-f]{40}$/)
+        assert.equal(
+          await command('git', ['status', '--porcelain'], { drainProcessGroup: true }),
+          '',
+        )
+        const xcode = await command('xcodebuild', ['-version'], { drainProcessGroup: true })
+        const runtimes = JSON.parse(
+          await command('xcrun', ['simctl', 'list', 'runtimes', '--json'], {
+            drainProcessGroup: true,
+          }),
+        ).runtimes
+        const deviceType =
+          process.env.HOLI_IOS_DEVICE_TYPE ?? 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'
+        const requestedRuntime = process.env.HOLI_IOS_RUNTIME
+        const runtime = runtimes
+          .filter(
+            (item) =>
+              item.isAvailable &&
+              item.platform === 'iOS' &&
+              Number(item.version.split('.')[0]) >= 26 &&
+              (!requestedRuntime || item.identifier === requestedRuntime) &&
+              item.supportedDeviceTypes.some((type) => type.identifier === deviceType),
+          )
+          .sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0]
+        assert.ok(runtime, 'No compatible available iOS 26+ runtime')
+        await mkdir(buildRoot, { mode: 0o700 })
+        fixture = await createManagedGitFixture(buildRoot)
+        const missingEndpoint = await fixture.addRemote('fixture/missing')
+        const cancelEndpoint = await fixture.addRemote('fixture/cancel')
+        const partialEndpoint = await fixture.addRemote('fixture/partial')
+        fixture.setTransport('fixture/partial', 'partial')
+        const app = await buildCredentialApp({
+          root: buildRoot,
+          sourceHead,
+          command,
+          receipts,
+          signal,
+        })
+        const info = JSON.parse(
+          await command(
+            '/usr/bin/plutil',
+            ['-convert', 'json', '-o', '-', join(app, 'Info.plist')],
+            { drainProcessGroup: true },
+          ),
+        )
+        const build = validateCredentialBuildIdentity(info, bundleId)
+        const hash = async (path) =>
+          createHash('sha256')
+            .update(await readFile(join(app, path)))
+            .digest('hex')
+        provenance = {
+          sourceHead,
+          xcode,
+          runtime: runtime.identifier,
+          deviceType,
+          signing: 'xcode-simulator-adhoc',
+          provisioning: false,
+          buildIdentity: build.build,
+          builtApp: build,
+          binaryHash: await hash('mobile'),
+          bundleHash: await hash('app/bundle.mjs'),
+        }
+        await receipt('provenance.json', provenance)
+        device = ownCredentialSimulator({
+          name: `holi-shell-${runId}`,
+          runtime: runtime.identifier,
+          deviceType,
+          command: (exe, args, options) =>
+            command(exe, args, { ...options, drainProcessGroup: true }),
+          cleanupCommand: (...args) => finalizationCommand(...args),
+        })
+        simulator = await device.create()
+        await receipt('simulator.json', { simulator, runId })
+        await bootSimulator({
+          simulator,
+          artifacts: privateArtifacts,
+          runId,
+          command: (exe, args, options) =>
+            command(exe, args, { ...options, drainProcessGroup: true }),
+          signal,
+          metadata: { xcode, runtime: runtime.identifier, deviceType },
+        })
+        await command('xcrun', ['simctl', 'keychain', simulator, 'add-root-cert', fixture.cert], {
+          drainProcessGroup: true,
+        })
+        await command('xcrun', ['simctl', 'install', simulator, app], { drainProcessGroup: true })
+        const dataContainer = await command(
+          'xcrun',
+          ['simctl', 'get_app_container', simulator, bundleId, 'data'],
+          { drainProcessGroup: true },
+        )
+        appData = join(dataContainer, 'Documents')
+        await writeFile(
+          join(appData, `shell-fixture-${runId}.json`),
+          JSON.stringify({
+            runId,
+            username: fixture.username,
+            password: fixture.password,
+            endpoints: {
+              'fixture/vault': fixture.endpoint,
+              'fixture/missing': missingEndpoint,
+              'fixture/cancel': cancelEndpoint,
+              'fixture/partial': partialEndpoint,
+            },
+          }),
+          { mode: 0o600 },
+        )
+        const shellFixture = join(appData, 'vaults', 'fixture', 'shell')
+        await mkdir(shellFixture, { recursive: true })
+        const gitHome = join(buildRoot, 'fixture-git-home')
+        const gitTemplates = join(buildRoot, 'fixture-git-templates')
+        await mkdir(gitHome, { mode: 0o700 })
+        await mkdir(gitTemplates, { mode: 0o700 })
+        const gitEnv = {
+          ...process.env,
+          HOME: gitHome,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_TEMPLATE_DIR: gitTemplates,
+          GIT_TERMINAL_PROMPT: '0',
+          GIT_AUTHOR_NAME: 'Holi Shell Fixture',
+          GIT_AUTHOR_EMAIL: 'shell-fixture@invalid.example',
+          GIT_COMMITTER_NAME: 'Holi Shell Fixture',
+          GIT_COMMITTER_EMAIL: 'shell-fixture@invalid.example',
+          GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z',
+          GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
+        }
+        await writeFile(join(shellFixture, 'README.md'), 'Disposable offline shell fixture.\n')
+        await writeFile(join(shellFixture, 'selected.md'), 'Shell copy of the selected note.\n')
+        await mkdir(join(shellFixture, 'Projects'), { recursive: true })
+        await mkdir(join(shellFixture, 'Empty'), { recursive: true })
+        await mkdir(join(shellFixture, 'Assets'), { recursive: true })
+        await writeFile(join(shellFixture, 'Projects', 'nested.md'), 'Nested source fixture.\n')
+        await writeFile(join(shellFixture, 'Assets', 'image.png'), Buffer.from([137, 80, 78, 71]))
+        await writeFile(join(shellFixture, '.secrets.md'), 'secret fixture\n')
+        await writeFile(join(shellFixture, 'USER.local.md'), 'local fixture\n')
+        await writeFile(join(shellFixture, '.env'), 'secret fixture\n')
+        for (let index = 1; index <= 24; index++) {
+          const number = String(index).padStart(2, '0')
+          await writeFile(
+            join(shellFixture, `Note ${number}.md`),
+            index === 1 ? 'Public root fixture.\n' : `Public note ${number}.\n`,
+          )
+        }
+        const ownedNotePaths = [
+          ...Array.from(
+            { length: 24 },
+            (_, index) => `Note ${String(index + 1).padStart(2, '0')}.md`,
+          ),
+          'Projects/nested.md',
+          'README.md',
+          'selected.md',
+        ]
+        const ownedNoteHashes = async () =>
+          Object.fromEntries(
+            await Promise.all(
+              ownedNotePaths.map(async (path) => [
+                path,
+                createHash('sha256')
+                  .update(await readFile(join(shellFixture, path)))
+                  .digest('hex'),
+              ]),
+            ),
+          )
+        const notesBeforeBrowsing = await ownedNoteHashes()
+        await command('git', ['init', '--initial-branch=main'], {
+          cwd: shellFixture,
+          env: gitEnv,
+          drainProcessGroup: true,
+        })
+        await command(
+          'git',
+          ['remote', 'add', '-t', 'main', 'origin', 'https://github.com/fixture/shell.git'],
+          {
+            cwd: shellFixture,
+            env: gitEnv,
+            drainProcessGroup: true,
+          },
+        )
+        await command('git', ['add', '.'], {
+          cwd: shellFixture,
+          env: gitEnv,
+          drainProcessGroup: true,
+        })
+        await command('git', ['commit', '-m', 'fixture checkout'], {
+          cwd: shellFixture,
+          env: gitEnv,
+          drainProcessGroup: true,
+        })
+        await command('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], {
+          cwd: shellFixture,
+          env: gitEnv,
+          drainProcessGroup: true,
+        })
+        await command('git', ['branch', '--set-upstream-to=origin/main', 'main'], {
+          cwd: shellFixture,
+          env: gitEnv,
+          drainProcessGroup: true,
+        })
+        projectRoot = join(buildRoot, 'ui-project')
+        project = join(projectRoot, 'ShellAcceptance.xcodeproj')
+        await mkdir(projectRoot)
+        const swift = (
+          await readFile(fileURLToPath(new URL('./shell-ui-tests.swift', import.meta.url)), 'utf8')
+        ).replace(
+          'ProcessInfo.processInfo.environment["HOLI_MOBILE_SHELL_FIXTURE_RUN_ID"] ?? ""',
+          `"${runId}"`,
+        )
+        await writeFile(join(projectRoot, 'ShellAcceptanceTests.swift'), swift)
+        const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.test_action.xml_element.attributes['systemAttachmentLifetime']='keepAlways'; s.test_action.xml_element.attributes['preferredScreenCaptureFormat']='video'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
+        await writeFile(join(projectRoot, 'generate.rb'), ruby)
+        await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
+        let partialEvidence
+        const snapshotStage = async (stage) => {
+          try {
+            assert.ok((await lstat(stage)).isDirectory())
+          } catch (error) {
+            if (error.code === 'ENOENT') return null
+            throw error
+          }
+          const hash = createHash('sha256')
+          for (const name of (await readdir(stage, { recursive: true })).sort()) {
+            const path = join(stage, name)
+            const info = await lstat(path)
+            assert.ok(info.isFile() || info.isDirectory())
+            hash.update(name)
+            if (info.isFile()) hash.update(await readFile(path))
+          }
+          return hash.digest('hex')
+        }
+        const otherVaultNotes = selectedPhaseNames.length
+          ? {}
+          : {
+              vault: ['main.md', 'selected.md'],
+              partial: ['main.md'],
+              missing: ['main.md'],
+              cancel: ['main.md'],
+            }
+        const offlineVaultSnapshot = async () => ({
+          shell: {
+            notes: await ownedNoteHashes(),
+            identity: await readFile(join(shellFixture, '.git', 'holi-managed.json')),
+          },
+          ...Object.fromEntries(
+            await Promise.all(
+              Object.entries(otherVaultNotes).map(async ([name, paths]) => {
+                const root = join(appData, 'vaults', 'fixture', name)
+                const notes = Object.fromEntries(
+                  await Promise.all(
+                    paths.map(async (path) => [
+                      path,
+                      createHash('sha256')
+                        .update(await readFile(join(root, path)))
+                        .digest('hex'),
+                    ]),
+                  ),
+                )
+                return [
+                  name,
+                  { notes, identity: await readFile(join(root, '.git', 'holi-managed.json')) },
+                ]
+              }),
+            ),
+          ),
+        })
+        const offlineAssertion = async () => {
+          assert.equal(fixture.available, false)
+          assert.equal(fixture.requests.length, offlineRequestCount)
+          await assert.rejects(lstat(join(appData, `shell-unexpected-network-${runId}.txt`)), {
+            code: 'ENOENT',
+          })
+          assert.deepEqual(await offlineVaultSnapshot(), offlineSnapshot)
+        }
+        let offlineSnapshot
+        let offlineRequestCount
+        const phases = [
+          {
+            name: 'phase-0-default-launch',
+            tests: ['testDefaultLaunchIsShell'],
+          },
+          {
+            name: 'phase-0-picker-recovery-states',
+            tests: ['testPickerRecoveryStates'],
+          },
+          {
+            name: 'phase-1-shell-and-picker',
+            tests: [
+              'testWaitingAndCancel',
+              'testTransientErrorCanRetryAndCredentialPersists',
+              'testOfflineVaultStatusRemainsVisible',
+            ],
+          },
+          {
+            name: 'phase-2-picker-acquisition',
+            tests: ['testPickerAcquiresPagedRepositoryAndBranch'],
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              assert.equal(await realpath(checkout), checkout)
+              assert.equal(
+                await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'),
+                'review/mobile',
+              )
+              assert.equal(
+                await readFile(join(checkout, 'selected.md'), 'utf8'),
+                'selected branch bytes\n',
+              )
+              assert.equal(
+                await fixture.git(checkout, 'config', '--get', 'remote.origin.url'),
+                fixture.endpoint,
+              )
+              const identity = JSON.parse(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+              )
+              assert.equal(identity.remote, 'fixture/vault')
+              assert.equal(identity.branch, 'review/mobile')
+              assert.equal(identity.endpoint, fixture.endpoint)
+              assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
+              await receipt('acquired-checkout.json', {
+                remote: identity.remote,
+                branch: identity.branch,
+                nativeId: identity.nativeId,
+                branchContentVerified: true,
+                sandboxVerified: true,
+              })
+            },
+          },
+          {
+            name: 'phase-3-partial-pack-recovery',
+            tests: ['testPartialPackFailurePreservesSavedVaultForRetry'],
+            after: async () => {
+              const failedRequest = fixture.requests.find(
+                (item) =>
+                  item.path === '/fixture/partial.git/git-upload-pack' && item.authenticated,
+              )
+              assert.ok(failedRequest, 'Truncated pack did not reach native clone transport')
+              const target = join(appData, 'vaults', 'fixture', 'partial')
+              await assert.rejects(realpath(target), { code: 'ENOENT' })
+              const parent = join(appData, 'vaults', 'fixture')
+              const stagedNames = (await readdir(parent)).filter((name) =>
+                name.startsWith('.holi-acquire-'),
+              )
+              const stagedRecords = await Promise.all(
+                stagedNames.map(async (name) => {
+                  const record = JSON.parse(
+                    await readFile(join(parent, name, '.holi-acquisition.json'), 'utf8'),
+                  )
+                  return { record }
+                }),
+              )
+              const retained = stagedRecords.find(
+                ({ record }) => record.remote === 'fixture/partial' && record.branch === 'main',
+              )
+              assert.ok(retained, 'Partial-pack acquisition receipt was not retained')
+              assert.equal(retained.record.phase, 'prepared')
+              partialEvidence = {
+                stage: retained.record.stage,
+                receiptPath: join(retained.record.container, '.holi-acquisition.json'),
+                receipt: await readFile(join(retained.record.container, '.holi-acquisition.json')),
+                hash: await snapshotStage(retained.record.stage),
+              }
+              await receipt('partial-pack-failure.json', {
+                authenticatedUploadPack: true,
+                checkoutPublished: false,
+                acquisitionReceiptRetained: true,
+                stagePresent: partialEvidence.hash !== null,
+              })
+              fixture.setTransport('fixture/partial', 'normal')
+            },
+          },
+          {
+            name: 'phase-3b-partial-pack-retry',
+            tests: ['testPartialPackAcquisitionSucceedsAfterRetry'],
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'partial')
+              assert.equal(await realpath(checkout), checkout)
+              assert.equal(await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'), 'main')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'main branch bytes\n')
+              const identity = JSON.parse(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+              )
+              assert.equal(identity.remote, 'fixture/partial')
+              assert.equal(identity.branch, 'main')
+              assert.equal(identity.endpoint, partialEndpoint)
+              assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
+              assert.deepEqual(await readFile(partialEvidence.receiptPath), partialEvidence.receipt)
+              assert.equal(await snapshotStage(partialEvidence.stage), partialEvidence.hash)
+              await receipt('partial-pack-retry.json', {
+                remote: identity.remote,
+                branch: identity.branch,
+                nativeId: identity.nativeId,
+                retainedStageUnchanged: true,
+                branchContentVerified: true,
+              })
+            },
+          },
+          {
+            name: 'phase-4-missing-branch',
+            tests: ['testMissingBranchAcquisitionPreservesSavedVault'],
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'missing')
+              assert.equal(await realpath(checkout), checkout)
+              assert.equal(await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'), 'main')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'main branch bytes\n')
+              assert.equal(
+                await fixture.git(checkout, 'config', '--get', 'remote.origin.url'),
+                missingEndpoint,
+              )
+              const identity = JSON.parse(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+              )
+              assert.equal(identity.remote, 'fixture/missing')
+              assert.equal(identity.branch, 'main')
+              assert.equal(identity.endpoint, missingEndpoint)
+              assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
+              const parent = join(appData, 'vaults', 'fixture')
+              const receipts = (await readdir(parent)).filter((name) =>
+                name.startsWith('.holi-acquire-'),
+              )
+              const receiptRecords = await Promise.all(
+                receipts.map(async (name) =>
+                  JSON.parse(await readFile(join(parent, name, '.holi-acquisition.json'), 'utf8')),
+                ),
+              )
+              const retained = receiptRecords.find(
+                (record) =>
+                  record.remote === 'fixture/missing' && record.branch === 'missing/mobile',
+              )
+              assert.ok(retained, 'Missing-branch acquisition receipt was not preserved')
+              assert.equal(retained.phase, 'prepared')
+              assert.equal(await realpath(retained.stage), retained.stage)
+              await receipt('missing-branch-recovery.json', {
+                remote: identity.remote,
+                branch: identity.branch,
+                nativeId: identity.nativeId,
+                branchContentVerified: true,
+                sandboxVerified: true,
+              })
+            },
+          },
+          {
+            name: 'phase-4-native-acquisition-cancellation',
+            tests: ['testCancelsNativeAcquisitionAndReopensSavedVault'],
+            before: async () => fixture.setTransport('fixture/cancel', 'stall-advertisement'),
+            after: async () => {
+              const request = fixture.requests.find(
+                (item) => item.path === '/fixture/cancel.git/info/refs' && item.authenticated,
+              )
+              assert.ok(request, 'Cancellation did not reach the authenticated fixture endpoint')
+              const closedDeadline = Date.now() + 5000
+              while (!request.closed && Date.now() < closedDeadline)
+                await sleep(25, undefined, { signal })
+              assert.equal(request.closed, true, 'Cancelled fixture request remained open')
+              const publication = join(appData, 'vaults', 'fixture', 'cancel')
+              await assert.rejects(realpath(publication), { code: 'ENOENT' })
+              const parent = join(appData, 'vaults', 'fixture')
+              const records = await Promise.all(
+                (await readdir(parent))
+                  .filter((name) => name.startsWith('.holi-acquire-'))
+                  .map(async (name) =>
+                    JSON.parse(
+                      await readFile(join(parent, name, '.holi-acquisition.json'), 'utf8'),
+                    ),
+                  ),
+              )
+              const retained = records.find(
+                (record) => record.remote === 'fixture/cancel' && record.branch === 'main',
+              )
+              assert.ok(retained)
+              assert.equal(retained.phase, 'prepared')
+              const retainedStagePresent = (await snapshotStage(retained.stage)) !== null
+              await receipt('phase-3-cancellation-receipt.json', {
+                phase: 'phase-3-native-acquisition-cancellation',
+                request: {
+                  path: request.path,
+                  method: request.method,
+                  authenticated: true,
+                  closed: true,
+                },
+                published: false,
+                acquisitionReceiptRetained: true,
+                retainedStagePresent,
+              })
+            },
+          },
+          {
+            name: 'phase-6-cancelled-acquisition-retry',
+            tests: ['testCancelledAcquisitionCanRetry'],
+            before: async () => fixture.setTransport('fixture/cancel', 'normal'),
+            after: async () => {
+              const checkout = join(appData, 'vaults', 'fixture', 'cancel')
+              assert.equal(await realpath(checkout), checkout)
+              assert.equal(await fixture.git(checkout, 'symbolic-ref', '--short', 'HEAD'), 'main')
+              assert.equal(await readFile(join(checkout, 'main.md'), 'utf8'), 'main branch bytes\n')
+              const identity = JSON.parse(
+                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
+              )
+              assert.equal(identity.remote, 'fixture/cancel')
+              assert.equal(identity.branch, 'main')
+              assert.equal(identity.endpoint, cancelEndpoint)
+              await receipt('cancellation-retry.json', {
+                remote: identity.remote,
+                branch: identity.branch,
+                branchContentVerified: true,
+              })
+            },
+          },
+          {
+            name: 'phase-7a-native-notes-browser',
+            tests: [
+              'testNativeNotesBrowserReadsNestedNotesAndPreservesNavigationContext',
+              'testNativeNotesEmptyFolderAndRecoverableReadFailure',
+            ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
+            after: async () => {
+              await offlineAssertion()
+              const notesAfterBrowsing = await ownedNoteHashes()
+              assert.deepEqual(notesAfterBrowsing, notesBeforeBrowsing)
+              await receipt('native-notes-browser.json', {
+                ownedNotePaths,
+                hashesBeforeBrowsing: notesBeforeBrowsing,
+                hashesAfterBrowsing: notesAfterBrowsing,
+                unchanged: true,
+              })
+            },
+          },
+          {
+            name: 'phase-7-offline-remembered-vaults',
+            tests: ['testReopensAndSwitchesRememberedVaultsOffline'],
+            after: offlineAssertion,
+          },
+          {
+            name: 'phase-8-native-notes-navigation',
+            tests: [
+              'testNativeNotesOverlaysRestoreNestedSourceAndRowTarget',
+              'testNativeNotesFailedSwitchPreservesSourceAndSuccessfulSwitchClearsHistory',
+              'testNativeNotesDynamicTypePreservesReachableRowsAndControls',
+            ],
+            after: offlineAssertion,
+          },
+          {
+            name: 'phase-9-native-notes-delayed-read',
+            tests: ['testNativeNotesDelayedReadCannotPublishAfterSwitch'],
+            after: async () => {
+              await offlineAssertion()
+              assert.equal(
+                await readFile(join(appData, `shell-delayed-read-${runId}.txt`), 'utf8'),
+                'completed',
+              )
+              await receipt('native-notes-delayed-read.json', {
+                realStorageReadCompletedAfterSwitch: true,
+              })
+            },
+          },
+          {
+            name: 'phase-10-native-notes-metadata',
+            tests: [
+              'testNativeNotesCollectionsPersistOfflineAndSeparateSamePathAcrossVaults',
+              'testNativeNotesMetadataFaultsKeepSourceAndRetryPersists',
+            ],
+            after: async () => {
+              await offlineAssertion()
+              await receipt('native-notes-offline.json', {
+                vaults: Object.keys(offlineSnapshot),
+                noteHashesUnchanged: true,
+                managedIdentitiesUnchanged: true,
+                networkRequests: 0,
+              })
+            },
+          },
+        ]
+        const selectedPhases = selectedPhaseNames.length
+          ? phases.filter(({ name }) => selectedPhaseNames.includes(name))
+          : phases
+        assert.equal(selectedPhases.length, selectedPhaseNames.length || phases.length)
+        expectedTests.push(...selectedPhases.flatMap(({ tests }) => tests))
+        for (const phase of selectedPhases) {
+          process.stdout.write(`PI_PROGRESS: Native shell ${phase.name} started\n`)
+          await phase.before?.()
+          const resultBundle = join(privateArtifacts, `${phase.name}.xcresult`)
+          let phaseError
+          try {
+            await command(
+              'xcodebuild',
+              [
+                '-project',
+                project,
+                '-scheme',
+                'ShellAcceptance',
+                '-destination',
+                `id=${simulator}`,
+                '-resultBundlePath',
+                resultBundle,
+                '-derivedDataPath',
+                join(buildRoot, 'ui-derived'),
+                'CODE_SIGNING_ALLOWED=YES',
+                'CODE_SIGNING_REQUIRED=YES',
+                'CODE_SIGN_IDENTITY=-',
+                'CODE_SIGN_STYLE=Manual',
+                'DEVELOPMENT_TEAM=',
+                'PROVISIONING_PROFILE=',
+                'test',
+                ...phase.tests.flatMap((test) => [
+                  '-only-testing:ShellAcceptance/HoliShellAcceptance/' + test,
+                ]),
+              ],
+              {
+                cwd: repository,
+                drainProcessGroup: true,
+                timeout: Number(process.env.HOLI_IOS_PHASE_TIMEOUT_MS ?? 60 * 60_000),
+                outputLimit: 256 * 1024,
+              },
+            )
+          } catch (error) {
+            phaseError = error
+          }
+          const captures = join(privateArtifacts, `${phase.name}-captures`)
+          try {
+            await command(
+              'xcrun',
+              [
+                'xcresulttool',
+                'export',
+                'attachments',
+                '--path',
+                resultBundle,
+                '--output-path',
+                captures,
+              ],
+              { drainProcessGroup: true },
+            )
+          } catch (error) {
+            if (!phaseError) phaseError = error
+          }
+          let requestedTests
+          try {
+            if (phaseError) throw phaseError
+            const testsJson = await command(
+              'xcrun',
+              [
+                'xcresulttool',
+                'get',
+                'test-results',
+                'tests',
+                '--path',
+                resultBundle,
+                '--format',
+                'json',
+              ],
+              { drainProcessGroup: true },
+            )
+            requestedTests = validateRequestedTests(testsJson, phase.tests)
+            await phase.after?.()
+          } catch (error) {
+            await receipt(`${phase.name}-outcome.json`, {
+              phase: phase.name,
+              status: 'failed',
+              requestedTests: phase.tests,
+              captures,
+            })
+            throw error
+          }
+          await receipt(`${phase.name}-outcome.json`, {
+            phase: phase.name,
+            status: 'passed',
+            requestedTests,
+            captures,
+          })
+        }
+      },
+    )
+  } catch (error) {
+    primaryError = error
+  } finally {
+    process.removeListener('SIGINT', interrupt)
+    process.removeListener('SIGTERM', interrupt)
+    if (primaryError) {
+      try {
+        await receipt('failure.json', { runId, provenance, cleanupResult, status: 'failed' })
+      } catch (error) {
+        process.stderr.write(`Could not persist shell failure receipt: ${String(error)}\n`)
+      }
+    }
+  }
+  try {
+    await publishShellEvidence({
+      secrets: [
+        fixture?.password,
+        fixture && Buffer.from(`${fixture.username}:${fixture.password}`).toString('base64'),
+        'fixture-device-code',
+        'fixture-acceptance-token',
+      ],
+      expectedTests,
+      staging: privateArtifacts,
+      destination: artifacts,
+      evidence: {
+        runId,
+        status: primaryError ? 'failed' : 'passed',
+        provenance: {
+          sourceHead: provenance?.sourceHead,
+          xcode: provenance?.xcode,
+          runtime: provenance?.runtime,
+          deviceType: provenance?.deviceType,
+          signing: provenance?.signing,
+          provisioning: provenance?.provisioning,
+          builtApp: provenance?.builtApp,
+          binaryHash: provenance?.binaryHash,
+          bundleHash: provenance?.bundleHash,
+        },
+      },
+    })
+  } catch (error) {
+    primaryError ??= error
+  }
+  if (primaryError) throw primaryError
+  process.stdout.write(`Shell acceptance evidence: ${artifacts}\n`)
+  return artifacts
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  runShellSimulator().catch((error) => {
+    console.error(error)
+    process.exitCode = 1
+  })
+}

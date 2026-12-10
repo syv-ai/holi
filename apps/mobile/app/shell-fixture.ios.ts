@@ -1,0 +1,446 @@
+import { Application, File, Frame, knownFolders, Utils } from '@nativescript/core'
+import { createGitHubCredentials } from './github-credentials'
+import { createGitHubHttp, type NativeRequest } from './github-http'
+import { listGitHubBranches, listGitHubRepositories } from './github-repositories'
+import { createNativeCredentialStore } from './native-credentials.ios'
+import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
+import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
+import { createNativeVaultRoot } from './native-vault-root.ios'
+import { nativeFiles } from './native-files.ios'
+import { createVaultStorage } from './vault-storage'
+import { createNotesBrowser } from './notes-browser'
+import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
+import { createShellView } from './shell'
+import { createMobileShell, type ShellDependencies } from './shell-model'
+import { createNoteMetadata, type MetadataKeyValue } from './note-metadata'
+import { noteMetadataSettings } from './note-metadata-settings.ios'
+
+const runIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+type FixtureConfig = {
+  runId: string
+  username: string
+  password: string
+  endpoints: Record<string, string>
+}
+
+function readFixtureConfig(runId: string): FixtureConfig | null {
+  if (!runIdPattern.test(runId)) throw new Error('Invalid shell fixture runId')
+  const file = `${knownFolders.documents().path}/shell-fixture-${runId}.json`
+  if (!File.exists(file)) return null
+  let value: unknown
+  try {
+    value = JSON.parse(File.fromPath(file).readTextSync())
+  } catch {
+    throw new Error('Invalid shell fixture configuration')
+  }
+  if (!value || typeof value !== 'object') throw new Error('Invalid shell fixture configuration')
+  const config = value as Record<string, unknown>
+  if (
+    config.runId !== runId ||
+    typeof config.username !== 'string' ||
+    !config.username ||
+    typeof config.password !== 'string' ||
+    !config.password ||
+    !config.endpoints ||
+    typeof config.endpoints !== 'object' ||
+    Array.isArray(config.endpoints)
+  )
+    throw new Error('Invalid shell fixture configuration')
+  const endpoints: Record<string, string> = {}
+  for (const [remote, endpoint] of Object.entries(config.endpoints)) {
+    if (!['fixture/vault', 'fixture/missing', 'fixture/cancel', 'fixture/partial'].includes(remote))
+      throw new Error('Invalid shell fixture configuration')
+    if (typeof endpoint !== 'string') throw new Error('Invalid shell fixture configuration')
+    let url: URL
+    try {
+      url = new URL(endpoint)
+    } catch {
+      throw new Error('Invalid shell fixture configuration')
+    }
+    if (
+      url.protocol !== 'https:' ||
+      url.hostname !== '127.0.0.1' ||
+      !url.port ||
+      !/^\d{1,5}$/.test(url.port) ||
+      Number(url.port) > 65535 ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.pathname !== `/${remote}.git`
+    )
+      throw new Error('Invalid shell fixture configuration')
+    endpoints[remote] = endpoint
+  }
+  return { runId, username: config.username, password: config.password, endpoints }
+}
+
+export function createFixtureMobileShell() {
+  const environment = NSProcessInfo.processInfo.environment
+  const runId = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RUN_ID') as string
+  const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as string | undefined
+  const config = readFixtureConfig(runId)
+  const offline = mode === 'offline' || mode?.startsWith('notes-')
+  const recordEvidence = (name: string, value: string) => {
+    const file = File.fromPath(`${knownFolders.documents().path}/shell-${name}-${runId}.txt`)
+    file.writeTextSync(value, (error) => {
+      throw error
+    })
+  }
+  if (environment.objectForKey('HOLI_MOBILE_SHELL_OBSERVE_FOCUS') === '1') {
+    const observations: object[] = []
+    const record = (notification?: NSNotification) => {
+      const reported: unknown = notification?.userInfo?.objectForKey(
+        UIAccessibilityFocusedElementKey,
+      )
+      const focused: unknown = UIAccessibilityFocusedElement(null)
+      observations.push({
+        voiceOver: UIAccessibilityIsVoiceOverRunning(),
+        switchControl: UIAccessibilityIsSwitchControlRunning(),
+        reported: reported instanceof UIView ? reported.accessibilityIdentifier : null,
+        focused: focused instanceof UIView ? focused.accessibilityIdentifier : null,
+      })
+      recordEvidence(`native-focus-${mode ?? 'default'}`, JSON.stringify(observations))
+    }
+    record()
+    Application.ios.addNotificationObserver(UIAccessibilityElementFocusedNotification, record)
+  }
+  let waitForCancelledBack = mode === 'notes-cancelled-back'
+  const rejectOfflineNetwork = (): never => {
+    recordEvidence('unexpected-network', 'attempted')
+    throw new Error('Unexpected network request in offline fixture')
+  }
+  let checkoutUnavailable = mode === 'notes-checkout-unavailable-once'
+  let metadataReadFault = mode === 'notes-metadata-read-once'
+  let metadataWriteFault = mode === 'notes-metadata-write-once'
+  let favouriteWriteFault = mode === 'notes-favourite-write-once'
+  let releaseDelayedRead: (() => void) | undefined
+  let readFault = mode === 'notes-error-once'
+  const metadataSettings: MetadataKeyValue = {
+    get(key) {
+      if (metadataReadFault) {
+        metadataReadFault = false
+        throw new Error('Disposable metadata read failure')
+      }
+      return noteMetadataSettings.get(key)
+    },
+    set(key, value) {
+      if (metadataWriteFault) {
+        metadataWriteFault = false
+        throw new Error('Disposable metadata write failure')
+      }
+      if (favouriteWriteFault) {
+        const previous = noteMetadataSettings.get(key)
+        const favourites = previous ? JSON.parse(previous).favourites : []
+        if (JSON.stringify(favourites) !== JSON.stringify(JSON.parse(value).favourites)) {
+          favouriteWriteFault = false
+          throw new Error('Disposable favourite write failure')
+        }
+      }
+      noteMetadataSettings.set(key, value)
+    },
+  }
+  const credentials = () =>
+    createGitHubCredentials(createNativeCredentialStore({ runId, slot: 'primary' }))
+  const fixtureRoot = `${knownFolders.documents().path}/vaults/fixture/shell`
+  const identity = HoliManagedIdentity.alloc().init()
+  const identityError = new interop.Reference<NSError>()
+  let record = identity.readIdentityAtRootError(fixtureRoot, identityError)
+  if (!record && identityError.value?.code === 2)
+    record = identity.createIdentityAtRootRemoteBranchEndpointError(
+      fixtureRoot,
+      'fixture/shell',
+      'main',
+      'https://github.com/fixture/shell.git',
+      new interop.Reference<NSError>(),
+    )
+  if (
+    !record ||
+    !identity.identityMatchesRemoteBranchEndpointError(
+      record,
+      'fixture/shell',
+      'main',
+      'https://github.com/fixture/shell.git',
+      new interop.Reference<NSError>(),
+    )
+  )
+    throw new Error('Could not bind the shell checkout identity')
+  const registry = createNativeVaultSelectionRegistry()
+  const remembered = registry.list()
+  if (!remembered.length || !registry.selected())
+    registry.activate({ remote: 'fixture/shell', branch: 'main' })
+  const acquisition = createNativeVaultAcquisition({
+    registry,
+    credential: () => (offline ? rejectOfflineNetwork() : credentials().readToken()),
+    workingCopy: (selection, token) => {
+      if (checkoutUnavailable && selection.remote === 'fixture/vault') {
+        checkoutUnavailable = false
+        throw new Error('Disposable checkout unavailable')
+      }
+      if (selection.remote === 'fixture/shell') return createManagedWorkingCopyIOS(selection, token)
+      const endpoint = config?.endpoints[selection.remote]
+      if (!config || !endpoint) throw new Error('Fixture acquisition endpoint is unavailable')
+      return createManagedWorkingCopyIOS(selection, token, {
+        endpoint,
+        username: config.username,
+        runId,
+      })
+    },
+  })
+  let authRequestCount = 0
+  let repositoryRequestCount = 0
+  let branchRequestCount = 0
+  let expiredRejected = false
+  let expiredReauthorized = false
+  const request: NativeRequest = async (options) => {
+    if (offline) rejectOfflineNetwork()
+    if (options.url.startsWith('https://api.github.com/')) {
+      repositoryRequestCount += 1
+      if (mode === 'error-once' && repositoryRequestCount === 1)
+        throw new Error('Disposable GitHub response failure')
+      if (mode === 'delayed') await new Promise((resolve) => setTimeout(resolve, 1500))
+      const branchRequest = options.url.includes('/branches')
+      if (branchRequest) branchRequestCount += 1
+      const failureMode = mode?.endsWith('-once') ? mode.slice(0, -5) : mode
+      const branchFailure =
+        branchRequest && branchRequestCount === 1
+          ? mode === 'branch-forbidden-once'
+            ? 403
+            : mode === 'branch-rate-limited-once'
+              ? 429
+              : 0
+          : 0
+      if (mode === 'expired' && !expiredReauthorized) expiredRejected = true
+      const failure =
+        branchFailure ||
+        (mode === 'expired' && !expiredReauthorized ? 401 : 0) ||
+        (mode?.endsWith('-once') && repositoryRequestCount > 1
+          ? 0
+          : failureMode === 'forbidden'
+            ? 403
+            : failureMode === 'rate-limited'
+              ? 429
+              : 0)
+      if (failure)
+        return {
+          statusCode: failure,
+          headers: failure === 429 ? { 'retry-after': '1' } : {},
+          content: { toJSON: () => ({}) },
+        } as Awaited<ReturnType<NativeRequest>>
+      if (branchRequest) {
+        const remote = options.url.match(/\/repos\/([^/]+\/[^/?]+)\/branches/)?.[1] ?? ''
+        if (mode === 'empty-branches')
+          return { statusCode: 200, headers: {}, content: { toJSON: () => [] } } as Awaited<
+            ReturnType<NativeRequest>
+          >
+        const names = remote === 'fixture/missing' ? ['main', 'missing/mobile'] : ['main']
+        const page = new URL(options.url).searchParams.get('page')
+        const body = page === '2' ? ['review/mobile'] : names
+        const headers =
+          page === '2' || remote === 'fixture/missing'
+            ? {}
+            : {
+                link: `<https://api.github.com/repositories/123456/branches?per_page=100&page=2>; rel="next"`,
+              }
+        return {
+          statusCode: 200,
+          headers,
+          content: { toJSON: () => body.map((name) => ({ name })) },
+        } as Awaited<ReturnType<NativeRequest>>
+      }
+      if (mode === 'empty')
+        return { statusCode: 200, headers: {}, content: { toJSON: () => [] } } as Awaited<
+          ReturnType<NativeRequest>
+        >
+      const remote =
+        mode === 'missing-branch'
+          ? 'missing'
+          : mode === 'cancel'
+            ? 'cancel'
+            : mode === 'partial' || mode === 'partial-retry'
+              ? 'partial'
+              : 'vault'
+      const page = new URL(options.url).searchParams.get('page')
+      const body =
+        page === '2'
+          ? [
+              {
+                name: 'vault',
+                full_name: 'fixture/vault',
+                owner: { login: 'fixture', type: 'User' },
+                private: true,
+                default_branch: 'main',
+                permissions: { push: true },
+              },
+            ]
+          : [
+              {
+                name: 'readonly',
+                full_name: 'fixture/readonly',
+                owner: { login: 'fixture', type: 'User' },
+                private: true,
+                default_branch: 'main',
+                permissions: { push: false },
+              },
+              {
+                name: 'shell',
+                full_name: 'fixture/shell',
+                owner: { login: 'fixture', type: 'User' },
+                private: true,
+                default_branch: 'main',
+                permissions: { push: true },
+              },
+            ]
+      if (
+        mode === 'missing-branch' ||
+        mode === 'cancel' ||
+        mode === 'partial' ||
+        mode === 'partial-retry'
+      ) {
+        const repository = remote
+        return {
+          statusCode: 200,
+          headers: {},
+          content: {
+            toJSON: () => [
+              {
+                name: repository,
+                full_name: `fixture/${repository}`,
+                owner: { login: 'fixture', type: 'User' },
+                private: true,
+                default_branch: 'main',
+                permissions: { push: true },
+              },
+            ],
+          },
+        } as Awaited<ReturnType<NativeRequest>>
+      }
+      const next = 'https://api.github.com/user/repos?per_page=100&sort=pushed&page=2'
+      return {
+        statusCode: 200,
+        headers: page === '2' ? {} : { link: `<${next}>; rel="next"` },
+        content: { toJSON: () => body },
+      } as Awaited<ReturnType<NativeRequest>>
+    }
+    authRequestCount += 1
+    if (mode === 'error-once' && authRequestCount === 1)
+      throw new Error('Disposable GitHub response failure')
+    if (mode === 'expired' && expiredRejected && options.url.endsWith('/login/oauth/access_token'))
+      expiredReauthorized = true
+    const payload = options.url.endsWith('/login/device/code')
+      ? {
+          device_code: 'fixture-device-code',
+          user_code: 'HOLI-1034',
+          verification_uri: 'https://github.com/login/device',
+          expires_in: 900,
+          interval: 5,
+        }
+      : mode === 'waiting'
+        ? { error: 'authorization_pending' }
+        : {
+            access_token: config?.password ?? 'fixture-acceptance-token',
+            token_type: 'bearer',
+            scope: 'repo',
+          }
+    return {
+      statusCode: 200,
+      headers: { 'content-type': 'application/json' },
+      content: { toJSON: () => payload },
+    } as Awaited<ReturnType<NativeRequest>>
+  }
+  const http = createGitHubHttp(request)
+  const dependencies: ShellDependencies = {
+    credentials,
+    authOptions: { clientId: 'fixture-client-id', fetch: http.deviceAuth },
+    openUrl: async (url) => {
+      if (offline) rejectOfflineNetwork()
+      const endpoint = config?.endpoints['fixture/vault']
+      if (url !== 'https://github.com/login/device' || !endpoint) return false
+      return Utils.openUrlAsync(new URL('/fixture/drop.git/shell-verification', endpoint).href)
+    },
+    restoreVault: () => acquisition.restore(),
+    openVault: async (selection) => {
+      if (checkoutUnavailable && selection.remote === 'fixture/vault')
+        await new Promise((resolve) => setTimeout(resolve, 8000))
+      return acquisition.open(selection)
+    },
+    listVaults: () => acquisition.list(),
+    listRepositories: async (signal) => {
+      const token = credentials().readToken()
+      if (!token) throw new Error('Sign in required')
+      return listGitHubRepositories({ token, fetch: http.repositories, signal })
+    },
+    listBranches: async (remote, signal) => {
+      const token = credentials().readToken()
+      if (!token) throw new Error('Sign in required')
+      return listGitHubBranches({ remote, token, fetch: http.branches, signal })
+    },
+    acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
+    notesFor: (selection) => {
+      const storage = createVaultStorage(nativeFiles, {
+        remote: selection.remote,
+        root: createNativeVaultRoot()(selection.remote, false),
+      })
+      return createNotesBrowser(
+        {
+          async entries() {
+            const entries = await storage.entries()
+            if (selection.remote === 'fixture/vault') releaseDelayedRead?.()
+            return entries
+          },
+          async read(path) {
+            if (readFault) {
+              readFault = false
+              throw new Error('Disposable note read failure')
+            }
+            const document = await storage.read(path)
+            if (
+              waitForCancelledBack &&
+              selection.remote === 'fixture/shell' &&
+              path === 'Note 01.md'
+            ) {
+              waitForCancelledBack = false
+              const frame = Frame.topmost()
+              const source = frame?.currentPage?.ios as UIViewController | undefined
+              if (!frame || !source) throw new Error('Missing fixture note controller')
+              await new Promise<void>((resolve) => {
+                const watch = () => {
+                  const attach = () => {
+                    const transition = source.transitionCoordinator
+                    if (!transition?.initiallyInteractive) return false
+                    return transition.animateAlongsideTransitionCompletion(
+                      () => {},
+                      (context) => {
+                        if (!context.cancelled) return
+                        frame.off(Frame.navigatingToEvent, watch)
+                        resolve()
+                      },
+                    )
+                  }
+                  if (!attach()) void Promise.resolve().then(attach)
+                }
+                frame.on(Frame.navigatingToEvent, watch)
+              })
+            }
+            if (
+              mode === 'notes-delayed-read' &&
+              selection.remote === 'fixture/shell' &&
+              path === 'Note 02.md'
+            ) {
+              recordEvidence('delayed-read', 'waiting')
+              await new Promise<void>((resolve) => {
+                releaseDelayedRead = resolve
+              })
+              releaseDelayedRead = undefined
+              recordEvidence('delayed-read', 'completed')
+            }
+            return document
+          },
+        },
+        () => createNoteMetadata(metadataSettings, selection.remote),
+      )
+    },
+  }
+  return createShellView((publish) => createMobileShell(dependencies, publish))
+}

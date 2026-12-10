@@ -1,0 +1,484 @@
+import {
+  AccessibilityState,
+  type EventData,
+  type Frame,
+  type ItemEventData,
+  type Page,
+} from '@nativescript/core'
+import {
+  $navigateTo,
+  ActionBar,
+  ListView,
+  defineComponent,
+  h,
+  nextTick,
+  onUnmounted,
+  ref,
+  type PropType,
+} from 'nativescript-vue'
+import { vaultRelPath, type VaultRelPath } from '@holi/shared/mobile-path-safety'
+import { createCancellation } from './device-auth'
+import type { NotesBrowser } from './notes-browser'
+
+type Row = { path: VaultRelPath; kind: 'folder' | 'note' }
+type Collection = 'recents' | 'favourites'
+type Navigation = {
+  navigate: (start: (frame: Frame) => void) => void
+  showVaults: () => void
+  showSettings: () => void
+  failed: () => boolean
+  retry: () => void
+}
+
+const dynamicType = { iosAccessibilityAdjustsFontSize: true }
+const name = (path: string) => path.split('/').at(-1) ?? path
+const collectionTitle = { recents: 'Recents', favourites: 'Favourites' }
+const button = (text: string, id: string, onTap: () => void, isEnabled = true) =>
+  h('Button', {
+    text,
+    automationText: id,
+    onTap,
+    isEnabled,
+    accessibilityState: isEnabled ? undefined : AccessibilityState.Disabled,
+    style: dynamicType,
+  })
+const label = (text: string, id: string) =>
+  h('Label', { text, automationText: id, textWrap: true, style: dynamicType })
+const spinner = (id = 'notes-loading') => h('ActivityIndicator', { busy: true, automationText: id })
+function accessibleView(root: UIView, id: string): UIView | undefined {
+  if (root.hidden || !root.window) return
+  if (
+    root.accessibilityIdentifier === id &&
+    root.isAccessibilityElement &&
+    isVisibleInScrollView(root)
+  )
+    return root
+  const children = root.subviews
+  for (let index = 0; index < children.count; index++) {
+    const match = accessibleView(children.objectAtIndex(index), id)
+    if (match) return match
+  }
+}
+
+export function restorePageFocus(page: Page, id: string, fallback?: string) {
+  if (!UIAccessibilityIsVoiceOverRunning() && !UIAccessibilityIsSwitchControlRunning()) return
+  void nextTick(() => {
+    if (page.frame?.currentPage !== page) return
+    const controller = page.ios as UIViewController
+    const view = controller.view
+    const bar = controller.navigationController?.navigationBar
+    view.layoutIfNeeded()
+    bar?.layoutIfNeeded()
+    const target = accessibleView(view, id) ?? (bar && accessibleView(bar, id))
+    const focus = target ?? (fallback && accessibleView(view, fallback))
+    if (focus) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, focus)
+  })
+}
+
+function isVisibleInScrollView(target: UIView) {
+  for (let ancestor = target.superview; ancestor; ancestor = ancestor.superview) {
+    if (
+      ancestor instanceof UIScrollView &&
+      !CGRectIntersectsRect(ancestor.bounds, target.convertRectToView(target.bounds, ancestor))
+    )
+      return false
+  }
+  return true
+}
+
+export function createNotesBrowserView(navigation: Navigation) {
+  const vaultProps = {
+    browser: { type: Object as PropType<NotesBrowser>, required: true },
+    remote: { type: String, required: true },
+  } as const
+
+  const action = (text: string, id: string, caption: string, onTap: () => void) =>
+    h('ActionItem', { 'ios.position': 'right', onTap }, [
+      h('Button', {
+        text,
+        automationText: id,
+        accessibilityLabel: caption,
+        accessible: true,
+        style: { ...dynamicType, minWidth: 44, minHeight: 44 },
+        onTap,
+      }),
+    ])
+
+  function pageNavigation() {
+    const retry = ref<(() => void) | null>(null)
+    const run = (start: (frame: Frame) => void) => {
+      try {
+        navigation.navigate(start)
+        retry.value = null
+      } catch {
+        retry.value = () => run(start)
+      }
+    }
+    return {
+      run,
+      header: (title: string, nested: boolean, vaultLabel: string) =>
+        h(
+          ActionBar,
+          { title },
+          {
+            default: () => [
+              nested
+                ? h('NavigationButton', {
+                    text: 'Back',
+                    automationText: 'notes-back',
+                    onTap: () => run((frame) => frame.goBack()),
+                  })
+                : null,
+              action('⚙', 'notes-settings', 'Settings', navigation.showSettings),
+              action(vaultLabel, 'notes-vaults', 'Switch vault', navigation.showVaults),
+            ],
+          },
+        ),
+      recovery: () =>
+        retry.value || navigation.failed()
+          ? h('StackLayout', [
+              label('This page could not be opened. Try again.', 'notes-navigation-error'),
+              button('Retry navigation', 'notes-navigation-retry', retry.value ?? navigation.retry),
+            ])
+          : null,
+    }
+  }
+
+  const NoteView = defineComponent({
+    name: 'HoliNoteSource',
+    props: { ...vaultProps, path: { type: String, required: true } },
+    setup(props) {
+      const nav = pageNavigation()
+      const path = vaultRelPath(props.path)
+      const text = ref<string | null>(null)
+      const loading = ref(true)
+      const contentError = ref(false)
+      const metadataLoading = ref(false)
+      const metadataLoadError = ref(false)
+      const recentError = ref(false)
+      const favourite = ref<boolean | null>(null)
+      const failedFavourite = ref<boolean | null>(null)
+      let active = false
+      let controller: ReturnType<typeof createCancellation> | undefined
+
+      const read = async () => {
+        if (!active || controller) return
+        const request = (controller = createCancellation())
+        const initial = text.value === null
+        if (initial) {
+          loading.value = true
+          contentError.value = false
+        } else metadataLoading.value = true
+        try {
+          const note = await props.browser.note(path, request.signal)
+          if (controller !== request) return
+          if (initial) text.value = note.text
+          favourite.value = note.favourite
+          metadataLoadError.value = note.metadataError === 'load'
+          if (!metadataLoadError.value) recentError.value = note.metadataError === 'recent'
+        } catch {
+          if (controller === request && initial) contentError.value = true
+        } finally {
+          if (controller === request) {
+            controller = undefined
+            loading.value = false
+            metadataLoading.value = false
+          }
+        }
+      }
+      const leave = () => {
+        active = false
+        controller?.abort()
+        controller = undefined
+        metadataLoading.value = false
+      }
+      onUnmounted(leave)
+
+      const setFavourite = (desired: boolean) => {
+        if (!active || metadataLoading.value) return
+        try {
+          const outcome = props.browser.setFavourite(path, desired)
+          favourite.value = outcome.favourite
+          failedFavourite.value =
+            outcome.metadataError || outcome.favourite === null ? desired : null
+        } catch {
+          failedFavourite.value = desired
+        }
+      }
+
+      return () => {
+        const readMetadataError = metadataLoadError.value || recentError.value
+        const metadataErrors = [
+          metadataLoadError.value ? 'Note metadata could not be loaded.' : '',
+          recentError.value ? 'This note could not be added to Recents.' : '',
+          failedFavourite.value !== null ? 'The favourite could not be saved.' : '',
+        ].filter(Boolean)
+        return h(
+          'Page',
+          {
+            automationText: 'note-page',
+            style: dynamicType,
+            onNavigatedTo: () => {
+              active = true
+              if (text.value === null && !contentError.value) void read()
+            },
+            onNavigatedFrom: leave,
+            onUnloaded: leave,
+          },
+          [
+            nav.header(name(path), true, 'Vaults'),
+            h('GridLayout', { rows: 'auto,*' }, [
+              h('StackLayout', { row: 0 }, [
+                nav.recovery(),
+                text.value === null
+                  ? null
+                  : button(
+                      favourite.value === null
+                        ? 'Favourite unavailable'
+                        : favourite.value
+                          ? 'Remove favourite'
+                          : 'Add favourite',
+                      'note-favourite',
+                      () => {
+                        if (favourite.value !== null) setFavourite(!favourite.value)
+                      },
+                      favourite.value !== null && !metadataLoading.value,
+                    ),
+                metadataErrors.length
+                  ? h('StackLayout', [
+                      ...metadataErrors.map((message, index) =>
+                        label(
+                          message,
+                          index === 0 ? 'note-metadata-error' : `note-metadata-error-${index}`,
+                        ),
+                      ),
+                      metadataLoading.value ? spinner('note-metadata-loading') : null,
+                      readMetadataError
+                        ? button(
+                            'Retry note metadata',
+                            'note-metadata-retry',
+                            () => void read(),
+                            !metadataLoading.value,
+                          )
+                        : null,
+                      failedFavourite.value !== null
+                        ? button(
+                            'Retry saving favourite',
+                            readMetadataError ? 'note-favourite-retry' : 'note-metadata-retry',
+                            () => {
+                              if (failedFavourite.value !== null)
+                                setFavourite(failedFavourite.value)
+                            },
+                            !metadataLoading.value,
+                          )
+                        : null,
+                    ])
+                  : null,
+              ]),
+              h('GridLayout', { row: 1 }, [
+                loading.value
+                  ? spinner()
+                  : contentError.value
+                    ? h('StackLayout', [
+                        label('This note could not be read.', 'notes-error'),
+                        button('Retry', 'notes-retry', () => void read()),
+                      ])
+                    : h('TextView', {
+                        text: text.value ?? '',
+                        editable: false,
+                        automationText: 'note-source',
+                        accessible: true,
+                        accessibilityLabel: props.path,
+                        style: dynamicType,
+                        padding: 20,
+                      }),
+              ]),
+            ]),
+          ],
+        )
+      }
+    },
+  })
+
+  const NotesView = defineComponent({
+    name: 'HoliNotesBrowser',
+    props: {
+      ...vaultProps,
+      folder: { type: String, default: null },
+      collection: { type: String as PropType<Collection>, default: null },
+    },
+    setup(props) {
+      const nav = pageNavigation()
+      const rows = ref<Row[]>([])
+      const loading = ref(true)
+      const error = ref(false)
+      const ready = ref(false)
+      const root = props.folder === null && props.collection === null
+      const vault = { browser: props.browser, remote: props.remote }
+      let initialized = false
+      let active = false
+      let generation = 0
+      let returnFocus: string | undefined
+
+      const refresh = async () => {
+        if (!active) return
+        const request = ++generation
+        initialized = true
+        loading.value = true
+        error.value = false
+        try {
+          if (props.collection) {
+            const collection = props.collection
+            const result = await props.browser.library()
+            if (result.metadataError) throw new Error(result.metadataError)
+            if (request !== generation) return
+            const paths = result[collection]
+            if (
+              paths.length !== rows.value.length ||
+              paths.some((path, index) => path !== rows.value[index]?.path)
+            )
+              rows.value = paths.map((path) => ({ path, kind: 'note' }))
+          } else {
+            const result = await props.browser.folder(
+              props.folder === null ? null : vaultRelPath(props.folder),
+            )
+            if (request === generation)
+              rows.value = [
+                ...result.folders.map((path) => ({ path, kind: 'folder' as const })),
+                ...result.notes.map((path) => ({ path, kind: 'note' as const })),
+              ]
+          }
+          if (request === generation) ready.value = true
+        } catch {
+          if (request === generation) error.value = true
+        } finally {
+          if (request === generation) loading.value = false
+        }
+      }
+      const leave = () => {
+        active = false
+        generation++
+        if (loading.value) initialized = false
+      }
+      onUnmounted(leave)
+      const open = (item: Row) => {
+        if (!active || loading.value) return
+        nav.run((frame) => {
+          returnFocus = `${item.kind}-${item.path}`
+          if (item.kind === 'folder')
+            $navigateTo(NotesView, { frame, props: { ...vault, folder: item.path } })
+          else $navigateTo(NoteView, { frame, props: { ...vault, path: item.path } })
+        })
+      }
+      const openCollection = (collection: Collection) => {
+        if (!active) return
+        nav.run((frame) => {
+          returnFocus = `notes-${collection}`
+          $navigateTo(NotesView, { frame, props: { ...vault, collection } })
+        })
+      }
+      const title = props.collection
+        ? collectionTitle[props.collection]
+        : root
+          ? 'Notes'
+          : name(props.folder)
+      return () =>
+        h(
+          'Page',
+          {
+            automationText: 'notes-browser',
+            style: dynamicType,
+            onNavigatedTo: async (event: EventData) => {
+              active = true
+              const target = returnFocus
+              returnFocus = undefined
+              const pending = !initialized || props.collection ? refresh() : undefined
+              const request = generation
+              await pending
+              if (target && active && request === generation)
+                restorePageFocus(
+                  event.object as Page,
+                  target,
+                  error.value ? 'notes-retry' : 'notes-refresh',
+                )
+            },
+            onNavigatedFrom: leave,
+          },
+          [
+            nav.header(
+              title,
+              !root,
+              root ? (props.remote.split('/').at(-1) ?? props.remote) : 'Vaults',
+            ),
+            h('GridLayout', { rows: 'auto,*' }, [
+              h('StackLayout', { row: 0 }, [
+                nav.recovery(),
+                root ? label(props.remote, 'notes-vault-identity') : null,
+                root
+                  ? h('StackLayout', [
+                      button('Recents', 'notes-recents', () => openCollection('recents')),
+                      button('Favourites', 'notes-favourites', () => openCollection('favourites')),
+                    ])
+                  : null,
+                error.value
+                  ? label(
+                      props.collection
+                        ? `Could not load ${title.toLowerCase()}.`
+                        : 'This folder could not be loaded.',
+                      'notes-error',
+                    )
+                  : null,
+                button(
+                  error.value ? 'Retry' : 'Refresh',
+                  error.value ? 'notes-retry' : 'notes-refresh',
+                  () => void refresh(),
+                  !loading.value,
+                ),
+              ]),
+              h('GridLayout', { row: 1 }, [
+                h(
+                  ListView,
+                  {
+                    items: rows.value,
+                    visibility: rows.value.length ? 'visible' : 'collapse',
+                    automationText: props.collection ? 'notes-library-list' : 'notes-folder-list',
+                    onItemLoading: (event: ItemEventData) => {
+                      const contentView = event.ios.contentView as UIView
+                      const current = event.view.nativeViewProtected
+                      for (let index = contentView.subviews.count - 1; index >= 0; index--) {
+                        const subview = contentView.subviews.objectAtIndex(index)
+                        if (subview !== current) subview.removeFromSuperview()
+                      }
+                    },
+                  },
+                  {
+                    default: ({ item }: { item: Row }) =>
+                      h('Button', {
+                        text: props.collection ? item.path : name(item.path),
+                        textWrap: true,
+                        automationText: `${item.kind}-${item.path}`,
+                        onTap: () => open(item),
+                        style: dynamicType,
+                        padding: 16,
+                      }),
+                  },
+                ),
+                !ready.value && loading.value ? spinner() : null,
+                !error.value && ready.value && rows.value.length === 0
+                  ? label(
+                      props.collection === 'recents'
+                        ? 'No recent notes yet.'
+                        : props.collection === 'favourites'
+                          ? 'No favourite notes yet.'
+                          : 'This folder has no notes or folders.',
+                      'notes-empty',
+                    )
+                  : null,
+              ]),
+            ]),
+          ],
+        )
+    },
+  })
+  return NotesView
+}

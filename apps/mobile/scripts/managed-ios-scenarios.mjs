@@ -23,6 +23,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { readOwnedFile } from './ios-acceptance-session.mjs'
 import { validateManagedCheckpoint } from './ios-phase-receipts.mjs'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
+import { runAcquisitionCancellationIOSScenarios } from './acquisition-cancellation-ios-scenarios.mjs'
 import {
   selectIOSIntegrationCases,
   selectIOSReclamationCases,
@@ -278,6 +279,8 @@ export async function runManagedIOSScenarios({
   const reclamations = []
   const retainedMerges = []
   const completedMerges = []
+  const coordinatorCases = []
+  const coordinatorEndpoints = new Map()
   const metadataOnlyPaths = new Set()
   const deaths = []
   const ownedRoots = new Set()
@@ -364,12 +367,27 @@ export async function runManagedIOSScenarios({
       caseId,
       action,
       target,
-      endpoint: fixture.endpoint,
+      endpoint: coordinatorEndpoints.get(target.remote.toLowerCase()) ?? fixture.endpoint,
       username: fixture.username,
       ...options,
     }
     const token = payload.token ?? fixture.password
     delete payload.token
+    delete payload.observePending
+    const observePending = async (pending) => {
+      if (!options.observePending) return pending
+      const observer = new AbortController()
+      const observerSignal = signal ? AbortSignal.any([signal, observer.signal]) : observer.signal
+      const observation = Promise.resolve().then(() =>
+        options.observePending({ caseId, signal: observerSignal }),
+      )
+      try {
+        return (await Promise.all([pending, observation]))[0]
+      } finally {
+        observer.abort()
+        await observation.catch(() => undefined)
+      }
+    }
     const startedAt = Date.now()
     const observeHeld = async (pid, generation, requestSignal) => {
       const marker = await wait(
@@ -418,11 +436,13 @@ export async function runManagedIOSScenarios({
         }
         return marker
       }
-      managedResult = await session.request(acceptanceCommand, {
-        caseId,
-        credential: token,
-        signal,
-      })
+      managedResult = await observePending(
+        session.request(acceptanceCommand, {
+          caseId,
+          credential: token,
+          signal,
+        }),
+      )
       pid = session.summary().pid
       assert.ok(Number.isSafeInteger(pid) && pid > 0)
       active = { pid, caseId, action, target, launchedAt: Date.now() }
@@ -445,12 +465,14 @@ export async function runManagedIOSScenarios({
     if (options.holdAt) return observeHeld(pid, null, signal)
     const report = session
       ? managedResult?.report
-      : await wait(
-          reportPath,
-          (value) =>
-            value.runId === runId &&
-            value.managedGit?.caseId === caseId &&
-            value.managedGit?.pid === pid,
+      : await observePending(
+          wait(
+            reportPath,
+            (value) =>
+              value.runId === runId &&
+              value.managedGit?.caseId === caseId &&
+              value.managedGit?.pid === pid,
+          ),
         )
     assert.equal(report.runId, runId)
     assert.equal(report.phase, 'managed-git')
@@ -512,6 +534,36 @@ export async function runManagedIOSScenarios({
     ownedRoots.add(root)
     return { remote: 'fixture/vault', root, branch }
   }
+  const coordinatorTarget = (name, branch = 'review/mobile') => {
+    const remote = `ios-${runId.slice(0, 24)}/${name}`
+    const root = join(documents, 'vaults', remote)
+    ownedRoots.add(root)
+    return { remote, root, branch }
+  }
+  const coordinatorRequest = async (name, action, target, options) => {
+    if (!coordinatorEndpoints.has(target.remote.toLowerCase()))
+      coordinatorEndpoints.set(
+        target.remote.toLowerCase(),
+        await fixture.addRemote(target.remote.toLowerCase(), {
+          partial: name === 'coordinator-refused-partial',
+        }),
+      )
+    const endpoint = coordinatorEndpoints.get(target.remote.toLowerCase())
+    const result = await request(name, `coordinator-${action}`, target, { endpoint, ...options })
+    coordinatorCases.push({
+      name,
+      action,
+      ok: result.ok,
+      pid: result.pid,
+      selection: result.selection,
+      nativeId: result.identity?.nativeId,
+    })
+    await writeFile(
+      join(artifacts, 'managed-coordinator.json'),
+      JSON.stringify({ runId, coordinatorCases }, null, 2),
+    )
+    return result
+  }
   const refs = async () => fixture.git(fixture.bare, 'show-ref', '--heads')
   const passed = (result) => assert.equal(result.ok, true, JSON.stringify(result))
   const refused = (result) => assert.equal(result.ok, false, JSON.stringify(result))
@@ -524,6 +576,235 @@ export async function runManagedIOSScenarios({
   try {
     fixture = await createManagedGitFixture(artifacts)
     await simctl('keychain', simulator, 'add-root-cert', fixture.cert)
+    const coordinatorOne = coordinatorTarget('one')
+    const coordinatorTwo = coordinatorTarget('two', 'main')
+    const selectionOf = ({ remote, branch }) => ({ remote, branch })
+    const firstCoordinator = await coordinatorRequest(
+      'coordinator-first',
+      'acquire',
+      coordinatorOne,
+    )
+    passed(firstCoordinator)
+    assert.deepEqual(firstCoordinator.selection, selectionOf(coordinatorOne))
+    const firstBinding = await readFile(join(coordinatorOne.root, '.git/holi-managed.json'))
+    assert.equal(firstCoordinator.identity.nativeId, JSON.parse(firstBinding).nativeId)
+    assert.equal(
+      await fixture.git(coordinatorOne.root, 'symbolic-ref', 'HEAD'),
+      'refs/heads/review/mobile',
+    )
+    assert.equal(
+      await readFile(join(coordinatorOne.root, 'selected.md'), 'utf8'),
+      'selected branch bytes\n',
+    )
+    const selectedOne = async () => {
+      const restored = await coordinatorRequest(
+        'coordinator-preserved-selection',
+        'restore',
+        coordinatorOne,
+        { offlineCredential: true },
+      )
+      passed(restored)
+      assert.deepEqual(restored.selection, selectionOf(coordinatorOne))
+      assert.equal(restored.identity.nativeId, firstCoordinator.identity.nativeId)
+      assert.deepEqual(
+        await readFile(join(coordinatorOne.root, '.git/holi-managed.json')),
+        firstBinding,
+      )
+    }
+    for (const [name, options, branch] of [
+      ['auth', { token: 'invalid-disposable-token' }, 'main'],
+      ['branch', {}, 'missing-branch'],
+      ['partial', {}, 'main'],
+    ]) {
+      const failed = coordinatorTarget(`refused-${name}`, branch)
+      refused(await coordinatorRequest(`coordinator-refused-${name}`, 'acquire', failed, options))
+      await assert.rejects(stat(failed.root), { code: 'ENOENT' })
+      await selectedOne()
+    }
+    refused(
+      await coordinatorRequest('coordinator-activation-failure', 'acquire', coordinatorTwo, {
+        failActivation: true,
+      }),
+    )
+    const secondBinding = await readFile(join(coordinatorTwo.root, '.git/holi-managed.json'))
+    assert.equal(await fixture.git(coordinatorTwo.root, 'symbolic-ref', 'HEAD'), 'refs/heads/main')
+    assert.equal(
+      await readFile(join(coordinatorTwo.root, 'main.md'), 'utf8'),
+      'main branch bytes\n',
+    )
+    await selectedOne()
+    await fixture.offline()
+    const coordinatorOfflineTraffic = fixture.requests.length
+    try {
+      const opened = await coordinatorRequest(
+        'coordinator-recover-activation',
+        'open',
+        coordinatorTwo,
+        { offlineCredential: true },
+      )
+      passed(opened)
+      assert.equal(opened.identity.nativeId, JSON.parse(secondBinding).nativeId)
+      passed(
+        await coordinatorRequest('coordinator-switch-one', 'open', coordinatorOne, {
+          offlineCredential: true,
+        }),
+      )
+      passed(
+        await coordinatorRequest('coordinator-switch-two', 'open', coordinatorTwo, {
+          offlineCredential: true,
+        }),
+      )
+      const restored = await coordinatorRequest(
+        'coordinator-restored-two',
+        'restore',
+        coordinatorTwo,
+        { offlineCredential: true },
+      )
+      passed(restored)
+      assert.deepEqual(restored.selection, selectionOf(coordinatorTwo))
+      const listed = await coordinatorRequest('coordinator-list', 'list', coordinatorTwo, {
+        offlineCredential: true,
+      })
+      passed(listed)
+      assert.deepEqual(listed.selections, [
+        selectionOf(coordinatorOne),
+        selectionOf(coordinatorTwo),
+      ])
+      refused(
+        await coordinatorRequest(
+          'coordinator-wrong-branch',
+          'open',
+          { ...coordinatorOne, branch: 'main' },
+          { offlineCredential: true },
+        ),
+      )
+      const bindingPath = join(coordinatorOne.root, '.git/holi-managed.json')
+      const wrongBinding = { ...JSON.parse(firstBinding), remote: 'wrong/identity' }
+      await writeFile(bindingPath, JSON.stringify(wrongBinding))
+      try {
+        refused(
+          await coordinatorRequest('coordinator-wrong-identity', 'open', coordinatorOne, {
+            offlineCredential: true,
+          }),
+        )
+        const stillSelected = await coordinatorRequest(
+          'coordinator-identity-preserved',
+          'restore',
+          coordinatorTwo,
+          { offlineCredential: true },
+        )
+        passed(stillSelected)
+        assert.deepEqual(stillSelected.selection, selectionOf(coordinatorTwo))
+      } finally {
+        await writeFile(bindingPath, firstBinding)
+      }
+      assert.equal(fixture.requests.length, coordinatorOfflineTraffic)
+    } finally {
+      await fixture.online()
+    }
+    for (const phase of ['before-publication', 'after-publication', 'after-rename']) {
+      const interrupted = coordinatorTarget(`death-${phase}`)
+      coordinatorEndpoints.set(interrupted.remote, await fixture.addRemote(interrupted.remote))
+      const marker = await request(
+        `coordinator-kill-${phase}`,
+        'coordinator-acquire',
+        interrupted,
+        { holdAt: phase, endpoint: coordinatorEndpoints.get(interrupted.remote) },
+      )
+      const death = await killOwned(marker)
+      deaths.push({ name: `coordinator-${phase}`, marker, death })
+      assert.equal(marker.paths.target, interrupted.root)
+      if (phase === 'before-publication')
+        await assert.rejects(stat(interrupted.root), { code: 'ENOENT' })
+      else
+        assert.equal(
+          await fixture.git(interrupted.root, 'symbolic-ref', 'HEAD'),
+          'refs/heads/review/mobile',
+        )
+      const stageBinding = await readFile(
+        join(
+          phase === 'before-publication' ? marker.paths.stage : interrupted.root,
+          '.git/holi-managed.json',
+        ),
+      )
+      await fixture.offline()
+      const traffic = fixture.requests.length
+      try {
+        const restored = await coordinatorRequest(
+          `coordinator-cold-${phase}`,
+          'restore',
+          coordinatorTwo,
+          { offlineCredential: true },
+        )
+        passed(restored)
+        assert.notEqual(restored.pid, marker.pid)
+        assert.deepEqual(restored.selection, selectionOf(coordinatorTwo))
+        if (phase !== 'before-publication') {
+          const opened = await coordinatorRequest(
+            'coordinator-cold-published-open',
+            'open',
+            interrupted,
+            { offlineCredential: true },
+          )
+          passed(opened)
+          assert.equal(opened.identity.nativeId, JSON.parse(stageBinding).nativeId)
+          const caseOpened = await coordinatorRequest(
+            'coordinator-case-identity',
+            'open',
+            { ...interrupted, remote: interrupted.remote.toUpperCase() },
+            { offlineCredential: true },
+          )
+          passed(caseOpened)
+          assert.deepEqual(caseOpened.selection, selectionOf(interrupted))
+        } else {
+          refused(
+            await coordinatorRequest('coordinator-cold-unpublished-refusal', 'open', interrupted, {
+              offlineCredential: true,
+            }),
+          )
+          assert.deepEqual(
+            await readFile(join(marker.paths.stage, '.git/holi-managed.json')),
+            stageBinding,
+          )
+        }
+        assert.equal(fixture.requests.length, traffic)
+      } finally {
+        await fixture.online()
+      }
+      const resumed = await coordinatorRequest(
+        `coordinator-resume-${phase}`,
+        'acquire',
+        interrupted,
+      )
+      passed(resumed)
+      assert.equal(resumed.identity.nativeId, JSON.parse(stageBinding).nativeId)
+      assert.deepEqual(
+        await readFile(join(interrupted.root, 'selected.md')),
+        await fixture.gitBytes(fixture.bare, 'show', 'refs/heads/review/mobile:selected.md'),
+      )
+      const receipt = JSON.parse(
+        await readFile(join(marker.paths.container, '.holi-acquisition.json'), 'utf8'),
+      )
+      assert.equal(receipt.target, interrupted.root)
+      assert.equal(receipt.nativeId, JSON.parse(stageBinding).nativeId)
+      assert.equal(receipt.phase, 'after-publication')
+      await assert.rejects(stat(marker.paths.stage), { code: 'ENOENT' })
+      passed(
+        await coordinatorRequest('coordinator-reset-selection', 'open', coordinatorTwo, {
+          offlineCredential: true,
+        }),
+      )
+    }
+    const cancellationCases = await runAcquisitionCancellationIOSScenarios({
+      fixture,
+      coordinatorTarget,
+      coordinatorRequest,
+      coordinatorEndpoints,
+      previous: coordinatorTwo,
+      documents,
+      runId,
+      signal,
+    })
     const target = targetFor('selected')
     const unrelatedBefore = await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main')
     const acquired = await request('selected-clone', 'acquire', target)
@@ -1224,8 +1505,14 @@ export async function runManagedIOSScenarios({
     const freshRetained = async (name, history = retainedHistory) => {
       const ref = `refs/heads/${history.branch}`
       await fixture.git(fixture.bare, 'update-ref', ref, history.ours)
-      const target = targetFor(`retained-${name}`, history.branch)
-      const acquired = await request(`retained-${name}-clone`, 'acquire', target)
+      const target =
+        name === 'discovery'
+          ? coordinatorTarget('retained-discovery', history.branch)
+          : targetFor(`retained-${name}`, history.branch)
+      const acquired =
+        name === 'discovery'
+          ? await coordinatorRequest(`retained-${name}-clone`, 'acquire', target)
+          : await request(`retained-${name}-clone`, 'acquire', target)
       passed(acquired)
       const originalIndex = await readFile(join(target.root, '.git/index'))
       const guarded = await Promise.all(
@@ -1338,6 +1625,63 @@ export async function runManagedIOSScenarios({
     await fixture.offline()
     const retainedTraffic = fixture.requests.length
     try {
+      const coordinatorRetainedIndex = await readFile(join(retainedPilot.target.root, '.git/index'))
+      const retainedBindingPath = join(retainedPilot.target.root, '.git/holi-managed.json')
+      const retainedBinding = await readFile(retainedBindingPath)
+      const retainedWorking = await readFile(join(retainedPilot.target.root, 'note.md'))
+      await writeFile(
+        retainedBindingPath,
+        JSON.stringify({ ...JSON.parse(retainedBinding), remote: 'wrong/retained' }),
+      )
+      try {
+        refused(
+          await coordinatorRequest(
+            'coordinator-retained-identity-refusal',
+            'open',
+            retainedPilot.target,
+            { offlineCredential: true },
+          ),
+        )
+        const listed = await coordinatorRequest(
+          'coordinator-retained-selection-preserved',
+          'list',
+          retainedPilot.target,
+          { offlineCredential: true },
+        )
+        passed(listed)
+        assert.deepEqual(listed.selection, selectionOf(retainedPilot.target))
+        assert.deepEqual(
+          await readFile(join(retainedPilot.target.root, '.git/index')),
+          coordinatorRetainedIndex,
+        )
+        assert.deepEqual(
+          await readFile(join(retainedPilot.target.root, 'note.md')),
+          retainedWorking,
+        )
+      } finally {
+        await writeFile(retainedBindingPath, retainedBinding)
+      }
+
+      const coordinatorRetained = await coordinatorRequest(
+        'coordinator-retained-open',
+        'open',
+        retainedPilot.target,
+        { offlineCredential: true },
+      )
+      passed(coordinatorRetained)
+      assert.equal(coordinatorRetained.identity.nativeId, retainedPilot.nativeId)
+      assert.deepEqual(
+        await readFile(join(retainedPilot.target.root, '.git/index')),
+        coordinatorRetainedIndex,
+      )
+      const coordinatorRetainedRestore = await coordinatorRequest(
+        'coordinator-retained-restore',
+        'restore',
+        retainedPilot.target,
+        { offlineCredential: true },
+      )
+      passed(coordinatorRetainedRestore)
+      assert.equal(coordinatorRetainedRestore.identity.nativeId, retainedPilot.nativeId)
       const reopened = await request('retained-offline-reopen', 'reopen', retainedPilot.target)
       passed(reopened)
       assert.equal(reopened.identity.nativeId, retainedPilot.nativeId)
@@ -2839,6 +3183,12 @@ export async function runManagedIOSScenarios({
     proof = {
       runId,
       cases: outcomes.length,
+      coordinatorCases: coordinatorCases.length,
+      cancellationCases,
+      coordinatorDeaths: deaths.filter(({ name }) => name.startsWith('coordinator-')).length,
+      coordinatorOfflineCredentialRefusal: true,
+      coordinatorPublishedActivationRecovery: true,
+      coordinatorRetainedMergePreserved: true,
       integrationInterruptionCases: interruptions.length,
       reclamationCases: reclamations.length,
       retainedMergeCases: retainedMerges.length,

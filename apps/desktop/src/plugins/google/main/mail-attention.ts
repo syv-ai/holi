@@ -11,6 +11,7 @@ import type { Notice } from '../../../main/plugin-api'
 import { MAIL_ATTENTION_EVENT, OPEN_MAIL_EVENT, type MailAttentionSnapshot } from '../shared/types'
 import { GoogleApiError, type GoogleApi } from './api'
 import { fetchMailCounts } from './gmail'
+import { parseAddress } from './gmail-headers'
 import { mapPooled } from './map-pooled'
 
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me'
@@ -33,7 +34,7 @@ export interface MailAttentionSession {
 interface MailAttentionSubscription {
   remote: string
   /** Read fresh after network work, so a preference change cannot race a banner. */
-  notifications(): Promise<boolean>
+  notifications(): Promise<{ enabled: boolean; anonymize: boolean }>
   /** A full snapshot, suitable for a revision-aware renderer store. */
   changed(snapshot: MailAttentionSnapshot): void
   /** The activation-bound native notification adapter (`PluginCtx.notify`). */
@@ -44,6 +45,7 @@ interface MailAttentionSubscription {
 
 interface MailAttentionLease {
   snapshot(): MailAttentionSnapshot
+  refreshAfterWrite(session: MailAttentionSession): Promise<void>
   stop(): Promise<void>
 }
 
@@ -75,6 +77,17 @@ interface Subscriber<S extends MailAttentionSession> extends MailAttentionSubscr
   stopping: Promise<void> | null
 }
 
+interface PendingNotice {
+  key: object
+  count: number
+}
+
+interface PendingCell {
+  pending: PendingNotice | null
+}
+
+const pendingCells = new WeakMap<object, PendingCell>()
+
 interface AccountState<S extends MailAttentionSession> {
   grant: object
   sub: string
@@ -84,6 +97,7 @@ interface AccountState<S extends MailAttentionSession> {
   stopTimer: () => void
   retired: boolean
   polling: Promise<void> | null
+  pendingCell: PendingCell
 }
 
 interface RawHistoryMessage {
@@ -104,10 +118,16 @@ interface RawHistoryPage {
 interface RawMessage {
   id?: string
   labelIds?: string[]
+  payload?: { headers?: { name?: string; value?: string }[] }
 }
 
 type HistoryResult =
-  | { kind: 'arrivals'; cursor: string; messageIds: string[] }
+  | {
+      kind: 'arrivals'
+      cursor: string
+      messageIds: string[]
+      details: Map<string, { sender: string; subject: string }>
+    }
   | { kind: 'recover'; cursor: string | null }
 
 export function createMailAttention<S extends MailAttentionSession>(
@@ -147,6 +167,19 @@ export function createMailAttention<S extends MailAttentionSession>(
       if (subscriber.state !== null) void pollAccount(subscriber.state)
       return {
         snapshot: () => ({ ...subscriber.snapshotValue }),
+        refreshAfterWrite: async (session) => {
+          const state = subscriber.state
+          if (state === null || subscriber.session !== session || !isLive(subscriber)) return
+          await state.polling
+          if (
+            state.retired ||
+            subscriber.state !== state ||
+            subscriber.session !== session ||
+            !isLive(subscriber)
+          )
+            return
+          await pollAccount(state)
+        },
         stop: () => stopSubscriber(subscriber),
       }
     },
@@ -200,6 +233,11 @@ export function createMailAttention<S extends MailAttentionSession>(
     const grant = deps.grantFor(session)
     let state = accounts.get(grant)
     if (state === undefined) {
+      let pendingCell = pendingCells.get(grant)
+      if (pendingCell === undefined) {
+        pendingCell = { pending: null }
+        pendingCells.set(grant, pendingCell)
+      }
       state = {
         grant,
         sub,
@@ -209,6 +247,7 @@ export function createMailAttention<S extends MailAttentionSession>(
         stopTimer: () => {},
         retired: false,
         polling: null,
+        pendingCell,
       }
       state.stopTimer = schedule(
         () => void pollAccount(state!).catch((error) => log(`poll ${sub}: ${String(error)}`)),
@@ -315,21 +354,58 @@ export function createMailAttention<S extends MailAttentionSession>(
     if (state.retired || current.size === 0) return
     for (const subscriber of [...current].sort((a, b) => a.remote.localeCompare(b.remote))) {
       if (!isLive(subscriber) || subscriber.state !== state) continue
-      let enabled = false
+      let preference: { enabled: boolean; anonymize: boolean }
       try {
-        enabled = await subscriber.notifications()
+        preference = await subscriber.notifications()
       } catch (error) {
         log(`preference ${subscriber.remote}: ${String(error)}`)
+        continue
       }
-      if (!isLive(subscriber) || subscriber.state !== state || !enabled) continue
-      subscriber.notify({
+      if (!isLive(subscriber) || subscriber.state !== state || !preference.enabled) continue
+      const before = state.pendingCell.pending
+      const count = (before?.count ?? 0) + arrivals.length
+      const candidate = { key: before?.key ?? {}, count }
+      state.pendingCell.pending = candidate
+      const single = count === 1 ? (arrivals[0] ?? null) : null
+      const details =
+        single === null || preference.anonymize ? null : (result.details.get(single) ?? null)
+      if (!isLive(subscriber) || subscriber.state !== state) {
+        if (state.pendingCell.pending === candidate) state.pendingCell.pending = before
+        continue
+      }
+      const accepted = subscriber.notify({
         title: 'New mail',
         body:
-          arrivals.length === 1
-            ? '1 unread message arrived.'
-            : `${arrivals.length} unread messages arrived.`,
-        navigate: { name: OPEN_MAIL_EVENT, payload: { mailbox: 'inbox' } },
+          count > 1
+            ? `${count} unread messages arrived.`
+            : preference.anonymize
+              ? `1 unread message arrived.`
+              : `${details?.sender ?? 'Unknown sender'} — ${details?.subject ?? '(no subject)'}`,
+        replaceKey: candidate.key,
+        onRetire: () => {
+          if (state.pendingCell.pending === candidate) state.pendingCell.pending = null
+        },
+        navigate: {
+          name: OPEN_MAIL_EVENT,
+          payload: { mailbox: 'inbox' },
+          guard: async () => {
+            if (!isLive(subscriber) || subscriber.state !== state) return false
+            try {
+              const current = await deps.sessionFor(subscriber.remote)
+              return (
+                isLive(subscriber) &&
+                subscriber.state === state &&
+                current === subscriber.session &&
+                current !== null &&
+                deps.grantFor(current) === state.grant
+              )
+            } catch {
+              return false
+            }
+          },
+        },
       })
+      if (!accepted && state.pendingCell.pending === candidate) state.pendingCell.pending = before
       break
     }
   }
@@ -427,14 +503,28 @@ async function historySince(api: GoogleApi, cursor: string): Promise<HistoryResu
         const messages = await mapPooled([...ids], MESSAGE_CONCURRENCY, (id) =>
           api.get<RawMessage>(`${BASE}/messages/${encodeURIComponent(id)}`, {
             format: 'metadata',
-            fields: 'id,labelIds',
+            fields: 'id,labelIds,payload/headers',
+            metadataHeaders: ['From', 'Subject'],
           }),
         )
         const delivered = messages.flatMap((message, index) => {
           const labels = new Set(message.labelIds ?? [])
           return labels.has('INBOX') && labels.has('UNREAD') ? [message.id ?? [...ids][index]!] : []
         })
-        return { kind: 'arrivals', cursor: latest, messageIds: [...new Set(delivered)] }
+        const details = new Map<string, { sender: string; subject: string }>()
+        for (const message of messages) {
+          const id = message.id
+          const headers = message.payload?.headers ?? []
+          const from = headers.find((header) => header.name?.toLowerCase() === 'from')?.value
+          const subject = headers.find((header) => header.name?.toLowerCase() === 'subject')?.value
+          if (id === undefined) continue
+          const sender = from === undefined ? '' : parseAddress(from).name
+          details.set(id, {
+            sender: sender.trim() === '' ? 'Unknown sender' : sender,
+            subject: subject?.trim() || '(no subject)',
+          })
+        }
+        return { kind: 'arrivals', cursor: latest, messageIds: [...new Set(delivered)], details }
       }
       pageToken = page.nextPageToken
     }

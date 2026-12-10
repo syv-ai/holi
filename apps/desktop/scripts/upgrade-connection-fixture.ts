@@ -55,7 +55,7 @@ export async function seedConnections(
       email: 'holi-upgrade-fixture@example.invalid',
       refreshToken: 'holi-upgrade-fixture-refresh-never-valid',
       accessToken: 'holi-upgrade-fixture-access-never-valid',
-      expiresAt: Date.now() + 365 * 24 * 60 * 60 * 1000,
+      expiresAt: Date.now() - 1,
       scopes: [...GOOGLE_SCOPES],
     },
   })

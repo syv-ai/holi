@@ -22,8 +22,10 @@ import { launchContainedProductionApp } from './contained-production-app.mjs'
 import { prepareProductionAppProfile } from './production-app-profile.mjs'
 import { runProductionAppScenario } from './production-app-scenario.mjs'
 import { runLinuxProductionWorker } from './production-app-linux.mjs'
+import { prepareProductionClaude } from './production-app-claude.mjs'
 import { prepareProductionCodex } from './production-app-codex.mjs'
 import { prepareProductionPi } from './production-app-pi.mjs'
+import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 import { runProductionInboxScenario } from './production-app-inbox-scenario.mjs'
 
 const deadlineMs = 8 * 60 * 1000
@@ -245,14 +247,39 @@ export async function runProductionAppAcceptance({
   scenario = 'notes',
   cancelWhenNativeReady = false,
 } = {}) {
-  if (!['notes', 'codex-inbox', 'pi-inbox'].includes(scenario))
+  if (
+    ![
+      'notes',
+      'claude-inbox',
+      'codex-inbox',
+      'pi-inbox',
+      'codex-banner',
+      'pi-banner',
+      'desktop-bootstrap',
+    ].includes(scenario)
+  )
     throw new TypeError('unknown production scenario')
-  if (cancelWhenNativeReady && !['codex-inbox', 'pi-inbox'].includes(scenario))
+  if (
+    cancelWhenNativeReady &&
+    !['claude-inbox', 'codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(scenario)
+  )
     throw new TypeError('live native cancellation requires a native inbox scenario')
-  if (['codex-inbox', 'pi-inbox'].includes(scenario) && process.platform !== 'linux')
+  if (
+    [
+      'claude-inbox',
+      'codex-inbox',
+      'pi-inbox',
+      'codex-banner',
+      'pi-banner',
+      'desktop-bootstrap',
+    ].includes(scenario) &&
+    process.platform !== 'linux'
+  )
     throw new Error(
       'Native agent acceptance requires Linux PID namespace and process identity proof',
     )
+  if (scenario === 'desktop-bootstrap' && process.env.HOLI_LINUX_WORKER === '1')
+    throw new Error('Desktop bootstrap requires the outer Linux worker')
   if (process.platform === 'linux' && process.env.HOLI_LINUX_WORKER !== '1') {
     if (typeof evidence !== 'string' || !isAbsolute(evidence))
       throw new TypeError('evidence must be an absolute directory path')
@@ -297,9 +324,11 @@ export async function runProductionAppAcceptance({
   let runtime
   let app
   let client
+  let claude
   let codex
   let pi
   let piNodePath
+  let desktop
   let nativeCancellation
   const liveCancellation = new AbortController()
   let primaryError
@@ -353,16 +382,37 @@ export async function runProductionAppAcceptance({
     let rendererPort
     do rendererPort = await reservePort()
     while (rendererPort === bridgePort)
-    if (scenario === 'codex-inbox' || scenario === 'pi-inbox') {
+    if (scenario !== 'notes') {
       const stageRoot = dirname(await realpath(tmpdir()))
-      const installation = join(stageRoot, scenario === 'pi-inbox' ? 'pi-install' : 'codex-install')
-      const installVariable = scenario === 'pi-inbox' ? 'HOLI_PI_INSTALL' : 'HOLI_CODEX_INSTALL'
+      const installation = join(
+        stageRoot,
+        ['pi-inbox', 'pi-banner'].includes(scenario)
+          ? 'pi-install'
+          : scenario === 'claude-inbox'
+            ? 'claude-install'
+            : 'codex-install',
+      )
+      const installVariable = ['pi-inbox', 'pi-banner'].includes(scenario)
+        ? 'HOLI_PI_INSTALL'
+        : scenario === 'claude-inbox'
+          ? 'HOLI_CLAUDE_INSTALL'
+          : 'HOLI_CODEX_INSTALL'
       if (process.env[installVariable] !== installation)
         throw new Error('staged native installation is outside its owned worker runtime')
       let port
       do port = await reservePort()
       while (port === bridgePort || port === rendererPort)
-      if (scenario === 'pi-inbox') {
+      if (scenario === 'claude-inbox')
+        claude = await prepareProductionClaude({
+          root: runtime,
+          stageRoot,
+          installation,
+          baselineSha256: process.env.HOLI_CLAUDE_BASELINE_SHA256,
+          port,
+          profile,
+          signal: runSignal,
+        })
+      else if (['pi-inbox', 'pi-banner'].includes(scenario)) {
         const nodeBin = join(runtime, 'pi-node-bin')
         await mkdir(nodeBin, { mode: 0o700 })
         await symlink(process.execPath, join(nodeBin, 'node'))
@@ -383,11 +433,11 @@ export async function runProductionAppAcceptance({
           signal: runSignal,
         })
     }
-    if (codex || pi) {
+    if (claude || codex || pi) {
       const harnessPath = join(profile.profile, 'agent-harnesses.json')
       const harnesses = JSON.parse(await readFile(harnessPath, 'utf8'))
       harnesses.harnesses = harnesses.harnesses.map((harness) =>
-        harness.id === (pi ? 'pi' : 'codex')
+        harness.id === (pi ? 'pi' : claude ? 'claude' : 'codex')
           ? {
               ...harness,
               command: pi
@@ -404,13 +454,21 @@ export async function runProductionAppAcceptance({
                       '--no-mcp',
                     ],
                   }
-                : { bin: codex.executable, args: ['--no-daemon'] },
-              env: pi ? { PI_CODING_AGENT_DIR: pi.config } : { CODEX_HOME: codex.config },
+                : claude
+                  ? { bin: claude.executable, args: [] }
+                  : { bin: codex.executable, args: ['--no-daemon'] },
+              env: pi
+                ? { PI_CODING_AGENT_DIR: pi.config }
+                : claude
+                  ? {}
+                  : { CODEX_HOME: codex.config },
             }
           : harness,
       )
       await writeFile(harnessPath, JSON.stringify(harnesses, null, 2))
       const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
+      if (claude && alpha.remote !== 'holi-production/alpha')
+        throw new Error('Claude acceptance fixture requires the pinned alpha remote')
       await mkdir(join(alpha.clone, '.holi', 'settings'), { recursive: true })
       if (pi) {
         const extensionDir = join(alpha.clone, '.pi', 'extensions')
@@ -422,20 +480,40 @@ export async function runProductionAppAcceptance({
       }
       await writeFile(
         join(alpha.clone, '.holi', 'settings', 'app.local.yaml'),
-        `agentProvider: ${pi ? 'pi' : 'codex'}\n`,
+        `agentProvider: ${pi ? 'pi' : claude ? 'claude' : 'codex'}\n`,
       )
+    }
+    if (['codex-banner', 'pi-banner'].includes(scenario)) {
+      desktop = await startOwnedLinuxDesktop({
+        owned,
+        signal: runSignal,
+        runtime,
+        evidence: destination,
+        xresHelper: process.env.HOLI_XRES_HELPER,
+      })
+      receipt.desktop = {
+        processes: desktop.processes,
+        ready: desktop.ready,
+        pidNamespace: desktop.pidNamespace,
+        daemonPidNamespace: desktop.daemonPidNamespace,
+      }
     }
     const launched = await launchContainedProductionApp({
       executable,
       appDir,
       fixtureEnv: {
         ...profile.env,
+        ...(desktop ? desktop.env : {}),
         HOLI_DEMO_BRIDGE_PORT: String(bridgePort),
         ...(pi ? { PATH: `${piNodePath}:${profile.env.PATH}` } : {}),
-        ...(codex || pi ? { LANG: 'C.UTF-8' } : {}),
-        ...(process.platform === 'linux'
-          ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
-          : {}),
+        ...(claude ? { PATH: `${dirname(claude.executable)}:${profile.env.PATH}` } : {}),
+        ...(claude || codex || pi ? { LANG: 'C.UTF-8' } : {}),
+        ...(claude ? claude.fixtureEnv : {}),
+        ...(desktop
+          ? {}
+          : process.platform === 'linux'
+            ? { DISPLAY: process.env.DISPLAY, XAUTHORITY: process.env.XAUTHORITY }
+            : {}),
       },
       ...(process.platform === 'linux'
         ? { linuxPolicyExecutable: process.env.HOLI_LINUX_POLICY }
@@ -443,8 +521,8 @@ export async function runProductionAppAcceptance({
       cwd: appDir,
       requestedBridgePort: bridgePort,
       rendererPort,
-      additionalAllowedPorts: codex || pi ? [(codex ?? pi).port] : [],
-      terminalDomRendering: codex !== undefined || pi !== undefined,
+      additionalAllowedPorts: claude || codex || pi ? [(claude ?? codex ?? pi).port] : [],
+      terminalDomRendering: claude !== undefined || codex !== undefined || pi !== undefined,
       signal: runSignal,
       timeoutMs: Math.min(30000, timeoutMs),
       ownedProcesses: owned,
@@ -486,8 +564,8 @@ export async function runProductionAppAcceptance({
       if (!receipt.rendererSandbox.status.some((line) => /^Seccomp:\s+2$/.test(line)))
         throw new Error('production renderer native seccomp sandbox is inactive')
     }
-    if (codex || pi) {
-      const native = codex ?? pi
+    if (claude || codex || pi) {
+      const native = claude ?? codex ?? pi
       receipt.interaction = {}
       try {
         await runProductionInboxScenario({
@@ -502,7 +580,15 @@ export async function runProductionAppAcceptance({
           root: runtime,
           run: processRun(owned),
           result: receipt.interaction,
+          desktop,
+          onBannerVisible(visible) {
+            if (!cancelWhenNativeReady) return
+            receipt.cancellation = { trigger: 'visible-native-banner', ...visible }
+            nativeCancellation = new Error('intentional cancellation with a visible native banner')
+            liveCancellation.abort(nativeCancellation)
+          },
           onNativeReady(ready) {
+            if (desktop) return
             if (!cancelWhenNativeReady) return
             receipt.cancellation = { trigger: 'live-native-trust-prompt', ...ready }
             receipt.interaction.capture.fallback =
@@ -561,7 +647,7 @@ export async function runProductionAppAcceptance({
   } finally {
     try {
       if (app) {
-        if (codex || pi) {
+        if (claude || codex || pi) {
           await app.inspector.evaluate('void setTimeout(() => require("electron").app.quit(), 0)')
           const grace = new AbortController()
           try {
@@ -583,6 +669,11 @@ export async function runProductionAppAcceptance({
     } catch (error) {
       cleanupError = error
     }
+    try {
+      await desktop?.close()
+    } catch (error) {
+      cleanupError ??= error
+    }
     let drained = false
     try {
       await owned.stopAll()
@@ -591,8 +682,8 @@ export async function runProductionAppAcceptance({
     } catch (error) {
       cleanupError ??= error
     }
-    if (codex || pi) {
-      const native = codex ?? pi
+    if (claude || codex || pi) {
+      const native = claude ?? codex ?? pi
       const pty = receipt.interaction?.cleanup
       try {
         if (!drained || (pty?.launchRequested && !pty.confirmed))
@@ -606,7 +697,7 @@ export async function runProductionAppAcceptance({
       }
       const observation = (receipt.interaction ??= {})
       observation.generationRequests = native.requests
-        .filter(({ path }) => /generate|responses|chat\/completions/i.test(path))
+        .filter(({ path }) => /generate|responses|messages|chat\/completions/i.test(path))
         .map((request) => ({ ...request }))
       if (native.requestLogOverflow)
         cleanupError ??= new Error('Synthetic Codex request log overflowed')
@@ -646,6 +737,7 @@ export async function runProductionAppAcceptance({
       error: cleanupError?.message ?? null,
       quitError: quitError?.message ?? null,
       ...(gracefulAppExit === undefined ? {} : { gracefulAppExit }),
+      ...(claude ? { claudeTransportClosed: codexTransportClosed } : {}),
       ...(codex ? { codexTransportClosed } : {}),
       ...(pi ? { piTransportClosed: codexTransportClosed } : {}),
       runtimeRemovalDeferred: !!runtime && runtimeRemovalDeferred,
@@ -699,10 +791,18 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
   if (
     !evidence ||
     !isAbsolute(evidence) ||
-    !['notes', 'codex-inbox', 'pi-inbox'].includes(scenario)
+    ![
+      'notes',
+      'claude-inbox',
+      'codex-inbox',
+      'pi-inbox',
+      'codex-banner',
+      'pi-banner',
+      'desktop-bootstrap',
+    ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario codex-inbox|pi-inbox [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|codex-inbox|pi-inbox|codex-banner|pi-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {

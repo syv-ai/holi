@@ -3,6 +3,9 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, lstat, rm, realpath } fro
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'vitest'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { createManagedGitFixture } from '../scripts/managed-git-fixture.mjs'
 import { runManagedIOSScenarios } from '../scripts/managed-ios-scenarios.mjs'
 
 // Host failure handling only: the real Git/TLS fixture owns and closes its listeners.
@@ -14,7 +17,19 @@ test('borrowed app session remains owned by its caller after managed work fails'
   const primary = new Error('managed request failed')
   const calls = []
   const session = {
-    async request() {
+    async request(command, options) {
+      const { managedRequest } = command
+      assert.equal(command.phase, 'managed-git')
+      assert.equal(managedRequest.action, 'coordinator-acquire')
+      assert.equal(
+        new URL(managedRequest.endpoint).pathname,
+        `/${managedRequest.target.remote}.git`,
+      )
+      assert.equal(
+        managedRequest.target.root,
+        join(container, 'Documents/vaults', managedRequest.target.remote),
+      )
+      assert.ok(options.credential)
       calls.push('request')
       throw primary
     },
@@ -155,3 +170,44 @@ test.each([false, true])(
   },
   30000,
 )
+
+test('coordinator fixture aliases serve exact identities and truncate a real authenticated Git exchange', async () => {
+  const base = await realpath(await mkdtemp(join(tmpdir(), 'holi-coordinator-fixture-')))
+  let fixture
+  try {
+    fixture = await createManagedGitFixture(base)
+    const endpoint = await fixture.addRemote('coordinator/one')
+    const partial = await fixture.addRemote('coordinator/partial', { partial: true })
+    const env = {
+      ...fixture.env,
+      GIT_SSL_CAINFO: fixture.cert,
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'http.extraHeader',
+      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`${fixture.username}:${fixture.password}`).toString('base64')}`,
+    }
+    const exec = promisify(execFile)
+    const root = join(base, 'checkout')
+    await exec('git', ['clone', '--branch', 'review/mobile', endpoint, root], {
+      env,
+      timeout: 15000,
+    })
+    assert.equal(await fixture.git(root, 'symbolic-ref', 'HEAD'), 'refs/heads/review/mobile')
+    assert.equal(await readFile(join(root, 'selected.md'), 'utf8'), 'selected branch bytes\n')
+    await assert.rejects(
+      exec('git', ['clone', '--branch', 'review/mobile', partial, join(base, 'partial')], {
+        env,
+        timeout: 15000,
+      }),
+    )
+    assert.ok(
+      fixture.requests.some(
+        ({ path, method, authenticated }) =>
+          path === '/coordinator/partial.git/git-upload-pack' && method === 'POST' && authenticated,
+      ),
+    )
+    assert.equal(fixture.backendFailures, 0)
+  } finally {
+    await fixture?.close({ deadline: Date.now() + 5000 })
+    await rm(base, { recursive: true, force: true })
+  }
+}, 30000)

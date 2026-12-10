@@ -1,9 +1,9 @@
-import { it } from 'vitest'
+import { it, vi } from 'vitest'
 import assert from 'node:assert/strict'
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { get, Agent } from 'node:https'
+import { get, request as httpsRequest, Agent } from 'node:https'
 import { connect as connectTcp } from 'node:net'
 import { createManagedGitFixture } from '../scripts/managed-git-fixture.mjs'
 
@@ -226,6 +226,101 @@ it('takes the listener offline without destroying collector connections', async 
   }
 }, 30000)
 
+it('supports reusable authenticated transport faults and drains stalled requests', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-transport-fixture-'))
+  let fixture
+  const requests = new Set()
+  try {
+    fixture = await createManagedGitFixture(parent)
+    const remote = 'fixture-owner/retry'
+    const endpoint = await fixture.addRemote(remote)
+    const ca = await readFile(fixture.cert)
+    const getResponse = (path, method = 'GET') =>
+      new Promise((resolve, reject) => {
+        const request = httpsRequest(
+          path,
+          {
+            ca,
+            agent: false,
+            auth: `${fixture.username}:${fixture.password}`,
+            method,
+            ...(method === 'POST'
+              ? { headers: { 'content-type': 'application/x-git-upload-pack-request' } }
+              : {}),
+          },
+          (response) => {
+            response.once('data', () => resolve({ response, firstByte: true }))
+            response.once('end', () => resolve({ response, firstByte: false }))
+            response.once('error', reject)
+          },
+        )
+        requests.add(request)
+        request.once('close', () => requests.delete(request))
+        request.once('error', reject)
+        if (method === 'POST') request.end('0000')
+        else request.end()
+      })
+    const awaitObserved = async (path) => {
+      const deadline = Date.now() + 2000
+      while (!fixture.requests.some((request) => request.path === path)) {
+        if (Date.now() >= deadline) throw new Error('Authenticated request was not observed')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+    }
+
+    fixture.setTransport(remote, 'stall-advertisement')
+    const advertisement = getResponse(`${endpoint}/info/refs?service=git-upload-pack`)
+    await awaitObserved(`/fixture-owner/retry.git/info/refs`)
+    const silent = await Promise.race([
+      advertisement.then(
+        () => false,
+        () => false,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve(true), 100)),
+    ])
+    assert.equal(silent, true, 'advertisement must remain silent')
+    for (const request of requests) request.destroy()
+    await assert.rejects(advertisement)
+    const stalled = fixture.requests.findLast((request) => request.path.endsWith('/info/refs'))
+    const disconnectDeadline = Date.now() + 2000
+    while (!stalled.closed && Date.now() < disconnectDeadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(stalled.closed, true, 'fixture observes client disconnect')
+
+    fixture.setTransport(remote, 'normal')
+    const retry = await getResponse(`${endpoint}/info/refs?service=git-upload-pack`)
+    assert.equal(retry.response.statusCode, 200)
+    assert.equal(retry.firstByte, true)
+
+    fixture.setTransport(remote, 'drop')
+    await assert.rejects(getResponse(`${endpoint}/info/refs?service=git-upload-pack`), (error) =>
+      ['ECONNRESET', 'ECONNREFUSED'].includes(error.code),
+    )
+    fixture.setTransport(remote, 'stall-pack')
+    const pack = getResponse(`${endpoint}/git-upload-pack`, 'POST')
+    await awaitObserved('/fixture-owner/retry.git/git-upload-pack')
+    const packSilent = await Promise.race([
+      pack.then(
+        () => false,
+        () => false,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve(true), 100)),
+    ])
+    assert.equal(packSilent, true, 'pack response must remain silent')
+    for (const request of requests) request.destroy()
+    await assert.rejects(pack)
+    await fixture.close()
+    fixture = undefined
+  } finally {
+    for (const request of requests) request.destroy()
+    try {
+      await fixture?.close()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  }
+}, 30000)
+
 it('authors divergent retained conflict objects with an ours-based receiver and independent peer', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'holi-retained-fixture-'))
   let fixture
@@ -371,6 +466,72 @@ it('prepares rename choices and an empty tree without changing the branch tips',
       history.ours,
     )
   } finally {
+    try {
+      await fixture?.close()
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  }
+}, 30000)
+
+it('closes both HTTPS listeners even when backend termination is denied', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'holi-fixture-denied-drain-'))
+  let fixture, pending, kill
+  try {
+    fixture = await createManagedGitFixture(parent)
+    const ca = await readFile(fixture.cert)
+    const collectorUrl = await new Promise((resolve, reject) => {
+      const req = get(
+        fixture.origin + '/fixture/redirect.git/info/refs',
+        { ca, agent: false },
+        (res) => {
+          res.resume()
+          res.once('end', () => resolve(res.headers.location))
+        },
+      )
+      req.once('error', reject)
+    })
+    pending = httpsRequest(fixture.endpoint + '/git-upload-pack', {
+      ca,
+      agent: false,
+      auth: fixture.username + ':' + fixture.password,
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-git-upload-pack-request',
+        'content-length': '100000',
+      },
+    })
+    pending.on('error', () => {})
+    pending.write('0000')
+    const deadline = Date.now() + 3000
+    while (!fixture.requests.some((r) => r.path.endsWith('/git-upload-pack') && r.authenticated)) {
+      assert.ok(Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    const original = process.kill.bind(process)
+    kill = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid < 0 && signal === 'SIGTERM')
+        throw Object.assign(new Error('termination denied'), { code: 'EACCES' })
+      return original(pid, signal)
+    })
+    await assert.rejects(fixture.close(), { code: 'EACCES' })
+    kill.mockRestore()
+    for (const endpoint of [fixture.origin, collectorUrl]) {
+      await assert.rejects(
+        new Promise((resolve, reject) => {
+          const peer = connectTcp(Number(new URL(endpoint).port), '127.0.0.1')
+          peer.once('error', reject)
+          peer.once('connect', () => {
+            peer.destroy()
+            resolve()
+          })
+        }),
+        { code: 'ECONNREFUSED' },
+      )
+    }
+  } finally {
+    kill?.mockRestore()
+    pending?.destroy()
     try {
       await fixture?.close()
     } finally {

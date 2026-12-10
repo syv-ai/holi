@@ -1,0 +1,270 @@
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createVaultStorage } from '../app/vault-storage'
+import { createNotesBrowser } from '../app/notes-browser'
+import { createNoteMetadata } from '../app/note-metadata'
+import { nodeFiles } from './native-files-node'
+
+const roots: string[] = []
+async function root() {
+  const path = await mkdtemp(join(tmpdir(), 'holi-notes-browser-'))
+  roots.push(path)
+  return path
+}
+afterEach(async () =>
+  Promise.all(roots.splice(0).map((path) => rm(path, { recursive: true, force: true }))),
+)
+
+describe('notes browser', () => {
+  it('loads and browses on native runtimes without Intl', async () => {
+    const base = await root()
+    await writeFile(join(base, 'zeta.md'), 'last')
+    await writeFile(join(base, 'Alpha.md'), 'first')
+    vi.stubGlobal('Intl', undefined)
+    try {
+      vi.resetModules()
+      const { createNotesBrowser: nativeBrowser } = await import('../app/notes-browser')
+      const browser = nativeBrowser(
+        createVaultStorage(nodeFiles, { remote: 'holi/native', root: base }),
+      )
+      expect(await browser.folder(null)).toEqual({ folders: [], notes: ['Alpha.md', 'zeta.md'] })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('lists immediate folders and public markdown notes with exact source text', async () => {
+    const base = await root()
+    await mkdir(join(base, 'Empty'))
+    await mkdir(join(base, 'Assets'))
+    await writeFile(join(base, 'Assets', 'image.png'), new Uint8Array([0, 1]))
+    await mkdir(join(base, 'nested'))
+    const bytes = new TextEncoder().encode('\uFEFF---\r\ntitle: 雪\r\n---\r\n[[Link]]\r\n')
+    await writeFile(join(base, 'nested', '同名.md'), bytes)
+    await writeFile(join(base, 'same.md'), 'root')
+    const browser = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/notes', root: base }),
+    )
+    expect(await browser.folder(null)).toEqual({
+      folders: ['Assets', 'Empty', 'nested'],
+      notes: ['same.md'],
+    })
+    expect(await browser.folder('nested')).toEqual({ folders: [], notes: ['nested/同名.md'] })
+    expect(await browser.note('nested/同名.md')).toMatchObject({
+      path: 'nested/同名.md',
+      text: '\uFEFF---\r\ntitle: 雪\r\n---\r\n[[Link]]\r\n',
+      favourite: null,
+    })
+    expect(new Uint8Array(await readFile(join(base, 'nested', '同名.md')))).toEqual(bytes)
+  })
+
+  it('recovers from a real enumeration error on retry', async () => {
+    const base = await root()
+    await writeFile(join(base, 'ok.md'), 'ready')
+    let fail = true
+    const adapter = {
+      ...nodeFiles,
+      async list(path: string) {
+        if (fail) {
+          fail = false
+          throw new Error('temporary filesystem failure')
+        }
+        return nodeFiles.list(path)
+      },
+    }
+    const browser = createNotesBrowser(
+      createVaultStorage(adapter, { remote: 'holi/retry', root: base }),
+    )
+    await expect(browser.folder(null)).rejects.toThrow('temporary filesystem failure')
+    expect(await browser.folder(null)).toEqual({ folders: [], notes: ['ok.md'] })
+  })
+
+  it('records only successfully decoded reads and reconstructs metadata', async () => {
+    const base = await root()
+    await writeFile(join(base, 'ok.md'), 'ready')
+    await writeFile(join(base, 'bad.md'), new Uint8Array([0xc3, 0x28]))
+    const values = new Map<string, string>()
+    const adapter = {
+      get: (key: string) => values.get(key),
+      set: (key: string, value: string) => values.set(key, value),
+    }
+    const metadataFor = () => createNoteMetadata(adapter, 'holi/recency')
+    const browser = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/recency', root: base }),
+      metadataFor,
+    )
+    await expect(browser.note('bad.md')).rejects.toThrow()
+    expect(await browser.note('ok.md')).toMatchObject({ text: 'ready', favourite: false })
+    expect((await browser.library()).recents).toEqual(['ok.md'])
+    const reopened = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/recency', root: base }),
+      metadataFor,
+    )
+    expect((await reopened.library()).recents).toEqual(['ok.md'])
+    expect((await reopened.note('ok.md')).favourite).toBe(false)
+    const isolated = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/other', root: base }),
+      () => createNoteMetadata(adapter, 'holi/other'),
+    )
+    expect(await isolated.library()).toEqual({ recents: [], favourites: [] })
+  })
+
+  it('keeps content readable without allowing malformed metadata to be overwritten', async () => {
+    const base = await root()
+    await writeFile(join(base, 'ok.md'), 'ready')
+    const values = new Map([['holi.note-metadata:holi/malformed', '{']])
+    const metadataFor = () =>
+      createNoteMetadata(
+        {
+          get: (key) => values.get(key),
+          set: (key, value) => values.set(key, value),
+        },
+        'holi/malformed',
+      )
+    const browser = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/malformed', root: base }),
+      metadataFor,
+    )
+    expect(await browser.note('ok.md')).toMatchObject({
+      text: 'ready',
+      favourite: null,
+      metadataError: 'load',
+    })
+    expect((await browser.library()).metadataError).toBe('load')
+    expect(values.get('holi.note-metadata:holi/malformed')).toBe('{')
+  })
+
+  it('preserves the previous favourite value after failed writes and retries', async () => {
+    const base = await root()
+    await writeFile(join(base, 'ok.md'), 'ready')
+    const values = new Map<string, string>()
+    let fail = false
+    const metadataFor = () =>
+      createNoteMetadata(
+        {
+          get: (key) => values.get(key),
+          set: (key, value) => {
+            if (fail) throw new Error('private storage detail')
+            values.set(key, value)
+          },
+        },
+        'holi/favourite',
+      )
+    const browser = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/favourite', root: base }),
+      metadataFor,
+    )
+    expect(browser.setFavourite('ok.md', true)).toEqual({ favourite: true })
+    fail = true
+    expect(browser.setFavourite('ok.md', false)).toEqual({
+      favourite: true,
+      metadataError: 'favourite',
+    })
+    fail = false
+    expect(browser.setFavourite('ok.md', false)).toEqual({ favourite: false })
+    expect((await browser.note('ok.md')).favourite).toBe(false)
+  })
+
+  it('leaves recency unchanged for failed, aborted, and disposed reads', async () => {
+    const base = await root()
+    await writeFile(join(base, 'ok.md'), 'ready')
+    const values = new Map<string, string>()
+    const metadataFor = () =>
+      createNoteMetadata(
+        { get: (key) => values.get(key), set: (key, value) => values.set(key, value) },
+        'holi/reads',
+      )
+    const storage = createVaultStorage(nodeFiles, { remote: 'holi/reads', root: base })
+    const delayedRead = storage.read.bind(storage)
+    let release!: () => void
+    let announce!: () => void
+    let reachedRead = new Promise<void>((resolve) => (announce = resolve))
+    let delayed = false
+    const wrapped = {
+      entries: storage.entries,
+      async read(path: Parameters<typeof storage.read>[0]) {
+        if (delayed) {
+          announce()
+          await new Promise<void>((resolve) => (release = resolve))
+        }
+        return delayedRead(path)
+      },
+    }
+    const browser = createNotesBrowser(wrapped, metadataFor)
+    const failed = createNotesBrowser(
+      {
+        entries: storage.entries,
+        read: async () => {
+          throw new Error('read')
+        },
+      },
+      metadataFor,
+    )
+    await expect(failed.note('ok.md')).rejects.toThrow()
+    await expect(browser.note('missing.md')).rejects.toThrow()
+    const aborted = { aborted: false }
+    delayed = true
+    const pending = browser.note('ok.md', aborted)
+    await reachedRead
+    aborted.aborted = true
+    release()
+    await expect(pending).rejects.toThrow()
+    expect((await browser.library()).recents).toEqual([])
+    delayed = true
+    reachedRead = new Promise<void>((resolve) => (announce = resolve))
+    const disposedRead = browser.note('ok.md')
+    await reachedRead
+    browser.dispose()
+    release()
+    await expect(disposedRead).rejects.toThrow()
+    await expect(browser.folder(null)).rejects.toThrow()
+    await expect(browser.library()).rejects.toThrow()
+    expect(() => browser.setFavourite('ok.md', true)).toThrow()
+  })
+
+  it('filters favourites and recents to notes in the current vault inventory', async () => {
+    const base = await root()
+    await writeFile(join(base, 'here.md'), 'here')
+    const values = new Map<string, string>()
+    const metadata = createNoteMetadata(
+      {
+        get: (key) => values.get(key),
+        set: (key, value) => values.set(key, value),
+      },
+      'holi/filter',
+    )
+    metadata.setFavourite('missing.md', true)
+    metadata.recent('missing.md')
+    const browser = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/filter', root: base }),
+      () => metadata,
+    )
+    expect(await browser.library()).toEqual({ recents: [], favourites: [] })
+  })
+
+  it('rejects file-as-folder and missing paths and excludes private entries', async () => {
+    const base = await root()
+    await mkdir(join(base, '.private'))
+    await writeFile(join(base, '.private', 'hidden.md'), 'hidden')
+    await mkdir(join(base, '.git'))
+    await writeFile(join(base, '.git', 'ignored.md'), 'x')
+    await writeFile(join(base, 'private.local.md'), 'x')
+    await writeFile(join(base, '.env'), 'x')
+    await writeFile(join(base, 'asset.bin'), new Uint8Array([1]))
+    await writeFile(join(base, 'file.md'), 'x')
+    const outside = await root()
+    await writeFile(join(outside, 'escaped.md'), 'x')
+    await symlink(outside, join(base, 'linked'))
+    const browser = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/private', root: base }),
+    )
+    expect(await browser.folder(null)).toEqual({ folders: [], notes: ['file.md'] })
+    await expect(browser.folder('.private')).rejects.toThrow()
+    await expect(browser.note('.private/hidden.md')).rejects.toThrow()
+    await expect(browser.folder('file.md')).rejects.toThrow()
+    await expect(browser.folder('missing')).rejects.toThrow()
+    await expect(browser.note('linked/escaped.md')).rejects.toThrow()
+  })
+})

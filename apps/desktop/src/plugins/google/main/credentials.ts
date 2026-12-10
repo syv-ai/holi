@@ -107,8 +107,7 @@ export interface GoogleClientStore {
  *
  * Same two rules as the tokens. **It never writes plaintext**: without the
  * keychain, `write` throws rather than falling back (going back to the default
- * client still works, since that only deletes the file). **A file it cannot
- * read is no client**, which falls back to the next source.
+ * client still works, since that only deletes the file).
  */
 export function createClientStore(path: string, storage: SafeStorageLike): GoogleClientStore {
   let writes = Promise.resolve()
@@ -122,32 +121,40 @@ export function createClientStore(path: string, storage: SafeStorageLike): Googl
   }
 
   async function payload(): Promise<StoredClients> {
-    const text = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return null
-      throw error
-    })
-    if (text === null) return { legacy: null, vaults: {} }
-    const envelope: unknown = JSON.parse(text)
-    if (!isEnvelope(envelope)) throw new Error('Unreadable Google client store')
-    const raw = JSON.parse(storage.decryptString(Buffer.from(envelope.data, 'base64')))
-    if (envelope.v === 1) return { legacy: parseClient(raw), vaults: {} }
-    if (envelope.v !== CLIENT_VERSION || raw === null || typeof raw !== 'object') {
-      throw new Error('Unreadable Google client store')
-    }
-    const value = raw as Record<string, unknown>
-    const vaults: Record<string, GoogleClient | null> = {}
-    if (value.vaults === null || typeof value.vaults !== 'object' || Array.isArray(value.vaults)) {
-      throw new Error('Unreadable Google client store')
-    }
-    for (const [remote, client] of Object.entries(value.vaults)) {
-      if (client === null) vaults[remote] = null
-      else {
-        const parsed = parseClient(client)
-        if (!parsed) throw new Error('Unreadable Google client store')
-        vaults[remote] = parsed
+    try {
+      const text = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      if (text === null) return { legacy: null, vaults: {} }
+      const envelope: unknown = JSON.parse(text)
+      if (!isEnvelope(envelope)) throw new Error('Unreadable Google client store')
+      const raw = JSON.parse(storage.decryptString(Buffer.from(envelope.data, 'base64')))
+      if (envelope.v === 1) return { legacy: parseClient(raw), vaults: {} }
+      if (envelope.v !== CLIENT_VERSION || raw === null || typeof raw !== 'object') {
+        throw new Error('Unreadable Google client store')
       }
+      const value = raw as Record<string, unknown>
+      const vaults: Record<string, GoogleClient | null> = {}
+      if (
+        value.vaults === null ||
+        typeof value.vaults !== 'object' ||
+        Array.isArray(value.vaults)
+      ) {
+        throw new Error('Unreadable Google client store')
+      }
+      for (const [remote, client] of Object.entries(value.vaults)) {
+        if (client === null) vaults[remote] = null
+        else {
+          const parsed = parseClient(client)
+          if (!parsed) throw new Error('Unreadable Google client store')
+          vaults[remote] = parsed
+        }
+      }
+      return { legacy: parseClient(value.legacy), vaults }
+    } catch {
+      throw new Error('the Google client store could not be read, decrypted, or parsed')
     }
-    return { legacy: parseClient(value.legacy), vaults }
   }
 
   async function save(value: StoredClients): Promise<void> {
@@ -165,11 +172,7 @@ export function createClientStore(path: string, storage: SafeStorageLike): Googl
 
   return {
     async read() {
-      try {
-        return (await payload()).legacy
-      } catch {
-        return null
-      }
+      return (await payload()).legacy
     },
     write(client) {
       return serialize(async () => {
@@ -186,18 +189,10 @@ export function createClientStore(path: string, storage: SafeStorageLike): Googl
       })
     },
     async readVault(remote) {
-      try {
-        return (await payload()).vaults[remote] ?? null
-      } catch {
-        return null
-      }
+      return (await payload()).vaults[remote] ?? null
     },
     async hasVault(remote) {
-      try {
-        return Object.hasOwn((await payload()).vaults, remote)
-      } catch {
-        return false
-      }
+      return Object.hasOwn((await payload()).vaults, remote)
     },
     writeVault(remote, client) {
       return serialize(async () => {
