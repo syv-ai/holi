@@ -218,6 +218,9 @@ export interface Return {
   /** The open item to close as the next step: the Dash task left open on
    *  the branch of work that merged. */
   closes?: string
+  /** Merged with nothing left open: the return is only put away, or the
+   *  work reopened when the merge went wrong. */
+  settled?: true
 }
 
 /** A Dash task that came back for its item, and why, in words. An item
@@ -316,7 +319,7 @@ function flowReturnsOf(items: readonly Item[], closed: readonly Closed[], seen: 
       line: task === undefined ? 'Merged, and done' : 'Merged: close its Dash task',
       at: c.at,
       itemId: c.id,
-      ...(task === undefined ? {} : { closes: task.id }),
+      ...(task === undefined ? { settled: true as const } : { closes: task.id }),
     })
   }
   return out

@@ -688,12 +688,37 @@ test('work Radar closed as merged comes back once, and its close can be undone f
   expect(within(back).getByRole('listitem', { name: 'Fix a' })).toHaveTextContent(
     'Merged, and done',
   )
-  await userEvent.click(within(back).getByRole('button', { name: 'Open Fix a' }))
-  await waitFor(() => expect(toasts.some((t) => t.text === 'Merged, and done')).toBe(true))
-  const toast = toasts.find((t) => t.text === 'Merged, and done')!
-  expect(toast.action?.label).toBe('Undo')
-  toast.action!.onClick()
+  // Nothing is left to open: Close puts it away, Reopen undoes the close.
+  const card = within(back).getByRole('listitem', { name: 'Fix a' })
+  expect(within(card).queryByRole('button', { name: 'Open Fix a' })).toBeNull()
+  expect(within(card).getByRole('button', { name: 'Close' })).toBeInTheDocument()
+  await userEvent.click(within(card).getByRole('button', { name: 'Reopen' }))
   await waitFor(() => expect(calls('radar.undo')).toEqual([{ id: 'r9' }]))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Reopened'))
+  await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Fix a' })).toBeNull())
+})
+
+test('Close on merged work with nothing left open puts the card away and changes nothing', async () => {
+  const s = show(payload({ now: [issue('a', flow('merge', 'you', { at: 'github' }))] }))
+  act(() => {
+    s.set(radarAtom, {
+      ...payload(),
+      closed: [
+        {
+          id: 'a',
+          title: 'Fix a',
+          source: 'github',
+          at: '2026-12-08T09:00:00Z',
+          byRadar: true,
+          reason: 'Merged',
+        },
+      ],
+    })
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('listitem', { name: 'Fix a' })).toBeNull())
+  expect(calls('radar.undo')).toEqual([])
+  expect(calls('radar.done')).toEqual([])
 })
 
 test('merged work whose Dash task is still open offers Close task, which is Done on that task', async () => {

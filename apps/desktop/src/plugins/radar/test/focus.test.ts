@@ -413,8 +413,8 @@ describe('returnsOf', () => {
         ['Merged: close its Dash task', 'dash:d7'],
       ])
       // Closed since: nothing is left to do.
-      expect(merged(view()).map((b) => [b.line, b.closes])).toEqual([
-        ['Merged, and done', undefined],
+      expect(merged(view()).map((b) => [b.line, b.closes, b.settled])).toEqual([
+        ['Merged, and done', undefined, true],
       ])
     })
 

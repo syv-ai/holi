@@ -967,8 +967,9 @@ own.
   on the person: the review failed or passed, the pull request opened or ready to merge, or closed
   unmerged ("Merge: Closed without merging"); "Title — Test: Test it at localhost:5173". An item
   last seen at its merge or deploy step that Radar closed as merged (its own close, reason Merged;
-  nothing another close did) comes back once as merged and done, and opening it offers Undo of that
-  close. When a Dash task on the merged branch is still open, because the person ran it themselves
+  nothing another close did) comes back once as merged and done. Nothing is left to open there, so
+  its buttons are **Close**, which puts the card away, and a quiet **Reopen**, which undoes Radar's
+  close for the merge that went wrong: after a merge the work is finished unless something breaks. When a Dash task on the merged branch is still open, because the person ran it themselves
   and Radar archives only a task of the item's own, the close keeps it (`Closed.task`) and the
   card reads "Merged: close its Dash task" with **Close task** where Open was: Done on that task,
   archived in Dash, with Undo. Closing the task is the step after a merge, and a task that is not

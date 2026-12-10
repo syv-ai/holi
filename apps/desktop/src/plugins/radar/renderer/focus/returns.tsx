@@ -10,6 +10,8 @@
  * again for the same return, and its task, if any, is an ordinary open task
  * again. Work that merged while its Dash task is still open offers the next
  * step instead of a place to go: Close task, which is Done on that task.
+ * Merged work with nothing left open has Close, which puts the card away,
+ * and Reopen for the merge that went wrong, which undoes Radar's close.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ArrowUpRight, XIcon } from 'lucide-react'
@@ -50,7 +52,7 @@ import { useGoToPlace } from './use-send'
 const NO_DONE: readonly CommandBack[] = []
 
 /** Receipts read back to find Radar's close of merged work: it may be some
- *  changes old by the time its return is opened. */
+ *  changes old by the time it is reopened. */
 const CLOSE_LOOK_BACK = 50
 
 /** What came back in the open vault, less what was dismissed. */
@@ -99,6 +101,7 @@ function useActOnReturn(): {
   open: (r: Return) => void
   dismiss: (r: Return) => void
   close: (r: Return) => void
+  reopen: (r: Return) => void
 } {
   const radar = useAtomValue(radarAtom)
   const remote = useAtomValue(activeRemoteAtom)
@@ -135,9 +138,8 @@ function useActOnReturn(): {
         else void startDash(item)
         break
       case 'flow':
-        // Merged and closed by Radar: nothing is left to open, and the
-        // close can be undone from here.
-        if (item === undefined) void undoToast(r.line, r.itemId ?? '', r.title, CLOSE_LOOK_BACK)
+        // Closed since it came back: nothing is left to open.
+        if (item === undefined) toast('That task is closed', { description: r.title })
         else void goTo(item)
         break
       case 'command':
@@ -176,7 +178,30 @@ function useActOnReturn(): {
       .catch((e: unknown) => toast(`Could not close its Dash task: ${message(e)}`))
       .finally(() => closing.current.delete(id))
   }
-  return { open, dismiss, close }
+  // Radar's close of merged work, undone: the work is an open task again.
+  const reopen = (r: Return): void => {
+    const id = r.itemId
+    if (remote === null || id === undefined || closing.current.has(id)) return
+    closing.current.add(id)
+    void radarCap
+      .log(remote, { limit: CLOSE_LOOK_BACK })
+      .then((log) => {
+        const receipt = log?.entries.find((e) => e.itemId === id && e.verb === 'done')
+        if (receipt === undefined || !receipt.undoable || receipt.undone === true) {
+          throw new Error('its close is too far back to undo')
+        }
+        return radarCap.undo(remote, { id: receipt.id })
+      })
+      .then(() => radarCap.state(remote))
+      .then((next) => {
+        if (next !== null) setRadar(next)
+        dismiss(r)
+        toast('Reopened', { description: r.title })
+      })
+      .catch((e: unknown) => toast(`Could not reopen it: ${message(e)}`))
+      .finally(() => closing.current.delete(id))
+  }
+  return { open, dismiss, close, reopen }
 }
 
 function ReturnCard({
@@ -184,12 +209,40 @@ function ReturnCard({
   onOpen,
   onDismiss,
   onClose,
+  onReopen,
 }: {
   back: Return
   onOpen: () => void
   onDismiss: () => void
   onClose: () => void
+  onReopen: () => void
 }): React.JSX.Element {
+  // Merged, nothing left open: closing the card is the step, and reopening
+  // the work the exception.
+  if (back.settled === true) {
+    return (
+      <Card size="sm" role="listitem" aria-label={back.title}>
+        <CardHeader>
+          <CardTitle>
+            <span className="line-clamp-2 wrap-anywhere">{back.title}</span>
+          </CardTitle>
+          <CardDescription>
+            <span className="line-clamp-2 wrap-anywhere">{back.line}</span>
+          </CardDescription>
+          <CardAction>
+            <div className="flex items-center gap-1">
+              <Button variant="ghost" size="sm" onClick={onReopen}>
+                Reopen
+              </Button>
+              <Button size="sm" onClick={onDismiss}>
+                Close
+              </Button>
+            </div>
+          </CardAction>
+        </CardHeader>
+      </Card>
+    )
+  }
   return (
     <Card size="sm" role="listitem" aria-label={back.title}>
       <CardHeader>
@@ -222,7 +275,7 @@ function ReturnCard({
 }
 
 export function Returns({ returns }: { returns: readonly Return[] }): React.JSX.Element | null {
-  const { open, dismiss, close } = useActOnReturn()
+  const { open, dismiss, close, reopen } = useActOnReturn()
   const [all, setAll] = useState(false)
   if (returns.length === 0) return null
   const shown = all ? returns : returns.slice(0, RETURN_SLOTS)
@@ -237,6 +290,7 @@ export function Returns({ returns }: { returns: readonly Return[] }): React.JSX.
             onOpen={() => open(r)}
             onDismiss={() => dismiss(r)}
             onClose={() => close(r)}
+            onReopen={() => reopen(r)}
           />
         ))}
       </div>
