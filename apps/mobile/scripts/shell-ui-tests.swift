@@ -683,8 +683,10 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertFalse(app.buttons["BackButton"].exists)
         XCTAssertEqual(app.navigationBars.buttons.count, 2)
         XCTAssertFalse(app.textViews["note-source"].exists)
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        let identity = app.staticTexts["notes-vault-identity"]
+        let swipeY = (identity.frame.midY - app.frame.minY) / app.frame.height
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: swipeY))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: swipeY))
         start.press(forDuration: 0.05, thenDragTo: end)
         notesHome("fixture/vault")
         capture("successful-switch-clears-native-notes-history")
