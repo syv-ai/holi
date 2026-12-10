@@ -140,6 +140,7 @@ describe('community installation owner', () => {
           remote: `owner/production-test-${index}`,
           githubToken: null,
           register: () => () => {},
+          hear: () => () => {},
           emit: () => {
             emitted[index]!++
           },
@@ -164,6 +165,43 @@ describe('community installation owner', () => {
     expect(emitted[1]).toBeGreaterThan(emitted[0]!)
     snapshots[1]?.({ files: [] } as never)
     await disposers[1]!()
+    await owner.supervisor.dispose()
+  })
+
+  test('failed attachment cleanup retains its machine agent drain until proven', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'holi-community-owner-'))
+    roots.push(userData)
+    const owner = communityOwner({ userData })
+    let proven = false
+    const drainAgents = async () => {
+      if (!proven) throw new Error('agent drain unproven')
+    }
+    const attachment = owner.attach('/vault/a', 'a', {
+      emit: () => {},
+      frameOrigin: () => () => {},
+      drainAgents,
+    })
+    await expect(
+      attachment.close(async () => {
+        throw new Error('cleanup failed')
+      }),
+    ).rejects.toThrow('cleanup failed')
+    await expect(owner.drainAgents('sample')).rejects.toThrow('agent drain unproven')
+
+    const otherVault = owner.attach('/vault/b', 'b', {
+      emit: () => {},
+      frameOrigin: () => () => {},
+      drainAgents: async () => {},
+    })
+    const replacement = owner.attach('/vault/a', 'a-replacement', {
+      emit: () => {},
+      frameOrigin: () => () => {},
+    })
+    await expect(owner.drainAgents('sample')).rejects.toThrow('agent drain unproven')
+    proven = true
+    await owner.drainAgents('sample')
+    await replacement.close(async () => {})
+    await otherVault.close(async () => {})
     await owner.supervisor.dispose()
   })
 
