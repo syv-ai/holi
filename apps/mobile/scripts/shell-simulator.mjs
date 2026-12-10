@@ -70,7 +70,7 @@ async function runShellSimulator() {
   let appData
   let provenance
   let primaryError
-  const selectedPhase = process.env.HOLI_IOS_PHASE
+  const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',') ?? []
   const expectedTests = []
   let cleanupResult
   let finalizationCommand
@@ -327,7 +327,7 @@ async function runShellSimulator() {
           }
           return hash.digest('hex')
         }
-        const otherVaultNotes = selectedPhase
+        const otherVaultNotes = selectedPhaseNames.length
           ? {}
           : {
               vault: ['main.md', 'selected.md'],
@@ -671,10 +671,10 @@ async function runShellSimulator() {
             },
           },
         ]
-        const selectedPhases = selectedPhase
-          ? phases.filter(({ name }) => name === selectedPhase)
+        const selectedPhases = selectedPhaseNames.length
+          ? phases.filter(({ name }) => selectedPhaseNames.includes(name))
           : phases
-        assert.equal(selectedPhases.length, selectedPhase ? 1 : phases.length)
+        assert.equal(selectedPhases.length, selectedPhaseNames.length || phases.length)
         expectedTests.push(...selectedPhases.flatMap(({ tests }) => tests))
         for (const phase of selectedPhases) {
           process.stdout.write(`PI_PROGRESS: Native shell ${phase.name} started\n`)
