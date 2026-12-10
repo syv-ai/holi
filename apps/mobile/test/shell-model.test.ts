@@ -111,7 +111,7 @@ describe('mobile shell model', () => {
       openVault: () => reopened.promise,
     })
     await shell.restore()
-    const opening = shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    const opening = shell.openVault({ remote: 'owner/repo', branch: 'other' })
     shell.cancel()
     reopened.reject(new Error('Checkout unavailable'))
     await opening
@@ -270,11 +270,11 @@ describe('mobile shell model', () => {
       },
     ])
     await opening
-    expect(shell.getState().screen).toBe('vaults')
+    expect(shell.getState().screen).toBe('notes')
     const exposed = shell.getState()
     exposed.remembered[0].remote = 'changed/repo'
     expect(shell.getState().remembered[0].remote).toBe('owner/repo')
-    expect(publish.mock.calls.at(-1)?.[0].screen).toBe('vaults')
+    expect(publish.mock.calls.at(-1)?.[0].screen).toBe('notes')
   })
 
   it('holds acquisition ownership until drained and honors the native commit result after abort', async () => {
@@ -368,6 +368,129 @@ describe('mobile shell model', () => {
       acquisitionLoading: false,
       acquisitionError: undefined,
     })
+  })
+
+  it('activates notes after restore and opening, and preserves the live browser on failed switches', async () => {
+    const disposed: string[] = []
+    const browser = (id: string) => ({
+      folder: async () => ({ folders: [], notes: [] }),
+      note: async (path: string) => ({ path, text: '' }),
+      dispose: () => disposed.push(id),
+    })
+    let next = 0
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      notesFor: () => browser(String(++next)),
+      openVault: async (selection: { remote: string; branch: string }) => selection,
+    })
+    await shell.restore()
+    const restoredBrowser = shell.getState().browser
+    expect(shell.getState().screen).toBe('notes')
+    expect(restoredBrowser).toBeTruthy()
+    await shell.openVault({ remote: 'owner/next', branch: 'main' })
+    expect(disposed).toEqual(['1'])
+    const activeBrowser = shell.getState().browser
+    const openVault = vi.fn(async () => null)
+    const { shell: chooser } = shellFor(
+      memoryStore(),
+      async () => response(async () => deviceReply),
+      {
+        restoreVault: async () => ({ remote: 'owner/old', branch: 'main' }),
+        notesFor: () => browser('old'),
+        openVault,
+      },
+    )
+    await chooser.restore()
+    chooser.showVaults()
+    expect(await chooser.openVault({ remote: 'owner/missing', branch: 'main' })).toBeNull()
+    expect(chooser.getState()).toMatchObject({ screen: 'vaults', vault: { remote: 'owner/old' } })
+    expect(chooser.getState().browser).toBeTruthy()
+    expect(activeBrowser).toBeTruthy()
+  })
+
+  it('preserves the prior browser across secondary navigation and disposes it on shell disposal', async () => {
+    const dispose = vi.fn()
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      notesFor: () => ({
+        folder: async () => ({ folders: [], notes: [] }),
+        note: async (path: string) => ({ path, text: '' }),
+        dispose,
+      }),
+    })
+    await shell.restore()
+    const browser = shell.getState().browser
+    shell.showVaults()
+    expect(shell.getState().screen).toBe('vaults')
+    expect(shell.getState().browser).toBe(browser)
+    shell.closeSecondary()
+    expect(shell.getState().screen).toBe('notes')
+    shell.showSettings()
+    expect(shell.getState().screen).toBe('settings')
+    shell.closeSecondary()
+    expect(shell.getState().screen).toBe('notes')
+    shell.dispose()
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
+  it('ignores superseded opens and disposes the retained browser on disposal', async () => {
+    const first = deferred<{ remote: string; branch: string }>()
+    const dispose = vi.fn()
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      openVault: (selection: { remote: string; branch: string }) =>
+        selection.remote === 'owner/slow' ? first.promise : Promise.resolve(selection),
+      notesFor: () => ({
+        folder: async () => ({ folders: [], notes: [] }),
+        note: async (path: string) => ({ path, text: '' }),
+        dispose,
+      }),
+    })
+    const slow = shell.openVault({ remote: 'owner/slow', branch: 'main' })
+    const fast = shell.openVault({ remote: 'owner/fast', branch: 'main' })
+    await fast
+    first.resolve({ remote: 'owner/slow', branch: 'main' })
+    await slow
+    expect(shell.getState()).toMatchObject({ screen: 'notes', vault: { remote: 'owner/fast' } })
+    expect(dispose).not.toHaveBeenCalled()
+    shell.dispose()
+    expect(dispose).toHaveBeenCalledOnce()
+  })
+
+  it('keeps acquisition activation Notes-first and snapshots the selected branch', async () => {
+    const selection = { remote: 'owner/new', branch: 'main' }
+    let acquired: typeof selection | undefined
+    const { shell } = shellFor(
+      memoryStore('token'),
+      async () => response(async () => deviceReply),
+      {
+        listRepositories: async () => [
+          {
+            remote: selection.remote,
+            owner: { login: 'owner', kind: 'user' as const },
+            private: true,
+            defaultBranch: 'main',
+            canPush: true,
+          },
+        ],
+        listBranches: async () => ['main'],
+        acquireVault: async (value: typeof selection) => {
+          acquired = value
+          return value
+        },
+        notesFor: () => ({
+          folder: async () => ({ folders: [], notes: [] }),
+          note: async (path: string) => ({ path, text: '' }),
+        }),
+      },
+    )
+    await shell.showRepositories()
+    await shell.chooseRepository(selection.remote)
+    shell.chooseBranch('main')
+    const mutable = { ...selection }
+    const acquiring = shell.acquireVault()
+    mutable.branch = 'changed'
+    await acquiring
+    expect(acquired).toEqual(selection)
+    expect(shell.getState()).toMatchObject({ screen: 'notes', vault: selection })
+    expect(shell.getState().browser).toBeTruthy()
   })
 
   it('never opens an unsafe returned verification URL and retains the code on opener failure', async () => {
