@@ -494,9 +494,13 @@ See [agent-sessions](features/agent-sessions.md),
   references to exact in-memory URLs. A module that imports CSS waits for the stylesheet
   link to load; the browser applies nested imports and their qualifiers. CSP and the
   offline session admit only the current publication’s exact URLs for their designated
-  request classes. The host attaches the view only after module linking and the first
-  React commit. Readiness comes from the host, not a document marker or message from
-  vault code. The diagnostics lease owns `presentExecution` and `executionState` for the
+  request classes. The guest is created with logical `show: true` so runtime rendering
+  and native media-query changes can settle while it remains physically detached; this
+  does not promise a usable detached viewport. The host attaches the view only after
+  module linking, the first React commit, runtime two-animation-frame settlement and
+  `flushSync`, with current theme, bounds and currentness checked before attachment.
+  Readiness comes from the host, not a document marker or message from vault code
+  ([MDX startup](adr/0016-mdx-detached-render-startup.md)). The diagnostics lease owns `presentExecution` and `executionState` for the
   exact publication. Epochs increase across the lease; revisions order intents in one
   epoch. A hidden intent retires that epoch even during startup, and retrying an error
   takes a new epoch. The host samples current bounds and theme before attachment and
