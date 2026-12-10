@@ -1,4 +1,4 @@
-import type { EventData, Frame, ItemEventData, Page } from '@nativescript/core'
+import type { EventData, Frame, Page } from '@nativescript/core'
 import {
   $navigateTo,
   ActionBar,
@@ -429,20 +429,14 @@ export function createNotesBrowserView(navigation: Navigation) {
                     items: rows.value,
                     visibility: rows.value.length ? 'visible' : 'collapse',
                     automationText: props.collection ? 'notes-library-list' : 'notes-folder-list',
-                    onItemTap: (event: ItemEventData) => {
-                      const id = event.view.automationText
-                      const item = rows.value.find((row) => `${row.kind}-${row.path}` === id)
-                      if (item) open(item)
-                    },
                   },
                   {
                     default: ({ item }: { item: Row }) =>
-                      h('Label', {
+                      h('Button', {
                         text: props.collection ? item.path : name(item.path),
                         textWrap: true,
                         automationText: `${item.kind}-${item.path}`,
-                        accessible: true,
-                        accessibilityRole: 'button',
+                        onTap: () => open(item),
                         style: dynamicType,
                         padding: 16,
                       }),
