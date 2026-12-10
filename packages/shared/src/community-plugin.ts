@@ -66,7 +66,9 @@ export function communityPluginsSignature(files: readonly FileMeta[]): string {
       (f) =>
         f.path.startsWith(`${PLUGIN_PINS_DIR}/`) ||
         f.path === PLUGINS_FILE ||
-        f.path === PLUGINS_LOCAL_FILE,
+        f.path === PLUGINS_LOCAL_FILE ||
+        f.path === '.holi/settings/app.yaml' ||
+        f.path === '.holi/settings/app.local.yaml',
     )
     .map((f) => `${f.path}@${f.updatedAt}`)
     .join('|')

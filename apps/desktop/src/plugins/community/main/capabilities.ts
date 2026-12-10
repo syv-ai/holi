@@ -40,6 +40,7 @@ import {
   type CapabilityTable,
 } from '../../../main/plugin-api'
 import type { Checks, CheckResult } from './checks'
+import type { createCommunityAgentDelegation, AgentDelegationGrant } from './agent-delegation'
 import type { ConsentStore } from './consent'
 import {
   listReleases,
@@ -93,6 +94,7 @@ type PluginStatus =
   | 'ready'
 
 export interface PluginRow {
+  agentApproval?: AgentDelegationGrant
   /** A failed automatic guide/pin update, retained until a later successful refresh. */
   syncError?: string
   syncBackups?: string[]
@@ -137,6 +139,7 @@ export interface PluginRow {
 }
 
 export interface CommunityDeps {
+  delegation?: ReturnType<typeof createCommunityAgentDelegation>
   store: InstallStore
   consent: ConsentStore
   supervisor: Supervisor
@@ -169,7 +172,9 @@ export interface CommunityDeps {
    *  person's shell, and so the agent's commands, have. */
   searchPath?(): string
   delegation?: {
-    approval(id: string): { provider: string; token: string; approved: boolean; error?: string } | null
+    approval(
+      id: string,
+    ): { provider: string; token: string; approved: boolean; error?: string } | null
     grant(id: string, token: string): Promise<unknown>
     revoke(id: string): Promise<unknown>
   }
@@ -519,10 +524,50 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
     'community.list': cap({
       doors: ['ui'],
       params: noParams,
-      run: async (ctx) => listPlugins(ctx.root, deps),
+      run: async (ctx) => {
+        ensureContext(ctx)
+        const rows = await listPlugins(ctx.root, deps)
+        return Promise.all(
+          rows.map(async (row) => ({
+            ...row,
+            ...(row.agent && deps.delegation
+              ? { agentApproval: await deps.delegation.approval(row.id) }
+              : {}),
+          })),
+        )
+      },
     }),
 
     // Repositories matching what is typed, each read as a plugin or not.
+    'community.agentGrant': cap({
+      doors: ['ui'],
+      params: (raw: unknown) => {
+        const p = paramsObject(raw)
+        return { id: stringParam(p, 'id'), token: stringParam(p, 'token') }
+      },
+      run: async (ctx, { id, token }) => {
+        ensureContext(ctx)
+        if (!deps.delegation)
+          throw new CapabilityError('UNAVAILABLE', 'Agent delegation is unavailable')
+        await deps.delegation.grant(id, token)
+        ensureContext(ctx)
+        await deps.supervisor.stopAll((key) => key.startsWith(`${ctx.root}\0${id}\0`))
+        deps.emit(ctx.remote, 'commands', null)
+      },
+    }),
+    'community.agentRevoke': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (ctx, { id }) => {
+        ensureContext(ctx)
+        if (!deps.delegation)
+          throw new CapabilityError('UNAVAILABLE', 'Agent delegation is unavailable')
+        await deps.delegation.revoke(id)
+        ensureContext(ctx)
+        deps.emit(ctx.remote, 'commands', null)
+      },
+    }),
+
     'community.search': cap({
       doors: ['ui'],
       params: (raw: unknown) => ({ query: stringParam(paramsObject(raw), 'query') }),
