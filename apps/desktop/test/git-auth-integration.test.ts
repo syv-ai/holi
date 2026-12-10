@@ -103,9 +103,10 @@ describe('Git authentication through Holi', () => {
           GIT_CONFIG_GLOBAL: config,
           GCM_INTERACTIVE: 'never',
           GCM_CREDENTIAL_STORE: 'wincredman',
+          GCM_PROVIDER: 'generic',
           GIT_TERMINAL_PROMPT: '0',
         },
-        executionBudget: { maxBuffer: 1024 * 1024, timeout: 30_000 },
+        executionBudget: { maxBuffer: 1024 * 1024, timeout: 10_000 },
       }
       const request = (operation: 'approve' | 'fill' | 'reject') =>
         `protocol=https\nhost=${new URL(target).host}\npath=repo.git\nusername=x-access-token${operation === 'approve' ? `\npassword=${token}` : ''}\n\n`
@@ -131,19 +132,6 @@ describe('Git authentication through Holi', () => {
         expect(
           fields.get('password') === token && fields.get('username') === 'x-access-token',
         ).toBe(true)
-        await runGit(directory, ['credential', 'reject'], {
-          ...opts,
-          token: () => null,
-          input: request('reject'),
-        })
-        const hasNoPassword = await hasNoUsablePassword(() =>
-          runGit(directory!, ['credential', 'fill'], {
-            ...opts,
-            token: () => null,
-            input: request('fill'),
-          }),
-        )
-        expect(hasNoPassword).toBe(true)
       } finally {
         // Remove only this unique host/path credential, including on failed assertions.
         await runGit(directory, ['credential', 'reject'], {
@@ -161,6 +149,5 @@ describe('Git authentication through Holi', () => {
         expect(hasNoPassword).toBe(true)
       }
     },
-    120_000,
   )
 })
