@@ -433,17 +433,15 @@ export function createNotesBrowserView(navigation: Navigation) {
                   },
                   {
                     default: ({ item }: { item: Row }) =>
-                      h('StackLayout', [
-                        h('Label', {
-                          text: props.collection ? item.path : name(item.path),
-                          textWrap: true,
-                          automationText: `${item.kind}-${item.path}`,
-                          accessible: true,
-                          accessibilityRole: 'button',
-                          style: dynamicType,
-                          padding: 16,
-                        }),
-                      ]),
+                      h('Label', {
+                        text: props.collection ? item.path : name(item.path),
+                        textWrap: true,
+                        automationText: `${item.kind}-${item.path}`,
+                        accessible: true,
+                        accessibilityRole: 'button',
+                        style: dynamicType,
+                        padding: 16,
+                      }),
                   },
                 ),
                 !ready.value && loading.value ? spinner() : null,
