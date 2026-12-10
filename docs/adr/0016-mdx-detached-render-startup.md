@@ -24,16 +24,17 @@ initial React commit, theme and bounds are settled.
 Set `show: true` at `WebContentsView` creation, with the existing secure
 preferences unchanged. Keep the staged module-link, first-mount and theme/bounds
 settlement before adding the view to the window. Readiness remains the host's
-runtime two-animation-frame settlement followed by `flushSync`; native bounds
-are assigned and checked independently before attachment. This does not promise
-an initialized detached viewport: its size remains zero. `show` is intentionally
+runtime settlement through an animation frame, `flushSync`, and a second
+animation frame; native bounds are assigned and checked independently before
+attachment. This does not promise an initialized detached viewport: its size may
+remain zero. `show` is intentionally
 read by pinned Electron 43.1.0 but absent from the exposed WebPreferences
 TypeScript declarations, so the construction uses a local explicit type
 extension; this is a compatibility cost to verify against Electron upgrades.
 
 ## Consequences
 
-The guest can render and receive trusted native media-query changes while
+The guest can commit React DOM and receive trusted native media-query changes while
 physically detached, without screenshots, fake events, early attachment or extra
 privileges. Logical visibility is not physical visibility. Existing hidden and
 occluded presentation retirement, including pending startup, and native
