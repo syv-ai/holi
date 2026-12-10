@@ -178,6 +178,11 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
         forgetCheck: adapters.forgetCheck,
         drainAgents: adapters.drainAgents,
         observer: undefined as ((signal: AbortSignal) => Promise<void>) | undefined,
+        notifyMutation(): Promise<void> {
+          return attachment.refresh(async (signal) => {
+            if (!signal.aborted) await attachment.observer?.(signal)
+          })
+        },
         observeMutations(work: (signal: AbortSignal) => Promise<void>) {
           this.observer = work
         },
@@ -228,10 +233,6 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
         forgetCheck?(id: string): Promise<void>
         notifyMutation(): Promise<void>
       }
-      attachment.notifyMutation = () =>
-        attachment.refresh(async (signal) => {
-          if (!signal.aborted) await attachment.observer?.(signal)
-        })
       attached.set(root, attachment)
       return attachment
     },

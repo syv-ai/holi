@@ -171,13 +171,6 @@ export interface CommunityDeps {
    *  `toolPath()`: a Dock-launched Holi's own `PATH` lacks the folders the
    *  person's shell, and so the agent's commands, have. */
   searchPath?(): string
-  delegation?: {
-    approval(
-      id: string,
-    ): { provider: string; token: string; approved: boolean; error?: string } | null
-    grant(id: string, token: string): Promise<unknown>
-    revoke(id: string): Promise<unknown>
-  }
   drainAgents?(id: string): Promise<void>
 }
 

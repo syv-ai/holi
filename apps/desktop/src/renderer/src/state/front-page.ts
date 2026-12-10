@@ -14,7 +14,7 @@
 import { atom } from 'jotai'
 import { DAILY_FRONT_PAGE, type SettingLayers } from '@holi/shared'
 
-import { enabledPluginsAtom, folderClaimsAtom, runningPluginsAtom, surfacesAtom } from './plugins'
+import { enabledPluginsAtom, folderClaimsAtom, sidebarAppsAtom, surfacesAtom } from './plugins'
 import { folderDocumentAt } from './folder-documents'
 import { activeVaultSettingsAtom } from './settings'
 import { parseTabKey, tabForPath, tabKey } from './tab-descriptor'
@@ -67,9 +67,7 @@ const frontPageOpensAtom = atom((get): ((value: string) => boolean) => {
     ]),
   ])
   const folderClaims = get(folderClaimsAtom)
-  const apps = new Set(
-    get(runningPluginsAtom).flatMap((plugin) => (plugin.sidebarApps ?? []).map((app) => app.id)),
-  )
+  const apps = new Set(get(sidebarAppsAtom).map((app) => app.id))
   const tasks = get(enabledPluginsAtom).has('tasks')
   const vaultApps = get(surfacesAtom).has('app')
   return (value) => {

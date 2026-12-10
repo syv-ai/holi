@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createCommunityAgentDelegation } from '../main/agent-delegation'
+import type { PrivateRouteHandler } from '../../../main/plugin-api'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -15,7 +16,7 @@ describe('community agent delegation', () => {
   it('creates a grant, exposes its route, and revokes persisted access', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'community-agent-'))
     directories.push(userData)
-    let handler: ((body: string, signal: AbortSignal) => Promise<unknown>) | undefined
+    let handler: PrivateRouteHandler | undefined
     let disposed = false
     const delegation = createCommunityAgentDelegation({
       userData,

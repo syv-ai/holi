@@ -265,44 +265,38 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
     const state = await active(id)
     if (!state || closed) return { env: {}, dispose() {} }
     const owner = ownerFor(id, state.fingerprint, state.nonce)
-    const route = deps.privateRoute(
-      `/community/${randomUUID()}`,
-      async (body, _signal): ReturnType<PrivateRouteHandler> => {
-        const reply = (status: number, value: unknown) => ({
-          status,
-          body: JSON.stringify(value),
-          contentType: 'application/json',
-        })
+    const route = deps.privateRoute(`/community/${randomUUID()}`, async (body, _signal) => {
+      const reply = (status: number, value: unknown) => ({
+        status,
+        body: JSON.stringify(value),
+        contentType: 'application/json',
+      })
+      try {
+        const valid = await active(id)
+        if (valid !== state) return reply(403, { error: 'Community agent access is revoked.' })
+        let request: unknown
         try {
-          const valid = await active(id)
-          if (valid !== state) return reply(403, { error: 'Community agent access is revoked.' })
-          let request: unknown
-          try {
-            request = JSON.parse(body)
-          } catch {
-            return reply(400, { error: 'Invalid community agent request.' })
-          }
-          if (!request || typeof request !== 'object' || Array.isArray(request))
-            return reply(400, { error: 'Invalid community agent request.' })
-          const input = request as Record<string, unknown>
-          if (
-            input.method === 'start' &&
-            typeof input.prompt === 'string' &&
-            (input.name === undefined || typeof input.name === 'string')
-          )
-            return reply(
-              200,
-              await runs.start(owner, input.prompt, input.name as string | undefined),
-            )
-          if (input.method === 'list') return reply(200, await runs.list(owner))
-          if (input.method === 'stop' && typeof input.id === 'string')
-            return reply(200, await runs.stop(owner, input.id))
+          request = JSON.parse(body)
+        } catch {
           return reply(400, { error: 'Invalid community agent request.' })
-        } catch (error) {
-          return reply(403, { error: error instanceof Error ? error.message : String(error) })
         }
-      },
-    )
+        if (!request || typeof request !== 'object' || Array.isArray(request))
+          return reply(400, { error: 'Invalid community agent request.' })
+        const input = request as Record<string, unknown>
+        if (
+          input.method === 'start' &&
+          typeof input.prompt === 'string' &&
+          (input.name === undefined || typeof input.name === 'string')
+        )
+          return reply(200, await runs.start(owner, input.prompt, input.name as string | undefined))
+        if (input.method === 'list') return reply(200, await runs.list(owner))
+        if (input.method === 'stop' && typeof input.id === 'string')
+          return reply(200, await runs.stop(owner, input.id))
+        return reply(400, { error: 'Invalid community agent request.' })
+      } catch (error) {
+        return reply(403, { error: error instanceof Error ? error.message : String(error) })
+      }
+    })
     state.routes.add(route)
     let disposed = false
     return {

@@ -16,7 +16,7 @@ import { MailShell } from './mail/mail-shell'
 import { mailAttentionChanged, mailUnreadAtom, startMailAttention } from './mail-attention-state'
 import { requestMailNavigationAtom } from './mail-navigation'
 
-export const googleRenderer: RendererPlugin = {
+export const googleRenderer = {
   info: GOOGLE_INFO,
   events: {
     [MAIL_ATTENTION_EVENT]: mailAttentionChanged,
@@ -75,4 +75,4 @@ export const googleRenderer: RendererPlugin = {
       Component: CalendarSettingsSection,
     },
   ],
-}
+} satisfies RendererPlugin
