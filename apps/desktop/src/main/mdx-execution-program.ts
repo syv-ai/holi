@@ -8,6 +8,7 @@ type PublishedResource = { bytes: Buffer; mime: string; requestClass: RequestCla
 export interface MdxExecutionProgram {
   bootstrap: string
   documentUrl: string
+  linkExpression: string
   launchExpression: string
   resources: ReadonlyMap<string, PublishedResource>
   csp: string
@@ -164,6 +165,7 @@ export function createMdxExecutionProgram(
     launcherUrl,
     Buffer.from(`import { mount } from 'holi:runtime';
 import Graph from ${scriptJson(entry.url)};
+export const link = () => Graph;
 export const launch = (root) => mount(Graph, root);`),
   )
   const importMap = scriptJson({ imports: { 'holi:runtime': runtimeUrl }, scopes })
@@ -174,13 +176,17 @@ export const launch = (root) => mount(Graph, root);`),
       .join(' ') || "'none'"
   const csp = `sandbox allow-scripts; default-src 'none'; script-src 'sha256-${importMapHash}' ${sourceList('script')}; style-src ${sourceList('stylesheet')}; img-src ${sourceList('image')}; media-src ${sourceList('media')}; font-src ${sourceList('font')}; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'`
   const bootstrap = `<!doctype html><html><head><meta charset="utf-8"><script type="importmap">${importMap}</script></head><body><div id="root"></div></body></html>`
-  const launchExpression = `(async () => {
+  const linkExpression = `(async () => {
     if (location.href !== ${scriptJson(documentUrl)} || self.origin !== 'null' ||
         typeof RTCPeerConnection !== 'undefined' || typeof webkitRTCPeerConnection !== 'undefined') return false;
+    const { link } = await import(${scriptJson(launcherUrl)});
+    return typeof link() === 'function';
+  })()`
+  const launchExpression = `(async () => {
     const root = document.getElementById('root');
     if (!root) return false;
     const { launch } = await import(${scriptJson(launcherUrl)});
     return launch(root);
   })()`
-  return { bootstrap, documentUrl, launchExpression, resources, csp }
+  return { bootstrap, documentUrl, linkExpression, launchExpression, resources, csp }
 }
