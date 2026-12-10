@@ -405,6 +405,12 @@ export interface SidebarApp {
   visible?: Atom<boolean>
   /** A current unread count for its sidebar badge; null hides it. */
   unreadAtom?: Atom<number | null>
+  /**
+   * The shell's sidebar while this app is in front: `own`, the app draws
+   * its column there (`SidebarPortal`); `collapsed`, the sidebar folds away
+   * and gives the app the room. Unset, the files stay.
+   */
+  sidebar?: 'own' | 'collapsed'
 }
 
 /**

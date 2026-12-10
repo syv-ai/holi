@@ -15,7 +15,7 @@ A vault's settings are YAML files it carries itself, in two pairs. `.holi/settin
 | `editorFont`                          | committed     | no             | `serif`                      |
 | `spaceAsksAgent`                      | local         | no             | `true`                       |
 | `gridArcade`                          | local         | no             | `true`                       |
-| `foldSidebarForApps`                  | local         | no             | `false`                      |
+| `navigationRail`                      | local         | no             | `true`                       |
 | `autoUpdateSkills`                    | committed     | no             | `false`                      |
 | `agentProvider`                       | local         | no             | `claude`                     |
 | `frontPage`                           | either        | no             | none (a New tab)             |

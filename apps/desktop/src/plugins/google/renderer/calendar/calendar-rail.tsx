@@ -48,6 +48,7 @@ export function CalendarRail({
   onToggleCalendar,
   onOpenOccurrence,
   className,
+  withHeader = true,
 }: {
   date: Date
   onDateChange: (date: Date) => void
@@ -57,6 +58,8 @@ export function CalendarRail({
   loading: boolean
   displayed: boolean
   onToggleCalendar: (id: string, enabled: boolean) => void
+  /** Off where the shell's sidebar header holds `CalendarRailHeader`. */
+  withHeader?: boolean
   onOpenOccurrence: (
     occurrence: EventCalendarOccurrence<GoogleEventData>,
     event: React.MouseEvent<HTMLButtonElement>,
@@ -122,13 +125,22 @@ export function CalendarRail({
       {/* The calendars picker lives in the rail header so the day sheet below
           keeps the vertical room. Same component the toolbar hosts below lg,
           so there is one calendars menu in the view, not two. */}
-      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Calendars</h2>
-        <CalendarsMenu calendars={calendars} onToggle={onToggleCalendar} displayed={displayed} />
-      </div>
+      {withHeader ? (
+        <div className="flex h-14 shrink-0 items-center border-b px-3">
+          <CalendarRailHeader
+            calendars={calendars}
+            onToggle={onToggleCalendar}
+            displayed={displayed}
+          />
+        </div>
+      ) : null}
       {/* The month picker is fixed chrome: it drives the view's date, so it
           must stay reachable while the day sheet beneath it scrolls. */}
-      <div className="shrink-0 px-3 pt-2 pb-1">
+      {/* Seven days need 13rem with the picker's padding: a narrower sidebar
+          gives up the side padding first, then a little of each day. Past
+          that (large text in the narrowest sidebar) the month scrolls
+          sideways rather than cut a day off. */}
+      <div className="@container/month shrink-0 overflow-x-auto px-1 pt-2 pb-1 @[15rem]/month:px-3">
         {/* Paging it only browses (the grid stays put); selecting a day is the
             one write to the view's date. Never key this on the month -
             remounting DayPicker drops keyboard focus. */}
@@ -141,6 +153,7 @@ export function CalendarRail({
           onSelect={(next) => next && onDateChange(next)}
           weekStartsOn={WEEK_STARTS_ON}
           buttonVariant="ghost"
+          size="fit"
           className="w-full bg-transparent"
           components={{
             DayButton: ({
@@ -321,5 +334,23 @@ function DaySheetRows({
         )
       })}
     </>
+  )
+}
+
+/** The rail's header: its title and the calendars picker. */
+export function CalendarRailHeader({
+  calendars,
+  onToggle,
+  displayed,
+}: {
+  calendars: CalendarChoice[]
+  onToggle: (id: string, enabled: boolean) => void
+  displayed: boolean
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-2 ps-1">
+      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Calendars</h2>
+      <CalendarsMenu calendars={calendars} onToggle={onToggle} displayed={displayed} />
+    </div>
   )
 }

@@ -82,6 +82,7 @@ export { openTabAtom } from '@/state/shell-tabs'
 // A sidebar row drags as the tab it opens (docs/features/tabs-panes.md, Drag targets).
 export { useTabDrag } from '@/features/shell/use-tab-drag'
 export { StatusBarItem } from '@/features/status-bar/status-bar'
+export { SidebarPortal, useSidebarHosted } from '@/features/sidebar/sidebar-hosts'
 export { /** @public */ type TabDescriptor } from '@/state/tab-descriptor'
 export { /** @public */ arcadeCastAtom, /** @public */ gridArcadeAtom } from '@/state/grid-arcade'
 export {

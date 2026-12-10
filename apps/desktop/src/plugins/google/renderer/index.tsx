@@ -42,6 +42,7 @@ export const googleRenderer: RendererPlugin = {
       keepMounted: true,
       visible: googleConnectedAtom,
       unreadAtom: mailUnreadAtom,
+      sidebar: 'own',
     },
     {
       id: 'calendar',
@@ -51,6 +52,7 @@ export const googleRenderer: RendererPlugin = {
       render: CalendarView,
       keepMounted: true,
       visible: googleConnectedAtom,
+      sidebar: 'own',
     },
   ],
   settingsSections: [

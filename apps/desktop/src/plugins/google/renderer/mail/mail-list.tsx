@@ -286,11 +286,17 @@ function MailItem({
         </div>
 
         {/* Preview, with Gmail's tab and the person's own labels at its end:
-            one line a badge's height, so every card is as tall as the next. */}
+            one line a badge's height, so every card is as tall as the next.
+            Gmail's tab is always whole, however narrow the column: the
+            preview gives way first; the labels share at most half the row. */}
         <div className="flex h-5 min-w-0 items-center gap-2">
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
-          <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden">
-            {chip !== null && <Badge variant={chip.variant}>{chip.label}</Badge>}
+          {chip !== null && (
+            <Badge variant={chip.variant} className="shrink-0">
+              {chip.label}
+            </Badge>
+          )}
+          <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden empty:hidden">
             {thread.detailsPending ? (
               <Skeleton
                 variant="shimmer"
@@ -400,8 +406,9 @@ function ListMessage({
 
 interface MailListProps {
   mail: MailState
-  /** The account menu, full width at the top of the column. */
-  account: ReactNode
+  /** The account menu, full width at the top of the column; left out where
+   *  the shell's sidebar header holds it. */
+  account?: ReactNode
   /** Switch mailbox from the mailbox menu. */
   onSelectFolder: (folder: MailFolder) => void
   /** Change inbox/unread/starred state in one navigation transaction. */
@@ -692,10 +699,15 @@ export function MailList({
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       {/* ── Account ── */}
-      <div className="border-border shrink-0 border-b p-2">{account}</div>
+      {account === undefined ? null : (
+        <div className="border-border flex h-(--header-height) shrink-0 items-center border-b px-2">
+          <div className="min-w-0 flex-1">{account}</div>
+        </div>
+      )}
 
-      {/* ── Header: the mailbox is the title's menu ── */}
-      <div className="border-border flex h-(--header-height) shrink-0 items-center justify-between border-b px-3">
+      {/* ── Header: the mailbox is the title's menu. In a narrow column the
+          tools wrap under it rather than run over it. ── */}
+      <div className="border-border flex min-h-(--header-height) shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <DropdownMenu key={`mailbox-${visible ? 'visible' : 'hidden'}`}>
             <DropdownMenuTrigger asChild>
@@ -734,7 +746,7 @@ export function MailList({
         </div>
 
         {/* Header tools */}
-        <div className="flex items-center gap-0.5">
+        <div className="ms-auto flex shrink-0 items-center gap-0.5">
           {inbox && <CatchUpButton control={catchUp} visible={visible} />}
           {/* Search: Gmail's own grammar, in a field that opens below */}
           <Tooltip>

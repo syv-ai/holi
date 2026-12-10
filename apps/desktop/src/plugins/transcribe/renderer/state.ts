@@ -57,6 +57,13 @@ export const profilesAtom = atom<readonly MeetingProfile[] | null>(null)
  *  until main answers. Never the key. */
 export const speechKeyAtom = atom<SpeechKeyStatus | null>(null)
 
+/** Which audio the next Record takes, as the header's toggles and the
+ *  sidebar's Record both read it. */
+export const recordSourcesAtom = atom<readonly ('microphone' | 'system')[]>([
+  'microphone',
+  'system',
+])
+
 const pickedProfileAtom = atom<string | null>(null)
 
 /** The profile the next Record uses: the one picked, else the first. */

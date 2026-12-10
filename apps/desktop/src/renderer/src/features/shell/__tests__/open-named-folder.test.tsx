@@ -112,19 +112,29 @@ vi.mock('motion-panels/react', () => ({
 // The sidebar is the Files tree alone, given the shell's own open and move.
 vi.mock('@/features/sidebar/app-sidebar', async () => {
   const { FilesSection } = await import('@/features/sidebar/files-section')
+  const { SettingsNavBody, SettingsNavHeader } = await import('@/features/settings/settings-nav')
   return {
     AppSidebar: ({
       collapsed,
       activeId,
       onOpen,
       onMoved,
+      front,
+      onLeaveSettings,
     }: {
       collapsed?: boolean
       activeId: string | null
       onOpen: (id: string) => void
       onMoved: (moves: Move[]) => void
+      front?: string
+      onLeaveSettings?: () => void
     }) =>
-      collapsed ? null : (
+      collapsed ? null : front === 'settings' ? (
+        <>
+          <SettingsNavHeader onBack={onLeaveSettings ?? (() => {})} />
+          <SettingsNavBody />
+        </>
+      ) : (
         <FilesSection
           activeId={activeId}
           onOpen={onOpen}

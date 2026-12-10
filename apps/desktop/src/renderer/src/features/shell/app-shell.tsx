@@ -1,7 +1,7 @@
 import { advanceNavigationEpochAtom } from '@/state/navigation'
 // Adapted from ReUI's app-shell-21 block (`npx shadcn@latest view @reui/app-shell-21` shows the published source).
 import { SCRATCHPAD_PATH, VAULT_SETTING_DEFAULTS } from '@holi/shared'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
 import { BufferWriteError } from '@/lib/buffer-registry'
@@ -18,7 +18,6 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { SettingsNav } from '@/features/settings/settings-nav'
 import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
 import { appModeAtom } from '@/state/app-mode'
@@ -80,7 +79,10 @@ import { ShortcutsDialog } from '@/features/command-menu/shortcuts-dialog'
 import { BottomPanel } from '@/features/bottom-panel/bottom-panel'
 import { StatusBar } from '@/features/status-bar/status-bar'
 import { AppSidebar } from '@/features/sidebar/app-sidebar'
+import { NavigationRail } from '@/features/sidebar/navigation-rail'
 import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
+import { SidebarHostsProvider } from '@/features/sidebar/sidebar-hosts'
+import { FILES, sidebarFront } from '@/features/sidebar/sidebar-front'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
 import { HostHintLayer } from './host-hint-layer'
@@ -104,6 +106,7 @@ import { useSettingsTab } from './use-settings-tab'
 import { useShellRequests } from './use-shell-requests'
 import { useShellShortcuts } from './use-shell-shortcuts'
 import { useFrontPage } from './use-front-page'
+import { navigationRailAtom } from '@/state/navigation-rail'
 
 /** Split tabs: the view slot of an empty strip, which shows the New tab's
  *  view. No tab key reads this way (`holi:` keys name a known kind). */
@@ -177,8 +180,23 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const pressX = useRef<number | null>(null)
   const apps = useSidebarApps()
   /** The app in front (Mail, Calendar): the focused pane's tab, when it is
-   *  one. An app folds the files sidebar to its rail while it is in front. */
+   *  one. */
   const app = activeTab?.kind === 'app' ? activeTab.id : null
+  /** The sidebar in front: the files, Settings' pages, the vault apps, or
+   *  the app's own; and whether the app in front asks for the room instead
+   *  (`SidebarApp.sidebar`). Revealing a folder shows the files whatever is
+   *  in front; on a phone the apps keep their columns in their views. */
+  const front = showFilesForReveal
+    ? { id: FILES, collapse: false }
+    : sidebarFront(activeTab, isMobile ? [] : apps)
+  const ownApps = useMemo(
+    () => apps.filter((entry) => entry.sidebar === 'own').map((entry) => entry.id),
+    [apps],
+  )
+  /** The destinations in a rail of their own before the sidebar, which then
+   *  folds to nothing rather than to a rail (`navigationRail`). */
+  const navigationRail = useAtomValue(navigationRailAtom) && !isMobile
+  const railWidth = navigationRail ? RAIL_WIDTH : 0
   const {
     sidebarOpen,
     sidebarWidth,
@@ -192,7 +210,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     showSidebar,
     onPanelResize,
     onLayoutChanged,
-  } = useSidebarFold(app)
+  } = useSidebarFold(front.collapse ? app : null, railWidth)
   /** Kept for plugins that still report their navigation preference. */
   const setSection = useSetAtom(appModeAtom)
   const running = useAtomValue(runningPluginsAtom)
@@ -418,30 +436,32 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     toggleFiles: toggleSidebar,
     showFiles,
     openApp,
+    openFrontPage: () => openFrontPage(false),
     setSearchOpen,
   })
   /** Settings in front: its nav takes the sidebar's place. */
   const settingsActive = activeTab?.kind === 'settings'
 
   /** In the sheet the header button closes it; on desktop it collapses the panel. */
-  const sidebar =
-    settingsActive && !showFilesForReveal ? (
-      <SettingsNav onBack={leaveSettings} />
-    ) : (
-      <AppSidebar
-        collapsed={false}
-        onToggle={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
-        onOpenSearch={() => setSearchOpen(true)}
-        activeId={focusedKey}
-        onOpen={openTabKey}
-        onMoved={retargetTabs}
-        onNewDocument={newDocument}
-        onAddVault={onAddVault}
-        activeApp={app}
-        onOpenApp={openApp}
-        onOpenFrontPage={openFrontPage}
-      />
-    )
+  const sidebar = (
+    <AppSidebar
+      collapsed={false}
+      navigation={navigationRail ? 'rail' : 'foot'}
+      onToggle={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
+      onOpenSearch={() => setSearchOpen(true)}
+      activeId={focusedKey}
+      onOpen={openTabKey}
+      onMoved={retargetTabs}
+      onNewDocument={newDocument}
+      onAddVault={onAddVault}
+      activeApp={app}
+      onOpenApp={openApp}
+      onOpenFrontPage={openFrontPage}
+      front={front.id}
+      ownApps={isMobile ? [] : ownApps}
+      onLeaveSettings={leaveSettings}
+    />
+  )
 
   const rail = (
     <AppSidebar
@@ -638,131 +658,160 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onOpenChange={toggleSidebar}
       className="bg-background text-foreground h-svh min-h-0 w-full"
     >
-      {retained.content}
-      {isMobile ? (
-        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          {/* The brand bar is global chrome and the header below is this
+      <SidebarHostsProvider hosted={!isMobile}>
+        {retained.content}
+        {isMobile ? (
+          <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+            {/* The brand bar is global chrome and the header below is this
                 chat's toolbar, so both stay pinned while the column scrolls. */}
-          <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
-            <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
-            {main}
-          </div>
-          {/* No stock close button: it would sit on the sidebar's Search
-                  button, and the sidebar header carries Close chats instead. */}
-          <SheetContent side="left" showCloseButton={false} className="w-72">
-            <SheetHeader className="sr-only">
-              <SheetTitle>Chats</SheetTitle>
-              <SheetDescription>Switch between your conversations.</SheetDescription>
-            </SheetHeader>
-            {sidebar}
-          </SheetContent>
-        </Sheet>
-      ) : (
-        <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-          <TitleBar
-            sidebarOpen={sidebarOpen}
-            sidebarWidth={sidebarWidth}
-            leadRef={leadRef}
-            onToggleSidebar={toggleSidebar}
-          >
-            {header}
-          </TitleBar>
-          <ResizablePanelGroup
-            orientation="horizontal"
-            animateFirst={animate}
-            onLayoutChanged={onLayoutChanged}
-            className="group/panels min-h-0 flex-1"
-          >
-            {/* One mounted panel that animates between rail and full width, the
-                way the shadcn sidebar transitions. */}
-            <ResizablePanel
-              panelRef={sidebarPanel}
-              defaultSize={defaultWidth}
-              minSize={SIDEBAR_MIN_WIDTH}
-              maxSize={SIDEBAR_MAX_WIDTH}
-              collapsible
-              collapsedSize={48}
-              groupResizeBehavior="preserve-pixel-size"
-              onResize={onPanelResize}
-              className="min-h-0"
-            >
-              <div
-                ref={fadeRef}
-                data-state={sidebarOpen ? 'open' : 'collapsed'}
-                className="group/fade relative h-full overflow-hidden"
-              >
-                <div
-                  ref={pinRef}
-                  inert={!sidebarOpen}
-                  style={{ '--sidebar-pin': `${sidebarWidth}px` } as CSSProperties}
-                  className="motion-respond h-full w-(--sidebar-pin) group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
-                >
-                  {sidebar}
-                </div>
-                <div
-                  inert={sidebarOpen}
-                  className="pointer-events-none absolute inset-y-0 start-0 w-12 opacity-0 motion-respond group-data-[state=collapsed]/fade:pointer-events-auto group-data-[state=collapsed]/fade:opacity-100"
-                >
-                  {rail}
-                </div>
-              </div>
-            </ResizablePanel>
-
-            {/* One hairline divider: drag resizes, a still click toggles. */}
-            <ResizableHandle
-              withHandle
-              data-shell-divider=""
-              title="Drag to resize. Click to collapse."
-              onPointerDown={(event) => {
-                pressX.current = event.clientX
-              }}
-              onClick={(event) => {
-                const moved = Math.abs(event.clientX - (pressX.current ?? 0))
-                if (moved > 4) return
-                toggleSidebar()
-              }}
-              variant="grip"
-            />
-
-            <ResizablePanel minSize={360} className="min-h-0">
+            <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+              <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
               {main}
-            </ResizablePanel>
-          </ResizablePanelGroup>
-        </div>
-      )}
+            </div>
+            {/* No stock close button: it would sit on the sidebar's Search
+                  button, and the sidebar header carries Close chats instead. */}
+            <SheetContent side="left" showCloseButton={false} className="w-72">
+              <SheetHeader className="sr-only">
+                <SheetTitle>Chats</SheetTitle>
+                <SheetDescription>Switch between your conversations.</SheetDescription>
+              </SheetHeader>
+              {sidebar}
+            </SheetContent>
+          </Sheet>
+        ) : (
+          <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
+            <TitleBar
+              sidebarOpen={sidebarOpen}
+              sidebarWidth={sidebarWidth + railWidth}
+              leadRef={leadRef}
+              onToggleSidebar={toggleSidebar}
+            >
+              {header}
+            </TitleBar>
+            <div className="flex min-h-0 flex-1">
+              {/* The navigation rail: always there, outside the panels so their
+              sizes stay the sidebar's and the view's. Its edge is drawn while
+              the sidebar is open; folded, the resize handle is the edge. */}
+              {navigationRail ? (
+                <div
+                  data-state={sidebarOpen ? 'open' : 'collapsed'}
+                  className="data-[state=open]:border-e h-full w-12 shrink-0"
+                >
+                  <NavigationRail
+                    activeId={focusedKey}
+                    activeApp={app}
+                    onOpen={openTabKey}
+                    onOpenApp={openApp}
+                    onOpenSearch={() => setSearchOpen(true)}
+                    onOpenFrontPage={openFrontPage}
+                  />
+                </div>
+              ) : null}
+              <ResizablePanelGroup
+                orientation="horizontal"
+                animateFirst={animate}
+                onLayoutChanged={onLayoutChanged}
+                className="group/panels min-h-0 min-w-0 flex-1"
+              >
+                {/* One mounted panel that animates between rail and full width, the
+                way the shadcn sidebar transitions. */}
+                <ResizablePanel
+                  panelRef={sidebarPanel}
+                  defaultSize={defaultWidth}
+                  minSize={SIDEBAR_MIN_WIDTH}
+                  maxSize={SIDEBAR_MAX_WIDTH}
+                  collapsible
+                  collapsedSize={navigationRail ? 0 : RAIL_WIDTH}
+                  groupResizeBehavior="preserve-pixel-size"
+                  onResize={onPanelResize}
+                  className="min-h-0"
+                >
+                  <div
+                    ref={fadeRef}
+                    data-state={sidebarOpen ? 'open' : 'collapsed'}
+                    className="group/fade relative h-full overflow-hidden"
+                  >
+                    <div
+                      ref={pinRef}
+                      inert={!sidebarOpen}
+                      style={{ '--sidebar-pin': `${sidebarWidth}px` } as CSSProperties}
+                      className="motion-respond h-full w-(--sidebar-pin) group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
+                    >
+                      {sidebar}
+                    </div>
+                    {navigationRail ? null : (
+                      <div
+                        inert={sidebarOpen}
+                        className="pointer-events-none absolute inset-y-0 start-0 w-12 opacity-0 motion-respond group-data-[state=collapsed]/fade:pointer-events-auto group-data-[state=collapsed]/fade:opacity-100"
+                      >
+                        {rail}
+                      </div>
+                    )}
+                  </div>
+                </ResizablePanel>
 
-      <CommandMenu
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        onOpen={(id, beside) =>
-          beside ? setWs((w) => openInSplit(w, keyFor(id))) : openTabKey(id)
-        }
-        onAddVault={onAddVault}
-        onOpenScratchpad={openScratchpad}
-      />
-      <ShortcutsDialog />
-      <ConfirmDialog
-        open={pendingClose !== null && pendingClose.remote === remote}
-        onOpenChange={(open) => {
-          if (!open) setPendingClose(null)
-        }}
-        title={
-          presentedClose?.request.kind === 'entry' ? 'Close split tab?' : 'Close tabs with splits?'
-        }
-        description={
-          presentedClose?.request.kind === 'entry'
-            ? 'This tab contains multiple views. Closing it will close every view in the split.'
-            : 'This will close tab entries containing multiple views, including every view in each split.'
-        }
-        confirmLabel={presentedClose?.request.kind === 'entry' ? 'Close tab' : 'Close tabs'}
-        confirmVariant="secondary"
-        onConfirm={confirmPendingClose}
-      />
-      <DialogHost />
-      <HostHintLayer scopeKey={`${remote}:${ws.active}:${focusedKey}`} />
+                {/* One hairline divider: drag resizes, a still click toggles. */}
+                <ResizableHandle
+                  withHandle
+                  data-shell-divider=""
+                  title="Drag to resize. Click to collapse."
+                  onPointerDown={(event) => {
+                    pressX.current = event.clientX
+                  }}
+                  onClick={(event) => {
+                    const moved = Math.abs(event.clientX - (pressX.current ?? 0))
+                    if (moved > 4) return
+                    toggleSidebar()
+                  }}
+                  variant="grip"
+                />
+
+                <ResizablePanel minSize={360} className="min-h-0">
+                  {main}
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </div>
+          </div>
+        )}
+
+        <CommandMenu
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          onOpen={(id, beside) =>
+            beside ? setWs((w) => openInSplit(w, keyFor(id))) : openTabKey(id)
+          }
+          onAddVault={onAddVault}
+          onOpenScratchpad={openScratchpad}
+        />
+        <ShortcutsDialog />
+        <ConfirmDialog
+          open={pendingClose !== null && pendingClose.remote === remote}
+          onOpenChange={(open) => {
+            if (!open) setPendingClose(null)
+          }}
+          title={
+            presentedClose?.request.kind === 'entry'
+              ? 'Close split tab?'
+              : 'Close tabs with splits?'
+          }
+          description={
+            presentedClose?.request.kind === 'entry'
+              ? 'This tab contains multiple views. Closing it will close every view in the split.'
+              : 'This will close tab entries containing multiple views, including every view in each split.'
+          }
+          confirmLabel={presentedClose?.request.kind === 'entry' ? 'Close tab' : 'Close tabs'}
+          confirmVariant="secondary"
+          onConfirm={confirmPendingClose}
+        />
+        <DialogHost />
+        <HostHintLayer scopeKey={`${remote}:${ws.active}:${focusedKey}`} />
+      </SidebarHostsProvider>
     </SidebarProvider>
   )
 }
+
+/** The rail's width: the folded sidebar's, or the navigation rail's. */
+const RAIL_WIDTH = 48
 
 /** Admission belongs to each mounted view, not the whole vault: recovery must
  * retain dirty editors without admitting a newly selected plugin surface.

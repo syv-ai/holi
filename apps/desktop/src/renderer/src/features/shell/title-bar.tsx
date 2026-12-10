@@ -47,7 +47,10 @@ export function TitleBar({
   const itemVisible = useAtomValue(titleBarItem?.visible ?? hiddenTitleBarItem)
   const TitleBarItem = itemVisible ? titleBarItem?.Component : undefined
   return (
-    <header data-slot="app-chrome" className="app-drag bg-sidebar flex h-11 shrink-0 items-center">
+    <header
+      data-slot="app-chrome"
+      className="app-drag bg-sidebar flex h-11 shrink-0 items-center border-b"
+    >
       <div
         ref={leadRef}
         data-window-band="lights"

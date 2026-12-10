@@ -75,8 +75,13 @@ gets after that (the meeting, the capture) is let go as it arrives. Meetings is 
 sidebar's apps, after Mail and Calendar (the plugin's `sidebarApps`), and is also reached from ⌘K:
 **Meetings** under Go to, or **Start meeting**, which also starts recording with the picked profile
 (the Default without one); and from the vault's tree (**Files**, below). The app and the status
-bar's timer open the same tab, which folds the files sidebar as Mail does; a meeting folder from
-the tree is a tab of its own.
+bar's timer open the same tab. While it is in front the shell's sidebar is Meetings' own
+(`meetings-sidebar.tsx`): Record, or Stop with the time, in its header, starting with the profile
+and audio the view's header picked (`recordSourcesAtom`); in its body what is still under way
+(recording, finishing, failed), then the history by Today, This week and Earlier
+(`groupMeetings`). The view shows the picked meeting under the recording header. A meeting folder
+from the tree is a tab of its own, and a Meetings list opened as a surface tab keeps its list in
+the view.
 
 **Transcription** happens in main, per chunk. The WAV is written to
 `userData/meetings/<id>/chunk-<n>.wav` before anything else, so a crash or a failed upload loses no

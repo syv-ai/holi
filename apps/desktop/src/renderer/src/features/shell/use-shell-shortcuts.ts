@@ -5,11 +5,11 @@ import { toast } from 'sonner'
 import type { SidebarApp } from '@/plugin-api'
 import { newAgentSessionAtom, showAgentsOverviewAtom } from '@/state/agents-slots'
 import { ensureTodaysDailyAtom } from '@/state/daily'
-import { runningPluginsAtom } from '@/state/plugins'
+import { runningPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { shortcutsDialogOpenAtom } from '@/state/shortcuts'
 import { appModeAtom } from '@/state/app-mode'
-import { BOARD_KEY, isAgentTab, parseTabKey } from '@/state/tab-descriptor'
+import { APPS_KEY, BOARD_KEY, isAgentTab, parseTabKey } from '@/state/tab-descriptor'
 
 /** What the shell can do, for its keys (`lib/shortcuts.ts`). */
 export interface ShellActions {
@@ -43,6 +43,8 @@ export interface ShellActions {
   /** Bring the files sidebar out: leave any app, expand the rail. */
   showFiles: () => void
   openApp: (id: string) => void
+  /** The vault's front page, forward or where it is open (`useFrontPage`). */
+  openFrontPage?: () => void
   setSearchOpen: (update: (open: boolean) => boolean) => void
 }
 
@@ -66,6 +68,7 @@ export function useShellShortcuts(shell: ShellActions): void {
     [shell.apps],
   )
   const listed = useAtomValue(listedAtom)
+  const appsOn = useAtomValue(surfacesAtom).has('app')
 
   const { tabIds, activeTabId } = shell
   const activeTab = activeTabId === null ? null : parseTabKey(activeTabId)
@@ -103,6 +106,8 @@ export function useShellShortcuts(shell: ShellActions): void {
         }
       : undefined,
     'board.open': () => shell.open(BOARD_KEY),
+    'frontPage.open': shell.openFrontPage,
+    'apps.open': appsOn ? () => shell.open(APPS_KEY) : undefined,
     // ⌃Tab and ⌃⇧Tab are the tab switcher's (`tab-switcher.tsx`).
     // ⌘9 is the last tab, as in a browser.
     'tab.goto': (index) => {
@@ -144,5 +149,6 @@ export function useShellShortcuts(shell: ShellActions): void {
     'session.new': hasAgents ? () => void newAgentSession() : undefined,
     'app.mail': app('mail'),
     'app.calendar': app('calendar'),
+    'app.meetings': app('meetings'),
   })
 }

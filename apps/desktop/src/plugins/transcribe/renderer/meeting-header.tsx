@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useNow } from '@/plugin-api'
+import { useNow, useSidebarHosted } from '@/plugin-api'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -62,6 +62,7 @@ import { SpeechKeyDialog, SpeechKeyNotice } from './speech-key'
 import {
   meetingStatesAtom,
   profilesAtom,
+  recordSourcesAtom,
   selectedProfileIdAtom,
   shownMeetingIdAtom,
   speechKeyAtom,
@@ -117,6 +118,8 @@ export function MeetingHeader({
   const clearError = useSetAtom(clearRecorderErrorAtom)
   const [shown, setShown] = useAtom(shownMeetingIdAtom)
   const states = useAtomValue(meetingStatesAtom)
+  /** The shell's sidebar lists the meetings: there is no list to go back to. */
+  const hosted = useSidebarHosted()
   const recording = rec.meetingId === null ? undefined : states[rec.meetingId]
   // The meeting the person is looking at, else the one recording.
   const looked = meetingId ?? (path === undefined ? shown : null)
@@ -125,7 +128,7 @@ export function MeetingHeader({
   const [title, setTitle] = useState(() =>
     path === undefined ? '' : meetingName(path).replace(/^\d{4}-\d{2}-\d{2} /, ''),
   )
-  const [sources, setSources] = useState<Source[]>(['microphone', 'system'])
+  const [sources, setSources] = useAtom(recordSourcesAtom)
   const [editing, setEditing] = useState<'new' | 'edit' | null>(null)
   const [keyOpen, setKeyOpen] = useState(false)
   const [profileSelectOpen, setProfileSelectOpen] = useState(false)
@@ -142,7 +145,7 @@ export function MeetingHeader({
   const system = sources.includes('system')
   const canRecord = sources.length > 0
   // While it records, what is: a source the system refused is not shown on.
-  const shownSources: Source[] =
+  const shownSources: readonly Source[] =
     busy && rec.sources !== null
       ? SOURCES.map((s) => s.value).filter((v) => rec.sources![v])
       : sources
@@ -154,7 +157,7 @@ export function MeetingHeader({
   return (
     <div className="flex shrink-0 flex-col gap-2 border-b border-divider px-4 py-2">
       <div className="flex min-w-0 items-center gap-2">
-        {shown !== null && path === undefined && (
+        {shown !== null && path === undefined && !hosted && (
           <IconButton label="All meetings" onClick={() => setShown(null)}>
             <ArrowLeft aria-hidden />
           </IconButton>
@@ -222,7 +225,7 @@ export function MeetingHeader({
           size="sm"
           spacing={0}
           aria-label="Audio to record"
-          value={shownSources}
+          value={[...shownSources]}
           disabled={busy}
           onValueChange={(v) => setSources(v as Source[])}
           className="shrink-0"

@@ -210,7 +210,9 @@ export interface ResolvedAppSettings {
   /** The Holis' game plays behind the empty view (a New tab). */
   gridArcade: boolean
   /** An app in front folds the files sidebar to its rail. */
-  foldSidebarForApps: boolean
+  /** Front page, the apps and the profile sit in a rail beside the sidebar
+   *  rather than at its foot. */
+  navigationRail: boolean
   /** Warn before closing an entry that contains a split view. */
   confirmCloseSplitTabs: boolean
   /** What the vault opens on, the vault's and this machine's apart. */
@@ -492,7 +494,7 @@ export type VaultSettingKey =
   | 'spaceAsksAgent'
   | 'agentProvider'
   | 'gridArcade'
-  | 'foldSidebarForApps'
+  | 'navigationRail'
   | 'confirmCloseSplitTabs'
   | 'frontPage'
   | 'maxCommittedFileBytes'
@@ -776,15 +778,14 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
     section: 'appearance',
   },
   {
-    key: 'foldSidebarForApps',
-    label: 'Fold the sidebar when an app opens',
+    key: 'navigationRail',
+    label: 'Navigation in a rail',
     explanation:
-      'An app in front (Mail, Calendar, Meetings) folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way.',
+      'Front page, the apps and your profile move from the foot of the sidebar into a rail beside it. Folding the sidebar leaves the rail.',
     type: { kind: 'boolean' },
-    // Off: the sidebar stays put unless a person asks for the room.
-    default: false,
-    // Machine-local, like Appearance: how much room one person's mail gets
-    // is their own layout, not the vault's.
+    // On: the rail is Holi's layout; the foot is there for whoever prefers it.
+    default: true,
+    // Machine-local, like Appearance: how one person's window is laid out.
     target: 'local',
     askedAtBirth: false,
     whereToChange: LOCAL_FILE_HINT,

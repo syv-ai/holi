@@ -308,7 +308,7 @@ describe('VAULT_SETTING_DESCRIPTORS', () => {
       colorScheme: 'dark',
       windowGlass: VAULT_SETTING_DEFAULTS.windowGlass,
       gridArcade: false,
-      foldSidebarForApps: false,
+      navigationRail: false,
       confirmCloseSplitTabs: true,
       editorFont: VAULT_SETTING_DEFAULTS.editorFont,
       propertiesLayout: VAULT_SETTING_DEFAULTS.propertiesLayout,

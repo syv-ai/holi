@@ -138,10 +138,30 @@ vi.mock('@/components/ui/resizable', () => ({
 
 // The files sidebar's tree does not settle in jsdom; what matters here is
 // only whether it or Settings' nav holds the sidebar.
-vi.mock('@/features/sidebar/app-sidebar', () => ({
-  AppSidebar: ({ collapsed }: { collapsed?: boolean }) =>
-    collapsed ? <div>Rail</div> : <div>Documents</div>,
-}))
+vi.mock('@/features/sidebar/app-sidebar', async () => {
+  const { SettingsNavBody, SettingsNavHeader } = await import('@/features/settings/settings-nav')
+  return {
+    AppSidebar: ({
+      collapsed,
+      front,
+      onLeaveSettings,
+    }: {
+      collapsed?: boolean
+      front?: string
+      onLeaveSettings?: () => void
+    }) =>
+      collapsed ? (
+        <div>Rail</div>
+      ) : front === 'settings' ? (
+        <>
+          <SettingsNavHeader onBack={onLeaveSettings ?? (() => {})} />
+          <SettingsNavBody />
+        </>
+      ) : (
+        <div>Documents</div>
+      ),
+  }
+})
 
 const { AppShell } = await import('@/features/shell/app-shell')
 
@@ -364,9 +384,10 @@ function openTwoTabs(store: ReturnType<typeof createStore>) {
   act(() => store.set(openTabAtom, { kind: 'app', id: 'second' }))
 }
 
+/** Back sits in the sidebar's header row, over Settings' pages. */
 async function clickBack() {
-  const nav = await screen.findByRole('navigation', { name: 'Settings' })
-  fireEvent.click(within(nav).getByRole('button', { name: 'Back' }))
+  await screen.findByRole('navigation', { name: 'Settings' })
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
 }
 
 test('Back from Settings as the only tab opens a New tab, Settings staying open', async () => {

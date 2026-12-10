@@ -591,6 +591,33 @@
     animation: motion-in-fade 150ms var(--ease-settle) both;
   }
 }
+/* The sidebar's contents changing with the rail: the next sidebar comes in
+   from the side of the rail it was picked on, and the last one leaves the
+   other way, both by the same short distance. */
+@utility motion-in-from-below {
+  animation: motion-in-from-below var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
+}
+@utility motion-in-from-above {
+  animation: motion-in-from-above var(--motion-arrive) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-in-fade 150ms var(--ease-settle) both;
+  }
+}
+@utility motion-out-to-above {
+  animation: motion-out-to-above var(--motion-leave) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-out-fade 150ms var(--ease-settle) both;
+  }
+}
+@utility motion-out-to-below {
+  animation: motion-out-to-below var(--motion-leave) var(--ease-settle) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: motion-out-fade 150ms var(--ease-settle) both;
+  }
+}
 @utility motion-in-from-start {
   animation: motion-in-from-start var(--motion-arrive) var(--ease-settle) both;
   @media (prefers-reduced-motion: reduce) {
@@ -663,6 +690,30 @@
   from {
     opacity: 0;
     transform: translateX(1.5rem);
+  }
+}
+@keyframes motion-in-from-below {
+  from {
+    opacity: 0;
+    transform: translateY(0.75rem);
+  }
+}
+@keyframes motion-in-from-above {
+  from {
+    opacity: 0;
+    transform: translateY(-0.75rem);
+  }
+}
+@keyframes motion-out-to-above {
+  to {
+    opacity: 0;
+    transform: translateY(-0.75rem);
+  }
+}
+@keyframes motion-out-to-below {
+  to {
+    opacity: 0;
+    transform: translateY(0.75rem);
   }
 }
 @keyframes motion-in-from-start {

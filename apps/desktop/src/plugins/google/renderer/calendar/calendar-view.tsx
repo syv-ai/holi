@@ -57,6 +57,8 @@ import {
   openSettingsSectionAtom,
   useHasCapability,
   openExternal,
+  SidebarPortal,
+  useSidebarHosted,
 } from '@/plugin-api'
 import { localDate } from '@holi/shared'
 import { addMinutes, roundToNearestMinutes, setHours, startOfDay, subDays } from 'date-fns'
@@ -82,7 +84,7 @@ import { messageOf } from '../google-errors'
 import type { MailAddress } from '../mail-types'
 import { consumeNewEventRequestAtom, newEventRequestAtom } from '../new-event-request'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
-import { CalendarRail } from './calendar-rail'
+import { CalendarRail, CalendarRailHeader } from './calendar-rail'
 import { CalendarsMenu } from './calendars-menu'
 import { WEEK_STARTS_ON, chipTimeOf, hhmm, timeOf } from './calendar-format'
 
@@ -146,6 +148,8 @@ function draftFromOccurrence(occurrence: Occurrence): EventDraft {
 }
 
 export function CalendarView({ visible = true }: { visible?: boolean }): React.JSX.Element {
+  /** The shell's sidebar holds the rail, its header the calendars picker. */
+  const hosted = useSidebarHosted()
   const remote = useAtomValue(activeRemoteAtom)
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
@@ -755,6 +759,16 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   }
 
   const firstLoad = calendar.status.kind === 'loading'
+  const railProps = {
+    date,
+    onDateChange: setDate,
+    events: items,
+    calendars: calendar.calendars,
+    loading: firstLoad,
+    displayed: visible,
+    onToggleCalendar: calendar.setCalendarEnabled,
+    onOpenOccurrence: openView,
+  }
 
   return (
     <>
@@ -762,20 +776,32 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           window's surface shows through and the rail's border is the only
           divider. */}
       <div className="@container/calendar-host flex h-full w-full min-w-0 flex-row overflow-hidden">
-        <CalendarRail
-          className={cn(
-            'w-72 shrink-0 flex-col border-e',
-            railCollapsed ? 'hidden' : 'hidden @min-[64rem]/calendar-host:flex',
-          )}
-          date={date}
-          onDateChange={setDate}
-          events={items}
-          calendars={calendar.calendars}
-          loading={firstLoad}
-          displayed={visible}
-          onToggleCalendar={calendar.setCalendarEnabled}
-          onOpenOccurrence={openView}
-        />
+        {hosted ? (
+          <SidebarPortal
+            app="calendar"
+            header={
+              <CalendarRailHeader
+                calendars={calendar.calendars}
+                onToggle={calendar.setCalendarEnabled}
+                displayed={visible}
+              />
+            }
+          >
+            <CalendarRail
+              withHeader={false}
+              className="flex min-h-0 flex-1 flex-col"
+              {...railProps}
+            />
+          </SidebarPortal>
+        ) : (
+          <CalendarRail
+            className={cn(
+              'w-72 shrink-0 flex-col border-e',
+              railCollapsed ? 'hidden' : 'hidden @min-[64rem]/calendar-host:flex',
+            )}
+            {...railProps}
+          />
+        )}
         <EventCalendar
           visible={visible}
           events={items}
@@ -861,31 +887,36 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         >
           {/* EventCalendarNav already carries px-2 py-2, so
                 the row only needs matching right padding. Below 48rem of calendar
-                width, the toolbar takes a full row of its own. */}
-          <div className="flex flex-wrap items-center gap-x-2 pe-2">
+                width, the toolbar takes a full row of its own. At least the
+                house header's height (h-14), so its rule meets the rail's. */}
+          <div className="flex min-h-14 flex-wrap items-center gap-x-2 pe-2">
             <EventCalendarNav className="w-full min-w-0 flex-nowrap @min-[48rem]/calendar:w-auto @min-[48rem]/calendar:flex-1" />
             <EventCalendarToolbar className="w-full @min-[48rem]/calendar:w-auto">
               {/* The rail owns the calendars list while open in a wide pane. */}
-              <div className={railCollapsed ? undefined : '@min-[64rem]/calendar-host:hidden'}>
-                <CalendarsMenu
-                  calendars={calendar.calendars}
-                  onToggle={calendar.setCalendarEnabled}
-                  displayed={visible}
-                />
-              </div>
-              <IconButton
-                className="hidden @min-[64rem]/calendar-host:inline-flex"
-                label={railCollapsed ? 'Show calendar rail' : 'Hide calendar rail'}
-                aria-pressed={!railCollapsed}
-                onClick={() => setRailCollapsed((collapsed) => !collapsed)}
-                size="icon"
-              >
-                {railCollapsed ? (
-                  <PanelLeftOpenIcon className="size-4" aria-hidden="true" />
-                ) : (
-                  <PanelLeftCloseIcon className="size-4" aria-hidden="true" />
-                )}
-              </IconButton>
+              {hosted ? null : (
+                <div className={railCollapsed ? undefined : '@min-[64rem]/calendar-host:hidden'}>
+                  <CalendarsMenu
+                    calendars={calendar.calendars}
+                    onToggle={calendar.setCalendarEnabled}
+                    displayed={visible}
+                  />
+                </div>
+              )}
+              {hosted ? null : (
+                <IconButton
+                  className="hidden @min-[64rem]/calendar-host:inline-flex"
+                  label={railCollapsed ? 'Show calendar rail' : 'Hide calendar rail'}
+                  aria-pressed={!railCollapsed}
+                  onClick={() => setRailCollapsed((collapsed) => !collapsed)}
+                  size="icon"
+                >
+                  {railCollapsed ? (
+                    <PanelLeftOpenIcon className="size-4" aria-hidden="true" />
+                  ) : (
+                    <PanelLeftCloseIcon className="size-4" aria-hidden="true" />
+                  )}
+                </IconButton>
+              )}
               <IconButton
                 label="Refresh"
                 size="icon"

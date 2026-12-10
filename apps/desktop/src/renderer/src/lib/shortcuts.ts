@@ -157,6 +157,21 @@ export const SHORTCUTS: readonly Shortcut[] = [
     keys: ['⇧⌘B'],
     whileTyping: true,
   },
+  // ⇧⌘H would be the editor's highlight, which takes the key first.
+  {
+    id: 'frontPage.open',
+    label: 'Open front page',
+    group: 'Navigation',
+    keys: ['⇧⌘O'],
+    whileTyping: true,
+  },
+  {
+    id: 'apps.open',
+    label: 'Open apps',
+    group: 'Navigation',
+    keys: ['⇧⌘P'],
+    whileTyping: true,
+  },
 
   // Tabs
   // Hold Control and press Tab to step the tab switcher; letting go opens the
@@ -390,6 +405,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: 'Open Calendar',
     group: 'Apps',
     keys: ['⇧⌘C'],
+    whileTyping: true,
+  },
+  // Transcribe's app. ⇧⌘R is the Developer menu's force reload.
+  {
+    id: 'app.meetings',
+    label: 'Open Meetings',
+    group: 'Apps',
+    keys: ['⇧⌘I'],
     whileTyping: true,
   },
 ]
