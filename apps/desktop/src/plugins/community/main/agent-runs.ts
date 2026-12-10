@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-export type CommunityAgentRunState = 'starting' | 'running' | 'stopped' | 'failed' | 'completed'
+type CommunityAgentRunState = 'starting' | 'running' | 'stopped' | 'failed' | 'completed'
 
 export interface CommunityAgentRun {
   id: string

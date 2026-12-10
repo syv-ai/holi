@@ -179,7 +179,7 @@ async function hostedRaceHarness() {
   const idle = () => () => {}
   const host = createPluginHost({
     plugins: [
-      { info: AGENT_INFO, activate() {} },
+      { info: AGENT_INFO, activate: () => () => {} },
       {
         ...communityMain,
         async activate(ctx) {

@@ -32,7 +32,7 @@ import { SPILL_BYTES, spillNotice, spillOutput } from './spill'
 import { projectJsonFields } from './json-fields'
 
 /** What a route answers. No body is an empty one. */
-export interface Reply {
+interface Reply {
   status: number
   body?: string
   /** `text/plain` when absent. */

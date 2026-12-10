@@ -165,6 +165,32 @@ describe('community agent delegation', () => {
     await delegation.close()
   })
 
+  it('does not restore approval when its last fingerprint resolves after revocation', async () => {
+    const checked = deferred<void>()
+    const provider = deferred<string>()
+    let hold = false
+    let remaining = 3
+    const { delegation } = setup(await directory(), {
+      provider: async () => {
+        if (hold && --remaining === 0) {
+          checked.resolve()
+          return provider.promise
+        }
+        return 'claude'
+      },
+    })
+    const approval = await delegation.approval('plugin')
+    hold = true
+    const granting = delegation.grant('plugin', approval.token)
+    await checked.promise
+    await delegation.revoke('plugin')
+    provider.resolve('claude')
+    await expect(granting).rejects.toThrow()
+    expect((await delegation.approval('plugin')).approved).toBe(false)
+    expect((await delegation.environment('plugin')).env).not.toHaveProperty('HOLI_AGENT_URL')
+    await delegation.close()
+  })
+
   it('lets only the owning plugin list and stop its runs', async () => {
     const { delegation, routeCall, launches } = setup(await directory())
     for (const id of ['one', 'two'])

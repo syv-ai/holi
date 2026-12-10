@@ -398,7 +398,7 @@ export interface MainPlugin {
 }
 
 export type BridgeRoute = Route
-export type { PrivateRouteLease, PrivateRouteHandler, Reply } from './bridge/server'
+export type { PrivateRouteLease, PrivateRouteHandler } from './bridge/server'
 export type { Transform } from './vault/hooks/runner'
 export type { StagedChanges } from './vault/hooks/staged'
 export type { TransformResult } from './vault/hooks/relink'
