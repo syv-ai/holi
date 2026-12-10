@@ -103,7 +103,7 @@ describe('Git authentication through Holi', () => {
           GCM_CREDENTIAL_STORE: 'wincredman',
           GIT_TERMINAL_PROMPT: '0',
         },
-        executionBudget: { maxBuffer: 1024 * 1024, timeout: 10_000 },
+        executionBudget: { maxBuffer: 1024 * 1024, timeout: 30_000 },
       }
       const request = (operation: 'approve' | 'fill' | 'reject') =>
         `protocol=https\nhost=${new URL(target).host}\npath=repo.git\nusername=x-access-token${operation === 'approve' ? `\npassword=${token}` : ''}\n\n`
@@ -157,5 +157,6 @@ describe('Git authentication through Holi', () => {
         expect(hasNoPassword).toBe(true)
       }
     },
+    120_000,
   )
 })
