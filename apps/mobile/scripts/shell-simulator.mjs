@@ -70,7 +70,7 @@ async function runShellSimulator() {
   let appData
   let provenance
   let primaryError
-  const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',') ?? []
+  const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',').filter(Boolean) ?? []
   const expectedTests = []
   let cleanupResult
   let finalizationCommand
@@ -244,14 +244,12 @@ async function runShellSimulator() {
           )
         }
         await writeFile(join(shellFixture, 'Assets', 'image.png'), Buffer.from([137, 80, 78, 71]))
-        await writeFile(join(shellFixture, '.secrets.md'), 'needle body excluded secret fixture\n')
-        await writeFile(join(shellFixture, 'USER.local.md'), 'needle body excluded local fixture\n')
-        await writeFile(join(shellFixture, '.env'), 'needle body excluded secret fixture\n')
-        await mkdir(join(shellFixture, 'vendor'), { recursive: true })
-        await writeFile(
-          join(shellFixture, 'vendor', 'Ignored.md'),
-          'needle body ignored directory\n',
-        )
+        await writeFile(join(shellFixture, '.secrets.md'), 'hidden-sentinel-8f31\n')
+        await writeFile(join(shellFixture, 'USER.local.md'), 'hidden-sentinel-8f31\n')
+        await writeFile(join(shellFixture, '.env'), 'hidden-sentinel-8f31\n')
+        await mkdir(join(shellFixture, 'node_modules'), { recursive: true })
+        await writeFile(join(shellFixture, 'node_modules', 'Ignored.md'), 'hidden-sentinel-8f31\n')
+        await writeFile(join(shellFixture, '.gitignore'), 'node_modules/\n')
         for (let index = 1; index <= 24; index++) {
           const number = String(index).padStart(2, '0')
           await writeFile(
@@ -274,9 +272,10 @@ async function runShellSimulator() {
           '.secrets.md',
           'USER.local.md',
           '.env',
-          'vendor/Ignored.md',
+          'node_modules/Ignored.md',
           'README.md',
           'selected.md',
+          '.gitignore',
         ]
         const ownedNoteHashes = async () =>
           Object.fromEntries(
@@ -370,6 +369,12 @@ async function runShellSimulator() {
             await Promise.all(
               Object.entries(otherVaultNotes).map(async ([name, paths]) => {
                 const root = join(appData, 'vaults', 'fixture', name)
+                try {
+                  await lstat(root)
+                } catch (error) {
+                  if (error.code === 'ENOENT') return [name, null]
+                  throw error
+                }
                 const notes = Object.fromEntries(
                   await Promise.all(
                     paths.map(async (path) => [
@@ -706,7 +711,7 @@ async function runShellSimulator() {
                     path === '.secrets.md' ||
                     path === 'USER.local.md' ||
                     path === '.env' ||
-                    path === 'vendor/Ignored.md',
+                    path === 'node_modules/Ignored.md',
                 ),
                 delayedStorageReadCompleted: true,
                 vaults: Object.keys(offlineSnapshot),
@@ -735,7 +740,16 @@ async function runShellSimulator() {
         const selectedPhases = selectedPhaseNames.length
           ? phases.filter(({ name }) => selectedPhaseNames.includes(name))
           : phases
-        assert.equal(selectedPhases.length, selectedPhaseNames.length || phases.length)
+        assert.ok(
+          selectedPhases.length === (selectedPhaseNames.length || phases.length),
+          'HOLI_IOS_PHASE contains an unknown phase name',
+        )
+        assert.equal(new Set(selectedPhaseNames).size, selectedPhaseNames.length, 'Duplicate phase selection')
+        const selectedNames = new Set(selectedPhases.map(({ name }) => name))
+        if (selectedNames.has('phase-3b-partial-pack-retry'))
+          assert.ok(selectedNames.has('phase-3-partial-pack-recovery'), 'Partial retry requires phase 3')
+        if (selectedNames.has('phase-6-cancelled-acquisition-retry'))
+          assert.ok(selectedNames.has('phase-4-native-acquisition-cancellation'), 'Cancellation retry requires phase 4')
         expectedTests.push(...selectedPhases.flatMap(({ tests }) => tests))
         for (const phase of selectedPhases) {
           process.stdout.write(`PI_PROGRESS: Native shell ${phase.name} started\n`)

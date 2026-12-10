@@ -446,14 +446,23 @@ export function createFixtureMobileShell() {
               !searchReadStarted
             ) {
               searchReadStarted = true
-              recordEvidence('search-delayed-read', 'waiting')
+            }
+            const document = await storage.read(path)
+            if (
+              mode === 'notes-search-delayed-read' &&
+              fixtureSearchQuery.trim() === 'needle body' &&
+              selection.remote === 'fixture/shell' &&
+              path === 'Searchable.md' &&
+              searchReadStarted
+            ) {
+              searchReadStarted = false
+              recordEvidence('search-delayed-read', 'read-complete-waiting-delivery')
               await new Promise<void>((resolve) => {
                 releaseSearchRead = resolve
               })
               releaseSearchRead = undefined
               recordEvidence('search-delayed-read', 'completed')
             }
-            const document = await storage.read(path)
             if (
               waitForCancelledBack &&
               selection.remote === 'fixture/shell' &&
