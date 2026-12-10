@@ -61,11 +61,29 @@ other rather than repeating each other.
 ## Rules for these docs
 
 - **Code is the authority.** A page describes what exists. Check the code, never the claim.
-- **A page is current, not a history.** No dates, no changelog, no "was reversed". Git keeps the
-  history.
+- **Architecture and feature pages describe the current system, not its history.** No
+  dates, changelog or "was reversed" on those pages. ADRs preserve decision history; git
+  keeps the edit history.
 - **What is absent goes in [not-built](not-built.md)**, and leaves it when it ships. A deliberate
   boundary with a reason stays on its feature page.
-- **Rejected alternatives stay** beside the design that beat them, so nobody re-proposes them.
-- **A decision goes straight into the page that owns it**, with its reason. Code comments say
-  what they mean in words, or name the page, and never cite a decision number.
+- **Significant architectural decisions belong in [ADRs](adr/)**, with their rationale,
+  alternatives and consequences. Keep architecture and feature pages current alongside
+  changes and link to relevant ADRs instead of duplicating their rationale. Routine
+  implementation details do not need an ADR.
+- **Never add comments in code.** Put design rationale in ADRs, not code comments.
 - **There is no server.** A page that implies one is stale.
+
+## Architecture decision records
+
+Read relevant ADRs before substantive codebase planning or changes. Create a record in
+`docs/adr/` for a significant choice with durable tradeoffs, such as storage, module
+interfaces, security models, external dependencies or deployment strategy.
+
+Use the next available `NNNN-short-decision-title.md` filename; never reuse a number.
+Follow the existing format: a numbered title, Status (Proposed, Accepted, Rejected or
+Superseded), Date (`YYYY-MM-DD`), Context, Options considered, Decision and Consequences.
+Do not label an unresolved proposal Accepted. Preserve accepted rationale as history:
+when a decision changes, add a new ADR, mark the old one Superseded and link both ways.
+Update the owning architecture or feature page alongside the implemented change.
+Existing rationale elsewhere stays useful context; do not relocate it as unrelated
+cleanup.
