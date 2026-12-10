@@ -179,24 +179,23 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded('guest proxy configuration', () => guestSession.setProxy({ mode: 'direct' }))
         assertCurrent()
 
-        const guest = new WebContentsView({
-          webPreferences: {
-            session: guestSession,
-            sandbox: true,
-            contextIsolation: true,
-            nodeIntegration: false,
-            webSecurity: true,
-            devTools: false,
-            disableDialogs: true,
-            navigateOnDragDrop: false,
-            spellcheck: false,
-            autoplayPolicy: 'user-gesture-required',
-            disableBlinkFeatures: 'FileSystemAccessLocal',
-            additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
-          },
-        })
+        const webPreferences: Electron.WebPreferences & { show: boolean } = {
+          show: true,
+          session: guestSession,
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          webSecurity: true,
+          devTools: false,
+          disableDialogs: true,
+          navigateOnDragDrop: false,
+          spellcheck: false,
+          autoplayPolicy: 'user-gesture-required',
+          disableBlinkFeatures: 'FileSystemAccessLocal',
+          additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
+        }
+        const guest = new WebContentsView({ webPreferences })
         view = guest
-        guest.setVisible(false)
         guest.setBounds(requirePlacement().bounds)
         const contents = guest.webContents
         const debug = contents.debugger
