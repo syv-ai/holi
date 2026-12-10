@@ -47,6 +47,7 @@ async function until<T>(probe: () => T | Promise<T>, name: string) {
 
 const guestState = `(() => ({
   theme:document.querySelector('[data-theme]')?.dataset.theme,
+  firstTheme:document.querySelector('[data-first-theme]')?.dataset.firstTheme,
   counter:document.querySelector('#counter')?.textContent,
   counterLabel:document.querySelector('#counter')?.getAttribute('aria-label'),
   heading:document.querySelector('h1')?.textContent,

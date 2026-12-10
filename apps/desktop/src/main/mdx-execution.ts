@@ -317,7 +317,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         })
         protocolInstalled = true
 
-        const { documentUrl, launchExpression } = program!
+        const { documentUrl, linkExpression, launchExpression } = program!
         documentState = 'pending'
         await bounded('document load', () => contents.loadURL(documentUrl))
         assertCurrent()
@@ -339,13 +339,20 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         )
         assertCurrent()
         await bounded(
-          'module linking, first render and attachment',
+          'module linking',
           async () => {
+            const linked = await input.launch(linkExpression)
+            assertCurrent()
+            if (linked?.exceptionDetails || linked?.result?.value !== true)
+              throw new Error('MDX execution could not link its entry module')
+            await syncTheme()
+            assertCurrent()
             const rendered = await input.launch(launchExpression)
             assertCurrent()
             if (rendered?.exceptionDetails || rendered?.result?.value !== true)
               throw new Error('MDX execution did not complete its first render')
             await syncTheme(({ bounds }) => {
+              assertCurrent()
               guest.setBounds(bounds)
               added = true
               window.contentView.addChildView(guest)

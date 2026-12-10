@@ -80,8 +80,15 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
     assert.deepEqual(current, { id: guest.id, bounds })
     const observed = await probe('state', guest)
     assert.equal(observed.theme, theme)
+    assert.equal(observed.dark, theme === 'dark')
     assert.equal(observed.counter, counter)
-    return { ...current, theme: observed.theme, counter: observed.counter, state }
+    return {
+      ...current,
+      theme: observed.theme,
+      firstTheme: observed.firstTheme,
+      counter: observed.counter,
+      state,
+    }
   }
   const retired = async (ref, guest, expected = idle) => {
     const current = await probe('current')
@@ -138,6 +145,7 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
     await probe('release-startup', { ...shownGuest, outcome: 'render' })
     await waitState(shown, ready)
     const firstAttachment = await visible(shown, shownGuest, initial, 'dark', 'Count: 0')
+    assert.equal(firstAttachment.firstTheme, 'dark')
     assert.deepEqual((await probe('startup'))[1].attachments, [
       { bounds: initial, acknowledgedTheme: 'dark' },
     ])
@@ -199,6 +207,7 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
     await probe('release-startup', { ...retryGuest, outcome: 'render' })
     await waitState(retry, ready)
     const retryReady = await visible(retry, retryGuest, relocated, 'dark', 'Count: 0')
+    assert.equal(retryReady.firstTheme, 'dark')
     const retryHide = await send(placement(retry, 2, null, 'dark'), idle)
     const retryGuestRetired = await retired(retry, retryGuest)
     const launches = await probe('startup')
