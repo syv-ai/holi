@@ -5,6 +5,10 @@ import { listGitHubBranches, listGitHubRepositories } from './github-repositorie
 import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createShellView } from './shell'
+import { createNativeVaultRoot } from './native-vault-root.ios'
+import { nativeFiles } from './native-files.ios'
+import { createVaultStorage } from './vault-storage'
+import { createNotesBrowser } from './notes-browser'
 import type { ShellDependencies } from './shell-model'
 
 export function createProductionMobileShell() {
@@ -30,6 +34,13 @@ export function createProductionMobileShell() {
       return listGitHubBranches({ remote, token, fetch: nativeGitHubHttp.branches, signal })
     },
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
+    notesFor: (selection) =>
+      createNotesBrowser(
+        createVaultStorage(nativeFiles, {
+          remote: selection.remote,
+          root: createNativeVaultRoot()(selection.remote, false),
+        }),
+      ),
   }
   return createShellView(deps)
 }

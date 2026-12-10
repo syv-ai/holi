@@ -1,6 +1,8 @@
 import { AccessibilityState } from '@nativescript/core'
-import { ActionBar, defineComponent, h, onUnmounted, ref } from 'nativescript-vue'
+import { $navigateTo, ActionBar, defineComponent, h, onUnmounted, ref } from 'nativescript-vue'
+import type { VaultSelection } from './vault-selection-registry'
 import { createMobileShell, type ShellDependencies, type ShellState } from './shell-model'
+import { createNotesBrowserView } from './notes-browser-view'
 
 export function createShellView(dependencies: ShellDependencies) {
   return defineComponent({
@@ -22,6 +24,7 @@ export function createShellView(dependencies: ShellDependencies) {
       const model = createMobileShell(dependencies, (next) => {
         state.value = next
       })
+      const notesError = ref(false)
       void model.restore()
       onUnmounted(() => model.dispose())
       const button = (text: string, id: string, action: () => void, enabled = true) =>
@@ -37,6 +40,17 @@ export function createShellView(dependencies: ShellDependencies) {
         })
       const label = (text: string, id: string) =>
         h('Label', { key: id, text, automationText: id, textWrap: true, marginTop: 8 })
+      const NotesView = createNotesBrowserView()
+      const openNotes = async (selection: VaultSelection) => {
+        const opened = await model.openVault(selection)
+        if (!opened) return
+        try {
+          $navigateTo(NotesView, { props: { browser: dependencies.notesFor(opened) } })
+          notesError.value = false
+        } catch {
+          notesError.value = true
+        }
+      }
       return () =>
         h('Frame', { automationText: 'shell-root' }, [
           h('Page', null, [
@@ -96,6 +110,12 @@ export function createShellView(dependencies: ShellDependencies) {
                   'vault-status',
                 ),
                 state.value.vaultError ? label(state.value.vaultError, 'vault-error') : null,
+                notesError.value
+                  ? label(
+                      'Notes could not be opened. Retry opening the saved vault.',
+                      'notes-open-error',
+                    )
+                  : null,
                 state.value.vaultError
                   ? button('Retry vault', 'vault-retry', () => void model.restore())
                   : null,
@@ -103,7 +123,7 @@ export function createShellView(dependencies: ShellDependencies) {
                   ? button(
                       'Open saved vault',
                       'vault-open',
-                      () => void model.openVault?.(state.value.vault!),
+                      () => void openNotes(state.value.vault!),
                     )
                   : null,
                 ...state.value.remembered
@@ -112,7 +132,7 @@ export function createShellView(dependencies: ShellDependencies) {
                     button(
                       `Open ${selection.remote} (${selection.branch}) offline`,
                       `vault-open-${selection.remote.replace('/', '-')}`,
-                      () => void model.openVault?.(selection),
+                      () => void openNotes(selection),
                     ),
                   ),
                 state.value.screen === 'vaults'
@@ -163,7 +183,10 @@ export function createShellView(dependencies: ShellDependencies) {
                         'branch-heading',
                       ),
                       state.value.discoveryLoading
-                        ? h('ActivityIndicator', { busy: true, automationText: 'branch-loading' })
+                        ? h('ActivityIndicator', {
+                            busy: true,
+                            automationText: 'branch-loading',
+                          })
                         : null,
                       state.value.discoveryError
                         ? label(state.value.discoveryError, 'branch-error')

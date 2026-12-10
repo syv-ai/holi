@@ -36,26 +36,38 @@ export function createVaultStorage(
   const serialize = <T>(work: (root: string) => Promise<T>, access: 'read' | 'write' = 'write') =>
     withVaultOperation(adapter, vault.root, work, options.checkpoint, access)
 
+  const publicEntries = (entries: Awaited<ReturnType<NativeFiles['list']>>) =>
+    entries.filter(({ path }) => {
+      const safe = shownPathOrNull(path)
+      return Boolean(
+        safe &&
+        !isSecretPath(path) &&
+        !isLocalOnlyPath(path) &&
+        !isInIgnoredDir(path) &&
+        !IGNORED_DIRS.has(path) &&
+        !path.split('/').some((part) => part.startsWith('.holi-storage-')),
+      )
+    })
+
   return {
+    async entries(): Promise<Array<{ path: VaultRelPath; kind: 'file' | 'directory' }>> {
+      return serialize(
+        async (resolved) =>
+          publicEntries(await adapter.list(resolved))
+            .map(({ path, kind }) => ({ path: vaultRelPath(path), kind }))
+            .sort((a, b) => a.path.localeCompare(b.path)),
+        'read',
+      )
+    },
     async list(): Promise<VaultRelPath[]> {
-      return serialize(async (resolved) => {
-        const entries = await adapter.list(resolved)
-        return entries
-          .filter(({ path, kind }) => {
-            if (kind !== 'file') return false
-            const safe = shownPathOrNull(path)
-            return Boolean(
-              safe &&
-              !isSecretPath(path) &&
-              !isLocalOnlyPath(path) &&
-              !isInIgnoredDir(path) &&
-              !IGNORED_DIRS.has(path) &&
-              !path.split('/').some((part) => part.startsWith('.holi-storage-')),
-            )
-          })
-          .map(({ path }) => vaultRelPath(path))
-          .sort()
-      }, 'read')
+      return serialize(
+        async (resolved) =>
+          publicEntries(await adapter.list(resolved))
+            .filter(({ kind }) => kind === 'file')
+            .map(({ path }) => vaultRelPath(path))
+            .sort(),
+        'read',
+      )
     },
     async read(rawPath: string): Promise<StoredDocument> {
       const path = validatePath(rawPath)

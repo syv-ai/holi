@@ -5,6 +5,10 @@ import { listGitHubBranches, listGitHubRepositories } from './github-repositorie
 import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
+import { createNativeVaultRoot } from './native-vault-root.ios'
+import { nativeFiles } from './native-files.ios'
+import { createVaultStorage } from './vault-storage'
+import { createNotesBrowser } from './notes-browser'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
 import type { ShellDependencies } from './shell-model'
@@ -298,6 +302,26 @@ export function createFixtureMobileShell() {
       return listGitHubBranches({ remote, token, fetch: http.branches, signal })
     },
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
+    notesFor: (selection) => {
+      const browser = createNotesBrowser(
+        createVaultStorage(nativeFiles, {
+          remote: selection.remote,
+          root: createNativeVaultRoot()(selection.remote, false),
+        }),
+      )
+      if (mode !== 'notes-error-once') return browser
+      let failed = false
+      return {
+        ...browser,
+        async note(path) {
+          if (!failed) {
+            failed = true
+            throw new Error('Disposable note read failure')
+          }
+          return browser.note(path)
+        },
+      }
+    },
   }
   return createShellView(dependencies)
 }

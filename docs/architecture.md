@@ -82,7 +82,12 @@ durable publication and cleanup. See the
 [retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
 [acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
-The mobile production shell is the default iOS root. Its model composes GitHub device
+The mobile production shell is the default iOS root. Opening a saved vault from the
+chooser navigates to its read-only native notes browser only after the offline open
+succeeds; stale, failed and disposed opens leave the chooser in place. The browser
+lists folders and Markdown notes from guarded native vault storage, supports nested
+folder and note navigation, and never edits note content. Its fixture uses the same
+storage-backed browser contract. Its model composes GitHub device
 authorization, Keychain credentials, paginated repository and branch discovery, and
 native vault acquisition. Views receive sanitized discovery and selection state, never
 tokens or filesystem roots. An acquired remote reopens its remembered branch; the
