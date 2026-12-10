@@ -1,4 +1,10 @@
-import type { EventData, Frame, ItemEventData, Page } from '@nativescript/core'
+import {
+  AccessibilityState,
+  type EventData,
+  type Frame,
+  type ItemEventData,
+  type Page,
+} from '@nativescript/core'
 import {
   $navigateTo,
   ActionBar,
@@ -28,7 +34,14 @@ const dynamicType = { iosAccessibilityAdjustsFontSize: true }
 const name = (path: string) => path.split('/').at(-1) ?? path
 const collectionTitle = { recents: 'Recents', favourites: 'Favourites' }
 const button = (text: string, id: string, onTap: () => void, isEnabled = true) =>
-  h('Button', { text, automationText: id, onTap, isEnabled, style: dynamicType })
+  h('Button', {
+    text,
+    automationText: id,
+    onTap,
+    isEnabled,
+    accessibilityState: isEnabled ? undefined : AccessibilityState.Disabled,
+    style: dynamicType,
+  })
 const label = (text: string, id: string) =>
   h('Label', { text, automationText: id, textWrap: true, style: dynamicType })
 const spinner = (id = 'notes-loading') => h('ActivityIndicator', { busy: true, automationText: id })
