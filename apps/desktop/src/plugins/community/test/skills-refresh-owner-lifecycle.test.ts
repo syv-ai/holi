@@ -15,6 +15,7 @@ import { pluginPinPath, type PluginManifest, type PluginPin } from '@holi/shared
 import type { CapabilityTable, CapabilityContext, PluginCtx } from '../../../main/plugin-api'
 import { communityMain } from '../main'
 import { communityOwner } from '../main/owner'
+import { installCommunityCatalogue } from './catalogue'
 import { skillTransactionFs } from '../main/skill-transaction'
 import type { Install } from '../main/store'
 
@@ -41,6 +42,7 @@ const manifest: PluginManifest = {
 }
 
 async function fixture() {
+  installCommunityCatalogue()
   const root = await realpath(await mkdtemp(join(tmpdir(), 'holi-522-owner-')))
   roots.push(root)
   const userData = join(root, 'user')
@@ -134,6 +136,9 @@ async function fixture() {
       emit: (_remote: string, name: string) => {
         if (name === 'commands') commandEvents++
       },
+      hear: () => () => {},
+      activationSignal: new AbortController().signal,
+      reportDrainFailure() {},
       frameOrigin: () => () => {},
       onSnapshot: () => () => {},
     } as unknown as PluginCtx)

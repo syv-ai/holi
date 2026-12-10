@@ -40,7 +40,10 @@ async function fixture() {
     path: '',
     commit: 'a'.repeat(40),
   }
-  await writeFile(join(vault, '.holi/settings/plugins.yaml'), 'plugins:\n  demo: false\n')
+  await writeFile(
+    join(vault, '.holi/settings/plugins.yaml'),
+    'plugins:\n  community: true\n  demo: false\n',
+  )
   const pinPath = join(vault, '.holi/plugins/demo/manifest.json')
   await writeFile(pinPath, `${JSON.stringify(pin, null, 2)}\n`)
   const store = createInstallStore(userData)
@@ -119,7 +122,10 @@ describe('folder adoption snapshot authorization', () => {
       manifest,
       setup: 'none',
     })
-    await writeFile(join(f.vault, '.holi/settings/plugins.yaml'), 'plugins:\n  demo: true\n')
+    await writeFile(
+      join(f.vault, '.holi/settings/plugins.yaml'),
+      'plugins:\n  community: true\n  demo: true\n',
+    )
     expect(await listPlugins(f.vault, { store: f.store, consent: f.consent })).toMatchObject([
       { id: 'demo', on: true, running: true, apps: ['apps/Demo.app'] },
     ])
