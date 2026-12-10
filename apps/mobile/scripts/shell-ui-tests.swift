@@ -383,10 +383,8 @@ final class HoliShellAcceptance: XCTestCase {
         }
         let status = app.staticTexts["vault-status"]
         let shell = NSPredicate(format: "label CONTAINS %@", "fixture/shell")
-        let shellVault = app.buttons["vault-open-fixture-shell"]
-        XCTAssertTrue(shellVault.waitForExistence(timeout: 20))
-        swipeUntilHittable(shellVault)
-        openRememberedVault(shellVault)
+        openShellBrowser()
+        returnFromNotes(browserExpected: false)
         expectation(for: shell, evaluatedWith: status)
         waitForExpectations(timeout: 30)
         let savedVault = app.buttons["vault-open-fixture-vault"]
@@ -484,6 +482,9 @@ final class HoliShellAcceptance: XCTestCase {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(browser.waitForExistence(timeout: 20))
+        for cell in app.tables["notes-folder-list"].cells.allElementsBoundByIndex where cell.isHittable {
+            XCTAssertEqual(cell.buttons.count, 1)
+        }
         capture("native-notes-edge-back")
     }
 
