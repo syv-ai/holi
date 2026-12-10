@@ -11,7 +11,7 @@
  */
 import { useAtomValue } from 'jotai'
 import { AudioLines } from 'lucide-react'
-import { SidebarPortal, useSidebarHosted } from '@/plugin-api'
+import { SidebarPortal, useSidebarHosted, useSidebarShown } from '@/plugin-api'
 import { DisplayedContext } from './displayed'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/composites/empty-state'
@@ -32,6 +32,7 @@ export function MeetingsSurface({
 }): React.JSX.Element {
   const shown = useAtomValue(shownMeetingIdAtom)
   const hosted = useSidebarHosted()
+  const sidebarShown = useSidebarShown()
   // The shell gives a tab opened without an id `id=''` (`tab-view.tsx`): that
   // is the list, not a meeting folder at ''.
   if (id !== undefined && id !== '') {
@@ -48,17 +49,20 @@ export function MeetingsSurface({
       <DisplayedContext.Provider value={visible}>
         <SidebarPortal app={MEETINGS_APP} header={<MeetingsSidebarHeader visible={visible} />}>
           <div inert={!visible} className="flex min-h-0 flex-1 flex-col">
+            <MeetingHeader visible={visible} layout="stack" />
             <MeetingsSidebarBody />
           </div>
         </SidebarPortal>
         <div inert={!visible} className="flex h-full min-h-0 flex-col">
-          <MeetingHeader visible={visible} />
+          {/* One Record: the sidebar's, while it is open; folded, the view
+              keeps the whole setup so recording stays in reach. */}
+          {sidebarShown ? null : <MeetingHeader visible={visible} />}
           {shown === null ? (
             <div className="mx-auto w-full max-w-2xl px-4 py-6">
               <EmptyState
                 icon={AudioLines}
                 title="Pick a meeting, or record one"
-                description="Your meetings are in the sidebar. Record starts a new one with the profile and audio above."
+                description="Your meetings are in the sidebar. Record there starts a new one with the title, profile and audio you set."
               />
             </div>
           ) : (
@@ -71,7 +75,7 @@ export function MeetingsSurface({
   return (
     <div inert={!visible} className="flex h-full min-h-0 flex-col">
       <DisplayedContext.Provider value={visible}>
-        <MeetingHeader visible={visible} />
+        <MeetingHeader visible={visible} back />
         {shown === null ? (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
             <div className="mx-auto max-w-2xl">

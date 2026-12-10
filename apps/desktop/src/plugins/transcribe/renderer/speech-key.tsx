@@ -119,7 +119,14 @@ function SpeechKeyForm({
 /** Above Record while meetings cannot be transcribed yet (syv.ai's service
  *  with no key), unless the meeting shown already says so with its own fix:
  *  Record opens the speech service instead of recording. */
-export function SpeechKeyNotice({ onSetUp }: { onSetUp: () => void }): React.JSX.Element | null {
+export function SpeechKeyNotice({
+  onSetUp,
+  narrow = false,
+}: {
+  onSetUp: () => void
+  /** In a narrow column (the Meetings sidebar): Set up goes under the text. */
+  narrow?: boolean
+}): React.JSX.Element | null {
   const status = useAtomValue(speechKeyAtom)
   const shown = useAtomValue(shownMeetingIdAtom)
   const states = useAtomValue(meetingStatesAtom)
@@ -128,11 +135,14 @@ export function SpeechKeyNotice({ onSetUp }: { onSetUp: () => void }): React.JSX
   return (
     <Alert variant="warning" aria-label="Speech service">
       <KeyRound aria-hidden />
-      <AlertTitle>Set up transcription before you record</AlertTitle>
+      {/* The title is one line: a narrow column gets the short form. */}
+      <AlertTitle>
+        {narrow ? 'Set up transcription' : 'Set up transcription before you record'}
+      </AlertTitle>
       <AlertDescription>
         Save your syv.ai speech key, or choose another speech service.
       </AlertDescription>
-      <AlertAction>
+      <AlertAction placement={narrow ? 'below' : 'default'}>
         <Button size="sm" variant="outline" onClick={onSetUp}>
           Set up…
         </Button>

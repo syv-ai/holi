@@ -5,7 +5,7 @@
  * (`apps-view.tsx`) is, so it says so when the apps plugin is off.
  */
 import { useState } from 'react'
-import { atom, useAtomValue, useSetAtom } from 'jotai'
+import { atom, useAtomValue } from 'jotai'
 import {
   AppWindowIcon,
   ArchiveIcon,
@@ -24,15 +24,15 @@ import {
 } from '@/components/ui/sidebar'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { surfacesAtom } from '@/state/plugins'
-import { openTabAtom } from '@/state/shell-tabs'
 import { APPS_KEY, tabKey } from '@/state/tab-descriptor'
 import { useNewApp } from './use-new-app'
 
 const NO_APPS = atom<readonly string[]>([])
 
-export function AppsSidebarHeader() {
-  const openTab = useSetAtom(openTabAtom)
-  const { create, creating } = useNewApp((path) => openTab({ kind: 'vault-app', path }))
+/** `onOpen` is the shell's navigation (a tab key), which also closes the
+ *  sidebar's sheet on a phone. */
+export function AppsSidebarHeader({ onOpen }: { onOpen: (key: string) => void }) {
+  const { create, creating } = useNewApp((path) => onOpen(tabKey({ kind: 'vault-app', path })))
   return (
     <div className="flex items-center gap-2 ps-2">
       <h2 className="type-body min-w-0 flex-1 truncate font-semibold">Apps</h2>
@@ -56,11 +56,16 @@ export function AppsSidebarHeader() {
   )
 }
 
-export function AppsSidebarBody({ activeId }: { activeId: string | null }) {
+export function AppsSidebarBody({
+  activeId,
+  onOpen,
+}: {
+  activeId: string | null
+  onOpen: (key: string) => void
+}) {
   const surface = useAtomValue(surfacesAtom).get('app')
   const live = useAtomValue(surface?.instances ?? NO_APPS)
   const archived = useAtomValue(surface?.archived ?? NO_APPS)
-  const openTab = useSetAtom(openTabAtom)
   const [showArchived, setShowArchived] = useState(false)
 
   const labelOf = (path: string) =>
@@ -76,7 +81,7 @@ export function AppsSidebarBody({ activeId }: { activeId: string | null }) {
       <SidebarMenuItem key={path}>
         <SidebarMenuButton
           isActive={activeId === tabKey({ kind: 'vault-app', path })}
-          onClick={() => openTab({ kind: 'vault-app', path })}
+          onClick={() => onOpen(tabKey({ kind: 'vault-app', path }))}
         >
           <Icon aria-hidden={true} />
           <span>{labelOf(path)}</span>
@@ -90,10 +95,7 @@ export function AppsSidebarBody({ activeId }: { activeId: string | null }) {
       <SidebarGroup>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton
-              isActive={activeId === APPS_KEY}
-              onClick={() => openTab({ kind: 'apps' })}
-            >
+            <SidebarMenuButton isActive={activeId === APPS_KEY} onClick={() => onOpen(APPS_KEY)}>
               <LayoutGridIcon aria-hidden="true" />
               <span>All apps</span>
             </SidebarMenuButton>

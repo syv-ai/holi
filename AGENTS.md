@@ -339,7 +339,7 @@ Gotchas of a fresh checkout or worktree that no file states.
   views; its create selection as a brand fill without an outline (`EVENT_CALENDAR_SLOT_DRAFT`),
   the time grid's hover mark on empty time, and the time grid drawing `selection.slot` as it
   draws the drag draft; `PopoverContent` `size` (`sm` to `2xl`, `fit`, `trigger`, and `calendar`, the event card);
-  `InputGroup` `size="wrap"` (a field that grows with a row of chips); `Calendar` `size="fit"` (days that narrow with a sidebar column, inside an `@container`, to 20px). `git log -p -- apps/desktop/src/renderer/src/components` shows
+  `InputGroup` `size="wrap"` (a field that grows with a row of chips); `AlertAction` `placement="below"` (the action under the text in a narrow column on a wide window); `Calendar` `size="fit"` (days that narrow with a sidebar column, inside an `@container`, to 20px). `git log -p -- apps/desktop/src/renderer/src/components` shows
   each. Need a look a stock component lacks? Add a variant there, never a className at
   the call site (`@shadcn/lint`'s `no-restyle`).
 - knip treats an export tagged `/** @public */` as used. That tag marks the plugin seam

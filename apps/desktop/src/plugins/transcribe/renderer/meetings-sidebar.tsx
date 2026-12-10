@@ -1,7 +1,8 @@
 /**
- * The Meetings app's part of the shell's sidebar. The header holds Record,
- * which starts with the profile and audio the view's header has picked, and
- * Stop with the time while a meeting records. The body lists the meetings:
+ * The Meetings app's part of the shell's sidebar. The header holds the one
+ * Record, which starts with the title, profile and audio set below it, and
+ * Stop with the time while a meeting records. The body has that setup
+ * (`MeetingHeader` stacked), then the meetings:
  * what is still under way, then the history by day (`groupMeetings`). Picking
  * one shows it in the view.
  */
@@ -37,6 +38,7 @@ import {
   meetingsAtom,
   meetingsErrorAtom,
   recordSourcesAtom,
+  recordTitleAtom,
   selectedProfileIdAtom,
   shownMeetingIdAtom,
   speechKeyAtom,
@@ -57,6 +59,7 @@ export function MeetingsSidebarHeader({ visible }: { visible: boolean }): React.
   const captureBusy = useAtomValue(recordingAtom)
   const profileId = useAtomValue(selectedProfileIdAtom)
   const sources = useAtomValue(recordSourcesAtom)
+  const [title, setTitle] = useAtom(recordTitleAtom)
   const speech = useAtomValue(speechKeyAtom)
   const start = useSetAtom(startRecordingAtom)
   const stop = useSetAtom(stopRecordingAtom)
@@ -66,7 +69,7 @@ export function MeetingsSidebarHeader({ visible }: { visible: boolean }): React.
     if (speech?.ready === false) return setKeyOpen(true)
     void start({
       profileId,
-      title: '',
+      title,
       microphone: sources.includes('microphone'),
       system: sources.includes('system'),
     })
@@ -88,7 +91,7 @@ export function MeetingsSidebarHeader({ visible }: { visible: boolean }): React.
           size="sm"
           variant="destructive"
           disabled={rec.phase !== 'recording'}
-          onClick={() => void stop()}
+          onClick={() => void stop().then(() => setTitle(''))}
         >
           {rec.phase === 'recording' ? <Square aria-hidden /> : <Spinner />}
           {rec.phase === 'starting' ? 'Starting…' : rec.phase === 'stopping' ? 'Stopping…' : 'Stop'}

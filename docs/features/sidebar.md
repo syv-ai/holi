@@ -96,8 +96,11 @@ over its meetings. An app keeps its state in its own view and draws its column i
 and body places the shell lends it (`SidebarPortal`, `sidebar-hosts.tsx`), so the column and the
 view stay one React tree while the sidebar's width, edge, fold and motion stay the shell's. Where
 the shell lends no places (a phone, where the sidebar is a sheet) `useSidebarHosted` is false and
-the app lays its column out in the view as before. An app may instead ask for the room
-(`sidebar: 'collapsed'`), and the sidebar folds while it is in front. Every sidebar stays mounted,
+the app lays its column out in the view as before. `useSidebarShown` adds whether the sidebar is open, for a
+control an app keeps only in its column (Meetings' Record) to come back into the view while it is
+folded. An app may instead ask for the room (`sidebar: 'collapsed'`), and the sidebar folds while
+it is in front. Asking for the files (Show vault, Reveal in Files, a folder link) brings them
+forward over whatever sidebar is in front, until another tab comes forward. Every sidebar stays mounted,
 hidden when not in front, so a list keeps its scroll. The width is one for all of them, so each
 holds at the narrowest drag (208px): Mail's tools wrap under its mailbox rather than run over it,
 and Calendar's month gives up its side padding and then a little of each day

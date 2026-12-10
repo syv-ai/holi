@@ -184,11 +184,20 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const app = activeTab?.kind === 'app' ? activeTab.id : null
   /** The sidebar in front: the files, Settings' pages, the vault apps, or
    *  the app's own; and whether the app in front asks for the room instead
-   *  (`SidebarApp.sidebar`). Revealing a folder shows the files whatever is
-   *  in front; on a phone the apps keep their columns in their views. */
-  const front = showFilesForReveal
-    ? { id: FILES, collapse: false }
-    : sidebarFront(activeTab, isMobile ? [] : apps)
+   *  (`SidebarApp.sidebar`). Asking for the files (Show vault, Reveal in
+   *  Files, a folder link) shows them whatever is in front, until another
+   *  tab comes forward; on a phone the apps keep their columns in their
+   *  views. */
+  const [filesFor, setFilesFor] = useState<string | null>(null)
+  // Another tab coming forward, by any route (the strip, a key, a link),
+  // ends the request; coming back to that tab later gives its own sidebar.
+  useEffect(() => {
+    setFilesFor((tab) => (tab === (focusedKey ?? NO_TAB) ? tab : null))
+  }, [focusedKey])
+  const front =
+    showFilesForReveal || filesFor === (focusedKey ?? NO_TAB)
+      ? { id: FILES, collapse: false }
+      : sidebarFront(activeTab, isMobile ? [] : apps)
   const ownApps = useMemo(
     () => apps.filter((entry) => entry.sidebar === 'own').map((entry) => entry.id),
     [apps],
@@ -246,6 +255,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   /** An app opens as a tab, or comes forward where it is. */
   function openApp(id: string) {
+    setFilesFor(null)
     setMobileNavOpen(false)
     setWs((w) => openTabIn(w, tabKey({ kind: 'app', id })))
   }
@@ -336,6 +346,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   /** Open a vault path, the board, or any tab key: as a tab, or in the
    *  active split's focused member (`openTab`). */
   function openTabKey(id: string) {
+    setFilesFor(null)
     store.set(advanceNavigationEpochAtom)
     const key = keyFor(id)
     // A vault path, whatever tab it opens as (a deck is a surface tab).
@@ -394,6 +405,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   /** The Documents side forward and open: the sheet on mobile, else the panel. */
   function showFiles() {
+    // The files come forward over the sidebar of whatever is in front.
+    setFilesFor(focusedKey ?? NO_TAB)
     if (isMobile) return setMobileNavOpen(true)
     showSidebar()
   }
@@ -658,7 +671,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onOpenChange={toggleSidebar}
       className="bg-background text-foreground h-svh min-h-0 w-full"
     >
-      <SidebarHostsProvider hosted={!isMobile}>
+      <SidebarHostsProvider hosted={!isMobile} shown={!isMobile && sidebarOpen}>
         {retained.content}
         {isMobile ? (
           <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>

@@ -407,12 +407,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     keys: ['⇧⌘C'],
     whileTyping: true,
   },
-  // Transcribe's app. ⇧⌘R is the Developer menu's force reload.
+  // Transcribe's app. Not ⇧⌘R (force reload) nor ⇧⌘I: on Windows and Linux
+  // that is Ctrl+Shift+I, Electron's stock View menu's Developer Tools, which
+  // the native menu takes before the renderer sees it.
   {
     id: 'app.meetings',
     label: 'Open Meetings',
     group: 'Apps',
-    keys: ['⇧⌘I'],
+    keys: ['⇧⌘Y'],
     whileTyping: true,
   },
 ]

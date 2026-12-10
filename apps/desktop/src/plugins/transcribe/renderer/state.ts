@@ -64,6 +64,10 @@ export const recordSourcesAtom = atom<readonly ('microphone' | 'system')[]>([
   'system',
 ])
 
+/** The next meeting's title, as the header's field and the sidebar's
+ *  Record both read it; cleared once a meeting stops. */
+export const recordTitleAtom = atom('')
+
 const pickedProfileAtom = atom<string | null>(null)
 
 /** The profile the next Record uses: the one picked, else the first. */

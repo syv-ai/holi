@@ -80,7 +80,7 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
 | Files      | Collapse all folders                  | ⌥⌘←             | Ctrl Alt ←                |
 | Files      | Copy absolute path                    | ⌥⌘C             | Ctrl Alt C                |
 | Files      | Copy relative path                    | ⌥⇧⌘C            | Ctrl Alt Shift C          |
-| Apps       | Open Mail / Calendar / Meetings       | ⇧⌘M / ⇧⌘C / ⇧⌘I | Ctrl Shift M / C / I      |
+| Apps       | Open Mail / Calendar / Meetings       | ⇧⌘M / ⇧⌘C / ⇧⌘Y | Ctrl Shift M / C / Y      |
 | Help       | Show keyboard shortcuts               | ? or ⌘/         | ? or Ctrl /               |
 
 The document editor's own keys are not in the table: they need focus in a document and are the

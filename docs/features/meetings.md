@@ -76,12 +76,17 @@ sidebar's apps, after Mail and Calendar (the plugin's `sidebarApps`), and is als
 **Meetings** under Go to, or **Start meeting**, which also starts recording with the picked profile
 (the Default without one); and from the vault's tree (**Files**, below). The app and the status
 bar's timer open the same tab. While it is in front the shell's sidebar is Meetings' own
-(`meetings-sidebar.tsx`): Record, or Stop with the time, in its header, starting with the profile
-and audio the view's header picked (`recordSourcesAtom`); in its body what is still under way
-(recording, finishing, failed), then the history by Today, This week and Earlier
-(`groupMeetings`). The view shows the picked meeting under the recording header. A meeting folder
-from the tree is a tab of its own, and a Meetings list opened as a surface tab keeps its list in
-the view.
+(`meetings-sidebar.tsx`), and it holds the whole setup with the one Record: Record, or Stop with
+the time, in its header; under it the next meeting's title, the profile with its menu (edit, new,
+speech service), the audio to record, how a recording meeting is doing, and the notice when
+transcription is not set up (`MeetingHeader` stacked). The title, profile and audio are shared
+state (`recordTitleAtom`, `selectedProfileIdAtom`, `recordSourcesAtom`), so Record starts the meeting
+as set wherever it is pressed. Below that, what is still under way (recording, finishing, failed),
+then the history by Today, This week and Earlier (`groupMeetings`). The view shows the picked
+meeting. While the sidebar is folded, the view keeps the setup and Record in its header
+(`useSidebarShown`), so recording stays in reach; on a phone, in a meeting folder's tab, and in a
+Meetings list opened as a surface tab, the view keeps its header too, and the inline list keeps
+All meetings to go back to it.
 
 **Transcription** happens in main, per chunk. The WAV is written to
 `userData/meetings/<id>/chunk-<n>.wav` before anything else, so a crash or a failed upload loses no

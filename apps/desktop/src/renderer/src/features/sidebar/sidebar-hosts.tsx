@@ -25,6 +25,7 @@ type Hosts = Readonly<Record<string, Partial<Record<Slot, HTMLElement>>>>
 
 interface SidebarHostsValue {
   hosted: boolean
+  shown: boolean
   hosts: Hosts
   register: (id: string, slot: Slot, el: HTMLElement | null) => void
 }
@@ -37,9 +38,12 @@ const SidebarHostsContext = createContext<SidebarHostsValue | null>(null)
  *  that width does not remount the shell. */
 export function SidebarHostsProvider({
   hosted,
+  shown,
   children,
 }: {
   hosted: boolean
+  /** The sidebar is open, so what an app puts in it can be seen. */
+  shown: boolean
   children: ReactNode
 }) {
   const [hosts, setHosts] = useState<Hosts>({})
@@ -52,7 +56,10 @@ export function SidebarHostsProvider({
       return { ...current, [id]: next }
     })
   }, [])
-  const value = useMemo(() => ({ hosted, hosts, register }), [hosted, hosts, register])
+  const value = useMemo(
+    () => ({ hosted, shown, hosts, register }),
+    [hosted, shown, hosts, register],
+  )
   return <SidebarHostsContext.Provider value={value}>{children}</SidebarHostsContext.Provider>
 }
 
@@ -79,6 +86,14 @@ export function SidebarHost({
 /** Whether the shell's sidebar holds this app's column. */
 export function useSidebarHosted(): boolean {
   return useContext(SidebarHostsContext)?.hosted ?? false
+}
+
+/** Whether the shell's sidebar holds this app's column and is open: a
+ *  control an app keeps only in its column needs a place in the view while
+ *  the sidebar is folded. */
+export function useSidebarShown(): boolean {
+  const context = useContext(SidebarHostsContext)
+  return (context?.hosted ?? false) && (context?.shown ?? false)
 }
 
 /**
