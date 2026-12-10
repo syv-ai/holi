@@ -4,7 +4,6 @@ import {
   type Frame,
   type ItemEventData,
   type Page,
-  type SearchBar,
 } from '@nativescript/core'
 import {
   $navigateTo,
@@ -454,17 +453,17 @@ export function createNotesBrowserView(navigation: Navigation) {
               root ? (props.remote.split('/').at(-1) ?? props.remote) : 'Vaults',
             ),
             h('GridLayout', { rows: 'auto,auto,*' }, [
-              h('SearchBar', {
+              h('TextField', {
                 row: 0,
                 text: state.query,
                 hint: 'Search notes',
                 automationText: 'notes-search',
-                style: dynamicType,
-                onLoaded: (event: EventData) => {
-                  const field = ((event.object as SearchBar).ios as UISearchBar).searchTextField
-                  field.font = UIFont.preferredFontForTextStyle(UIFontTextStyleBody)
-                  field.adjustsFontForContentSizeCategory = true
-                },
+                accessibilityRole: 'search',
+                accessibilityLabel: 'Search notes',
+                returnKeyType: 'search',
+                autocorrect: false,
+                autocapitalizationType: 'none',
+                style: { ...dynamicType, minHeight: 44 },
                 onTextChange: (event: { value?: string; object?: { text?: string } }) =>
                   void search.setQuery(event.value ?? event.object?.text ?? ''),
               }),
