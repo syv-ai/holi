@@ -31,9 +31,11 @@ export interface CommunityOwner {
       emit(remote: string, name: string, payload: unknown): void
       frameOrigin(origin: string): () => void
       forgetCheck?(id: string): Promise<void>
+      drainAgents?(id: string): Promise<void>
     },
   ): CommunityAttachment
   forgetChecks(id: string): Promise<void>
+  drainAgents(id: string): Promise<void>
   notifyMutation(): Promise<void>
   /** Serialize resource reads with machine mutations without notifying attachments. */
   admit<T>(work: () => Promise<T>): Promise<T>
@@ -115,6 +117,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       frameOrigin(origin: string): () => void
       notifyMutation(): Promise<void>
       forgetCheck?(id: string): Promise<void>
+      drainAgents?(id: string): Promise<void>
       observer?: (signal: AbortSignal) => Promise<void>
     }
   >()
@@ -173,6 +176,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
         },
         frameOrigin: adapters.frameOrigin,
         forgetCheck: adapters.forgetCheck,
+        drainAgents: adapters.drainAgents,
         observer: undefined as ((signal: AbortSignal) => Promise<void>) | undefined,
         observeMutations(work: (signal: AbortSignal) => Promise<void>) {
           this.observer = work
@@ -235,6 +239,12 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
     async forgetChecks(id) {
       const results = await Promise.allSettled(
         [...attached.values()].map((attachment) => attachment.forgetCheck?.(id)),
+      )
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+    },
+    async drainAgents(id) {
+      const results = await Promise.allSettled(
+        [...attached.values()].map((attachment) => attachment.drainAgents?.(id)),
       )
       for (const result of results) if (result.status === 'rejected') throw result.reason
     },
