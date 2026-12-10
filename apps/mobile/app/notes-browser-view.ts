@@ -112,7 +112,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       header: (title: string, nested: boolean, vaultLabel: string, titleView?: Label) =>
         h(
           ActionBar,
-          { title, titleView },
+          { title: titleView?.accessibilityLabel ?? title, titleView },
           {
             default: () => [
               nested
