@@ -423,7 +423,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       invalidateDiscovery()
       state = { ...state, screen: 'notes', vaultError: undefined }
       emit()
-      return { ...state.vault }
+      return { ...snapshot }
     }
     const request = ++restoreGeneration
     state = { ...state, screen: 'vaults', vaultLoading: true, vaultError: undefined }
