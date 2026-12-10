@@ -10,6 +10,7 @@ export interface MdxExecutionProgram {
   documentUrl: string
   linkExpression: string
   launchExpression: string
+  settleExpression: string
   resources: ReadonlyMap<string, PublishedResource>
   csp: string
 }
@@ -181,6 +182,9 @@ export const launch = (root) => mount(Graph, root);`),
     await import(${scriptJson(launcherUrl)});
     return true;
   })()`
+  const settleExpression = `new Promise((resolve) => requestAnimationFrame(() => {
+    import('holi:runtime').then(({ settle }) => resolve(settle()));
+  }))`
   const launchExpression = `(async () => {
     if (location.href !== ${scriptJson(documentUrl)} || self.origin !== 'null' ||
         typeof RTCPeerConnection !== 'undefined' || typeof webkitRTCPeerConnection !== 'undefined') return false;
@@ -189,5 +193,13 @@ export const launch = (root) => mount(Graph, root);`),
     const { launch } = await import(${scriptJson(launcherUrl)});
     return launch(root);
   })()`
-  return { bootstrap, documentUrl, linkExpression, launchExpression, resources, csp }
+  return {
+    bootstrap,
+    documentUrl,
+    linkExpression,
+    launchExpression,
+    settleExpression,
+    resources,
+    csp,
+  }
 }

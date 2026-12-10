@@ -49,6 +49,11 @@ export const jsx = jsxRuntime.jsx
 export const jsxs = jsxRuntime.jsxs
 export default React
 
+export function settle(): boolean {
+  flushSync(() => {})
+  return true
+}
+
 export function mount(Graph: React.ComponentType, container: Element): boolean {
   let committed = false
   let failed = false

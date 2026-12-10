@@ -317,7 +317,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         })
         protocolInstalled = true
 
-        const { documentUrl, linkExpression, launchExpression } = program!
+        const { documentUrl, linkExpression, launchExpression, settleExpression } = program!
         documentState = 'pending'
         await bounded('document load', () => contents.loadURL(documentUrl))
         assertCurrent()
@@ -351,13 +351,29 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
             assertCurrent()
             if (rendered?.exceptionDetails || rendered?.result?.value !== true)
               throw new Error('MDX execution did not complete its first render')
-            await syncTheme(({ bounds }) => {
+            for (;;) {
+              const before = requirePlacement()
+              await syncTheme()
+              const settled = await input.launch(settleExpression)
               assertCurrent()
-              guest.setBounds(bounds)
+              if (settled?.exceptionDetails || settled?.result?.value !== true)
+                throw new Error('MDX execution theme did not settle')
+              const latest = requirePlacement()
+              if (latest.theme !== appliedTheme) continue
+              guest.setBounds(latest.bounds)
               added = true
               window.contentView.addChildView(guest)
               guest.setVisible(true)
-            })
+              assertCurrent()
+              const attached = requirePlacement()
+              if (attached.theme !== appliedTheme || attached.bounds !== latest.bounds) {
+                guest.setVisible(false)
+                window.contentView.removeChildView(guest)
+                added = false
+                continue
+              }
+              break
+            }
           },
           launchDeadline,
         )
