@@ -42,6 +42,7 @@ import { communityOwner, reserveInstall } from '../main/owner'
 import { runCheck, runSetup } from '../main/setup'
 import type { Install } from '../main/store'
 import { createSupervisor } from '../main/supervisor'
+import { installCommunityCatalogue } from './catalogue'
 
 vi.mock('../../../main/plugin-api', async (actual) => ({
   ...(await actual<typeof import('../../../main/plugin-api')>()),
@@ -52,6 +53,7 @@ const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
 const listeners = new Set<Server>()
 let dir: string
 beforeEach(async () => {
+  installCommunityCatalogue()
   dir = await mkdtemp(join(tmpdir(), 'holi-ordinary-owned-'))
   Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
 })
@@ -427,7 +429,7 @@ async function installation(command: 'setup' | 'check') {
       run: (work) => attachment.run(work),
       git: { url: () => '', token: () => null },
       token: () => null,
-      firstPartyIds: () => [],
+      firstPartyIds: () => ['agent', 'community', 'pdf'],
       bridgeScript: () => null,
       emit() {},
       searchPath: () => '',
