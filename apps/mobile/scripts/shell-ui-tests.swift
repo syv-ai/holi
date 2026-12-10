@@ -64,7 +64,7 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     private func returnFromNotes() {
-        let back = app.buttons["notes-back"]
+        let back = app.buttons["BackButton"]
         XCTAssertTrue(back.waitForExistence(timeout: 20))
         XCTAssertTrue(back.isHittable)
         XCTAssertFalse(back.label.isEmpty)
@@ -627,7 +627,7 @@ final class HoliShellAcceptance: XCTestCase {
         let sourceFrame = source.frame
         XCTAssertEqual(app.buttons["notes-settings"].label, "Settings")
         XCTAssertEqual(app.buttons["notes-vaults"].label, "Switch vault")
-        XCTAssertFalse(app.buttons["notes-back"].label.isEmpty)
+        XCTAssertFalse(app.buttons["BackButton"].label.isEmpty)
         XCTAssertTrue(app.buttons["note-favourite"].isEnabled)
         XCTAssertFalse(app.buttons["note-favourite"].label.isEmpty)
         try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion])
@@ -679,7 +679,7 @@ final class HoliShellAcceptance: XCTestCase {
         try notesRow("note-Projects/nested.md").tap()
         expectSource("Projects/nested.md", "Nested source fixture.\n")
         openRememberedVault("fixture/vault")
-        XCTAssertFalse(app.buttons["notes-back"].exists)
+        XCTAssertFalse(app.buttons["BackButton"].exists)
         XCTAssertEqual(app.navigationBars.buttons.count, 2)
         XCTAssertFalse(app.textViews["note-source"].exists)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))

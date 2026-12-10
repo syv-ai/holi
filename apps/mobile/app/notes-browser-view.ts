@@ -32,13 +32,6 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true) =
 const label = (text: string, id: string) =>
   h('Label', { text, automationText: id, textWrap: true, style: dynamicType })
 const spinner = (id = 'notes-loading') => h('ActivityIndicator', { busy: true, automationText: id })
-const identifyNativeBack = ({ object }: EventData) => {
-  const page = object as Page
-  const previous = page.frame?.backStack.at(-1)?.resolvedPage
-  const back = previous?.ios?.navigationItem.backBarButtonItem
-  if (back) back.accessibilityIdentifier = 'notes-back'
-}
-
 function accessibleView(root: UIView, id: string): UIView | undefined {
   if (root.hidden || !root.window) return
   if (
@@ -93,7 +86,7 @@ export function createNotesBrowserView(navigation: Navigation) {
         automationText: id,
         accessibilityLabel: caption,
         accessible: true,
-        style: dynamicType,
+        style: { ...dynamicType, minWidth: 44, minHeight: 44 },
         onTap,
       }),
     ])
@@ -212,8 +205,7 @@ export function createNotesBrowserView(navigation: Navigation) {
           {
             automationText: 'note-page',
             style: dynamicType,
-            onNavigatedTo: (event: EventData) => {
-              identifyNativeBack(event)
+            onNavigatedTo: () => {
               active = true
               if (text.value === null && !contentError.value) void read()
             },
@@ -384,7 +376,6 @@ export function createNotesBrowserView(navigation: Navigation) {
             automationText: 'notes-browser',
             style: dynamicType,
             onNavigatedTo: async (event: EventData) => {
-              if (!root) identifyNativeBack(event)
               active = true
               const target = returnFocus
               returnFocus = undefined
@@ -411,15 +402,9 @@ export function createNotesBrowserView(navigation: Navigation) {
                 nav.recovery(),
                 root ? label(props.remote, 'notes-vault-identity') : null,
                 root
-                  ? h('GridLayout', { columns: '*,*' }, [
-                      h('StackLayout', { col: 0 }, [
-                        button('Recents', 'notes-recents', () => openCollection('recents')),
-                      ]),
-                      h('StackLayout', { col: 1 }, [
-                        button('Favourites', 'notes-favourites', () =>
-                          openCollection('favourites'),
-                        ),
-                      ]),
+                  ? h('StackLayout', [
+                      button('Recents', 'notes-recents', () => openCollection('recents')),
+                      button('Favourites', 'notes-favourites', () => openCollection('favourites')),
                     ])
                   : null,
                 error.value
