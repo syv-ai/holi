@@ -213,8 +213,28 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
     assert.equal(mounted.firstTheme, 'dark')
     assert.equal(mounted.theme, 'dark')
     assert.equal(mounted.dark, true)
-    const lateTheme = await send(placement(retry, 2, relocated, 'light'), loading)
-    await probe('release-render', retryGuest)
+    let lateTheme
+    let themeRaceSnapshot
+    let nativeThemeEvent
+    try {
+      await probe('start-native-theme-gate', retryGuest)
+      await probe('pause-native-theme', retryGuest)
+      lateTheme = await send(placement(retry, 2, relocated, 'light'), loading)
+      await probe('release-render', retryGuest)
+      themeRaceSnapshot = {
+        ...(await probe('native-theme-snapshot', retryGuest)),
+        state: await stateOf(retry),
+      }
+      assert.deepEqual(
+        themeRaceSnapshot,
+        { state: loading, theme: 'dark', dark: true, nativeDark: false },
+        `Late native theme race snapshot: ${JSON.stringify(themeRaceSnapshot)}`,
+      )
+    } finally {
+      await probe('resume-native-theme', retryGuest)
+    }
+    nativeThemeEvent = await probe('drain-native-theme-gate', retryGuest)
+    assert.deepEqual(nativeThemeEvent, { dark: false, trusted: true })
     await waitState(retry, ready)
     const retryReady = await visible(retry, retryGuest, relocated, 'light', 'Count: 0')
     assert.equal(retryReady.firstTheme, 'dark')
@@ -261,6 +281,8 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
         retryStart,
         mounted,
         lateTheme,
+        themeRaceSnapshot,
+        nativeThemeEvent,
         retryReady,
         retryHide,
         retryGuestRetired,
