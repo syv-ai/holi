@@ -5,6 +5,7 @@ import {
   ListView,
   defineComponent,
   h,
+  nextTick,
   onUnmounted,
   ref,
   type PropType,
@@ -36,6 +37,47 @@ const identifyNativeBack = ({ object }: EventData) => {
   const previous = page.frame?.backStack.at(-1)?.resolvedPage
   const back = previous?.ios?.navigationItem.backBarButtonItem
   if (back) back.accessibilityIdentifier = 'notes-back'
+}
+
+function accessibleView(root: UIView, id: string): UIView | undefined {
+  if (root.hidden || !root.window) return
+  if (
+    root.accessibilityIdentifier === id &&
+    root.isAccessibilityElement &&
+    isVisibleInScrollView(root)
+  )
+    return root
+  const children = root.subviews
+  for (let index = 0; index < children.count; index++) {
+    const match = accessibleView(children.objectAtIndex(index), id)
+    if (match) return match
+  }
+}
+
+export function restorePageFocus(page: Page, id: string, fallback?: string) {
+  if (!UIAccessibilityIsVoiceOverRunning() && !UIAccessibilityIsSwitchControlRunning()) return
+  void nextTick(() => {
+    if (page.frame?.currentPage !== page) return
+    const controller = page.ios as UIViewController
+    const view = controller.view
+    const bar = controller.navigationController?.navigationBar
+    view.layoutIfNeeded()
+    bar?.layoutIfNeeded()
+    const target = accessibleView(view, id) ?? (bar && accessibleView(bar, id))
+    const focus = target ?? (fallback && accessibleView(view, fallback))
+    if (focus) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, focus)
+  })
+}
+
+function isVisibleInScrollView(target: UIView) {
+  for (let ancestor = target.superview; ancestor; ancestor = ancestor.superview) {
+    if (
+      ancestor instanceof UIScrollView &&
+      !CGRectIntersectsRect(ancestor.bounds, target.convertRectToView(target.bounds, ancestor))
+    )
+      return false
+  }
+  return true
 }
 
 export function createNotesBrowserView(navigation: Navigation) {
@@ -175,7 +217,6 @@ export function createNotesBrowserView(navigation: Navigation) {
               active = true
               if (text.value === null && !contentError.value) void read()
             },
-            onNavigatingFrom: leave,
             onNavigatedFrom: leave,
             onUnloaded: leave,
           },
@@ -266,11 +307,13 @@ export function createNotesBrowserView(navigation: Navigation) {
       const rows = ref<Row[]>([])
       const loading = ref(true)
       const error = ref(false)
+      const ready = ref(false)
       const root = props.folder === null && props.collection === null
       const vault = { browser: props.browser, remote: props.remote }
       let initialized = false
       let active = false
       let generation = 0
+      let returnFocus: string | undefined
 
       const refresh = async () => {
         if (!active) return
@@ -283,8 +326,13 @@ export function createNotesBrowserView(navigation: Navigation) {
             const collection = props.collection
             const result = await props.browser.library()
             if (result.metadataError) throw new Error(result.metadataError)
-            if (request === generation)
-              rows.value = result[collection].map((path) => ({ path, kind: 'note' }))
+            if (request !== generation) return
+            const paths = result[collection]
+            if (
+              paths.length !== rows.value.length ||
+              paths.some((path, index) => path !== rows.value[index]?.path)
+            )
+              rows.value = paths.map((path) => ({ path, kind: 'note' }))
           } else {
             const result = await props.browser.folder(
               props.folder === null ? null : vaultRelPath(props.folder),
@@ -295,6 +343,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                 ...result.notes.map((path) => ({ path, kind: 'note' as const })),
               ]
           }
+          if (request === generation) ready.value = true
         } catch {
           if (request === generation) error.value = true
         } finally {
@@ -310,6 +359,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       const open = (item: Row) => {
         if (!active || loading.value) return
         nav.run((frame) => {
+          returnFocus = `${item.kind}-${item.path}`
           if (item.kind === 'folder')
             $navigateTo(NotesView, { frame, props: { ...vault, folder: item.path } })
           else $navigateTo(NoteView, { frame, props: { ...vault, path: item.path } })
@@ -318,6 +368,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       const openCollection = (collection: Collection) => {
         if (!active) return
         nav.run((frame) => {
+          returnFocus = `notes-${collection}`
           $navigateTo(NotesView, { frame, props: { ...vault, collection } })
         })
       }
@@ -332,10 +383,20 @@ export function createNotesBrowserView(navigation: Navigation) {
           {
             automationText: 'notes-browser',
             style: dynamicType,
-            onNavigatedTo: (event: EventData) => {
+            onNavigatedTo: async (event: EventData) => {
               if (!root) identifyNativeBack(event)
               active = true
-              if (!initialized) void refresh()
+              const target = returnFocus
+              returnFocus = undefined
+              const pending = !initialized || props.collection ? refresh() : undefined
+              const request = generation
+              await pending
+              if (target && active && request === generation)
+                restorePageFocus(
+                  event.object as Page,
+                  target,
+                  error.value ? 'notes-retry' : 'notes-refresh',
+                )
             },
             onNavigatedFrom: leave,
           },
@@ -361,6 +422,14 @@ export function createNotesBrowserView(navigation: Navigation) {
                       ]),
                     ])
                   : null,
+                error.value
+                  ? label(
+                      props.collection
+                        ? `Could not load ${title.toLowerCase()}.`
+                        : 'This folder could not be loaded.',
+                      'notes-error',
+                    )
+                  : null,
                 button(
                   error.value ? 'Retry' : 'Refresh',
                   error.value ? 'notes-retry' : 'notes-refresh',
@@ -369,48 +438,40 @@ export function createNotesBrowserView(navigation: Navigation) {
                 ),
               ]),
               h('GridLayout', { row: 1 }, [
-                loading.value
-                  ? spinner()
-                  : error.value
-                    ? label(
-                        props.collection
-                          ? `Could not load ${title.toLowerCase()}.`
-                          : 'This folder could not be loaded.',
-                        'notes-error',
-                      )
-                    : rows.value.length === 0
-                      ? label(
-                          props.collection === 'recents'
-                            ? 'No recent notes yet.'
-                            : props.collection === 'favourites'
-                              ? 'No favourite notes yet.'
-                              : 'This folder has no notes or folders.',
-                          'notes-empty',
-                        )
-                      : h(
-                          ListView,
-                          {
-                            items: rows.value,
-                            automationText: props.collection
-                              ? 'notes-library-list'
-                              : 'notes-folder-list',
-                            onItemTap: ({ item }: { item: Row }) => open(item),
-                          },
-                          {
-                            default: ({ item }: { item: Row }) =>
-                              h('StackLayout', [
-                                h('Label', {
-                                  text: props.collection ? item.path : name(item.path),
-                                  textWrap: true,
-                                  automationText: `${item.kind}-${item.path}`,
-                                  accessible: true,
-                                  accessibilityRole: 'button',
-                                  style: dynamicType,
-                                  padding: 16,
-                                }),
-                              ]),
-                          },
-                        ),
+                h(
+                  ListView,
+                  {
+                    items: rows.value,
+                    visibility: rows.value.length ? 'visible' : 'collapse',
+                    automationText: props.collection ? 'notes-library-list' : 'notes-folder-list',
+                    onItemTap: ({ item }: { item: Row }) => open(item),
+                  },
+                  {
+                    default: ({ item }: { item: Row }) =>
+                      h('StackLayout', [
+                        h('Label', {
+                          text: props.collection ? item.path : name(item.path),
+                          textWrap: true,
+                          automationText: `${item.kind}-${item.path}`,
+                          accessible: true,
+                          accessibilityRole: 'button',
+                          style: dynamicType,
+                          padding: 16,
+                        }),
+                      ]),
+                  },
+                ),
+                !ready.value && loading.value ? spinner() : null,
+                !error.value && ready.value && rows.value.length === 0
+                  ? label(
+                      props.collection === 'recents'
+                        ? 'No recent notes yet.'
+                        : props.collection === 'favourites'
+                          ? 'No favourite notes yet.'
+                          : 'This folder has no notes or folders.',
+                      'notes-empty',
+                    )
+                  : null,
               ]),
             ]),
           ],

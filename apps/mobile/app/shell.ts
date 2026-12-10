@@ -12,7 +12,7 @@ import {
 import type { VaultSelection } from './vault-selection-registry'
 import type { NotesBrowser } from './notes-browser'
 import type { createMobileShell, ShellState } from './shell-model'
-import { createNotesBrowserView } from './notes-browser-view'
+import { createNotesBrowserView, restorePageFocus } from './notes-browser-view'
 
 type Secondary = 'chooser' | 'settings'
 type NotesRoot = { browser: NotesBrowser; remote: string; branch: string }
@@ -42,11 +42,10 @@ export function createShellView(
       const navigationError = ref(false)
       let frame: Frame | undefined
       let root: NotesRoot | undefined
-      let overlay: { kind: Secondary; page: Page; underlay: Page } | undefined
+      let overlay: { kind: Secondary; underlay: Page } | undefined
       let navigationPending = false
       let reconcileQueued = false
       let disposed = false
-      let chooserDismissed = false
       let attemptedVault: VaultSelection | undefined
 
       const model = factory((next) => {
@@ -97,16 +96,11 @@ export function createShellView(
               })
               root = { browser, remote: vault.remote, branch: vault.branch }
               overlay = undefined
-              chooserDismissed = false
               attemptedVault = undefined
             })
           } else if (root) {
             const desired =
-              screen === 'settings'
-                ? 'settings'
-                : screen === 'notes' || chooserDismissed
-                  ? undefined
-                  : 'chooser'
+              screen === 'settings' ? 'settings' : screen === 'notes' ? undefined : 'chooser'
             if (overlay && overlay.kind !== desired) {
               const underlay = overlay.underlay
               const entry = frame.backStack.find((entry) => entry.resolvedPage === underlay)
@@ -116,10 +110,10 @@ export function createShellView(
             } else if (!overlay && desired) {
               navigate((frame) => {
                 const underlay = frame.currentPage
-                const page = $navigateTo(desired === 'settings' ? SettingsView : ChooserView, {
+                $navigateTo(desired === 'settings' ? SettingsView : ChooserView, {
                   frame,
                 })
-                overlay = { kind: desired, page, underlay }
+                overlay = { kind: desired, underlay }
               })
             }
           }
@@ -129,36 +123,69 @@ export function createShellView(
         }
       }
 
-      const closeSecondary = (kind: Secondary, nativeBack = false) => {
+      const chooserBusy = (snapshot: ShellState) =>
+        snapshot.vaultLoading || snapshot.acquisitionLoading
+
+      const closeSecondary = (kind: Secondary) => {
         const snapshot = state.value!
         if (kind === 'settings') {
           if (snapshot.screen !== 'settings') return
           if (snapshot.auth !== 'idle') model.cancel()
           model.closeSecondary()
         } else {
-          if (snapshot.screen === 'notes' || snapshot.screen === 'settings') return
-          if (!nativeBack && snapshot.acquisitionLoading) return
-          chooserDismissed = snapshot.vaultLoading || snapshot.acquisitionLoading
+          if (
+            snapshot.screen === 'notes' ||
+            snapshot.screen === 'settings' ||
+            chooserBusy(snapshot)
+          )
+            return
           if (snapshot.auth !== 'idle') model.cancel()
-          if (snapshot.acquisitionLoading) model.cancelAcquisition()
           model.closePicker()
         }
+      }
+
+      const frameNavigating = (event: NavigationData) => {
+        const owner = (frame = event.object as Frame)
+        navigationPending = true
+        if (!event.isBack || !owner.navigationQueueIsEmpty()) return
+        const source = owner.currentPage
+        const controller = source?.ios as UIViewController | undefined
+        if (!source || !controller) return
+        const focused: unknown = UIAccessibilityFocusedElement(null)
+        const settle = () => {
+          const coordinator = controller.transitionCoordinator
+          if (!coordinator?.initiallyInteractive) return false
+          return coordinator.animateAlongsideTransitionCompletion(
+            () => {},
+            (transition) => {
+              if (!transition.cancelled || disposed) return
+              navigationPending = false
+              if (owner.currentPage === source) {
+                if (focused instanceof UIView && focused.window && focused.isAccessibilityElement)
+                  UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, focused)
+                else source.accessibilityScreenChanged(true)
+              }
+              scheduleReconcile()
+            },
+          )
+        }
+        if (!settle()) void nextTick(settle)
       }
 
       const frameNavigated = (event: NavigationData) => {
         frame = event.object as Frame
         navigationPending = false
-        if (event.isBack && overlay && frame.currentPage !== overlay.page) {
-          const { kind } = overlay
+        if (event.isBack && overlay && frame.currentPage === overlay.underlay) {
+          const { kind, underlay } = overlay
           overlay = undefined
-          closeSecondary(kind, true)
+          closeSecondary(kind)
+          restorePageFocus(underlay, kind === 'settings' ? 'notes-settings' : 'notes-vaults')
         }
         scheduleReconcile()
       }
 
       const showSecondary = (kind: Secondary) => {
         if (navigationPending || !root || overlay || state.value?.browser !== root.browser) return
-        chooserDismissed = false
         if (kind === 'settings') model.showSettings()
         else model.showVaults()
       }
@@ -172,7 +199,7 @@ export function createShellView(
       })
 
       const openVault = (selection: VaultSelection) => {
-        if (state.value!.vaultLoading || state.value!.acquisitionLoading) return
+        if (navigationPending || chooserBusy(state.value!)) return
         attemptedVault = selection
         void model.openVault(selection)
       }
@@ -225,7 +252,7 @@ export function createShellView(
           : null,
         state.auth !== 'idle' ? button('Cancel', 'github-cancel', model.cancel) : null,
         state.credentialAvailable
-          ? button('Sign out', 'github-sign-out', () => void model.signOut())
+          ? button('Sign out', 'github-sign-out', () => void model.signOut(), !state.vaultLoading)
           : null,
       ]
       const vaultIdentity = (state: ShellState) =>
@@ -248,12 +275,21 @@ export function createShellView(
         close: (() => void) | null,
         children: (ReturnType<typeof h> | null)[],
         id: string,
+        busy = false,
       ) =>
-        h('Page', { automationText: id, style: dynamicType }, [
+        h('Page', { automationText: id, style: dynamicType, enableSwipeBackNavigation: !busy }, [
           h(
             ActionBar,
             { title },
-            close ? [h('NavigationButton', { text: 'Back', onTap: close })] : [],
+            close
+              ? [
+                  h('NavigationButton', {
+                    text: 'Back',
+                    visibility: busy ? 'collapse' : 'visible',
+                    onTap: close,
+                  }),
+                ]
+              : [],
           ),
           h(
             'ScrollView',
@@ -264,7 +300,7 @@ export function createShellView(
 
       const renderChooser = (overlayPage: boolean) => {
         const snapshot = state.value!
-        const busy = snapshot.vaultLoading || snapshot.acquisitionLoading
+        const busy = chooserBusy(snapshot)
         const atVaults = snapshot.screen === 'vaults' || snapshot.screen === 'notes'
         return secondaryPage(
           'Vaults',
@@ -272,7 +308,15 @@ export function createShellView(
           [
             ...authControls(snapshot),
             vaultIdentity(snapshot),
-            snapshot.vaultLoading ? label('Checking saved vault…', 'vault-loading') : null,
+            snapshot.vaultLoading
+              ? h('StackLayout', { orientation: 'horizontal' }, [
+                  h('ActivityIndicator', { busy: true }),
+                  label(
+                    attemptedVault ? 'Opening saved vault…' : 'Checking saved vault…',
+                    'vault-loading',
+                  ),
+                ])
+              : null,
             snapshot.vaultError ? label(snapshot.vaultError, 'vault-error') : null,
             navigationRecovery(),
             snapshot.vaultError ? button('Retry vault', 'vault-retry', retryVault, !busy) : null,
@@ -300,7 +344,7 @@ export function createShellView(
                   overlayPage ? 'Cancel' : 'Close picker',
                   'vault-picker-close',
                   () => closeSecondary('chooser'),
-                  !snapshot.acquisitionLoading,
+                  !busy,
                 )
               : null,
             snapshot.screen === 'repositories'
@@ -390,7 +434,9 @@ export function createShellView(
                     : button(
                         'Acquire vault',
                         'acquisition-start',
-                        () => void model.acquireVault(),
+                        () => {
+                          if (!navigationPending) void model.acquireVault()
+                        },
                         Boolean(snapshot.branch) && !snapshot.discoveryLoading,
                       ),
                   snapshot.acquisitionLoading
@@ -403,6 +449,7 @@ export function createShellView(
               : null,
           ],
           'vault-chooser',
+          busy,
         )
       }
       const ChooserView = defineComponent({
@@ -432,9 +479,7 @@ export function createShellView(
           'Frame',
           {
             automationText: 'shell-root',
-            onNavigatingTo: () => {
-              navigationPending = true
-            },
+            onNavigatingTo: frameNavigating,
             onNavigatedTo: frameNavigated,
             onLoaded: scheduleReconcile,
           },

@@ -1,4 +1,4 @@
-import { File, knownFolders, Utils } from '@nativescript/core'
+import { Application, File, Frame, knownFolders, Utils } from '@nativescript/core'
 import { createGitHubCredentials } from './github-credentials'
 import { createGitHubHttp, type NativeRequest } from './github-http'
 import { listGitHubBranches, listGitHubRepositories } from './github-repositories'
@@ -88,6 +88,25 @@ export function createFixtureMobileShell() {
       throw error
     })
   }
+  if (environment.objectForKey('HOLI_MOBILE_SHELL_OBSERVE_FOCUS') === '1') {
+    const observations: object[] = []
+    const record = (notification?: NSNotification) => {
+      const reported: unknown = notification?.userInfo?.objectForKey(
+        UIAccessibilityFocusedElementKey,
+      )
+      const focused: unknown = UIAccessibilityFocusedElement(null)
+      observations.push({
+        voiceOver: UIAccessibilityIsVoiceOverRunning(),
+        switchControl: UIAccessibilityIsSwitchControlRunning(),
+        reported: reported instanceof UIView ? reported.accessibilityIdentifier : null,
+        focused: focused instanceof UIView ? focused.accessibilityIdentifier : null,
+      })
+      recordEvidence(`native-focus-${mode ?? 'default'}`, JSON.stringify(observations))
+    }
+    record()
+    Application.ios.addNotificationObserver(UIAccessibilityElementFocusedNotification, record)
+  }
+  let waitForCancelledBack = mode === 'notes-cancelled-back'
   const rejectOfflineNetwork = (): never => {
     recordEvidence('unexpected-network', 'attempted')
     throw new Error('Unexpected network request in offline fixture')
@@ -341,7 +360,11 @@ export function createFixtureMobileShell() {
       return Utils.openUrlAsync(new URL('/fixture/drop.git/shell-verification', endpoint).href)
     },
     restoreVault: () => acquisition.restore(),
-    openVault: (selection) => acquisition.open(selection),
+    openVault: async (selection) => {
+      if (checkoutUnavailable && selection.remote === 'fixture/vault')
+        await new Promise((resolve) => setTimeout(resolve, 8000))
+      return acquisition.open(selection)
+    },
     listVaults: () => acquisition.list(),
     listRepositories: async (signal) => {
       const token = credentials().readToken()
@@ -372,6 +395,34 @@ export function createFixtureMobileShell() {
               throw new Error('Disposable note read failure')
             }
             const document = await storage.read(path)
+            if (
+              waitForCancelledBack &&
+              selection.remote === 'fixture/shell' &&
+              path === 'Note 01.md'
+            ) {
+              waitForCancelledBack = false
+              const frame = Frame.topmost()
+              const source = frame?.currentPage?.ios as UIViewController | undefined
+              if (!frame || !source) throw new Error('Missing fixture note controller')
+              await new Promise<void>((resolve) => {
+                const watch = () => {
+                  const attach = () => {
+                    const transition = source.transitionCoordinator
+                    if (!transition?.initiallyInteractive) return false
+                    return transition.animateAlongsideTransitionCompletion(
+                      () => {},
+                      (context) => {
+                        if (!context.cancelled) return
+                        frame.off(Frame.navigatingToEvent, watch)
+                        resolve()
+                      },
+                    )
+                  }
+                  if (!attach()) void Promise.resolve().then(attach)
+                }
+                frame.on(Frame.navigatingToEvent, watch)
+              })
+            }
             if (
               mode === 'notes-delayed-read' &&
               selection.remote === 'fixture/shell' &&
