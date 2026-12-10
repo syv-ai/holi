@@ -931,20 +931,28 @@ own.
   person's word, and the card leaves its slot at once; it comes back if the send fails, and until
   then is hidden while its version is the one sent (`useSent`, this run only). For an item with a
   workflow, Send goes to where its step happens (`flow.place`): Dash and the item's source the ways
-  below, the rest the row for them. Where it goes:
+  below, the rest the row for them. The button says where the task goes before it is pressed
+  (`sendLabelOf`: "Start in Dash", "Open in Dash", "Answer in Dash", "Open the meeting minutes",
+  "Open in Mail", the step's place), since "Send" alone does not say whether an agent starts or a
+  page opens. Where it goes:
 
-  | The task                                                           | Send                                                                                                                                                    |
-  | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | Its Dash task waits on the person (`dashTaskToAnswer`)             | The word is that task's answer (`radar.dash` with `task`); with no word, Dash opens on the task                                                         |
-  | It has a Dash task, or is one                                      | Dash opens on it; a word goes to that task as its next turn                                                                                             |
-  | A review, pull request, issue, branch or coding conversation       | A new Dash task in the project Dash suggests for it, told the word and Radar's brief; with none suggested, the start dialog asks, and the card stays    |
-  | Its workflow step happens in the preview, on GitHub or at a deploy | That place, as main resolves it (`radar.where`, which starts the preview's service first), in the browser; a word runs as a command about it            |
-  | Anything else: a mail, a task, a checkbox, a meeting, a chase, ... | It opens where it lives (`useOpenItem`: a mail in Mail, a note in its tab, a chase as a message to whom it waits on); a word runs as a command about it |
+  | The task                                                                                                | Send                                                                                                                                                    |
+  | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Its Dash task waits on the person (`dashTaskToAnswer`)                                                  | The word is that task's answer (`radar.dash` with `task`); with no word, Dash opens on the task                                                         |
+  | It has a Dash task, or is one                                                                           | Dash opens on it; a word goes to that task as its next turn                                                                                             |
+  | A review, pull request, issue, branch, coding conversation, or code work at Build whatever it came from | A new Dash task in the project Dash suggests for it, told the word and Radar's brief; with none suggested, the start dialog asks, and the card stays    |
+  | Its workflow step happens in the preview, on GitHub or at a deploy                                      | That place, as main resolves it (`radar.where`, which starts the preview's service first), in the browser; a word runs as a command about it            |
+  | Anything else: a mail, a task, a checkbox, a meeting, a chase, ...                                      | It opens where it lives (`useOpenItem`: a mail in Mail, a note in its tab, a chase as a message to whom it waits on); a word runs as a command about it |
 
   Radar has no reply-draft path of its own, so a mail opens on its thread and a word ("say yes to
   Thursday") is a command, whose agent may draft but asks before anything leaves the machine. A
   send that is only an opening says so in a toast with Show it again. Dash is told once per press;
   a second press while one is under way does nothing, and main never sends a failed message twice.
+  Code work by its workflow, guessed or chosen, starts in Dash from Build even when it came from a
+  meeting or a mail: its step line says Send starts it, and Send does. Under the title the card
+  shows one line (`cardLineOf`): the step's own line when it has something to say, else the next
+  step recorded for the item ("Next: ..."), else why it is here. A popup's title and line wrap
+  anywhere, so one long address never pushes its buttons out of the card.
 
 - **What came back** (`returns.tsx`, `returnsOf`), at the top right: small cards, newest first,
   for what needs the person: an item's Dash task that finished its turn, is done in Dash, stopped,

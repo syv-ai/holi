@@ -13,7 +13,9 @@ import {
   openTasksOf,
   returnsOf,
   seenStepsOf,
+  sendLabelOf,
   sendRouteOf,
+  cardLineOf,
   type FocusSource,
 } from '../shared/focus'
 import type { Item, RadarView } from '../shared/rank'
@@ -169,6 +171,44 @@ describe('openTasksOf', () => {
     expect(ids(openTasksOf(r, { ...all, sent, returned: new Set(['b']) }).shown)).toEqual(['c'])
     const moved = radar({ now: [item('a', { version: 'v2' })] })
     expect(ids(openTasksOf(moved, { ...all, sent }).shown)).toEqual(['a'])
+  })
+})
+
+describe('what Send says and the card shows', () => {
+  it('names where the task goes', () => {
+    expect(sendLabelOf(item('a', { dash: { task: 'd1', state: 'waiting' } }))).toBe(
+      'Answer in Dash',
+    )
+    expect(sendLabelOf(item('a', { dash: { task: 'd1', state: 'stopped' } }))).toBe('Open in Dash')
+    expect(sendLabelOf(item('a', { kind: 'issue', source: 'github' }))).toBe('Start in Dash')
+    expect(sendLabelOf(item('a', { source: 'meetings' }))).toBe('Open the meeting minutes')
+    expect(sendLabelOf(item('a', { source: 'mail' }))).toBe('Open in Mail')
+    expect(sendLabelOf(item('a'))).toBe('Open the task')
+    expect(sendLabelOf(item('a', { source: 'sessions' }))).toBe('Open where it lives')
+  })
+
+  it('starts code work in Dash from its Build step, whatever it came from', () => {
+    const build = flow('build', 'you', { quiet: true })
+    const ask = item('a', { source: 'meetings', flow: build })
+    expect(sendRouteOf(ask)).toEqual({ to: 'dash-new' })
+    expect(sendLabelOf(ask)).toBe('Start in Dash')
+    // Plain work from the same source opens where it lives.
+    expect(sendRouteOf(item('a', { source: 'meetings' }))).toEqual({ to: 'source' })
+  })
+
+  it('shows the recorded next step before the reason, and a step’s own line before both', () => {
+    expect(cardLineOf(item('a'))).toBe('Due today')
+    expect(cardLineOf(item('a', { next: 'Write to Simon' }))).toBe('Next: Write to Simon')
+    expect(cardLineOf(item('a', { next: 'Write to Simon', reason: 'Next: Write to Simon' }))).toBe(
+      'Next: Write to Simon',
+    )
+    const quiet = flow('build', 'you', { quiet: true })
+    expect(cardLineOf(item('a', { next: 'Write to Simon', flow: quiet }))).toBe(
+      'Next: Write to Simon',
+    )
+    expect(cardLineOf(item('a', { next: 'Write to Simon', flow: flow('review', 'you') }))).toBe(
+      flow('review', 'you').line,
+    )
   })
 })
 

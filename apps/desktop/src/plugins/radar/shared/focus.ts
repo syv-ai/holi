@@ -139,7 +139,50 @@ export function sendRouteOf(item: Item): SendRoute {
   if (item.kind === 'dash-task' || (item.dash !== undefined && item.dash.state !== 'finished')) {
     return { to: 'dash-open' }
   }
+  // Code work by its workflow, guessed or chosen, not yet started: its
+  // Build step is a new Dash task, whatever the item came from.
+  const flow = flowOf(item)
+  if (flow !== null && flow.step === 'build') return { to: 'dash-new' }
   return CODE.includes(item.kind) ? { to: 'dash-new' } : { to: 'source' }
+}
+
+/** Where an item's source is opened, in words. */
+const SOURCE_OPENS: Partial<Record<Item['source'], string>> = {
+  meetings: 'Open the meeting minutes',
+  mail: 'Open in Mail',
+  tasks: 'Open the task',
+  notes: 'Open the note',
+  github: 'Open on GitHub',
+  discord: 'Open in Discord',
+  calendar: 'Open in Calendar',
+}
+
+/** What Send does with an item, in words: the button says where the task
+ *  goes before it is pressed. */
+export function sendLabelOf(item: Item): string {
+  const route = sendRouteOf(item)
+  switch (route.to) {
+    case 'dash-answer':
+      return 'Answer in Dash'
+    case 'dash-open':
+      return 'Open in Dash'
+    case 'dash-new':
+      return 'Start in Dash'
+    case 'place':
+      return flowOf(item)?.place?.label ?? 'Open where its step happens'
+    case 'source':
+      return SOURCE_OPENS[item.source] ?? 'Open where it lives'
+  }
+}
+
+/** What the card says under the title: the step's line when it has one to
+ *  say, else the next step somebody recorded for it, else why it is here. */
+export function cardLineOf(item: Item): string {
+  const flow = flowOf(item)
+  if (flow !== null && flow.quiet !== true) return flow.line
+  return item.next !== undefined && !item.reason.includes(item.next)
+    ? `Next: ${item.next}`
+    : item.reason
 }
 
 /** A command that came back: it finished its turn, or asks a permission. */

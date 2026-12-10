@@ -207,7 +207,7 @@ test('Send takes code work to a new Dash task in its project, and the card leave
 test('Send asks which Dash project when none suggests itself, and the task stays', async () => {
   answer({ 'radar.dashProjects': { projects: [], suggested: null, tasks: [] } })
   show(payload({ now: [item('gh:pr', { kind: 'review', source: 'github', title: 'Review it' })] }))
-  await userEvent.click(screen.getByRole('button', { name: 'Send Review it' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Start in Dash: Review it' }))
   expect(await screen.findByRole('dialog')).toBeInTheDocument()
   expect(calls('radar.dash')).toEqual([])
   // Under the dialog, the card is still in its slot.
@@ -239,7 +239,7 @@ test('Send opens a mail in Mail, and a word runs as a command about it', async (
 test('Send with no word opens a task where it lives, with no agent', async () => {
   answer()
   show(payload({ now: [item('tasks:x', { path: 'Tasks/x.md', title: 'Write the offer' })] }))
-  await userEvent.click(screen.getByRole('button', { name: 'Send Write the offer' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open the task: Write the offer' }))
   expect(screen.getByText('Nothing needs you right now')).toBeInTheDocument()
   expect(beginAgent).not.toHaveBeenCalled()
   // Show it again brings the card back.

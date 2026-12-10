@@ -43,7 +43,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { InputGroup, InputGroupInput } from '@/components/ui/input-group'
 import { IconButton } from '@/composites/icon-button'
-import { flowOf, skippedOf } from '../../shared/focus'
+import { cardLineOf, flowOf, sendLabelOf, skippedOf } from '../../shared/focus'
 import type { Item } from '../../shared/rank'
 import {
   isExtraStep,
@@ -393,7 +393,7 @@ export function TaskCard({
           </CardTitle>
           {flow !== null && <StepLine flow={flow} />}
           <CardDescription>
-            {flow === null || flow.quiet === true ? item.reason : flow.line}
+            <span className="line-clamp-3">{cardLineOf(item)}</span>
           </CardDescription>
           <CardAction>
             <div className="flex items-center gap-1">
@@ -407,7 +407,11 @@ export function TaskCard({
                   {action.label}
                 </Button>
               ) : (
-                <IconButton label={`Send ${item.title}`} variant="default" onClick={send}>
+                <IconButton
+                  label={`${sendLabelOf(item)}: ${item.title}`}
+                  variant="default"
+                  onClick={send}
+                >
                   <ArrowUpRight aria-hidden />
                 </IconButton>
               )}

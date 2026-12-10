@@ -194,9 +194,12 @@ function ReturnCard({
     <Card size="sm" role="listitem" aria-label={back.title}>
       <CardHeader>
         <CardTitle>
-          <span className="line-clamp-2">{back.title}</span>
+          <span className="line-clamp-2 wrap-anywhere">{back.title}</span>
         </CardTitle>
-        <CardDescription>{back.line}</CardDescription>
+        <CardDescription>
+          {/* A line may be one long address: it wraps, never widens the card. */}
+          <span className="line-clamp-2 wrap-anywhere">{back.line}</span>
+        </CardDescription>
         <CardAction>
           <div className="flex items-center gap-1">
             <IconButton label={`Dismiss ${back.title}`} onClick={onDismiss}>

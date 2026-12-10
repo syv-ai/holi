@@ -298,7 +298,7 @@ test('the step’s action is the card’s one primary button; Mark tested is sai
   })
   show(payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] }))
   const card = screen.getByRole('listitem', { name: 'Fix a' })
-  expect(within(card).queryByRole('button', { name: 'Send Fix a' })).toBeNull()
+  expect(within(card).queryByRole('button', { name: /: Fix a$/ })).toBeNull()
   await userEvent.click(within(card).getByRole('button', { name: 'Mark tested' }))
   await waitFor(() => expect(toasts.some((t) => t.text === 'Marked tested')).toBe(true))
   // One change per call: tested alone moves Test on.
@@ -496,7 +496,7 @@ test('Send with no action goes to the step’s place, and the card leaves its sl
       now: [issue('a', flow('merge', 'you', { at: 'github' })), item('b')],
     }),
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Send Fix a' }))
+  await userEvent.click(screen.getByRole('button', { name: /: Fix a$/ }))
   expect(cardTitles()).toEqual(['Item b'])
   await waitFor(() =>
     expect(openExternal).toHaveBeenCalledWith('https://github.com/syv/holi/pull/9'),
@@ -787,7 +787,7 @@ test('a task’s own path: skipped steps left out, its own step a dot in place, 
     false,
     false,
   ])
-  expect(within(card).queryByRole('button', { name: 'Send Fix a' })).toBeNull()
+  expect(within(card).queryByRole('button', { name: /: Fix a$/ })).toBeNull()
   await userEvent.click(within(card).getByRole('button', { name: 'Mark done' }))
   await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Marked done'))
   expect(calls('radar.step')).toEqual([{ id: 'a', done: true, by: 'you', scope: 'all' }])
