@@ -100,6 +100,18 @@ export const runningPluginsAtom = atom((get): readonly RendererPlugin[] => {
   return get(installedPluginsAtom).filter((p) => enabled.has(p.info.id))
 })
 
+export const sidebarAppsAtom = atom((get) =>
+  get(runningPluginsAtom)
+    .flatMap((plugin) => {
+      const apps = plugin.sidebarApps
+      if (apps === undefined) return []
+      return Array.isArray(apps)
+        ? apps
+        : get(apps as Atom<readonly import('./plugin-types').SidebarApp[]>)
+    })
+    .sort((a, b) => a.order - b.order),
+)
+
 /** What the running plugins add to the document editor's slash menu, in
  *  list order (`RendererPlugin.slashCommands`). */
 export const pluginSlashCommandsAtom = atom((get): readonly SlashCommand[] =>

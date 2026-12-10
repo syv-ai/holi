@@ -290,8 +290,15 @@ scheme and sends a link out of it to the browser. A plugin's own code sits in `m
 ([google](features/google.md)), vault apps ([vault apps](features/vault-apps.md)) and
 community plugins ([community plugins](features/community-plugins.md)), which hosts
 plugins from other repositories as processes it runs, never as code it loads. A renderer
-plugin may give its claims as an atom, for claims that follow what main tells it, and a
-plugin may register a frame origin with the window guard (`ctx.frameOrigin`). A seed
+plugin may give its claims and sidebar apps as atoms, for contributions that follow what main
+tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`). A community
+manifest can contribute a sidebar server without claiming a file. Its backend may delegate
+owned runs through the configured agent only after separate vault/install/provider-bound approval.
+A private route lease on the existing bridge supplies a serve-generation credential, never a
+vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,
+installation replacement and approval revocation also drain owned runs. See
+[ADR 0008](adr/0008-community-plugin-agent-delegation.md) and
+[community plugins](features/community-plugins.md#delegating-agent-runs). A seed
 contribution can own a path prefix (`owns`): the agent owns `.claude/`. Another plugin
 seeds there only by declaring it adds to the agent, which `install` checks at boot. The
 agent is built in, so what is added there is seeded whenever the adding plugin runs. The

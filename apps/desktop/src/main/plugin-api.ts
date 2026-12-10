@@ -23,7 +23,7 @@ import type {
 import type { AppDoor, AppDoorOpener } from './capabilities/dispatch'
 import type { CapabilityTable } from './capabilities/registry'
 import type { SeedContribution } from './vault/seed/types'
-import type { Route } from './bridge/server'
+import type { PrivateRouteHandler, PrivateRouteLease, Route } from './bridge/server'
 import type { UiReport } from './capabilities/services'
 import type { Transform } from './vault/hooks/runner'
 import type { ActivityLevel } from './activity/log'
@@ -203,6 +203,7 @@ export interface PluginCtx extends LiveVault, SchemeContext {
    * Returns the undo.
    */
   route(path: string, route: BridgeRoute): () => void
+  privateRoute(path: string, handler: PrivateRouteHandler): PrivateRouteLease
   /** Core-prepared directory holding this vault's fixed-scope `holi` command
    * and its node fallback. Captured for this activation; independent of cwd. */
   binDir(): string
@@ -397,6 +398,7 @@ export interface MainPlugin {
 }
 
 export type BridgeRoute = Route
+export type { PrivateRouteLease, PrivateRouteHandler } from './bridge/server'
 export type { Transform } from './vault/hooks/runner'
 export type { StagedChanges } from './vault/hooks/staged'
 export type { TransformResult } from './vault/hooks/relink'
