@@ -29,13 +29,14 @@ export function useOpenTasks(returned: ReadonlySet<string>): OpenTasks | null {
   return openTasksOf(radar, { shows: (id) => shows(placeOf(id)), sent, returned, busy })
 }
 
-/** Where a task belongs, in words: its project, and its case. */
-function useWhere(): (item: Item) => string {
+/** Where a task lives, in words: its project and its case ("Holi ·
+ *  Login"), either alone, or null with neither. */
+function useWhere(): (item: Item) => string | null {
   const radar = useAtomValue(radarAtom)
   return (item) => {
     const kase = radar?.cases.find((c) => !c.done && c.open.some((i) => i.id === item.id))
-    const project = item.project ?? 'No project'
-    return kase === undefined ? project : `${project} · ${kase.title}`
+    const parts = [item.project, kase?.title].filter((p) => p !== undefined)
+    return parts.length === 0 ? null : parts.join(' · ')
   }
 }
 

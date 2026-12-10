@@ -259,10 +259,14 @@ export interface FlowView {
   /** The line says nothing the item's own reason does not ("Not started"):
    *  the card and the ranking keep the item's reason. */
   quiet?: true
-  /** A second place, beside `place`, at Pull request and Merge: the dev
-   *  preview of the work's Dash task, when its services include a frontend
-   *  (`radar.where` with `preview`). Where it is, in words. */
+  /** A second place, beside `place`, at Review, Pull request and Merge: the
+   *  dev preview of the work's Dash task, when its services include a
+   *  frontend (`radar.where` with `preview`). Where it is, in words. */
   preview?: { label: 'Open the preview'; running: boolean; where: string }
+  /** At Review, the address of the pull request the work is in, when there
+   *  is one: what the person looks the work over in when it has no
+   *  preview. */
+  pr?: string
 }
 
 /** What an item needs to say which workflow it follows. */
@@ -663,10 +667,12 @@ export function branchTaskOf(
 const whereOf = (s: Service): string =>
   s.url ?? (s.port === undefined ? s.label : `localhost:${s.port}`)
 
-/** The preview offered beside the step's place, at Pull request and Merge:
- *  only with a Dash task to run it and a frontend among its services. */
+/** The preview offered beside the step's place, at Review, Pull request and
+ *  Merge: only with a Dash task to run it and a frontend among its services.
+ *  At Review it is what the person looks the work over in. Offered is not
+ *  started: the person's click starts it. */
 function previewAt(step: StepId, ev: Evidence): FlowView['preview'] {
-  if (step !== 'pr' && step !== 'merge') return undefined
+  if (step !== 'review' && step !== 'pr' && step !== 'merge') return undefined
   if (previewTaskOf(ev) === undefined) return undefined
   const front = frontendOf(ev)
   if (front === undefined) return undefined
@@ -1645,6 +1651,7 @@ export function stepView(
     ...(moved === undefined ? {} : { movedBy: moved.by, movedAt: moved.at }),
     ...(at.quiet === true ? { quiet: true as const } : {}),
     ...(preview === undefined ? {} : { preview }),
+    ...(step.id === 'review' && evidence.pr !== undefined ? { pr: evidence.pr.url } : {}),
   }
 }
 

@@ -1,8 +1,8 @@
 /**
- * Needs more information (docs/features/radar.md, Focus and Snooze): a task
- * the person cannot go on with until somebody tells them more is snoozed
- * until that person writes (`radar.snooze` with `untilPerson`), as their
- * own change, said with Undo.
+ * Waiting on someone (docs/features/radar.md, Focus and Snooze): a task the
+ * person cannot go on with until somebody tells them more is snoozed until
+ * that person writes (`radar.snooze` with `untilPerson`), as their own
+ * change, said with Undo.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useState } from 'react'
@@ -58,7 +58,7 @@ function NeedsInfoForm({ item, onClose }: { item: Item; onClose: () => void }): 
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Needs more information</DialogTitle>
+        <DialogTitle>Waiting on someone</DialogTitle>
         <DialogDescription className="line-clamp-2">{item.title}</DialogDescription>
       </DialogHeader>
       <FieldGroup>

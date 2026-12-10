@@ -2,7 +2,8 @@
  * Focus (shared/focus.ts): which tasks are open and in what order, the slot
  * limit, the scope, what an agent is at or the person sent staying out, a
  * workflow step open only while it is the person's; where a task goes when
- * sent; and what came back, newest first, less what was dismissed, a
+ * sent, what the card's buttons say and what its field is for, a review
+ * looked over where it runs; which steps can be skipped; and what came back, newest first, less what was dismissed, a
  * workflow step that came back to the person among it, once.
  */
 import { describe, expect, it } from 'vitest'
@@ -13,9 +14,12 @@ import {
   openTasksOf,
   returnsOf,
   seenStepsOf,
-  sendLabelOf,
   sendRouteOf,
   cardLineOf,
+  mainActionOf,
+  quietActionsOf,
+  skipChoicesOf,
+  wordHintOf,
   type FocusSource,
 } from '../shared/focus'
 import type { Item, RadarView } from '../shared/rank'
@@ -89,6 +93,9 @@ const flow = (step: StepId, ball: Ball, over: Partial<FlowView> = {}): FlowView 
     ...over,
   }
 }
+
+/** What the card's primary button says for an item. */
+const labelOf = (i: Item): string => mainActionOf(i).label
 
 const NONE = new Set<string>()
 const all = { shows: () => true, sent: {}, returned: NONE, busy: NONE }
@@ -176,22 +183,20 @@ describe('openTasksOf', () => {
 
 describe('what Send says and the card shows', () => {
   it('names where the task goes', () => {
-    expect(sendLabelOf(item('a', { dash: { task: 'd1', state: 'waiting' } }))).toBe(
-      'Answer in Dash',
-    )
-    expect(sendLabelOf(item('a', { dash: { task: 'd1', state: 'stopped' } }))).toBe('Open in Dash')
-    expect(sendLabelOf(item('a', { kind: 'issue', source: 'github' }))).toBe('Start in Dash')
-    expect(sendLabelOf(item('a', { source: 'meetings' }))).toBe('Open the meeting minutes')
-    expect(sendLabelOf(item('a', { source: 'mail' }))).toBe('Open in Mail')
-    expect(sendLabelOf(item('a'))).toBe('Open the task')
-    expect(sendLabelOf(item('a', { source: 'sessions' }))).toBe('Open where it lives')
+    expect(labelOf(item('a', { dash: { task: 'd1', state: 'waiting' } }))).toBe('Answer in Dash')
+    expect(labelOf(item('a', { dash: { task: 'd1', state: 'stopped' } }))).toBe('Open in Dash')
+    expect(labelOf(item('a', { kind: 'issue', source: 'github' }))).toBe('Start in Dash')
+    expect(labelOf(item('a', { source: 'meetings' }))).toBe('Open the minutes')
+    expect(labelOf(item('a', { source: 'mail' }))).toBe('Open in Mail')
+    expect(labelOf(item('a'))).toBe('Open the task')
+    expect(labelOf(item('a', { source: 'sessions' }))).toBe('Open where it lives')
   })
 
   it('starts code work in Dash from its Build step, whatever it came from', () => {
     const build = flow('build', 'you', { quiet: true })
     const ask = item('a', { source: 'meetings', flow: build })
     expect(sendRouteOf(ask)).toEqual({ to: 'dash-new' })
-    expect(sendLabelOf(ask)).toBe('Start in Dash')
+    expect(labelOf(ask)).toBe('Start in Dash')
     // Plain work from the same source opens where it lives.
     expect(sendRouteOf(item('a', { source: 'meetings' }))).toEqual({ to: 'source' })
   })
@@ -256,6 +261,148 @@ describe('sendRouteOf', () => {
     expect(sendRouteOf(item('m', { source: 'meetings', kind: 'action-point' }))).toEqual({
       to: 'source',
     })
+  })
+})
+
+describe('a review the person looks over', () => {
+  const note = {
+    step: 'review' as const,
+    text: 'Two findings',
+    at: '2026-12-08T10:00:00Z',
+    ok: false,
+  }
+  const again = { id: 'review-again' as const, label: 'Review again' }
+  const preview = { label: 'Open the preview' as const, running: true, where: 'localhost:5173' }
+  const came = (over: Partial<FlowView> = {}, i: Partial<Item> = {}) =>
+    item('a', {
+      kind: 'issue',
+      source: 'github',
+      dash: { task: 'd1', state: 'idle' },
+      flow: flow('review', 'you', { note, action: again, ...over }),
+      ...i,
+    })
+
+  it('opens the preview when its Dash task has one, the pull request when not, else Dash', () => {
+    expect(sendRouteOf(came({ preview }))).toEqual({ to: 'preview' })
+    expect(labelOf(came({ preview }))).toBe('Open the preview')
+    const pr = 'https://github.com/o/r/pull/9'
+    expect(sendRouteOf(came({ pr }))).toEqual({ to: 'pr', url: pr })
+    expect(labelOf(came({ pr }))).toBe('Open the PR')
+    expect(sendRouteOf(came())).toEqual({ to: 'dash-open' })
+    expect(labelOf(came())).toBe('Open in Dash')
+  })
+
+  it('makes the look the primary button and Review again a quiet one beside its place', () => {
+    expect(mainActionOf(came({ preview }))).toEqual({
+      kind: 'send',
+      label: 'Open the preview',
+      route: { to: 'preview' },
+    })
+    expect(quietActionsOf(came({ preview }))).toEqual([
+      { kind: 'act', label: 'Review again' },
+      { kind: 'place', label: 'Open it' },
+    ])
+    // Dash is the look itself: no place beside it.
+    expect(quietActionsOf(came())).toEqual([{ kind: 'act', label: 'Review again' }])
+  })
+
+  it('is a review asked of the person, at Merge on GitHub: the PR, not GitHub twice', () => {
+    const asked = item('gh:9', {
+      kind: 'review',
+      source: 'github',
+      url: 'https://github.com/o/r/pull/9',
+      flow: flow('merge', 'you'),
+    })
+    expect(mainActionOf(asked)).toEqual({
+      kind: 'send',
+      label: 'Open the PR',
+      route: { to: 'pr', url: 'https://github.com/o/r/pull/9' },
+    })
+    expect(quietActionsOf(asked)).toEqual([])
+    expect(sendRouteOf({ ...asked, flow: flow('merge', 'you', { preview }) })).toEqual({
+      to: 'preview',
+    })
+  })
+
+  it('is not one while the review is yet to start, or its Dash task asks', () => {
+    const start = came({
+      note: undefined,
+      action: { id: 'start-review', label: 'Start the review' },
+    })
+    expect(mainActionOf(start)).toEqual({ kind: 'act', label: 'Start the review' })
+    const asks = came({ preview }, { dash: { task: 'd1', state: 'waiting' } })
+    expect(sendRouteOf(asks)).toEqual({ to: 'dash-answer', task: 'd1' })
+  })
+})
+
+describe('the card’s buttons and field', () => {
+  it('makes the step’s action the primary button, with its place and the preview quiet beside it', () => {
+    const merge = item('a', {
+      kind: 'issue',
+      flow: flow('merge', 'you', {
+        action: { id: 'merge', label: 'Merge' },
+        preview: { label: 'Open the preview', running: false, where: 'localhost:7473' },
+      }),
+    })
+    expect(mainActionOf(merge)).toEqual({ kind: 'act', label: 'Merge' })
+    expect(quietActionsOf(merge)).toEqual([
+      { kind: 'preview', label: 'Open the preview' },
+      { kind: 'place', label: 'Open it' },
+    ])
+  })
+
+  it('makes Send the primary button with no action, which goes to the place itself', () => {
+    const merge = item('a', { kind: 'issue', flow: flow('merge', 'you') })
+    expect(mainActionOf(merge)).toEqual({ kind: 'send', label: 'Open it', route: { to: 'place' } })
+    expect(quietActionsOf(merge)).toEqual([])
+    expect(quietActionsOf(item('a'))).toEqual([])
+  })
+
+  it('says what the field’s word does, by where the task goes, and has none for a step action', () => {
+    expect(wordHintOf(item('a', { kind: 'issue', source: 'github' }))).toBe(
+      'Tell the agent what to do (optional)',
+    )
+    expect(wordHintOf(item('a', { dash: { task: 'd1', state: 'waiting' } }))).toBe(
+      'Answer the agent',
+    )
+    expect(wordHintOf(item('a', { dash: { task: 'd1', state: 'stopped' } }))).toBe(
+      'Tell the agent what to do next (optional)',
+    )
+    for (const other of [
+      item('m', { source: 'mail', kind: 'message' }),
+      item('m', { source: 'meetings', kind: 'action-point' }),
+      item('t'),
+      item('a', { kind: 'issue', flow: flow('merge', 'you') }),
+    ]) {
+      expect(wordHintOf(other)).toBe('Tell Radar what to do with it (optional)')
+    }
+    const tested = flow('test', 'you', { action: { id: 'tested', label: 'Mark tested' } })
+    expect(wordHintOf(item('a', { kind: 'issue', flow: tested }))).toBeNull()
+  })
+})
+
+describe('skipChoicesOf', () => {
+  it('lists the workflow’s steps, kept or skipped, in its order', () => {
+    const choices = skipChoicesOf(flow('test', 'you', { skipped: ['review'] }))
+    expect(choices.map((c) => [c.id, c.kept, c.locked])).toEqual([
+      ['build', true, false],
+      ['review', false, false],
+      ['test', true, false],
+      ['pr', true, false],
+      ['merge', true, false],
+      ['deploy', true, false],
+    ])
+  })
+
+  it('locks the step it is at with nothing after it, and the last step left', () => {
+    const last = skipChoicesOf(
+      flow('test', 'you', { skipped: ['pr', 'merge', 'deploy'], last: true }),
+    )
+    expect(last.filter((c) => c.locked).map((c) => c.id)).toEqual(['test'])
+    const one = skipChoicesOf(
+      flow('build', 'you', { skipped: ['review', 'test', 'pr', 'merge', 'deploy'], last: true }),
+    )
+    expect(one.filter((c) => c.locked).map((c) => c.id)).toEqual(['build'])
   })
 })
 

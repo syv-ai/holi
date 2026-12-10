@@ -1,7 +1,7 @@
 /**
  * Radar's Focus tab (renderer/focus/): at most four open tasks with a line
  * for the rest; Send taking each kind of task to its program and the card
- * leaving its slot; what came back standing at the top right, opening and
+ * leaving its slot, its field saying what its word does; what came back standing at the top right, opening and
  * dismissing; the chat folded while the scope has no conversation; a change
  * said in a toast with Undo; and the tabs, the Overview as it was.
  */
@@ -191,10 +191,12 @@ test('Send takes code work to a new Dash task in its project, and the card leave
   })
   const pr = item('gh:pr', { kind: 'pull-request', source: 'github', title: 'Fix the import' })
   show(payload({ now: [pr, item('b')] }))
-  await userEvent.type(
-    screen.getByRole('textbox', { name: 'A word for Fix the import' }),
-    'Rebase it first{Enter}',
+  const field = screen.getByRole('textbox', { name: 'A word for Fix the import' })
+  expect(field).toHaveAttribute('placeholder', 'Tell the agent what to do (optional)')
+  expect(screen.getByRole('button', { name: 'Start in Dash: Fix the import' })).toHaveTextContent(
+    'Start in Dash',
   )
+  await userEvent.type(field, 'Rebase it first{Enter}')
   expect(cardTitles()).toEqual(['Item b'])
   await waitFor(() => expect(calls('radar.dash')).toHaveLength(1))
   expect(calls('radar.dash')[0]).toEqual({
@@ -224,10 +226,9 @@ test('Send opens a mail in Mail, and a word runs as a command about it', async (
     title: 'Reply to Simon',
   })
   show(payload({ now: [mail, item('b')] }))
-  await userEvent.type(
-    screen.getByRole('textbox', { name: 'A word for Reply to Simon' }),
-    'Say yes to Thursday{Enter}',
-  )
+  const field = screen.getByRole('textbox', { name: 'A word for Reply to Simon' })
+  expect(field).toHaveAttribute('placeholder', 'Tell Radar what to do with it (optional)')
+  await userEvent.type(field, 'Say yes to Thursday{Enter}')
   expect(cardTitles()).toEqual(['Item b'])
   await waitFor(() => expect(beginAgent).toHaveBeenCalledTimes(1))
   expect(calls('radar.reveal')).toEqual([{ href: 'mail:t1' }])
@@ -282,10 +283,9 @@ test('what came back stands at the top right, opens in its program and is put aw
 
   // A word on the task whose Dash task waits answers that task.
   await userEvent.click(screen.getByRole('listitem', { name: 'Build the demo' }))
-  await userEvent.type(
-    screen.getByRole('textbox', { name: 'A word for Build the demo' }),
-    'The csv one{Enter}',
-  )
+  const reply = screen.getByRole('textbox', { name: 'A word for Build the demo' })
+  expect(reply).toHaveAttribute('placeholder', 'Answer the agent')
+  await userEvent.type(reply, 'The csv one{Enter}')
   await waitFor(() => expect(calls('radar.dash')).toHaveLength(2))
   expect(calls('radar.dash')[1]).toEqual({ id: 'b', task: 'd2', prompt: 'The csv one' })
 })

@@ -514,7 +514,7 @@ describe('steering', () => {
   })
 })
 
-describe('the preview beside a pull request', () => {
+describe('the preview at Review and beside a pull request', () => {
   const mine = pr({ checks: 'passing', mine: true, headOid: 'abc' })
   const backend = { label: 'Backend', port: 10300, running: false, live: false }
 
@@ -541,7 +541,7 @@ describe('the preview beside a pull request', () => {
     })
   })
 
-  it('is not offered without a frontend, without a Dash task, or at another step', () => {
+  it('is not offered without a frontend, without a Dash task, or at Test or Deploy', () => {
     const view = (step: StepId, ev: Evidence) =>
       stepView({ kind: 'pull-request' }, at(step, { pr: 7 }), { pr: mine, ...ev })?.preview
     expect(view('merge', { branchTask: 'd9', services: [backend] })).toBeUndefined()
@@ -556,6 +556,30 @@ describe('the preview beside a pull request', () => {
     ).toBeUndefined()
     expect(view('test', { branchTask: 'd9', services: [frontend] })).toBeUndefined()
     expect(view('deploy', { branchTask: 'd9', services: [frontend] })).toBeUndefined()
+  })
+
+  it('is offered at Review too, with the pull request the work is in', () => {
+    const note = { step: 'review' as const, text: 'Two findings', at: iso(NOW), ok: false }
+    const state = at('review', { started: { review: iso(NOW - 5000) }, note })
+    const ev: Evidence = {
+      dash: { task: 'd1', state: 'idle' },
+      services: [frontend],
+      pr: pr(),
+    }
+    const view = stepView({ kind: 'issue' }, state, ev)
+    expect(view).toMatchObject({
+      step: 'review',
+      ball: 'you',
+      action: { id: 'review-again' },
+      preview: { label: 'Open the preview', running: false, where: 'http://localhost:7473' },
+      pr: 'https://github.com/o/r/pull/7',
+    })
+    // Offering it changes nothing else of the step.
+    const { preview: _p, ...rest } = view!
+    const { services: _s, ...without } = ev
+    expect(rest).toEqual(stepView({ kind: 'issue' }, state, without))
+    // The pull request is named at Review only.
+    expect(stepView({ kind: 'issue' }, at('test'), ev)?.pr).toBeUndefined()
   })
 
   it('starts only the backends behind it, by their label', () => {

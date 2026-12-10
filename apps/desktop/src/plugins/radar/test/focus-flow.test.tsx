@@ -1,14 +1,15 @@
 /**
  * Radar's Focus tab with workflows (renderer/focus/): a card's step line and
- * why it is at its step; the step's action as the card's one primary
- * button, with its place beside it; Send going to the step's place; a step
- * that came back to the person standing as a return once, opening its
- * place; and steering the step, the workflow, and Needs more information
- * from the card's menu, each with Undo. A task's own path: skipped steps
- * left out of the step line, a step of the person's own drawn in place and
- * marked done, steps skipped, brought back, added and taken out from the
- * menu and by slash commands in the chat; a workflow Radar guessed settled
- * from the card. Main's capabilities are faked.
+ * why it is at its step; where the task lives above its title, which opens
+ * the task itself; the step's action as the card's one primary button, in
+ * words, with its place beside it and no field; Send going to the step's
+ * place; a review looked over in its preview, its pull request or Dash; a
+ * step that came back to the person standing as a return once, opening its
+ * place; steering the step from the step line's menu (any step at once, a
+ * step skipped or brought back, added or taken out, not code work) and
+ * Waiting on someone from the card's short menu, each with Undo; a workflow
+ * Radar guessed settled from the card; the path's slash commands in the
+ * chat. Main's capabilities are faked.
  */
 import { act, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
@@ -272,6 +273,58 @@ test('a card with a workflow shows its step and why, and a plain card shows as b
   expect(plain).not.toHaveTextContent(/of 6/)
 })
 
+test('where the task lives is one line above its title: project and case, the project alone, or nothing', () => {
+  answer()
+  const login = item('c', { title: 'Fix login', project: 'Holi' })
+  show({
+    ...payload({ now: [login, item('d', { title: 'Plan', project: 'Holi' }), item('e')] }),
+    cases: [
+      {
+        path: 'Cases/login.md',
+        title: 'Login',
+        project: 'Holi',
+        done: false,
+        summary: '',
+        items: [],
+        steps: [],
+        log: [],
+        turn: { on: 'me', why: 'x', by: 'rule' },
+        progress: { done: 0, total: 1 },
+        open: [login],
+        gone: [],
+      },
+    ],
+  })
+  const card = screen.getByRole('listitem', { name: 'Fix login' })
+  // First on the card, before the title.
+  expect(card.textContent!.startsWith('Holi · LoginFix login')).toBe(true)
+  expect(screen.getByRole('listitem', { name: 'Plan' }).textContent!.startsWith('HoliPlan')).toBe(
+    true,
+  )
+  expect(screen.getByRole('listitem', { name: 'Item e' }).textContent!.startsWith('Item e')).toBe(
+    true,
+  )
+  expect(card).not.toHaveTextContent('No project')
+})
+
+test('the title opens the task itself where it lives, not where its step happens', async () => {
+  answer({ 'radar.where': { kind: 'url', url: 'https://github.com/syv/holi/pull/9' } })
+  show(
+    payload({
+      now: [
+        issue('a', flow('merge', 'you', { at: 'github' }), {
+          url: 'https://github.com/syv/holi/issues/4',
+        }),
+      ],
+    }),
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Fix a' }))
+  expect(openExternal).toHaveBeenCalledWith('https://github.com/syv/holi/issues/4')
+  expect(calls('radar.where')).toEqual([])
+  // Opening it is not sending it: the card stays.
+  expect(cardTitles()).toEqual(['Fix a'])
+})
+
 test('a step line that says nothing of its own leaves the card its reason', () => {
   answer()
   show(
@@ -290,7 +343,7 @@ test('a step line that says nothing of its own leaves the card its reason', () =
   expect(card).not.toHaveTextContent('Not started')
 })
 
-test('the step’s action is the card’s one primary button; Mark tested is said with Undo', async () => {
+test('the step’s action is the card’s one primary button, with no field; Mark tested is said with Undo', async () => {
   run.mockImplementation(async (input: unknown) => {
     const { name } = input as { name: string }
     if (name === 'radar.log') return undoable('a')
@@ -298,8 +351,11 @@ test('the step’s action is the card’s one primary button; Mark tested is sai
   })
   show(payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] }))
   const card = screen.getByRole('listitem', { name: 'Fix a' })
-  expect(within(card).queryByRole('button', { name: /: Fix a$/ })).toBeNull()
-  await userEvent.click(within(card).getByRole('button', { name: 'Mark tested' }))
+  // One primary button, saying what it does; no Send beside it, and no
+  // field: the action takes no word.
+  expect(within(card).getAllByRole('button', { name: /: Fix a$/ })).toHaveLength(1)
+  expect(within(card).queryByRole('textbox')).toBeNull()
+  await userEvent.click(within(card).getByRole('button', { name: 'Mark tested: Fix a' }))
   await waitFor(() => expect(toasts.some((t) => t.text === 'Marked tested')).toBe(true))
   // One change per call: tested alone moves Test on.
   expect(calls('radar.step')).toEqual([{ id: 'a', tested: true, by: 'you', scope: 'all' }])
@@ -318,7 +374,7 @@ test('Open the PR and Merge are main’s to do, told which action and step, and 
       ],
     }),
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Merge: Fix a' }))
   await waitFor(() => expect(toasts.some((t) => t.text === 'Merged')).toBe(true))
   expect(calls('radar.act')).toEqual([
     { id: 'a', action: 'merge', step: 'merge', by: 'you', scope: 'all' },
@@ -340,7 +396,7 @@ test('a second click while the action is under way does nothing', async () => {
       now: [issue('a', flow('pr', 'you', { action: { id: 'open-pr', label: 'Open the PR' } }))],
     }),
   )
-  const button = screen.getByRole('button', { name: 'Open the PR' })
+  const button = screen.getByRole('button', { name: 'Open the PR: Fix a' })
   await userEvent.click(button)
   await waitFor(() => expect(button).toBeDisabled())
   await userEvent.click(button)
@@ -359,7 +415,7 @@ test('a refused action says so, and nothing moves', async () => {
       now: [issue('a', flow('pr', 'you', { action: { id: 'open-pr', label: 'Open the PR' } }))],
     }),
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Open the PR' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open the PR: Fix a' }))
   await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Could not do that: Open the PR'))
   expect(calls('radar.state')).toEqual([])
 })
@@ -396,7 +452,7 @@ test('at Merge, the preview is a second place beside GitHub, started by main and
   show(payload({ now: [readyWithPreview()] }))
   const card = screen.getByRole('listitem', { name: 'Fix a' })
   expect(within(card).getByRole('button', { name: 'Open on GitHub' })).toBeInTheDocument()
-  expect(within(card).getByRole('button', { name: 'Merge' })).toBeInTheDocument()
+  expect(within(card).getByRole('button', { name: 'Merge: Fix a' })).toBeInTheDocument()
   const button = within(card).getByRole('button', { name: 'Open the preview' })
   await userEvent.click(button)
   await waitFor(() => expect(button).toBeDisabled())
@@ -426,7 +482,7 @@ test('a preview that could not start says so, and the card stays as it is', asyn
   )
   expect(openExternal).not.toHaveBeenCalled()
   expect(cardTitles()).toEqual(['Fix a'])
-  expect(screen.getByRole('button', { name: 'Merge' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Merge: Fix a' })).toBeEnabled()
 })
 
 test('a port somebody else holds is the toast’s title, who holds it below, and no action', async () => {
@@ -467,26 +523,97 @@ test('a step with no preview offers none', () => {
 
 test('the place in Dash opens the item’s Dash task', async () => {
   answer({ 'radar.dash': { taskId: 'd1', created: false } })
-  const note = {
-    step: 'review' as const,
-    text: 'Two findings',
-    at: '2026-12-08T10:00:00Z',
-    ok: false,
-  }
   show(
     payload({
       now: [
-        issue(
-          'a',
-          flow('review', 'you', { note, action: { id: 'review-again', label: 'Review again' } }),
-          { dash: { task: 'd1', state: 'idle' } },
-        ),
+        issue('a', flow('pr', 'you', { action: { id: 'open-pr', label: 'Open the PR' } }), {
+          dash: { task: 'd1', state: 'idle' },
+        }),
       ],
     }),
   )
   await userEvent.click(screen.getByRole('button', { name: 'Open in Dash' }))
   await waitFor(() => expect(calls('radar.dash')).toEqual([{ id: 'a' }]))
   expect(calls('radar.where')).toEqual([])
+  expect(calls('radar.act')).toEqual([])
+})
+
+/** A review that came back with findings, its Dash task at rest. */
+const reviewed = (over: Partial<FlowView> = {}) =>
+  issue(
+    'a',
+    flow('review', 'you', {
+      line: 'Review: Two findings',
+      note: { step: 'review', text: 'Two findings', at: '2026-12-08T10:00:00Z', ok: false },
+      action: { id: 'review-again', label: 'Review again' },
+      ...over,
+    }),
+    { dash: { task: 'd1', state: 'idle' } },
+  )
+
+test('a review that came back opens its preview, started by main, and the card leaves', async () => {
+  answer({ 'radar.where': { kind: 'url', url: 'http://localhost:7473' } })
+  show(
+    payload({
+      now: [
+        reviewed({
+          preview: { label: 'Open the preview', running: false, where: 'localhost:7473' },
+        }),
+        item('b'),
+      ],
+    }),
+  )
+  const card = screen.getByRole('listitem', { name: 'Fix a' })
+  // The preview is the primary button, so it is not offered twice; Review
+  // again is quiet beside it.
+  expect(within(card).getAllByRole('button', { name: /Open the preview/ })).toHaveLength(1)
+  expect(within(card).getByRole('button', { name: 'Review again' })).toBeInTheDocument()
+  expect(within(card).getByRole('textbox', { name: 'A word for Fix a' })).toHaveAttribute(
+    'placeholder',
+    'Tell Radar what to do with it (optional)',
+  )
+  await userEvent.click(within(card).getByRole('button', { name: 'Open the preview: Fix a' }))
+  expect(cardTitles()).toEqual(['Item b'])
+  await waitFor(() => expect(openExternal).toHaveBeenCalledWith('http://localhost:7473'))
+  expect(calls('radar.where')).toEqual([{ id: 'a', preview: true }])
+  expect(toasts.map((t) => t.text)).toContain('Started the preview at localhost:7473')
+  expect(calls('radar.act')).toEqual([])
+})
+
+test('a review that came back with no preview opens its pull request', async () => {
+  answer()
+  show(payload({ now: [reviewed({ pr: 'https://github.com/syv/holi/pull/9' })] }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open the PR: Fix a' }))
+  await waitFor(() =>
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/syv/holi/pull/9'),
+  )
+  expect(calls('radar.where')).toEqual([])
+  expect(calls('radar.act')).toEqual([])
+  expect(toasts.map((t) => t.text)).toContain('Opened the pull request')
+})
+
+test('a review that came back with neither opens its Dash task, where a word goes too', async () => {
+  answer({ 'radar.dash': { taskId: 'd1', created: false } })
+  show(payload({ now: [reviewed()] }))
+  const card = screen.getByRole('listitem', { name: 'Fix a' })
+  // Dash is the primary button: no place beside it saying the same.
+  expect(within(card).queryByRole('button', { name: 'Open in Dash' })).toBeNull()
+  const field = within(card).getByRole('textbox', { name: 'A word for Fix a' })
+  expect(field).toHaveAttribute('placeholder', 'Tell the agent what to do next (optional)')
+  await userEvent.type(field, 'Fix both{Enter}')
+  await waitFor(() =>
+    expect(calls('radar.dash')).toEqual([{ id: 'a', task: 'd1', prompt: 'Fix both' }]),
+  )
+})
+
+test('Review again stays a click away, beside the look', async () => {
+  answer({ 'radar.act': { ok: true }, 'radar.state': payload({ now: [reviewed()] }) })
+  show(payload({ now: [reviewed()] }))
+  await userEvent.click(screen.getByRole('button', { name: 'Review again' }))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('The review runs again'))
+  expect(calls('radar.act')).toEqual([
+    { id: 'a', action: 'review-again', step: 'review', by: 'you', scope: 'all' },
+  ])
 })
 
 test('Send with no action goes to the step’s place, and the card leaves its slot', async () => {
@@ -563,7 +690,10 @@ test('a step seen for the first time is an open task, not a return', () => {
   })
 })
 
-test('steering from the menu: on, back, to a step, into another workflow, each with Undo', async () => {
+/** Open the step menu on a card's step line, named by where it is. */
+const stepMenu = async (at: string) => userEvent.click(screen.getByRole('button', { name: at }))
+
+test('the step menu goes to any step at once, forwards or back, each with Undo', async () => {
   const at = issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))
   const moved = payload({ now: [issue('a', flow('merge', 'you', { at: 'github' }))] })
   run.mockImplementation(async (input: unknown) => {
@@ -572,34 +702,43 @@ test('steering from the menu: on, back, to a step, into another workflow, each w
     return name === 'radar.step' || name === 'radar.workflow' ? moved : undefined
   })
   show(payload({ now: [at] }))
-  const menu = async () => {
-    await userEvent.click(screen.getByRole('button', { name: 'More for Fix a' }))
-  }
 
-  await menu()
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Next step' }))
-  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('On to the next step'))
-  expect(calls('radar.step')).toEqual([{ id: 'a', to: 'next', by: 'you', scope: 'all' }])
-  expect(toasts.find((t) => t.text === 'On to the next step')!.action?.label).toBe('Undo')
+  await stepMenu('Test · 3 of 6')
+  // The whole path, where it is now checked.
+  expect(
+    (await screen.findAllByRole('menuitemradio')).map((r) => [
+      r.textContent,
+      r.getAttribute('aria-checked'),
+    ]),
+  ).toEqual([
+    ['Build', 'false'],
+    ['Review', 'false'],
+    ['Test', 'true'],
+    ['Pull request', 'false'],
+    ['Merge', 'false'],
+    ['Deploy', 'false'],
+  ])
+  // Two steps on at once.
+  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Merge' }))
+  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('At Merge'))
+  expect(calls('radar.step')).toEqual([{ id: 'a', to: 'merge', by: 'you', scope: 'all' }])
+  expect(toasts.find((t) => t.text === 'At Merge')!.action?.label).toBe('Undo')
   // Where the person steered it is no return.
   expect(screen.queryByRole('region', { name: 'What came back' })).toBeNull()
 
-  await menu()
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Back a step' }))
+  // And back past several, from where it is now.
+  await stepMenu('Merge · 5 of 6')
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Build' }))
   await waitFor(() => expect(calls('radar.step')).toHaveLength(2))
-  expect(calls('radar.step')[1]).toEqual({ id: 'a', to: 'back', by: 'you', scope: 'all' })
+  expect(calls('radar.step')[1]).toEqual({ id: 'a', to: 'build', by: 'you', scope: 'all' })
 
-  await menu()
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Go to step' }))
-  // Where it is now cannot be chosen again.
-  expect(await screen.findByRole('menuitem', { name: 'Merge' })).toHaveAttribute('data-disabled')
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Build' }))
-  await waitFor(() => expect(calls('radar.step')).toHaveLength(3))
-  expect(calls('radar.step')[2]).toEqual({ id: 'a', to: 'build', by: 'you', scope: 'all' })
+  // Where it is now does nothing.
+  await stepMenu('Merge · 5 of 6')
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Merge' }))
+  expect(calls('radar.step')).toHaveLength(2)
 
-  await menu()
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Switch workflow' }))
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Plain' }))
+  await stepMenu('Merge · 5 of 6')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Not code work' }))
   await waitFor(() => expect(calls('radar.workflow')).toHaveLength(1))
   expect(calls('radar.workflow')[0]).toEqual({
     id: 'a',
@@ -607,16 +746,24 @@ test('steering from the menu: on, back, to a step, into another workflow, each w
     by: 'you',
     scope: 'all',
   })
-  await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Now Plain'))
 })
 
-test('a plain task can be put into a workflow, and has no steps to steer', async () => {
+test('the card’s menu is short, and puts a task with no workflow into code change', async () => {
   answer({ 'radar.workflow': payload() })
   show(payload({ now: [item('a', { title: 'Answer Anna' })] }))
+  expect(screen.queryByRole('button', { name: /of \d/ })).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'More for Answer Anna' }))
-  expect(screen.queryByRole('menuitem', { name: 'Next step' })).toBeNull()
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Switch workflow' }))
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Code change' }))
+  expect((await screen.findAllByRole('menuitem')).map((m) => m.textContent)).toEqual([
+    'Snooze',
+    'Waiting on someone…',
+    'Done',
+    'Done with a note…',
+    'This is wrong…',
+    'Show details',
+    'Treat as code work',
+    'Not mine: never show it',
+  ])
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Treat as code work' }))
   await waitFor(() =>
     expect(calls('radar.workflow')).toEqual([
       { id: 'a', workflow: 'code-change', by: 'you', scope: 'all' },
@@ -624,16 +771,25 @@ test('a plain task can be put into a workflow, and has no steps to steer', async
   )
 })
 
-test('Needs more information snoozes the task until the person named writes', async () => {
+test('a task with a workflow changes it on its step line, not in the card’s menu', async () => {
+  answer()
+  show(payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] }))
+  await menuOf('Fix a')
+  const items = (await screen.findAllByRole('menuitem')).map((m) => m.textContent)
+  expect(items).not.toContain('Treat as code work')
+  expect(items.some((t) => /step|workflow/i.test(t ?? ''))).toBe(false)
+})
+
+test('Waiting on someone snoozes the task until the person named writes', async () => {
   run.mockImplementation(async (input: unknown) => {
     const { name } = input as { name: string }
     if (name === 'radar.log') return undoable('a')
     return name === 'radar.snooze' ? payload() : undefined
   })
   show(payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] }))
-  await userEvent.click(screen.getByRole('button', { name: 'More for Fix a' }))
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Needs more information…' }))
-  const dialog = await screen.findByRole('dialog')
+  await menuOf('Fix a')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Waiting on someone…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Waiting on someone' })
   await userEvent.type(
     within(dialog).getByRole('textbox', { name: 'Who has to tell you more?' }),
     'Bo',
@@ -812,35 +968,58 @@ test('a task’s own path: skipped steps left out, its own step a dot in place, 
     false,
     false,
   ])
-  expect(within(card).queryByRole('button', { name: /: Fix a$/ })).toBeNull()
-  await userEvent.click(within(card).getByRole('button', { name: 'Mark done' }))
+  expect(within(card).getAllByRole('button', { name: /: Fix a$/ })).toHaveLength(1)
+  await userEvent.click(within(card).getByRole('button', { name: 'Mark done: Fix a' }))
   await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Marked done'))
   expect(calls('radar.step')).toEqual([{ id: 'a', done: true, by: 'you', scope: 'all' }])
   expect(calls('radar.act')).toEqual([])
   expect(toasts.find((t) => t.text === 'Marked done')!.action?.label).toBe('Undo')
 })
 
-test('on a step of the person’s own, the menu takes it out, and Go to step offers the task’s path', async () => {
+test('on a step of the person’s own, the step menu offers the task’s path and takes it out', async () => {
   const p = payload({ now: [issue('a', atEstimate())] })
   answering(p, ['radar.step'])
   show(p)
-  await menuOf('Fix a')
-  expect(screen.queryByRole('menuitem', { name: 'Skip this step' })).toBeNull()
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Go to step' }))
-  await screen.findByRole('menuitem', { name: 'Build' })
-  expect(screen.getByRole('menuitem', { name: 'Estimate' })).toHaveAttribute('data-disabled')
+  await stepMenu('Estimate · 2 of 6')
   // Review is skipped: it is not on the path to go to.
-  expect(screen.queryByRole('menuitem', { name: 'Review' })).toBeNull()
-  await userEvent.keyboard('{Escape}{Escape}')
-
-  await menuOf('Fix a')
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove this step' }))
+  expect((await screen.findAllByRole('menuitemradio')).map((r) => r.textContent)).toEqual([
+    'Build',
+    'Estimate',
+    'Test',
+    'Pull request',
+    'Merge',
+    'Deploy',
+  ])
+  expect(screen.getByRole('menuitemradio', { name: 'Estimate' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  )
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Remove this step' }))
   await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Took out Estimate'))
   expect(calls('radar.step')).toEqual([{ id: 'a', remove: 'x:est', by: 'you', scope: 'all' }])
   expect(toasts.find((t) => t.text === 'Took out Estimate')!.action?.label).toBe('Undo')
 })
 
-test('skipping this step or a later one, and bringing a skipped one back, each with Undo', async () => {
+test('a workflow step is no step of the person’s own: nothing to remove', async () => {
+  answer()
+  show(payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] }))
+  await stepMenu('Test · 3 of 6')
+  await screen.findByRole('menuitem', { name: 'Add a step…' })
+  expect(screen.queryByRole('menuitem', { name: 'Remove this step' })).toBeNull()
+})
+
+/** The workflow's steps under Skip a step, each with whether it is kept
+ *  and whether it can be changed. */
+const skipChoices = async () => {
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Skip a step' }))
+  return (await screen.findAllByRole('menuitemcheckbox')).map((c) => [
+    c.textContent,
+    c.getAttribute('aria-checked'),
+    c.hasAttribute('data-disabled'),
+  ])
+}
+
+test('skipping a step, the one it is at among them, and bringing one back, each with Undo', async () => {
   const path = STEPS.filter((s) => s.id !== 'review')
   const at = issue(
     'a',
@@ -858,44 +1037,39 @@ test('skipping this step or a later one, and bringing a skipped one back, each w
   show(p)
   expect(screen.getByRole('listitem', { name: 'Fix a' })).toHaveTextContent('Test · 2 of 5')
 
-  await menuOf('Fix a')
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Skip this step' }))
+  await stepMenu('Test · 2 of 5')
+  expect(await skipChoices()).toEqual([
+    ['Build', 'true', false],
+    ['Review', 'false', false],
+    ['Test', 'true', false],
+    ['Pull request', 'true', false],
+    ['Merge', 'true', false],
+    ['Deploy', 'true', false],
+  ])
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Test' }))
   await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Skipping Test'))
   expect(calls('radar.step')).toEqual([{ id: 'a', skip: 'test', by: 'you', scope: 'all' }])
   expect(toasts.find((t) => t.text === 'Skipping Test')!.action?.label).toBe('Undo')
 
-  await menuOf('Fix a')
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Skip step' }))
-  // Only the steps still ahead of it.
-  await screen.findByRole('menuitem', { name: 'Deploy' })
-  expect(screen.queryByRole('menuitem', { name: 'Build' })).toBeNull()
-  expect(screen.queryByRole('menuitem', { name: 'Test' })).toBeNull()
-  expect(screen.getByRole('menuitem', { name: 'Pull request' })).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('menuitem', { name: 'Deploy' }))
+  await stepMenu('Test · 2 of 5')
+  await skipChoices()
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Deploy' }))
   await waitFor(() => expect(calls('radar.step')).toHaveLength(2))
   expect(calls('radar.step')[1]).toEqual({ id: 'a', skip: 'deploy', by: 'you', scope: 'all' })
 
-  await menuOf('Fix a')
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore skipped' }))
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Review' }))
+  await stepMenu('Test · 2 of 5')
+  await skipChoices()
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Review' }))
   await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Review is back'))
   expect(calls('radar.step')[2]).toEqual({ id: 'a', unskip: 'review', by: 'you', scope: 'all' })
 })
 
-test('nothing skipped offers nothing to restore', async () => {
-  answer()
-  show(payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] }))
-  await menuOf('Fix a')
-  await screen.findByRole('menuitem', { name: 'Skip this step' })
-  expect(screen.queryByRole('menuitem', { name: 'Restore skipped' })).toBeNull()
-})
-
-test('Add a step before this asks for its title, and puts it in as the person’s own', async () => {
+test('Add a step asks for its title, and puts it in as the person’s own', async () => {
   const p = payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] })
   answering(p, ['radar.step'])
   show(p)
-  await menuOf('Fix a')
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Add a step before this…' }))
+  await stepMenu('Test · 3 of 6')
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Add a step…' }))
   const dialog = await screen.findByRole('dialog')
   expect(within(dialog).getByRole('button', { name: 'Add the step' })).toBeDisabled()
   await userEvent.type(
@@ -989,7 +1163,7 @@ test('the path’s slash commands act on the expanded task as the person’s, wi
   expect(beginAgent).not.toHaveBeenCalled()
 })
 
-test('nothing after the step: no Skip this step, no Skip step, no Next step; Done closes it, with Undo', async () => {
+test('nothing after the step: it cannot be skipped, and Done closes it, with Undo', async () => {
   const path = STEPS.filter((s) => s.id === 'build' || s.id === 'review' || s.id === 'test')
   const last = issue(
     'a',
@@ -1007,14 +1181,11 @@ test('nothing after the step: no Skip this step, no Skip step, no Next step; Don
   const p = payload({ now: [last] })
   answering(p, ['radar.done'])
   show(p)
-  await menuOf('Fix a')
-  await screen.findByRole('menuitem', { name: 'Restore skipped' })
-  expect(screen.queryByRole('menuitem', { name: 'Skip this step' })).toBeNull()
-  expect(screen.queryByRole('menuitem', { name: 'Skip step' })).toBeNull()
-  expect(screen.getByRole('menuitem', { name: 'Next step' })).toHaveAttribute('data-disabled')
-  await userEvent.keyboard('{Escape}')
+  await stepMenu('Test · 3 of 3')
+  expect((await skipChoices()).find((c) => c[0] === 'Test')).toEqual(['Test', 'true', true])
+  await userEvent.keyboard('{Escape}{Escape}')
   const card = screen.getByRole('listitem', { name: 'Fix a' })
-  await userEvent.click(within(card).getByRole('button', { name: 'Done' }))
+  await userEvent.click(within(card).getByRole('button', { name: 'Done: Fix a' }))
   await waitFor(() => expect(toasts.map((t) => t.text)).toContain('Done'))
   expect(calls('radar.done')).toEqual([{ id: 'a', by: 'you', scope: 'all' }])
   expect(calls('radar.act')).toEqual([])
@@ -1035,14 +1206,14 @@ test('a step of the person’s own with nothing after it is not offered to be ta
   })
   answer()
   show(payload({ now: [own] }))
-  await menuOf('Fix a')
-  await screen.findByRole('menuitem', { name: 'Add a step before this…' })
+  await stepMenu('Estimate · 2 of 2')
+  await screen.findByRole('menuitem', { name: 'Add a step…' })
   expect(screen.queryByRole('menuitem', { name: 'Remove this step' })).toBeNull()
   // Build is the workflow's one step left: skipping it would leave none.
-  expect(screen.queryByRole('menuitem', { name: 'Skip step' })).toBeNull()
+  expect((await skipChoices()).find((c) => c[0] === 'Build')).toEqual(['Build', 'true', true])
 })
 
-test('one change at a time per task, whichever part asks: the menu and the chat share the guard', async () => {
+test('one change at a time per task, whichever part asks: the step menu and the chat share the guard', async () => {
   const p = payload({ now: [issue('a', flow('test', 'you', { action: TESTED, at: 'preview' }))] })
   let finish: (v: unknown) => void = () => undefined
   run.mockImplementation(async (input: unknown) => {
@@ -1052,8 +1223,9 @@ test('one change at a time per task, whichever part asks: the menu and the chat 
     return undefined
   })
   show(p)
-  await menuOf('Fix a')
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Skip this step' }))
+  await stepMenu('Test · 3 of 6')
+  await skipChoices()
+  await userEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Test' }))
   await waitFor(() => expect(calls('radar.step')).toHaveLength(1))
   // The chat's slash command, while the menu's change is under way: nothing.
   const input = screen.getByRole('textbox', { name: 'Ask Radar' })

@@ -1,8 +1,8 @@
 /**
- * Add a step before this one (docs/features/radar.md, Focus and Workflows):
- * a step of the person's own ("Estimate") put into one task's path, before
- * the step it is at, which it becomes (`radar.step` with `add`). Only the
- * person marks it done. Their own change, said with Undo.
+ * Add a step, from the step menu (docs/features/radar.md, Focus and
+ * Workflows): a step of the person's own ("Estimate") put into one task's
+ * path, before the step it is at, which it becomes (`radar.step` with
+ * `add`). Only the person marks it done. Their own change, said with Undo.
  */
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'

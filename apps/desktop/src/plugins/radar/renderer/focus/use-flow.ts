@@ -13,7 +13,8 @@
  *   meant, so main does nothing when the step moved since), and a page it
  *   needs main opens itself. One click at a time per task: another while one
  *   is under way does nothing.
- * - Steering (`useSteer`): the next step, the one before, a step by name,
+ * - Steering (`useSteer`): any step of the task's path by name, forwards
+ *   or back, or the next or the one before (the chat's slash commands);
  *   another workflow; one step skipped or brought back, a step of the
  *   person's own added before the current one or taken out; Radar's guessed
  *   workflow confirmed or changed. Each the person's own change, said with
@@ -184,8 +185,8 @@ function stepParams(steer: Exclude<Steer, { to: 'workflow' }>) {
 }
 
 /** The tasks a change to the step or path is under way for, whichever part
- *  asked it (the card's menu, the guess line, the add-step dialog, the
- *  chat's slash command): one guard per task, shared by all of them. */
+ *  asked it (the step menu, the card's menu, the guess line, the add-step
+ *  dialog, the chat's slash command): one guard per task, shared by all of them. */
 const steering = new Set<string>()
 
 /** Steer an item's step or workflow by hand, said with Undo; true when it

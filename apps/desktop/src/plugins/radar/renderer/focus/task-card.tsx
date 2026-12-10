@@ -1,24 +1,26 @@
 /**
- * One open task in Focus (docs/features/radar.md, Focus): its title, which
- * opens it where it lives; with a workflow, the step it is at
- * (`step-line.tsx`); one line of why it is open (whose turn, who waits, how
- * long; with a workflow, why it is at its step); its project and case; the
- * card's one primary button at its top right, which is the step's action
- * when it has one ("Mark tested", "Open the PR", "Merge"), with a quiet
- * button beside the project naming the step's place, else Send, which goes
- * to the place; at Pull request and Merge, a second quiet button for the
- * dev preview when its Dash task has one (`flow.preview`); and the rest
- * behind one menu, steering the step and the task's own path among it (a
- * step skipped or brought back, a step of the person's own added or taken
- * out; that step's primary button is "Mark done"; with nothing after the
- * step, once its work is done, the primary button is "Done", the ordinary
- * close, so there is always a way out). A workflow Radar guessed
- * says so in one quiet line, with Yes and Not code to settle it.
- * Expanded, it has a field for a word to send with it, where Enter sends.
- * A collapsed card expands when it is clicked or reached by the keyboard.
+ * One open task in Focus (docs/features/radar.md, Focus), top to bottom:
+ * where it lives ("Holi · Login"), its project and case, in one quiet line;
+ * its title, which opens the task itself where it came from (the pull
+ * request, the mail, the minutes, the note) without sending it; with a
+ * workflow, the step it is at, which is the control that changes it
+ * (`step-line.tsx`); one line of why it is open; a few quiet buttons (the
+ * step's place, the dev preview, Review again when the primary button is
+ * the review's look); and, on the expanded card, a field whose placeholder
+ * says what its word does, where Enter presses the primary button.
+ *
+ * The primary button, at the top right, always says in words where the task
+ * goes or what happens (`mainActionOf`): the step's action ("Merge", "Mark
+ * tested", "Done"), else Send's place ("Start in Dash", "Open the preview",
+ * "Open the PR", "Open in Mail"). The rest is behind one short menu: Snooze,
+ * Waiting on someone, Done, Done with a note, This is wrong, Show details,
+ * Treat as code work on a task with no workflow, and Not mine. A workflow
+ * Radar guessed says so in one quiet line, with Yes and Not code to settle
+ * it. A collapsed card expands when it is clicked or reached by the
+ * keyboard.
  */
 import { useAtomValue, useSetAtom } from 'jotai'
-import { ArrowUpRight, MoreHorizontal } from 'lucide-react'
+import { MoreHorizontal } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { activeRemoteAtom, cn } from '@/plugin-api'
@@ -43,16 +45,16 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { InputGroup, InputGroupInput } from '@/components/ui/input-group'
 import { IconButton } from '@/composites/icon-button'
-import { cardLineOf, flowOf, sendLabelOf, skippedOf } from '../../shared/focus'
-import type { Item } from '../../shared/rank'
 import {
-  isExtraStep,
-  WORKFLOW_IDS,
-  WORKFLOWS,
-  type AnyStepId,
-  type StepId,
-  type WorkflowId,
-} from '../../shared/workflow'
+  cardLineOf,
+  flowOf,
+  mainActionOf,
+  quietActionsOf,
+  wordHintOf,
+  type QuietAction,
+} from '../../shared/focus'
+import type { Item } from '../../shared/rank'
+import { WORKFLOWS, type WorkflowId } from '../../shared/workflow'
 import { radarCap } from '../radar-cap'
 import { useSayWrong } from '../radar-row'
 import { doneNoteAtom, message, radarAtom, shownItemAtom } from '../state'
@@ -103,137 +105,6 @@ function useAct(): (item: Item, act: Act) => Promise<void> {
   }
 }
 
-/** Steering the task's workflow by hand: on, back, to a step by name, or
- *  into another workflow; and its own path: a step skipped or brought back,
- *  a step of the person's own added before this one or taken out. A task
- *  with no steps can only be put into one. Nothing main would refuse is
- *  offered: with nothing after the step (`flow.last`) there is no next step
- *  and the step is not skipped or taken out (closing it is the way out),
- *  and the workflow's last step left in the path is not skipped. */
-function SteerItems({ item, onAddStep }: { item: Item; onAddStep: () => void }): React.JSX.Element {
-  const steer = useSteer()
-  const flow = flowOf(item)
-  const current = item.flow?.workflow ?? 'plain'
-  const at = flow === null || flow.last === true ? undefined : flow.steps[flow.index]
-  // Skipping is for the workflow's own steps: a step of the person's own is
-  // taken out instead.
-  const workflowSteps = flow === null ? [] : flow.steps.filter((s) => !isExtraStep(s.id))
-  const later =
-    flow === null || workflowSteps.length <= 1
-      ? []
-      : flow.steps
-          .slice(flow.index + 1)
-          .filter((s): s is { id: StepId; title: string } => !isExtraStep(s.id))
-  const skipped = flow === null ? [] : skippedOf(flow)
-  return (
-    <>
-      {flow !== null && (
-        <>
-          <DropdownMenuItem
-            disabled={flow.last === true || flow.index >= flow.total - 1}
-            onSelect={() => void steer(item, { to: 'next' })}
-          >
-            Next step
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={flow.index === 0}
-            onSelect={() => void steer(item, { to: 'back' })}
-          >
-            Back a step
-          </DropdownMenuItem>
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>Go to step</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              {flow.steps.map((s) => (
-                <DropdownMenuItem
-                  key={s.id}
-                  disabled={s.id === flow.step}
-                  onSelect={() => void steer(item, { to: 'step', step: s.id, title: s.title })}
-                >
-                  {s.title}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-          <DropdownMenuSeparator />
-          {at !== undefined && <ThisStepItem item={item} id={at.id} title={at.title} />}
-          {later.length > 0 && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>Skip step</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {later.map((s) => (
-                  <DropdownMenuItem
-                    key={s.id}
-                    onSelect={() => void steer(item, { to: 'skip', step: s.id, title: s.title })}
-                  >
-                    {s.title}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
-          {skipped.length > 0 && (
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>Restore skipped</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {skipped.map((s) => (
-                  <DropdownMenuItem
-                    key={s.id}
-                    onSelect={() => void steer(item, { to: 'unskip', step: s.id, title: s.title })}
-                  >
-                    {s.title}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          )}
-          <DropdownMenuItem onSelect={onAddStep}>Add a step before this…</DropdownMenuItem>
-          <DropdownMenuSeparator />
-        </>
-      )}
-      <DropdownMenuSub>
-        <DropdownMenuSubTrigger>Switch workflow</DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
-          {WORKFLOW_IDS.map((id) => (
-            <DropdownMenuItem
-              key={id}
-              disabled={id === current}
-              onSelect={() =>
-                void steer(item, { to: 'workflow', workflow: id, title: WORKFLOWS[id].title })
-              }
-            >
-              {WORKFLOWS[id].title}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
-    </>
-  )
-}
-
-/** The step the task is at, out of its path: a step of the person's own
- *  is taken out, one of its workflow's skipped. */
-function ThisStepItem({
-  item,
-  id,
-  title,
-}: {
-  item: Item
-  id: AnyStepId
-  title: string
-}): React.JSX.Element {
-  const steer = useSteer()
-  return isExtraStep(id) ? (
-    <DropdownMenuItem onSelect={() => void steer(item, { to: 'remove', step: id, title })}>
-      Remove this step
-    </DropdownMenuItem>
-  ) : (
-    <DropdownMenuItem onSelect={() => void steer(item, { to: 'skip', step: id, title })}>
-      Skip this step
-    </DropdownMenuItem>
-  )
-}
-
 /** Radar's guess at a task's workflow, for the person to settle in one
  *  click: code work (it stays) or not (it goes plain). One click at a time. */
 function GuessLine({ item }: { item: Item }): React.JSX.Element {
@@ -266,20 +137,16 @@ function GuessLine({ item }: { item: Item }): React.JSX.Element {
   )
 }
 
-/** Everything else that can be done to a task, quietly, in one menu. */
-function MoreMenu({
-  item,
-  onNeedsInfo,
-  onAddStep,
-}: {
-  item: Item
-  onNeedsInfo: () => void
-  onAddStep: () => void
-}): React.JSX.Element {
+/** Everything else that can be done to a task, quietly, in one short menu.
+ *  Changing its step and path is the step line's (`step-line.tsx`); a task
+ *  with no workflow can be put into code change here. */
+function MoreMenu({ item, onWaiting }: { item: Item; onWaiting: () => void }): React.JSX.Element {
   const act = useAct()
+  const steer = useSteer()
   const sayWrong = useSayWrong()
   const doneNote = useSetAtom(doneNoteAtom)
   const show = useSetAtom(shownItemAtom)
+  const code = WORKFLOWS['code-change']
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -301,13 +168,21 @@ function MoreMenu({
             ))}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
-        <DropdownMenuItem onSelect={onNeedsInfo}>Needs more information…</DropdownMenuItem>
+        <DropdownMenuItem onSelect={onWaiting}>Waiting on someone…</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void act(item, { verb: 'done' })}>Done</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => doneNote(item)}>Close with a note…</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => sayWrong(item)}>This is wrong…</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => show(item.id)}>Everything about it</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => doneNote(item)}>Done with a note…</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <SteerItems item={item} onAddStep={onAddStep} />
+        <DropdownMenuItem onSelect={() => sayWrong(item)}>This is wrong…</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => show(item.id)}>Show details</DropdownMenuItem>
+        {flowOf(item) === null && (
+          <DropdownMenuItem
+            onSelect={() =>
+              void steer(item, { to: 'workflow', workflow: code.id, title: code.title })
+            }
+          >
+            Treat as code work
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => void act(item, { verb: 'drop' })}>
           Not mine: never show it
@@ -330,13 +205,13 @@ export function TaskCard({
   onPreview,
 }: {
   item: Item
-  /** Its project, and its case when it is in one. */
-  where: string
+  /** Its project, and its case when it is in one; null with neither. */
+  where: string | null
   expanded: boolean
   /** It came into a freed slot: it rises in, once. */
   arrived: boolean
   onExpand: () => void
-  /** Open it where it lives, without sending it. */
+  /** Open the task itself where it lives, without sending it. */
   onOpen: () => void
   /** Send it, with the person's word (maybe empty). */
   onSend: (word: string) => void
@@ -344,16 +219,19 @@ export function TaskCard({
   onAct: () => Promise<void>
   /** Open where its workflow step happens, without sending it. */
   onPlace: () => void
-  /** Open the dev preview its step offers beside its place; the button
-   *  waits until it is open. */
+  /** Open the dev preview its step offers; the button waits until it is
+   *  open. */
   onPreview: () => Promise<void>
 }): React.JSX.Element {
   const [word, setWord] = useState('')
-  const [asking, setAsking] = useState(false)
+  const [waiting, setWaiting] = useState(false)
   const [adding, setAdding] = useState(false)
   const [acting, setActing] = useState(false)
   const [previewing, setPreviewing] = useState(false)
-  const send = () => onSend(word)
+  const flow = flowOf(item)
+  const main = mainActionOf(item)
+  const hint = wordHintOf(item)
+  const quiet = quietActionsOf(item)
   const doAct = () => {
     if (acting) return
     setActing(true)
@@ -364,11 +242,17 @@ export function TaskCard({
     setPreviewing(true)
     void onPreview().finally(() => setPreviewing(false))
   }
-  const flow = flowOf(item)
-  const action = flow?.action ?? null
-  const place = flow?.place ?? null
-  const preview = flow?.preview ?? null
-  const showPlace = action !== null && place !== null
+  const press = () => (main.kind === 'act' ? doAct() : onSend(word))
+  const quietPress: Record<QuietAction['kind'], () => void> = {
+    act: doAct,
+    preview: doPreview,
+    place: onPlace,
+  }
+  const quietBusy: Record<QuietAction['kind'], boolean> = {
+    act: acting,
+    preview: previewing,
+    place: false,
+  }
   return (
     <div
       role="listitem"
@@ -380,88 +264,83 @@ export function TaskCard({
     >
       <Card>
         <CardHeader>
-          <CardTitle>
-            <Button
-              type="button"
-              variant="text"
-              size="inline"
-              onClick={onOpen}
-              className="text-start hover:text-primary"
-            >
-              <span className="line-clamp-2">{item.title}</span>
-            </Button>
-          </CardTitle>
-          {flow !== null && <StepLine flow={flow} />}
-          <CardDescription>
-            <span className="line-clamp-3">{cardLineOf(item)}</span>
-          </CardDescription>
+          {/* One column beside the action: the stock header's grid would
+              otherwise set the fourth line next to the third. */}
+          <div className="flex min-w-0 flex-col gap-1">
+            {where !== null && (
+              <p className="min-w-0 truncate text-xs text-muted-foreground">{where}</p>
+            )}
+            <CardTitle>
+              <Button
+                type="button"
+                variant="text"
+                size="inline"
+                onClick={onOpen}
+                className="text-start hover:text-primary"
+              >
+                <span className="line-clamp-2">{item.title}</span>
+              </Button>
+            </CardTitle>
+            {flow !== null && (
+              <StepLine item={item} flow={flow} onAddStep={() => setAdding(true)} />
+            )}
+            <CardDescription>
+              <span className="line-clamp-3">{cardLineOf(item)}</span>
+            </CardDescription>
+          </div>
           <CardAction>
             <div className="flex items-center gap-1">
-              <MoreMenu
-                item={item}
-                onNeedsInfo={() => setAsking(true)}
-                onAddStep={() => setAdding(true)}
-              />
-              {action !== null ? (
-                <Button size="sm" disabled={acting} onClick={doAct}>
-                  {action.label}
-                </Button>
-              ) : (
-                <IconButton
-                  label={`${sendLabelOf(item)}: ${item.title}`}
-                  variant="default"
-                  onClick={send}
-                >
-                  <ArrowUpRight aria-hidden />
-                </IconButton>
-              )}
+              <MoreMenu item={item} onWaiting={() => setWaiting(true)} />
+              <Button
+                size="sm"
+                aria-label={`${main.label}: ${item.title}`}
+                disabled={main.kind === 'act' && acting}
+                onClick={press}
+              >
+                {main.label}
+              </Button>
             </div>
           </CardAction>
         </CardHeader>
-        <CardContent>
-          <div className="flex flex-col gap-3">
-            {flow?.guessed === true && <GuessLine item={item} />}
-            <div className="flex items-center justify-between gap-2">
-              <p className="min-w-0 truncate text-xs text-muted-foreground">{where}</p>
-              {(showPlace || preview !== null) && (
-                <div className="flex shrink-0 items-center gap-2">
-                  {preview !== null && (
+        {(flow?.guessed === true || quiet.length > 0 || (expanded && hint !== null)) && (
+          <CardContent>
+            <div className="flex flex-col gap-3">
+              {flow?.guessed === true && <GuessLine item={item} />}
+              {quiet.length > 0 && (
+                <div className="flex flex-wrap items-center gap-3">
+                  {quiet.map((q) => (
                     <Button
+                      key={q.kind}
                       variant="section"
                       size="inline"
-                      disabled={previewing}
-                      onClick={doPreview}
+                      disabled={quietBusy[q.kind]}
+                      onClick={quietPress[q.kind]}
                     >
-                      {preview.label}
+                      {q.label}
                     </Button>
-                  )}
-                  {action !== null && place !== null && (
-                    <Button variant="section" size="inline" onClick={onPlace}>
-                      {place.label}
-                    </Button>
-                  )}
+                  ))}
                 </div>
               )}
+              {expanded && hint !== null && (
+                <InputGroup>
+                  <InputGroupInput
+                    aria-label={`A word for ${item.title}`}
+                    placeholder={hint}
+                    value={word}
+                    onChange={(e) => setWord(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.key !== 'Enter') return
+                      e.preventDefault()
+                      press()
+                    }}
+                  />
+                </InputGroup>
+              )}
             </div>
-            {expanded && (
-              <InputGroup>
-                <InputGroupInput
-                  aria-label={`A word for ${item.title}`}
-                  placeholder="Add a word for it, optional"
-                  value={word}
-                  onChange={(e) => setWord(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.key !== 'Enter') return
-                    e.preventDefault()
-                    send()
-                  }}
-                />
-              </InputGroup>
-            )}
-          </div>
-        </CardContent>
+          </CardContent>
+        )}
       </Card>
-      <NeedsInfoDialog item={asking ? item : null} onClose={() => setAsking(false)} />
+      <NeedsInfoDialog item={waiting ? item : null} onClose={() => setWaiting(false)} />
       <AddStepDialog item={adding ? item : null} onClose={() => setAdding(false)} />
     </div>
   )

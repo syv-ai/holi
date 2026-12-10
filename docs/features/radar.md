@@ -641,11 +641,15 @@ verdict counts. A task that waits on a permission prompt or a question is not si
 the person's, in Dash ("Its Dash task waits for your permission"). A terminal Dash cannot read (a
 sleeping task has none) is no verdict; the silence then says Radar could not read the review.
 
-**The preview beside a pull request.** At Pull request and Merge the step's place stays where it
-is (Dash, GitHub), and the dev preview is a second place beside it (`FlowView.preview`, "Open the
-preview") when the work has a Dash task whose services include a frontend (by its label,
-`frontendOf`): an item that came in at Merge, its pull request opened elsewhere, never had a Test
-step to offer it. The Dash task is the item's own (Radar's link) unless that one is archived; else,
+**The preview at Review and beside a pull request.** At Review, Pull request and Merge the step's
+place stays where it is (Dash, GitHub), and the dev preview is a second place beside it
+(`FlowView.preview`, "Open the preview") when the work has a Dash task whose services include a
+frontend (by its label, `frontendOf`): an item that came in at Merge, its pull request opened
+elsewhere, never had a Test step to offer it, and at Review it is where the person looks the work
+over once the review came back to them (Focus). Offered is not started: only the person's click
+starts it, and Radar's own early start for Test (above) is unchanged. At Review the step also names
+the pull request the work is in, when there is one (`FlowView.pr`), for a review with no preview to
+be looked over in. The Dash task is the item's own (Radar's link) unless that one is archived; else,
 for a pull request or a review of one, a Dash task in the same repository (both known) on exactly
 its head branch, which is not a default branch (`branchTaskOf`; Dash lists no archived task). The
 one found on the branch is evidence for the preview only (`Evidence.branchTask`): it is never the
@@ -756,7 +760,8 @@ it.
 place in the task's actual path, the path itself with the person's own steps in place and skipped
 ones left out, which steps are skipped, whether the workflow is a guess, whether nothing follows
 the step, whose turn it is, the line
-saying why, the action, the place, the note, and who moved it there and when), so the renderer
+saying why, the action, the place, the note, who moved it there and when, the preview offered and,
+at Review, the pull request), so the renderer
 holds no rules. A step an agent or the world is at
 waits, as a Dash task at work does, its reason the step's line, and Next up counts it as the
 agent's; a step past Build that is the person's is their work stopped (tier 3). A pull request
@@ -777,8 +782,8 @@ are undoable receipts that put the step and path back (what Radar started since 
 the step offers now, a receipt that cannot be undone, except Mark done, which is the same undoable
 change as `--done`; `radar.where <id>` says where the step happens:
 its Dash task, an address (the preview, started on the way when it is not running; the pull
-request), or where the item lives; with `--preview`, the preview a Pull request or Merge step
-offers beside its place. It writes: it may start a service.
+request), or where the item lives; with `--preview`, the preview a Review, Pull request or Merge
+step offers beside its place. It writes: it may start a service.
 
 ## Adding work
 
@@ -896,62 +901,98 @@ own.
   waits for another item is not in the queue to begin with. At most four show
   (`OPEN_SLOTS`), and one quiet line says how many more wait for a slot; a task leaving frees its
   slot, and the next rises into it (`motion-in-rise`, the view's one entrance). A card
-  (`task-card.tsx`) shows the title, which opens the task where it lives without sending it, one
-  line of why it is open (its reason: whose turn, who waits, for how long), and its project and
-  case. Send, an arrow at its top right, is the card's one primary button; snooze, Needs more
-  information, Done, Close with a note, This is wrong, Everything about it, the steering below and
-  Not mine are behind one menu. An item with a workflow has one line more under its title
-  (`step-line.tsx`): the task's own path (`flow.steps`: skipped steps left out, a step of the
-  person's own in its place, drawn as a dot rather than a segment) as small marks, those behind it
-  filled, its own strong (destructive when it came back failed), and the step named with how far
-  along that path it is ("Review · 2 of 6"); its why is the step's (`flow.line`) instead of its reason, unless the line says nothing
-  of its own ("Not started", `flow.quiet`), when the card and the ranking keep the item's reason.
-  When the step has an action for the person (`flow.action`: Mark tested, Open the PR, Merge, Start
-  the review, Review again, Request review, Mark done on a step of the person's own, and Done when
-  nothing follows the step),
-  that action is the card's one primary button in place of Send, and a quiet button beside the
-  project names the step's place ("Open the preview", "Open on GitHub", "Open in Dash") and opens it
-  without sending the card. At Pull request and Merge a second quiet button beside it, Open the
-  preview (`flow.preview`), starts the work's dev preview and opens it (`radar.where` with
-  `preview`, `useOpenPreview`), whether or not the step has an action; it is disabled while it
-  starts, and a refusal is a toast that leaves the card as it is: one of several lines (a port
-  somebody else holds, a service that did not start) has its first line as the title and the rest,
-  kept as lines, below, stays longer, and offers no action (`refusal-toast.tsx`). Mark tested and Mark done are the person's own steps (`radar.step` with `tested` or
-  `done`, said with Undo), and Done is the ordinary close (`radar.done`, said with Undo); the other actions are main's (`radar.act`, told the action and step the click meant),
-  and main opens a page one needs. The button is disabled while its action is under way. A workflow
-  Radar guessed (`flow.guessed`) says so in one quiet line on the card, "Radar’s guess: code work",
-  with two small buttons: Yes keeps it (`radar.workflow` with `code-change`, which confirms it) and
-  Not code makes the task plain (`radar.workflow` with `plain`); both are disabled while one is under
-  way, and say what they did with Undo. A guessed task is open like any other whose ball is on the
-  person. A plain item (no `flow`) looks as it always did. The first card
-  is expanded with a field, "Add a word for it, optional"; clicking or tabbing to another card
-  expands that one instead. Enter in the field sends. Nothing open says so in one line, with New
-  task; loading is skeleton cards; Radar not read is an error with Retry.
+  (`task-card.tsx`) reads top to bottom:
+
+  1. **Where it lives**, one quiet line above the title: its project and its case ("Holi ·
+     Login"), the project alone when it is in no case, the case alone with no project, and nothing
+     with neither.
+  2. **The title**, which opens the task itself where it came from, without sending it
+     (`useOpenTask`, by `useOpenSource`): a pull request or issue on GitHub, a mail in Mail, a
+     meeting ask in its minutes, a vault task or note in its tab; with nothing to open there, its
+     Dash task when it has one, else its sheet. Never the step's place: that is the primary
+     button's.
+  3. **The primary button**, at the top right, always a labelled button saying where the task goes
+     or what happens (`mainActionOf`), its accessible name the label and the title ("Merge: Fix
+     the import"). When the step has an action for the person (`flow.action`: Mark tested, Open
+     the PR, Merge, Start the review, Request review, Mark done on a step of the person's own, and
+     Done when nothing follows the step), that action is the button; else it is Send, labelled by
+     where Send goes (`sendLabelOf`: "Start in Dash", "Open in Dash", "Answer in Dash", "Open the
+     preview", "Open the PR", "Open on GitHub", "Open in Mail", "Open the minutes", "Open the
+     task"). A review the person looks over is the exception (below): its button is the look, and
+     Review again goes quiet beside it.
+  4. **The step line** (`step-line.tsx`), on an item with a workflow: the task's own path
+     (`flow.steps`: skipped steps left out, a step of the person's own in its place, drawn as a dot
+     rather than a segment) as small marks, those behind it filled, its own strong (destructive
+     when it came back failed), and the step named with how far along that path it is ("Review ·
+     2 of 6"). The line is one button, its tooltip "Change step", that opens the step menu
+     (Steering, below).
+  5. **One line of why** (`cardLineOf`, at most three lines): the step's line (`flow.line`) when it
+     has something to say, else the next step recorded for the item ("Next: ..."), else why it is
+     here (whose turn, who waits, for how long). A step line that says nothing of its own ("Not
+     started", `flow.quiet`) leaves the item's reason, on the card and in the ranking.
+  6. **Quiet buttons** (`quietActionsOf`), each only where the primary button does not do the
+     same: the step's place beside its action ("Open the preview", "Open on GitHub", "Open in
+     Dash"), which opens it without sending the card (`useGoToPlace`); the dev preview where the
+     step offers one (`flow.preview`, at Review, Pull request and Merge) and the primary button is
+     not it; and Review again beside a review looked over. Open the preview starts the work's dev
+     preview and opens it (`radar.where` with `preview`, `useOpenPreview`); it is disabled while it
+     starts, and a refusal is a toast that leaves the card as it is: one of several lines (a port
+     somebody else holds, a service that did not start) has its first line as the title and the
+     rest, kept as lines, below, stays longer, and offers no action (`refusal-toast.tsx`).
+  7. **The field**, on the expanded card (the first, until clicking or tabbing to another expands
+     that one instead), only when the primary button is Send: a step's action takes no word, so it
+     has none. Its placeholder says what the word does, by where Send goes (`wordHintOf`): "Tell
+     the agent what to do (optional)" when a new Dash task starts, "Answer the agent" when its Dash
+     task waits on the person, "Tell the agent what to do next (optional)" when an existing Dash
+     task opens, and "Tell Radar what to do with it (optional)" for the rest, where the word runs
+     as a background command whose agent acts on it. Enter presses the primary button.
+
+  A review the person looks over (`lookingOver`: at Review, the review came back to them, or there
+  is no Dash task to start one in; or a review somebody asked of them, with no step action; never
+  while its Dash task asks, stopped on an error or waits for its folder trusted, when answering
+  comes first) is sent where the work is looked at, in this order: the dev preview its step offers
+  ("Open the preview", started on the way as the quiet button starts it), else its pull request
+  ("Open the PR": the one its Review step names, `flow.pr`, or the item itself when it is one, in
+  the browser), else its Dash task ("Open in Dash"). Like any Send, the card leaves its slot and
+  comes back when opening fails.
+
+  Mark tested and Mark done are the person's own steps (`radar.step` with `tested` or `done`, said
+  with Undo), and Done is the ordinary close (`radar.done`, said with Undo); the other actions are
+  main's (`radar.act`, told the action and step the click meant), and main opens a page one needs.
+  The button is disabled while its action is under way. The rest is behind one short menu ("…"):
+  Snooze ▸, Waiting on someone…, Done, Done with a note…, This is wrong…, Show details, Treat as
+  code work (only on a task with no workflow: `radar.workflow` with `code-change`), and Not mine:
+  never show it. A workflow Radar guessed (`flow.guessed`) says so in one quiet line on the card,
+  "Radar’s guess: code work", with two small buttons: Yes keeps it (`radar.workflow` with
+  `code-change`, which confirms it) and Not code makes the task plain (`radar.workflow` with
+  `plain`); both are disabled while one is under way, and say what they did with Undo. A guessed
+  task is open like any other whose ball is on the person. A plain item (no `flow`) has no step
+  line and no quiet buttons. Nothing open says so in one line, with New task; loading is skeleton
+  cards; Radar not read is an error with Retry.
+
 - **Send** (`use-send.ts`, `sendRouteOf`) hands the task to the program it belongs in, with the
   person's word, and the card leaves its slot at once; it comes back if the send fails, and until
   then is hidden while its version is the one sent (`useSent`, this run only). For an item with a
   workflow, Send goes to where its step happens (`flow.place`): Dash and the item's source the ways
-  below, the rest the row for them. The button says where the task goes before it is pressed
-  (`sendLabelOf`: "Start in Dash", "Open in Dash", "Answer in Dash", "Open the meeting minutes",
-  "Open in Mail", the step's place), since "Send" alone does not say whether an agent starts or a
-  page opens. Where it goes:
+  below, the rest the row for them; a review the person looks over goes where it is looked at
+  (above). The button says where the task goes before it is pressed (`sendLabelOf`), since "Send"
+  alone does not say whether an agent starts or a page opens. Where it goes:
 
-  | The task                                                                                                | Send                                                                                                                                                    |
-  | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | Its Dash task waits on the person (`dashTaskToAnswer`)                                                  | The word is that task's answer (`radar.dash` with `task`); with no word, Dash opens on the task                                                         |
-  | It has a Dash task, or is one                                                                           | Dash opens on it; a word goes to that task as its next turn                                                                                             |
-  | A review, pull request, issue, branch, coding conversation, or code work at Build whatever it came from | A new Dash task in the project Dash suggests for it, told the word and Radar's brief; with none suggested, the start dialog asks, and the card stays    |
-  | Its workflow step happens in the preview, on GitHub or at a deploy                                      | That place, as main resolves it (`radar.where`, which starts the preview's service first), in the browser; a word runs as a command about it            |
-  | Anything else: a mail, a task, a checkbox, a meeting, a chase, ...                                      | It opens where it lives (`useOpenItem`: a mail in Mail, a note in its tab, a chase as a message to whom it waits on); a word runs as a command about it |
+  | The task                                                                                                | Send                                                                                                                                                      |
+  | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Its Dash task waits on the person (`dashTaskToAnswer`)                                                  | The word is that task's answer (`radar.dash` with `task`); with no word, Dash opens on the task                                                           |
+  | It has a Dash task, or is one                                                                           | Dash opens on it; a word goes to that task as its next turn                                                                                               |
+  | A review, pull request, issue, branch, coding conversation, or code work at Build whatever it came from | A new Dash task in the project Dash suggests for it, told the word and Radar's brief; with none suggested, the start dialog asks, and the card stays      |
+  | A review the person looks over                                                                          | Its preview (`radar.where` with `preview`), else its pull request, in the browser, else its Dash task; a word runs as a command, or goes to the Dash task |
+  | Its workflow step happens in the preview, on GitHub or at a deploy                                      | That place, as main resolves it (`radar.where`, which starts the preview's service first), in the browser; a word runs as a command about it              |
+  | Anything else: a mail, a task, a checkbox, a meeting, a chase, ...                                      | It opens where it lives (`useOpenItem`: a mail in Mail, a note in its tab, a chase as a message to whom it waits on); a word runs as a command about it   |
 
   Radar has no reply-draft path of its own, so a mail opens on its thread and a word ("say yes to
   Thursday") is a command, whose agent may draft but asks before anything leaves the machine. A
   send that is only an opening says so in a toast with Show it again. Dash is told once per press;
   a second press while one is under way does nothing, and main never sends a failed message twice.
   Code work by its workflow, guessed or chosen, starts in Dash from Build even when it came from a
-  meeting or a mail: its step line says Send starts it, and Send does. Under the title the card
-  shows one line (`cardLineOf`): the step's own line when it has something to say, else the next
-  step recorded for the item ("Next: ..."), else why it is here. A popup's title and line wrap
+  meeting or a mail: its button says Start in Dash, and Send does. A popup's title and line wrap
   anywhere, so one long address never pushes its buttons out of the card.
 
 - **What came back** (`returns.tsx`, `returnsOf`), at the top right: small cards, newest first,
@@ -993,23 +1034,24 @@ own.
   cases. It stands folded to its header while the scope has no conversation, until the person
   opens it; a word with no item goes to the conversation, and a slash command acts on the task
   that is expanded. [Ask Radar](#ask-radar) describes both.
-- **Steering** (`use-flow.ts`), in a card's menu: Next step, Back a step, Go to step (each step of
-  the task's path by name, the person's own steps among them, where it is now not choosable) and
-  Switch workflow (each workflow; a plain item has only this) call `radar.step` and
-  `radar.workflow`. The task's own path is changed there too, each a `radar.step` call: Skip this
-  step (`skip`), Skip step ▸ any step still ahead, Restore skipped ▸ each skipped step (`unskip`,
-  only while one is skipped), Add a step before this… (a dialog asking what has to happen first,
-  `add-step-dialog.tsx`, `add`), and on a step of the person's own, Remove this step (`remove`) in
-  place of Skip this step. Nothing main would refuse is offered: with nothing after the step
-  (`flow.last`) there is no Next step, no Skip this step or Remove this step (the card's Done is the
-  way out), and the workflow's last step left in the path is not under Skip step. One change at a
-  time per task, whichever part asks (this menu, the guess line, the add-step dialog, the chat's
-  slash commands share one guard per task): another while one is under way does nothing. The step
-  it lands on is marked seen, so it does not come back as a return. Needs more information… asks who has to tell the person more (the
-  item's own person written in) and snoozes it until they write (`radar.snooze` with
+- **Steering** (`use-flow.ts`), in the step menu the step line opens (`step-line.tsx`): the task's
+  whole path as a choice of one (the person's own steps among it, the step it is at checked), so
+  any step is one choice away, forwards or back, however far (`radar.step` with that step); Skip a
+  step ▸, each of the workflow's steps checked while it is in the path, unchecked to skip it
+  (`skip`) and checked to bring it back (`unskip`); Add a step… (a dialog asking what has to happen
+  first, `add-step-dialog.tsx`, `add`); on a step of the person's own, Remove this step (`remove`);
+  and Not code work (`radar.workflow` with `plain`). The chat's slash commands steer the same ways,
+  next and back among them. Nothing main would refuse is offered (`skipChoicesOf`): with nothing
+  after the step (`flow.last`) the step it is at cannot be unchecked and there is no Remove this
+  step (the card's Done is the way out), and the workflow's last step left in the path cannot be
+  unchecked. One change at a time per task, whichever part asks (this menu, the card's menu, the
+  guess line, the add-step dialog, the chat's slash commands share one guard per task): another
+  while one is under way does nothing. The step it lands on is marked seen, so it does not come
+  back as a return. Waiting on someone…, in the card's menu, asks who has to tell the person more
+  (the item's own person written in) and snoozes it until they write (`radar.snooze` with
   `untilPerson`, `needs-info-dialog.tsx`).
 - **Undo**: a change made from Focus (a snooze, Done or Not mine from a card's menu, a step or
-  workflow steered, a step skipped, brought back, added or taken out, Mark tested, Mark done, an
+  workflow steered from the step menu, a step skipped, brought back, added or taken out, Mark tested, Mark done, an
   answer to Radar's guess, a slash command in the chat) is the person's own (`by: 'you'`,
   with its scope), so it leaves a receipt;
   a toast says what happened and, while the receipt can be undone, offers Undo (`radar.undo`,

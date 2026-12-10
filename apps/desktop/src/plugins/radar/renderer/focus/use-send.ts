@@ -14,6 +14,10 @@
  *   request, the deploy): that place, as main resolves it (`radar.where`,
  *   which starts the preview's service when it is not running), in the
  *   system's browser; a word runs as a background command;
+ * - a review the person looks over: the dev preview its step offers
+ *   (`radar.where` with `preview`, which starts it), else its pull request,
+ *   in the browser, else its Dash task; a word runs as a background
+ *   command, or goes to the Dash task as its next turn;
  * - anything else: it opens where it lives (a mail in Mail, a note in its
  *   tab, a chase as a message to whom it waits on), and a word runs as a
  *   background command so an agent acts on it.
@@ -30,7 +34,7 @@ import { briefOf } from '../../shared/brief'
 import { dashReturnKey, sendRouteOf } from '../../shared/focus'
 import type { Item } from '../../shared/rank'
 import { useCommands } from '../commands'
-import { useOpenItem } from '../open-item'
+import { useOpenItem, useOpenSource } from '../open-item'
 import { radarCap } from '../radar-cap'
 import { refusalToast } from '../refusal-toast'
 import { clarifyAtom, message, shownItemAtom } from '../state'
@@ -69,42 +73,56 @@ export function useGoToPlace(): (item: Item) => Promise<boolean> {
   }
 }
 
-/** Open the dev preview a Pull request or Merge step offers beside its
- *  place (`flow.preview`): main starts its frontend, and the backend behind
- *  it, when they are not running (`radar.where` with `preview`), and gives
- *  the address once both answer; it opens in the browser. One click at a
- *  time per task; a refusal (a port somebody else holds, a service that did
- *  not start) is a toast, and the card stays as it is. */
-export function useOpenPreview(): (item: Item) => Promise<void> {
+/** Open the dev preview a Review, Pull request or Merge step offers
+ *  (`flow.preview`): main starts its frontend, and the backend behind it,
+ *  when they are not running (`radar.where` with `preview`), and gives the
+ *  address once both answer; it opens in the browser. One click at a time
+ *  per task; a refusal (a port somebody else holds, a service that did not
+ *  start) is a toast. Says whether it opened, and whether it had to start. */
+function usePreview(): (item: Item) => Promise<'opened' | 'started' | null> {
   const remote = useAtomValue(activeRemoteAtom)
   const pending = useRef(new Set<string>())
   return async (item) => {
     const preview = item.flow?.preview
-    if (remote === null || preview === undefined || pending.current.has(item.id)) return
+    if (remote === null || preview === undefined || pending.current.has(item.id)) return null
     pending.current.add(item.id)
     try {
       const where = await radarCap.where(remote, { id: item.id, preview: true })
       if (where.kind !== 'url') throw new Error('it has no address')
       openExternal(where.url)
-      if (!preview.running) {
-        toast(`Started the preview at ${preview.where}`, { description: item.title })
-      }
+      return preview.running ? 'opened' : 'started'
     } catch (e) {
       refusalToast('Could not open the preview', e, item.title)
+      return null
     } finally {
       pending.current.delete(item.id)
     }
   }
 }
 
-/** Open a task where it lives without sending it: its place, its Dash task,
- *  else its sheet. */
+/** Where a preview was started, in words. */
+const startedAt = (item: Item): string =>
+  `Started the preview at ${item.flow?.preview?.where ?? 'its address'}`
+
+/** The preview as a quiet button beside the card's primary one: the card
+ *  stays as it is. */
+export function useOpenPreview(): (item: Item) => Promise<void> {
+  const preview = usePreview()
+  return async (item) => {
+    if ((await preview(item)) === 'started') toast(startedAt(item), { description: item.title })
+  }
+}
+
+/** Open a task where it lives without sending it (its title): where it
+ *  came from (the pull request or issue on GitHub, the mail, the minutes,
+ *  the note), else its Dash task, else its sheet. Not where its step
+ *  happens: that is the card's primary button. */
 export function useOpenTask(): (item: Item) => void {
-  const openItem = useOpenItem()
+  const openSource = useOpenSource()
   const startDash = useStartDash()
   const show = useSetAtom(shownItemAtom)
   return (item) => {
-    const where = openItem(item)
+    const where = openSource(item)
     if (where !== null) where.open()
     else if (item.kind === 'dash-task' || item.dash !== undefined) void startDash(item)
     else show(item.id)
@@ -121,6 +139,7 @@ export function useSendTask(): (item: Item, word: string) => Promise<void> {
   const { mark, unmark } = useSent()
   const { dismiss } = useDismissed()
   const goTo = useGoToPlace()
+  const preview = usePreview()
   // The tasks being sent now: a second press waits for the first.
   const sending = useRef(new Set<string>())
 
@@ -147,6 +166,31 @@ export function useSendTask(): (item: Item, word: string) => Promise<void> {
     const ran = word === '' ? true : await commands.run(item, word)
     if (ran) {
       toast(word === '' ? 'Opened where its step happens' : 'Radar is on it', {
+        description: item.title,
+        action: { label: 'Show it again', onClick: () => unmark(item.id) },
+      })
+    }
+    return ran
+  }
+
+  /** A review looked over in the browser: its preview, started on the
+   *  way, or its pull request. */
+  const toLook = async (item: Item, word: string, url?: string): Promise<boolean> => {
+    let opened: 'opened' | 'started' | null = 'opened'
+    if (url === undefined) opened = await preview(item)
+    else openExternal(url)
+    if (opened === null) return false
+    const ran = word === '' ? true : await commands.run(item, word)
+    if (ran) {
+      const said =
+        word !== ''
+          ? 'Radar is on it'
+          : opened === 'started'
+            ? startedAt(item)
+            : url === undefined
+              ? 'Opened the preview'
+              : 'Opened the pull request'
+      toast(said, {
         description: item.title,
         action: { label: 'Show it again', onClick: () => unmark(item.id) },
       })
@@ -194,11 +238,15 @@ export function useSendTask(): (item: Item, word: string) => Promise<void> {
           ? await toSource(item, said)
           : route.to === 'place'
             ? await toPlace(item, said)
-            : route.to === 'dash-new'
-              ? await toNewDash(item, said)
-              : said !== '' && task !== undefined
-                ? await startDash(item, { task, prompt: said })
-                : await startDash(item)
+            : route.to === 'preview'
+              ? await toLook(item, said)
+              : route.to === 'pr'
+                ? await toLook(item, said, route.url)
+                : route.to === 'dash-new'
+                  ? await toNewDash(item, said)
+                  : said !== '' && task !== undefined
+                    ? await startDash(item, { task, prompt: said })
+                    : await startDash(item)
       if (!ok) unmark(item.id)
     } finally {
       sending.current.delete(item.id)

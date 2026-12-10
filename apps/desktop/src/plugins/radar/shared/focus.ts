@@ -10,7 +10,13 @@
  *   the person sent and has not had back, or what came back and stands as
  *   a return. At most `OPEN_SLOTS` show; the rest wait for a slot.
  * - Where a task goes when sent (`sendRouteOf`): its Dash task, a new one,
- *   the place its workflow step happens, or where it lives.
+ *   the place its workflow step happens, what a review is looked over in
+ *   (its preview, its pull request), or where it lives.
+ * - The card's buttons (`mainActionOf`, `quietActionsOf`) and what its
+ *   field is for (`wordHintOf`): the step's action or Send at its top
+ *   right, saying where the task goes, and a few quiet buttons beside.
+ * - A task's own path to choose from (`skipChoicesOf`): which of its
+ *   workflow's steps it keeps, and which cannot be passed over.
  * - What came back (`returnsOf`): a Dash task that finished, stopped or
  *   asks, a workflow step that came back to the person, a command that
  *   finished or asks a permission, a question Radar asked, newest first,
@@ -40,13 +46,34 @@ export function flowOf(i: Item): FlowView | null {
   return i.flow === undefined || i.flow.workflow === 'plain' ? null : i.flow
 }
 
-/** The workflow's steps a task passes over, by the person's word, in the
- *  workflow's order, with their titles: what Restore skipped offers. */
-export function skippedOf(flow: FlowView): { id: StepId; title: string }[] {
+/** One of a task's workflow steps, as the step menu offers it to skip or
+ *  bring back. */
+export interface SkipChoice {
+  id: StepId
+  title: string
+  /** In the task's path: not skipped. */
+  kept: boolean
+  /** Main would refuse to skip it: it is the workflow's last step left in
+   *  the path, or the step the task is at with nothing after it (closing
+   *  the task is the way out). */
+  locked: boolean
+}
+
+/** Each of the workflow's steps, in its order, kept or skipped by the
+ *  person's word. */
+export function skipChoicesOf(flow: FlowView): SkipChoice[] {
   const skipped = new Set<StepId>(flow.skipped ?? [])
-  return WORKFLOWS[flow.workflow].steps
-    .filter((s) => skipped.has(s.id))
-    .map((s) => ({ id: s.id, title: s.title }))
+  const steps = WORKFLOWS[flow.workflow].steps
+  const left = steps.filter((s) => !skipped.has(s.id)).length
+  return steps.map((s) => {
+    const kept = !skipped.has(s.id)
+    return {
+      id: s.id,
+      title: s.title,
+      kept,
+      locked: kept && (left <= 1 || (s.id === flow.step && flow.last === true)),
+    }
+  })
 }
 
 /** An item the person sent from Focus, as it was then: hidden until it
@@ -124,6 +151,12 @@ export type SendRoute =
    *  preview, the pull request, the deploy): open that place; a word runs
    *  as a command. */
   | { to: 'place' }
+  /** A review the person looks over, in the dev preview its step offers
+   *  (`flow.preview`, started on the way); a word runs as a command. */
+  | { to: 'preview' }
+  /** A review the person looks over, with no preview: its pull request; a
+   *  word runs as a command. */
+  | { to: 'pr'; url: string }
   /** Anything else: open it where it lives; a word runs as a command. */
   | { to: 'source' }
 
@@ -131,8 +164,46 @@ export type SendRoute =
  *  below, as they always did. */
 const AWAY: readonly string[] = ['preview', 'github', 'deploy']
 
+/** A Dash task in these states needs the person in Dash before anything
+ *  else: it asks, stopped on an error, or waits for its folder trusted. */
+const DASH_NEEDS_YOU: readonly string[] = ['waiting', 'error', 'needs-trust']
+
+/**
+ * Whether the person's turn at a task is to look the work over: at Review,
+ * the review came back to them (Review again) or there is nothing for them
+ * to start (no Dash task to review in); or the task is a review somebody
+ * asked of them, with no step action. Not while its Dash task asks for the
+ * person: answering comes first.
+ */
+function lookingOver(item: Item, flow: FlowView): boolean {
+  if (flow.ball !== 'you') return false
+  const state = dashStateOf(item)
+  if (state !== undefined && DASH_NEEDS_YOU.includes(state)) return false
+  const action = flow.action?.id
+  if (flow.step === 'review') return action === undefined || action === 'review-again'
+  return item.kind === 'review' && action === undefined
+}
+
+/** The pull request a review is looked over in: the one its Review step
+ *  names, else the item itself when it is one. */
+function prOf(item: Item, flow: FlowView): string | undefined {
+  if (flow.pr !== undefined) return flow.pr
+  return item.kind === 'pull-request' || item.kind === 'review' ? item.url : undefined
+}
+
 export function sendRouteOf(item: Item): SendRoute {
-  const place = flowOf(item)?.place
+  const flow = flowOf(item)
+  if (flow !== null && lookingOver(item, flow)) {
+    // The work looked over where it runs, else as its pull request, else
+    // in its Dash task.
+    if (flow.preview !== undefined) return { to: 'preview' }
+    const url = prOf(item, flow)
+    if (url !== undefined) return { to: 'pr', url }
+    if (item.kind === 'dash-task' || (item.dash !== undefined && item.dash.state !== 'finished')) {
+      return { to: 'dash-open' }
+    }
+  }
+  const place = flow?.place
   if (place != null && AWAY.includes(place.kind)) return { to: 'place' }
   const task = dashTaskToAnswer(item)
   if (task !== null) return { to: 'dash-answer', task }
@@ -141,14 +212,13 @@ export function sendRouteOf(item: Item): SendRoute {
   }
   // Code work by its workflow, guessed or chosen, not yet started: its
   // Build step is a new Dash task, whatever the item came from.
-  const flow = flowOf(item)
   if (flow !== null && flow.step === 'build') return { to: 'dash-new' }
   return CODE.includes(item.kind) ? { to: 'dash-new' } : { to: 'source' }
 }
 
 /** Where an item's source is opened, in words. */
 const SOURCE_OPENS: Partial<Record<Item['source'], string>> = {
-  meetings: 'Open the meeting minutes',
+  meetings: 'Open the minutes',
   mail: 'Open in Mail',
   tasks: 'Open the task',
   notes: 'Open the note',
@@ -159,7 +229,7 @@ const SOURCE_OPENS: Partial<Record<Item['source'], string>> = {
 
 /** What Send does with an item, in words: the button says where the task
  *  goes before it is pressed. */
-export function sendLabelOf(item: Item): string {
+function sendLabelOf(item: Item): string {
   const route = sendRouteOf(item)
   switch (route.to) {
     case 'dash-answer':
@@ -170,8 +240,80 @@ export function sendLabelOf(item: Item): string {
       return 'Start in Dash'
     case 'place':
       return flowOf(item)?.place?.label ?? 'Open where its step happens'
+    case 'preview':
+      return 'Open the preview'
+    case 'pr':
+      return 'Open the PR'
     case 'source':
       return SOURCE_OPENS[item.source] ?? 'Open where it lives'
+  }
+}
+
+/** The card's one primary button, at its top right: the step's action when
+ *  it has one for the person (`flow.action`), else Send; a review the
+ *  person looks over is sent where it is looked at, its action (Review
+ *  again) a quiet button beside. The label says where the task goes. */
+export type MainAction =
+  { kind: 'act'; label: string } | { kind: 'send'; label: string; route: SendRoute }
+
+export function mainActionOf(item: Item): MainAction {
+  const flow = flowOf(item)
+  if (flow !== null && flow.action !== null && !lookingOver(item, flow)) {
+    return { kind: 'act', label: flow.action.label }
+  }
+  return { kind: 'send', label: sendLabelOf(item), route: sendRouteOf(item) }
+}
+
+/** A quiet button beside the card's primary one: the step's action when
+ *  Send took its place, the dev preview, the step's place. */
+export interface QuietAction {
+  kind: 'act' | 'preview' | 'place'
+  label: string
+}
+
+/** The quiet buttons of a task with a workflow, each only where the
+ *  primary button does not do the same: the step's place beside its action
+ *  or beside a review looked over elsewhere (not its pull request twice),
+ *  never beside Send, which goes there itself; the preview wherever the
+ *  primary button is not it. */
+export function quietActionsOf(item: Item): QuietAction[] {
+  const flow = flowOf(item)
+  if (flow === null) return []
+  const main = mainActionOf(item)
+  const out: QuietAction[] = []
+  if (main.kind === 'send' && flow.action !== null) {
+    out.push({ kind: 'act', label: flow.action.label })
+  }
+  if (flow.preview !== undefined && !(main.kind === 'send' && main.route.to === 'preview')) {
+    out.push({ kind: 'preview', label: flow.preview.label })
+  }
+  const place = flow.place
+  const apart =
+    main.kind === 'act' ||
+    main.route.to === 'preview' ||
+    (main.route.to === 'pr' && place?.kind !== 'github')
+  if (place !== null && apart) out.push({ kind: 'place', label: place.label })
+  return out
+}
+
+/** What the card's field is for, by where the primary button sends the
+ *  task, as its placeholder; null when the button is the step's action,
+ *  which takes no word, so the card has no field. */
+export function wordHintOf(item: Item): string | null {
+  const main = mainActionOf(item)
+  if (main.kind === 'act') return null
+  switch (main.route.to) {
+    case 'dash-new':
+      return 'Tell the agent what to do (optional)'
+    case 'dash-answer':
+      return 'Answer the agent'
+    case 'dash-open':
+      return 'Tell the agent what to do next (optional)'
+    case 'place':
+    case 'preview':
+    case 'pr':
+    case 'source':
+      return 'Tell Radar what to do with it (optional)'
   }
 }
 

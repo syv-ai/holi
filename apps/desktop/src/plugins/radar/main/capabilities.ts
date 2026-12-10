@@ -2474,16 +2474,16 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
 
     /** Where an item's step happens: its Dash task, a web address (the dev
      *  preview, started first when it is not running; the pull request),
-     *  or where the item lives. With `preview`, the dev preview a Pull
-     *  request or Merge step offers beside its place (`FlowView.preview`),
-     *  started the same way. */
+     *  or where the item lives. With `preview`, the dev preview a Review,
+     *  Pull request or Merge step offers beside its place
+     *  (`FlowView.preview`), started the same way. */
     'radar.where': cap({
       doors: ['ui', 'cli'],
       cli: {
         args: ['id'],
         flags: ['preview'],
         summary:
-          "where an item's workflow step happens: its Dash task, or an address (the dev preview, started if it is not running; the pull request); --preview: the dev preview offered beside a pull request, its frontend and backend started if they are not running",
+          "where an item's workflow step happens: its Dash task, or an address (the dev preview, started if it is not running; the pull request); --preview: the dev preview offered at review or beside a pull request, its frontend and backend started if they are not running",
       },
       // It may start the preview's services.
       writes: true,
@@ -2497,8 +2497,8 @@ export function radarCapabilities(deps: RadarCapabilityDeps) {
       run: async (_ctx, { id, preview = false }): Promise<PlaceTarget> => {
         const item = await itemOf(id)
         if (preview) {
-          // The preview beside the step's place, at Pull request and Merge:
-          // its Dash task's (its own, else the one on its branch).
+          // The preview beside the step's place, at Review, Pull request
+          // and Merge: its Dash task's (its own, else the one on its branch).
           const { state, evidence } = await deps.radar.workflowOf(item)
           const offered = state === undefined ? null : stepView(item, state, evidence)
           const task = previewTaskOf(evidence)
