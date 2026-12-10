@@ -419,6 +419,23 @@ final class HoliShellAcceptance: XCTestCase {
         capture("offline-vault-selection-persists-after-relaunch")
     }
 
+    private func notesRow(_ identifier: String, swipingUp: Bool? = nil) throws -> XCUIElement {
+        for attempt in 0...8 {
+            let cells = app.tables["notes-folder-list"].cells
+                .containing(.button, identifier: identifier).allElementsBoundByIndex
+                .filter { $0.isHittable }
+            if !cells.isEmpty {
+                XCTAssertEqual(cells.count, 1)
+                let cell = try XCTUnwrap(cells.count == 1 ? cells.first : nil)
+                XCTAssertEqual(cell.buttons.matching(identifier: identifier).count, 1)
+                return cell.buttons[identifier]
+            }
+            guard attempt < 8, let swipingUp else { break }
+            if swipingUp { app.swipeUp() } else { app.swipeDown() }
+        }
+        return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
+    }
+
     func testNativeNotesBrowserReadsNestedNotesAndPreservesNavigationContext() throws {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "offline"
         app.launch()
@@ -436,10 +453,10 @@ final class HoliShellAcceptance: XCTestCase {
         try app.performAccessibilityAudit()
         capture("native-notes-browser-root")
 
-        app.buttons["folder-Projects"].tap()
+        try notesRow("folder-Projects").tap()
         XCTAssertTrue(app.descendants(matching: .any)["notes-browser"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["note-Projects/nested.md"].waitForExistence(timeout: 20))
-        app.buttons["note-Projects/nested.md"].tap()
+        try notesRow("note-Projects/nested.md").tap()
         let source = app.textViews["note-source"]
         XCTAssertTrue(source.waitForExistence(timeout: 20))
         XCTAssertEqual(source.label, "Projects/nested.md")
@@ -451,20 +468,15 @@ final class HoliShellAcceptance: XCTestCase {
         returnFromNotes()
         XCTAssertTrue(app.buttons["folder-Projects"].exists)
 
-        let row = app.buttons["note-Note 24.md"]
-        swipeUntilHittable(row)
+        let row = try notesRow("note-Note 24.md", swipingUp: true)
         XCTAssertTrue(row.isHittable)
         let rowY = row.frame.minY
         row.tap()
         XCTAssertTrue(app.textViews["note-source"].waitForExistence(timeout: 20))
         returnFromNotes()
-        XCTAssertEqual(abs(app.buttons["note-Note 24.md"].frame.minY - rowY), 0, accuracy: 3)
+        XCTAssertEqual(abs(try notesRow("note-Note 24.md").frame.minY - rowY), 0, accuracy: 3)
 
-        let firstNote = app.buttons["note-Note 01.md"]
-        for _ in 0..<8 {
-            if firstNote.isHittable { break }
-            app.swipeDown()
-        }
+        let firstNote = try notesRow("note-Note 01.md", swipingUp: false)
         XCTAssertTrue(firstNote.isHittable)
         firstNote.tap()
         XCTAssertTrue(app.textViews["note-source"].waitForExistence(timeout: 20))
