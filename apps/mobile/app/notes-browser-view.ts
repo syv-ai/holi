@@ -57,6 +57,7 @@ export function createNotesBrowserView() {
           'Page',
           {
             automationText: 'note-page',
+            style: { iosAccessibilityAdjustsFontSize: true },
             onNavigatedTo: () => {
               active = true
               if (text.value === null && !error.value) void read()
@@ -148,6 +149,7 @@ export function createNotesBrowserView() {
           'Page',
           {
             automationText: 'notes-browser',
+            style: { iosAccessibilityAdjustsFontSize: true },
             onNavigatedTo: () => {
               active = true
               if (!initialized) void refresh()
@@ -190,6 +192,7 @@ export function createNotesBrowserView() {
                           default: ({ item }: { item: Row }) =>
                             h('Label', {
                               text: name(item.path),
+                              textWrap: true,
                               automationText: `${item.kind}-${item.path}`,
                               accessible: true,
                               accessibilityRole: 'button',
