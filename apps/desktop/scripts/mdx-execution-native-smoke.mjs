@@ -80,6 +80,7 @@ async function proveOrderedPresentation({ openEpoch, call, probe, ui, saveImage,
     assert.deepEqual(current, { id: guest.id, bounds })
     const observed = await probe('state', guest)
     assert.equal(observed.theme, theme)
+    assert.equal(observed.firstTheme, theme)
     assert.equal(observed.counter, counter)
     return { ...current, theme: observed.theme, counter: observed.counter, state }
   }
