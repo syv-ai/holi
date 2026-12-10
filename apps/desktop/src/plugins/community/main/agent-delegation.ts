@@ -117,6 +117,9 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       const current = await fingerprint(id)
       const persisted = await file.read()
       if (
+        closed ||
+        state.revoked ||
+        states.get(id) !== state ||
         !current ||
         current.value !== state.fingerprint ||
         persisted[keyFor(id)]?.fingerprint !== state.fingerprint ||
@@ -142,7 +145,20 @@ export function createCommunityAgentDelegation(deps: AgentDelegationDeps) {
       (state.fingerprint !== current.value || state.nonce !== persisted.nonce || state.revoked)
     ) {
       await drainState(id, state)
-      state = undefined
+      const latest = (await file.read())[keyFor(id)]
+      if (
+        closed ||
+        generation !== generationFor(id) ||
+        latest?.nonce !== persisted.nonce ||
+        latest.fingerprint !== persisted.fingerprint
+      )
+        return null
+      state = states.get(id)
+      if (
+        state &&
+        (state.revoked || state.fingerprint !== current.value || state.nonce !== persisted.nonce)
+      )
+        return null
     }
     if (!state) {
       state = {

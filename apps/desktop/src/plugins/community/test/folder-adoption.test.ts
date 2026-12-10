@@ -11,6 +11,10 @@ import { createConsentStore } from '../main/consent'
 import { createInstallStore } from '../main/store'
 import { createSupervisor } from '../main/supervisor'
 
+import { installCommunityCatalogue } from './catalogue'
+
+installCommunityCatalogue()
+
 const roots: string[] = []
 
 async function fixture() {

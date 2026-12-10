@@ -173,8 +173,10 @@ describe('community agent delegation', () => {
     const run = launches[0]
     const ownList = await routeCall('one', { method: 'list' })
     const otherList = await routeCall('two', { method: 'list' })
-    const runId = JSON.parse(ownList.body)[0].id
-    expect(JSON.parse(otherList.body)).toEqual([])
+    expect(ownList.status).toBe(200)
+    expect(otherList.status).toBe(200)
+    const runId = JSON.parse(ownList.body!)[0].id
+    expect(JSON.parse(otherList.body!)).toEqual([])
     expect((await routeCall('two', { method: 'stop', id: runId })).status).toBe(403)
     expect(run?.owner).not.toBe(launches[1]?.owner)
     expect((await routeCall('one', { method: 'stop', id: runId })).status).toBe(200)

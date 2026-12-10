@@ -24,6 +24,10 @@ import { createSupervisor } from '../main/supervisor'
 import { validateSkillSnapshot } from '../main/skill-release'
 import { refreshSkills } from '../main/skills'
 
+import { installCommunityCatalogue } from './catalogue'
+
+installCommunityCatalogue()
+
 const roots: string[] = []
 const sh = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
