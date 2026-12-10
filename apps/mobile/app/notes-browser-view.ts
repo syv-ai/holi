@@ -429,7 +429,6 @@ export function createNotesBrowserView(navigation: Navigation) {
                     items: rows.value,
                     visibility: rows.value.length ? 'visible' : 'collapse',
                     automationText: props.collection ? 'notes-library-list' : 'notes-folder-list',
-                    onItemTap: ({ item }: { item: Row }) => open(item),
                   },
                   {
                     default: ({ item }: { item: Row }) =>
@@ -439,6 +438,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                         automationText: `${item.kind}-${item.path}`,
                         accessible: true,
                         accessibilityRole: 'button',
+                        onTap: () => open(item),
                         style: dynamicType,
                         padding: 16,
                       }),
