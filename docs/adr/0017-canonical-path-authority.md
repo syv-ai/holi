@@ -1,4 +1,4 @@
-# 0008: Canonical path authority
+# 0017: Canonical path authority
 
 - Status: Accepted
 - Date: 2026-12-10

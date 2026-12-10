@@ -164,7 +164,7 @@ because it bound the session UI to one agent's protocol.
 Across the seam a document is named by its vault-relative path, validated with
 `vaultRelPath`, never by an absolute path or a generated id. Shared path grammar
 and main-process canonicalization are described in the
-[canonical path authority decision](adr/0008-canonical-path-authority.md). A binary
+[canonical path authority decision](adr/0017-canonical-path-authority.md). A binary
 the renderer draws itself (a PDF) crosses as bytes; `holi-vault://` serves `<img>` only, and `holi-page://`
 an html file's page to its sandboxed frame. Vault-scoped stores (the tree, the task set)
 mount in the app shell for the life of the active vault: a store loaded by whichever
