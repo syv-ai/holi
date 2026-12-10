@@ -16,7 +16,8 @@ export type ShellState = {
   vault: VaultSelection | null
   vaultLoading: boolean
   vaultError?: string
-  screen: 'vaults' | 'repositories' | 'branches'
+  screen: 'vaults' | 'repositories' | 'branches' | 'notes' | 'settings'
+  browser?: import('./notes-browser').NotesBrowser | null
   remembered: VaultSelection[]
   repositories: GitHubRepository[]
   branches: string[]
@@ -48,6 +49,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     vault: null,
     vaultLoading: true,
     screen: 'vaults',
+    browser: null,
     remembered: [],
     repositories: [],
     branches: [],
@@ -57,12 +59,14 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
   }
   let generation = 0
   let restoreGeneration = 0
+  let openingVault = false
   let activeCredentials: Credentials | undefined
   let discoveryGeneration = 0
   let discoveryController: ReturnType<typeof createCancellation> | undefined
   let acquisitionController: ReturnType<typeof createCancellation> | undefined
   let acquisitionPromise: Promise<void> | undefined
   let disposed = false
+  const switchBusy = () => openingVault || state.acquisitionLoading
   const emit = () => {
     if (!disposed)
       publish({
@@ -84,7 +88,15 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     state = { ...state, auth: 'idle', code: undefined, verificationUri: undefined }
     return generation
   }
+  const activateVault = (vault: VaultSelection) => {
+    const sameVault = state.vault?.remote === vault.remote && state.vault.branch === vault.branch
+    const browser = sameVault && state.browser ? state.browser : deps.notesFor(vault)
+    const previous = state.browser
+    state = { ...state, vault, browser, screen: 'notes', vaultLoading: false }
+    if (previous !== browser) previous?.dispose()
+  }
   const restore = async () => {
+    if (switchBusy()) return
     const request = ++restoreGeneration
     state = { ...state, vaultLoading: true, vaultError: undefined }
     emit()
@@ -110,7 +122,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
     try {
       const vault = await deps.restoreVault()
-      if (request === restoreGeneration) state = { ...state, vault, vaultLoading: false }
+      if (request === restoreGeneration && !disposed) {
+        if (vault) activateVault(vault)
+        else state = { ...state, screen: 'vaults', vaultLoading: false }
+      }
     } catch {
       if (request === restoreGeneration)
         state = {
@@ -203,7 +218,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     state = { ...state, discoveryLoading: false }
   }
   const showRepositories = async () => {
-    if (acquisitionPromise || state.acquisitionCancelling) return
+    if (switchBusy()) return
     invalidateDiscovery()
     const request = discoveryGeneration
     const controller = (discoveryController = createCancellation())
@@ -222,12 +237,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const chooseRepository = async (remote: string) => {
-    if (acquisitionPromise || state.acquisitionCancelling || state.discoveryLoading) return
+    if (switchBusy() || state.discoveryLoading) return
     const existing = state.remembered.find(
       (selection) => selection.remote.toLowerCase() === remote.toLowerCase(),
     )
     if (existing) {
-      closePicker()
       await openVault(existing)
       return
     }
@@ -262,6 +276,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const signOut = async () => {
+    if (openingVault) return
     invalidateDiscovery()
     if (acquisitionController) {
       state = { ...state, acquisitionCancelling: true }
@@ -277,7 +292,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
       state = {
         ...state,
         credentialAvailable: false,
-        screen: 'vaults',
+        screen: state.screen === 'settings' ? 'settings' : state.browser ? 'notes' : 'vaults',
         repositories: [],
         branches: [],
         repository: undefined,
@@ -297,14 +312,16 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const chooseBranch = (branch: string) => {
-    if (state.branches.includes(branch) && !state.discoveryLoading && !acquisitionPromise)
+    if (state.branches.includes(branch) && !state.discoveryLoading && !switchBusy())
       state = { ...state, branch }
     emit()
   }
   const acquireVault = async () => {
-    if (!state.repository || !state.branch || acquisitionPromise || state.discoveryLoading) return
-    const repository = state.repository
+    if (!state.repository || !state.branch || switchBusy() || state.discoveryLoading) return
+    const repository = { ...state.repository, owner: { ...state.repository.owner } }
     const branch = state.branch
+    ++restoreGeneration
+    state = { ...state, vaultLoading: false }
     const controller = (acquisitionController = createCancellation())
     state = {
       ...state,
@@ -326,19 +343,29 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
         }
         state = {
           ...state,
-          vault,
           acquisitionError: undefined,
           remembered,
           vaultError,
-          screen: 'vaults',
           repository: undefined,
           branches: [],
           branch: undefined,
           repositories: [],
           discoveryError: undefined,
         }
+        if (vault && !disposed) {
+          try {
+            activateVault(vault)
+          } catch {
+            state = {
+              ...state,
+              screen: 'vaults',
+              vaultError: 'Vault was acquired but its notes browser could not be opened. Retry.',
+            }
+          }
+        }
       })
       .catch((error) => {
+        if (disposed) return
         state = {
           ...state,
           acquisitionError: isAcquisitionCancelled(error)
@@ -363,7 +390,7 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }
   }
   const backToRepositories = () => {
-    if (acquisitionPromise || state.acquisitionCancelling) return
+    if (switchBusy()) return
     invalidateDiscovery()
     state = {
       ...state,
@@ -376,11 +403,11 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const closePicker = () => {
-    if (acquisitionPromise || state.acquisitionCancelling) return
+    if (switchBusy()) return
     invalidateDiscovery()
     state = {
       ...state,
-      screen: 'vaults',
+      screen: state.vault && state.browser ? 'notes' : 'vaults',
       repository: undefined,
       branches: [],
       branch: undefined,
@@ -389,30 +416,61 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     emit()
   }
   const openVault = async (selection: VaultSelection): Promise<VaultSelection | null> => {
-    if (acquisitionPromise || state.acquisitionCancelling) return null
-    const request = ++restoreGeneration
-    state = { ...state, vaultLoading: true, vaultError: undefined }
+    if (switchBusy() || disposed) return null
+    invalidateDiscovery()
+    const snapshot = { remote: selection.remote, branch: selection.branch }
+    if (
+      state.browser &&
+      state.vault?.remote === snapshot.remote &&
+      state.vault.branch === snapshot.branch
+    ) {
+      state = { ...state, screen: 'notes', vaultError: undefined }
+      emit()
+      return { ...snapshot }
+    }
+    ++restoreGeneration
+    openingVault = true
+    state = { ...state, screen: 'vaults', vaultLoading: true, vaultError: undefined }
     emit()
     try {
-      const vault = await deps.openVault(selection)
-      if (!disposed && request === restoreGeneration) {
-        state = { ...state, vault, vaultError: undefined, vaultLoading: false }
-        emit()
-        return vault
-      }
+      const vault = await deps.openVault(snapshot)
+      if (disposed) return null
+      if (!vault) throw new Error()
+      activateVault(vault)
+      return vault
     } catch {
-      if (request === restoreGeneration)
+      if (!disposed)
         state = {
           ...state,
           vaultError: 'Vault could not be opened. Retry to reopen the saved checkout.',
         }
+      return null
+    } finally {
+      openingVault = false
+      state = { ...state, vaultLoading: false }
+      emit()
     }
-    if (request === restoreGeneration) state = { ...state, vaultLoading: false }
+  }
+  const showVaults = () => {
+    if (switchBusy()) return
+    invalidateDiscovery()
+    state = { ...state, screen: 'vaults', repository: undefined, branches: [], branch: undefined }
     emit()
-    return null
+  }
+  const showSettings = () => {
+    if (switchBusy()) return
+    invalidateDiscovery()
+    state = { ...state, screen: 'settings' }
+    emit()
+  }
+  const closeSecondary = () => {
+    if (state.screen === 'settings' || state.screen === 'vaults') closePicker()
   }
   return {
     restore,
+    showVaults,
+    showSettings,
+    closeSecondary,
     showRepositories,
     chooseRepository,
     chooseBranch,
@@ -440,7 +498,10 @@ export function createMobileShell(deps: ShellDependencies, publish: (state: Shel
     }),
     dispose() {
       invalidateDiscovery()
+      ++restoreGeneration
       if (acquisitionController) acquisitionController.abort()
+      state.browser?.dispose()
+      state = { ...state, browser: null }
       invalidate()
       try {
         activeCredentials?.cancelAuthorization()

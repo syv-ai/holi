@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createGitHubCredentials, type CredentialStore } from '../app/github-credentials'
-import { createMobileShell } from '../app/shell-model'
+import { createMobileShell, type ShellDependencies } from '../app/shell-model'
 import type { DeviceAuthHttp } from '../app/device-auth'
 import { AcquisitionCancelled } from '../app/working-copy'
+import { createNotesBrowser } from '../app/notes-browser'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -40,7 +41,11 @@ function response(json: () => Promise<unknown>) {
   return { ok: true, status: 200, json }
 }
 
-function shellFor(store: CredentialStore, fetch: DeviceAuthHttp, overrides = {}) {
+function shellFor(
+  store: CredentialStore,
+  fetch: DeviceAuthHttp,
+  overrides: Partial<ShellDependencies> = {},
+) {
   const publish = vi.fn()
   const shell = createMobileShell(
     {
@@ -53,10 +58,13 @@ function shellFor(store: CredentialStore, fetch: DeviceAuthHttp, overrides = {})
       listRepositories: async () => [],
       listBranches: async () => [],
       acquireVault: async (selection: { remote: string; branch: string }) => selection,
-      notesFor: () => ({
-        folder: async () => ({ folders: [], notes: [] }),
-        note: async (path) => ({ path, text: '' }),
-      }),
+      notesFor: () =>
+        createNotesBrowser({
+          entries: async () => [],
+          read: async () => {
+            throw new Error('No notes')
+          },
+        }),
       ...overrides,
     },
     publish,
@@ -93,6 +101,8 @@ describe('mobile shell model', () => {
         return selection
       },
     })
+    await shell.restore()
+    const prior = shell.getState().browser!
     await shell.showRepositories()
     await shell.chooseRepository('owner/readonly')
     expect(shell.getState().screen).toBe('repositories')
@@ -102,7 +112,16 @@ describe('mobile shell model', () => {
     expect(activated).toBeUndefined()
     shell.chooseBranch('main')
     await shell.acquireVault()
-    expect(shell.getState().vault).toEqual({ remote: 'owner/private', branch: 'main' })
+    expect(shell.getState()).toMatchObject({
+      screen: 'notes',
+      vault: { remote: 'owner/private', branch: 'main' },
+      vaultError: undefined,
+    })
+    await expect(shell.getState().browser?.folder(null)).resolves.toEqual({
+      folders: [],
+      notes: [],
+    })
+    await expect(prior.folder(null)).rejects.toThrow()
   })
 
   it('finishes local reopening and reports its failure even when GitHub is cancelled', async () => {
@@ -111,7 +130,7 @@ describe('mobile shell model', () => {
       openVault: () => reopened.promise,
     })
     await shell.restore()
-    const opening = shell.openVault({ remote: 'owner/repo', branch: 'main' })
+    const opening = shell.openVault({ remote: 'owner/repo', branch: 'other' })
     shell.cancel()
     reopened.reject(new Error('Checkout unavailable'))
     await opening
@@ -270,11 +289,11 @@ describe('mobile shell model', () => {
       },
     ])
     await opening
-    expect(shell.getState().screen).toBe('vaults')
+    expect(shell.getState().screen).toBe('notes')
     const exposed = shell.getState()
     exposed.remembered[0].remote = 'changed/repo'
     expect(shell.getState().remembered[0].remote).toBe('owner/repo')
-    expect(publish.mock.calls.at(-1)?.[0].screen).toBe('vaults')
+    expect(publish.mock.calls.at(-1)?.[0].screen).toBe('notes')
   })
 
   it('holds acquisition ownership until drained and honors the native commit result after abort', async () => {
@@ -367,6 +386,133 @@ describe('mobile shell model', () => {
     expect(shell.getState()).toMatchObject({
       acquisitionLoading: false,
       acquisitionError: undefined,
+    })
+  })
+
+  it.each(['committed', 'missing', 'failed'] as const)(
+    'keeps the previous browser under the chooser until a %s offline open settles',
+    async (outcome) => {
+      const target = { remote: 'owner/next', branch: 'main' }
+      const pending = deferred<typeof target | null>()
+      const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+        openVault: () => pending.promise,
+      })
+      await shell.restore()
+      const prior = shell.getState().browser!
+      shell.showVaults()
+      const opening = shell.openVault(target)
+      shell.closePicker()
+      shell.closeSecondary()
+      expect(shell.getState()).toMatchObject({
+        screen: 'vaults',
+        vault: { remote: 'owner/repo' },
+        vaultLoading: true,
+      })
+      expect(shell.getState().browser).toBe(prior)
+      await expect(prior.folder(null)).resolves.toEqual({ folders: [], notes: [] })
+      if (outcome === 'failed') pending.reject(new Error('Checkout unavailable'))
+      else pending.resolve(outcome === 'committed' ? target : null)
+      if (outcome === 'committed') {
+        expect(await opening).toEqual(target)
+        expect(shell.getState()).toMatchObject({
+          screen: 'notes',
+          vault: target,
+          vaultLoading: false,
+          vaultError: undefined,
+        })
+        await expect(prior.folder(null)).rejects.toThrow()
+        const active = shell.getState().browser!
+        await expect(active.folder(null)).resolves.toEqual({ folders: [], notes: [] })
+        shell.dispose()
+        await expect(active.folder(null)).rejects.toThrow()
+      } else {
+        expect(await opening).toBeNull()
+        expect(shell.getState()).toMatchObject({
+          screen: 'vaults',
+          vault: { remote: 'owner/repo' },
+          vaultLoading: false,
+          vaultError: expect.any(String),
+        })
+        shell.closePicker()
+        expect(shell.getState().screen).toBe('notes')
+        expect(shell.getState().browser).toBe(prior)
+        await expect(prior.folder(null)).resolves.toEqual({ folders: [], notes: [] })
+      }
+    },
+  )
+
+  it('preserves the prior browser across secondary navigation', async () => {
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply))
+    await shell.restore()
+    const browser = shell.getState().browser
+    shell.showVaults()
+    expect(shell.getState().screen).toBe('vaults')
+    expect(shell.getState().browser).toBe(browser)
+    shell.closeSecondary()
+    expect(shell.getState().screen).toBe('notes')
+    shell.showSettings()
+    expect(shell.getState().screen).toBe('settings')
+    shell.closeSecondary()
+    expect(shell.getState().screen).toBe('notes')
+    expect(shell.getState().browser).toBe(browser)
+  })
+
+  it('does not replace a pending offline open with another activation', async () => {
+    const target = { remote: 'owner/slow', branch: 'main' }
+    const pending = deferred<typeof target>()
+    const openVault = vi.fn((selection: typeof target) =>
+      selection.remote === target.remote ? pending.promise : Promise.resolve(selection),
+    )
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      openVault,
+    })
+    const slow = shell.openVault(target)
+    expect(await shell.openVault({ remote: 'owner/fast', branch: 'main' })).toBeNull()
+    expect(openVault).toHaveBeenCalledOnce()
+    pending.resolve(target)
+    expect(await slow).toEqual(target)
+    expect(shell.getState()).toMatchObject({ screen: 'notes', vault: target })
+  })
+
+  it('keeps acquisition activation Notes-first and snapshots the selected branch', async () => {
+    const selection = { remote: 'owner/new', branch: 'main' }
+    let acquired: typeof selection | undefined
+    const { shell } = shellFor(
+      memoryStore('token'),
+      async () => response(async () => deviceReply),
+      {
+        listRepositories: async () => [
+          {
+            remote: selection.remote,
+            owner: { login: 'owner', kind: 'user' as const },
+            private: true,
+            defaultBranch: 'main',
+            canPush: true,
+          },
+        ],
+        listBranches: async () => ['main', 'other'],
+        acquireVault: async (value: typeof selection) => {
+          acquired = value
+          return value
+        },
+      },
+    )
+    await shell.showRepositories()
+    await shell.chooseRepository(selection.remote)
+    shell.chooseBranch('main')
+    const acquiring = shell.acquireVault()
+    shell.chooseBranch('other')
+    expect(shell.getState().branch).toBe('main')
+    await acquiring
+    expect(acquired).toEqual(selection)
+    expect(shell.getState()).toMatchObject({
+      screen: 'notes',
+      vault: selection,
+      vaultError: undefined,
+    })
+    await expect(shell.getState().browser?.folder(null)).resolves.toEqual({
+      folders: [],
+      notes: [],
     })
   })
 

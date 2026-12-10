@@ -82,19 +82,23 @@ durable publication and cleanup. See the
 [retained lifecycle](adr/0002-retained-mobile-merge-lifecycle.md) and
 [acknowledged completion](adr/0004-acknowledged-mobile-merge-completion.md) decisions.
 
-The mobile production shell is the default iOS root. Opening a saved vault from the
-chooser navigates to its read-only native notes browser only after the offline open
-succeeds; stale, failed and disposed opens leave the chooser in place. The browser
-lists folders and Markdown notes from guarded native vault storage, supports nested
-folder and note navigation, and never edits note content. Its fixture uses the same
-storage-backed browser contract. Its model composes GitHub device
-authorization, Keychain credentials, paginated repository and branch discovery, and
-native vault acquisition. Views receive sanitized discovery and selection state, never
-tokens or filesystem roots. An acquired remote reopens its remembered branch; the
-chooser does not replace an existing checkout or switch its branch. Remembered vaults
+The mobile production shell is the default iOS root. Successful restore, open and
+acquisition publish a notes browser and vault identity together and select Notes;
+a failed or cancelled switch preserves the prior usable browser. The native shell
+provides a read-only notes library with recent and favourite collections, folder and
+note navigation, note metadata actions and distinct content and metadata recovery.
+Settings and vault selection are native pages above the current browser page, so Back
+returns to the same page; replacing vault identity resets browser navigation. A cancelled
+iOS edge swipe leaves the current page and its pending note read intact. Committed
+departure cancels the read, and a vault switch disposes the old browser. Collections
+refresh their metadata on return without replacing their lists.
+The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
+The model composes GitHub device authorization, Keychain credentials, paginated
+repository and branch discovery, and native vault acquisition. Views receive sanitized
+discovery and selection state, never tokens or filesystem roots. Remembered vaults
 reopen and switch offline without credential access. Discovery callbacks lose currency
-when the chooser closes or changes, while acquisition remains busy until native work
-drains and honors durable activation. The code is presented before device-flow polling;
+when the chooser closes or changes. Offline open and acquisition keep the chooser in
+place until native work drains, including when a durable activation has already committed. The code is presented before device-flow polling;
 verification links are restricted to GitHub's exact HTTPS device endpoint. Compatibility
 remains an explicit simulator launch mode. Fixture acceptance requires the native
 diagnostics entitlement and a valid run identifier. OAuth client configuration is a
