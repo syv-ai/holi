@@ -354,6 +354,7 @@ async function runShellSimulator() {
           }
           return hash.digest('hex')
         }
+        const acquiredVaults = new Set()
         const otherVaultNotes = {
           vault: ['main.md', 'selected.md'],
           partial: ['main.md'],
@@ -366,31 +367,29 @@ async function runShellSimulator() {
             identity: await readFile(join(shellFixture, '.git', 'holi-managed.json')),
           },
           ...Object.fromEntries(
-            await Promise.all(
-              Object.entries(otherVaultNotes).map(async ([name, paths]) => {
-                const root = join(appData, 'vaults', 'fixture', name)
-                try {
-                  await lstat(root)
-                } catch (error) {
-                  if (error.code === 'ENOENT') return [name, null]
-                  throw error
-                }
-                const notes = Object.fromEntries(
-                  await Promise.all(
-                    paths.map(async (path) => [
-                      path,
-                      createHash('sha256')
-                        .update(await readFile(join(root, path)))
-                        .digest('hex'),
-                    ]),
-                  ),
-                )
-                return [
-                  name,
-                  { notes, identity: await readFile(join(root, '.git', 'holi-managed.json')) },
-                ]
-              }),
-            ),
+            (
+              await Promise.all(
+                Object.entries(otherVaultNotes)
+                  .filter(([name]) => acquiredVaults.has(name))
+                  .map(async ([name, paths]) => {
+                    const root = join(appData, 'vaults', 'fixture', name)
+                    const notes = Object.fromEntries(
+                      await Promise.all(
+                        paths.map(async (path) => [
+                          path,
+                          createHash('sha256')
+                            .update(await readFile(join(root, path)))
+                            .digest('hex'),
+                        ]),
+                      ),
+                    )
+                    return [
+                      name,
+                      { notes, identity: await readFile(join(root, '.git', 'holi-managed.json')) },
+                    ]
+                  }),
+              )
+            ).filter(([, value]) => value !== null),
           ),
         })
         const offlineAssertion = async () => {
@@ -442,6 +441,7 @@ async function runShellSimulator() {
                 await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
               )
               assert.equal(identity.remote, 'fixture/vault')
+              acquiredVaults.add('vault')
               assert.equal(identity.branch, 'review/mobile')
               assert.equal(identity.endpoint, fixture.endpoint)
               assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
@@ -509,6 +509,7 @@ async function runShellSimulator() {
                 await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
               )
               assert.equal(identity.remote, 'fixture/partial')
+              acquiredVaults.add('partial')
               assert.equal(identity.branch, 'main')
               assert.equal(identity.endpoint, partialEndpoint)
               assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
@@ -539,6 +540,7 @@ async function runShellSimulator() {
                 await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
               )
               assert.equal(identity.remote, 'fixture/missing')
+              acquiredVaults.add('missing')
               assert.equal(identity.branch, 'main')
               assert.equal(identity.endpoint, missingEndpoint)
               assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
@@ -625,6 +627,7 @@ async function runShellSimulator() {
                 await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
               )
               assert.equal(identity.remote, 'fixture/cancel')
+              acquiredVaults.add('cancel')
               assert.equal(identity.branch, 'main')
               assert.equal(identity.endpoint, cancelEndpoint)
               await receipt('cancellation-retry.json', {
@@ -689,6 +692,8 @@ async function runShellSimulator() {
             name: 'phase-11-native-notes-search',
             tests: [
               'testNativeNotesSearchMatchesPathAndBodyAndRestoresContext',
+              'testNativeNotesSearchDynamicTypeKeepsResultsReachable',
+              'testNativeNotesSearchNavigationRetryPreservesContext',
               'testNativeNotesSearchRetryAndDelayedCompletionDrain',
             ],
             before: async () => {
@@ -744,12 +749,36 @@ async function runShellSimulator() {
           selectedPhases.length === (selectedPhaseNames.length || phases.length),
           'HOLI_IOS_PHASE contains an unknown phase name',
         )
-        assert.equal(new Set(selectedPhaseNames).size, selectedPhaseNames.length, 'Duplicate phase selection')
+        assert.equal(
+          new Set(selectedPhaseNames).size,
+          selectedPhaseNames.length,
+          'Duplicate phase selection',
+        )
         const selectedNames = new Set(selectedPhases.map(({ name }) => name))
         if (selectedNames.has('phase-3b-partial-pack-retry'))
-          assert.ok(selectedNames.has('phase-3-partial-pack-recovery'), 'Partial retry requires phase 3')
+          assert.ok(
+            selectedNames.has('phase-3-partial-pack-recovery'),
+            'Partial retry requires phase 3',
+          )
         if (selectedNames.has('phase-6-cancelled-acquisition-retry'))
-          assert.ok(selectedNames.has('phase-4-native-acquisition-cancellation'), 'Cancellation retry requires phase 4')
+          assert.ok(
+            selectedNames.has('phase-4-native-acquisition-cancellation'),
+            'Cancellation retry requires phase 4',
+          )
+        if (
+          [...selectedNames].some(
+            (name) =>
+              name.startsWith('phase-7') ||
+              name.startsWith('phase-8') ||
+              name.startsWith('phase-9') ||
+              name.startsWith('phase-10') ||
+              name.startsWith('phase-11'),
+          )
+        )
+          assert.ok(
+            selectedNames.has('phase-2-picker-acquisition'),
+            'Native notes phases require phase 2',
+          )
         expectedTests.push(...selectedPhases.flatMap(({ tests }) => tests))
         for (const phase of selectedPhases) {
           process.stdout.write(`PI_PROGRESS: Native shell ${phase.name} started\n`)

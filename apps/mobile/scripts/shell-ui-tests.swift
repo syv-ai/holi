@@ -890,6 +890,52 @@ final class HoliShellAcceptance: XCTestCase {
         try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion])
     }
 
+    func testNativeNotesSearchNavigationRetryPreservesContext() throws {
+        launchOffline("notes-search-navigation-error-once")
+        openShellBrowser()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        search.typeText("Searchable.md")
+        let result = app.buttons["notes-search-result-Searchable.md"]
+        XCTAssertTrue(result.waitForExistence(timeout: 20))
+        result.tap()
+        XCTAssertTrue(app.staticTexts["notes-navigation-error"].waitForExistence(timeout: 20))
+        let retry = app.buttons["notes-navigation-retry"]
+        XCTAssertTrue(retry.isEnabled)
+        XCTAssertTrue(retry.isHittable)
+        XCTAssertEqual(search.value as? String, "Searchable.md")
+        XCTAssertTrue(result.exists)
+        capture("native-notes-search-navigation-retry")
+        retry.tap()
+        expectSource("Searchable.md", "needle body fixture for literal search.\n")
+        returnFromNotes()
+        XCTAssertEqual(search.value as? String, "Searchable.md")
+        XCTAssertTrue(result.isHittable)
+        XCTAssertEqual(app.keyboards.count, 0)
+        capture("native-notes-search-navigation-recovered")
+    }
+
+    func testNativeNotesSearchDynamicTypeKeepsResultsReachable() throws {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        launchOffline()
+        openShellBrowser()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        search.typeText("needle body")
+        let result = app.buttons["notes-search-result-Searchable.md"]
+        XCTAssertTrue(result.waitForExistence(timeout: 20))
+        XCTAssertTrue(result.isEnabled)
+        XCTAssertTrue(result.isHittable)
+        XCTAssertGreaterThanOrEqual(result.frame.height, 44)
+        let clear = app.buttons["notes-search-clear"]
+        XCTAssertTrue(clear.isEnabled)
+        XCTAssertTrue(clear.isHittable)
+        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+        try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion])
+    }
+
     func testNativeNotesSearchRetryAndDelayedCompletionDrain() throws {
         launchOffline("notes-search-enumeration-error-once")
         openShellBrowser()
