@@ -32,7 +32,7 @@ import { SPILL_BYTES, spillNotice, spillOutput } from './spill'
 import { projectJsonFields } from './json-fields'
 
 /** What a route answers. No body is an empty one. */
-interface Reply {
+export interface Reply {
   status: number
   body?: string
   /** `text/plain` when absent. */
@@ -77,6 +77,14 @@ export interface BridgeServerDeps {
   log?: (msg: string) => void
 }
 
+export interface PrivateRouteLease {
+  url: string
+  token: string
+  dispose(): void
+}
+
+export type PrivateRouteHandler = (body: string, signal: AbortSignal) => Reply | Promise<Reply>
+
 export interface BridgeServer {
   /** Bind 127.0.0.1 on an ephemeral port or the requested demo port. */
   start(port?: number): Promise<void>
@@ -93,6 +101,7 @@ export interface BridgeServer {
   tokenForVault(remote: string): string
   /** Serve one exact path. Throws if it is taken. Returns the undo. */
   route(path: string, route: Route, remote?: string): () => void
+  privateRoute(path: string, handler: PrivateRouteHandler, signal?: AbortSignal): PrivateRouteLease
 }
 
 /** Cap the request body: a guard against a runaway sender holding the socket
@@ -136,6 +145,13 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
   type RouteLease = { route: Route }
   const routes = new Map<string, RouteLease>()
   const scopedRoutes = new Map<string, Map<string, RouteLease>>()
+  type PrivateLease = {
+    token: string
+    handler: PrivateRouteHandler
+    controller: AbortController
+    active: boolean
+  }
+  const privateRoutes = new Map<string, PrivateLease>()
   let server: Server | null = null
   let boundPort: number | null = null
 
@@ -463,12 +479,73 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
   }
 
   const handle: RequestListener = (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const privateLease = privateRoutes.get(url.pathname)
+    if (privateLease !== undefined) {
+      if (req.method !== 'POST' || req.headers.origin !== undefined) {
+        req.resume()
+        res.writeHead(403).end()
+        return
+      }
+      if (req.headers['x-holi-plugin-token'] !== privateLease.token || !privateLease.active) {
+        req.resume()
+        res.writeHead(403).end()
+        return
+      }
+      const controller = new AbortController()
+      const abort = (): void => controller.abort()
+      privateLease.controller.signal.addEventListener('abort', abort, { once: true })
+      controller.signal.addEventListener(
+        'abort',
+        () => {
+          if (!res.headersSent && !res.destroyed) res.writeHead(404).end()
+        },
+        { once: true },
+      )
+      res.on('close', () => {
+        privateLease.controller.signal.removeEventListener('abort', abort)
+        if (!res.writableFinished) controller.abort()
+      })
+      let body = ''
+      let received = 0
+      req.on('data', (chunk: Buffer) => {
+        received += chunk.length
+        if (received > MAX_BODY_BYTES) {
+          req.destroy()
+          return
+        }
+        body += chunk.toString('utf8')
+      })
+      req.on('end', () => {
+        void Promise.resolve()
+          .then(() => {
+            if (!privateLease.active || controller.signal.aborted) return { status: 404 }
+            return privateLease.handler(body, controller.signal)
+          })
+          .then((reply) => {
+            if (
+              controller.signal.aborted ||
+              !privateLease.active ||
+              privateRoutes.get(url.pathname) !== privateLease
+            )
+              return
+            if (reply.body === undefined || reply.body === '') res.writeHead(reply.status).end()
+            else
+              res
+                .writeHead(reply.status, { 'content-type': reply.contentType ?? TEXT })
+                .end(reply.body)
+          })
+          .catch(() => {
+            if (!controller.signal.aborted && privateLease.active) res.writeHead(500).end()
+          })
+      })
+      return
+    }
     if (req.method !== 'POST') {
       req.resume()
       res.writeHead(405).end()
       return
     }
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
 
     // **The token is checked on the headers, before a byte of body is read.**
     // Draining first would mean an unauthenticated local process could make us
@@ -561,10 +638,44 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
       }
       return token
     },
+    privateRoute(path, handler, signal) {
+      if (path === CLI_PATH || !path.startsWith('/') || path.includes('?') || path.includes('#'))
+        throw new Error(`invalid private bridge route ${path}`)
+      if (
+        routes.has(path) ||
+        [...scopedRoutes.values()].some((scoped) => scoped.has(path)) ||
+        privateRoutes.has(path)
+      )
+        throw new Error(`bridge route ${path} is already taken`)
+      const controller = new AbortController()
+      const token = randomBytes(32).toString('hex')
+      const lease: PrivateLease = { token, handler, controller, active: true }
+      privateRoutes.set(path, lease)
+      const revoke = (): void => {
+        if (!lease.active) return
+        lease.active = false
+        controller.abort()
+        if (privateRoutes.get(path) === lease) privateRoutes.delete(path)
+      }
+      if (signal?.aborted) revoke()
+      else signal?.addEventListener('abort', revoke, { once: true })
+      return {
+        url: `http://127.0.0.1:${boundPort ?? 0}${path}`,
+        token,
+        dispose: () => {
+          signal?.removeEventListener('abort', revoke)
+          revoke()
+        },
+      }
+    },
     route(path, route, remote) {
       if (path === CLI_PATH) throw new Error(`bridge route ${path} is reserved`)
       if (remote === undefined) {
-        if (routes.has(path) || [...scopedRoutes.values()].some((scoped) => scoped.has(path)))
+        if (
+          privateRoutes.has(path) ||
+          routes.has(path) ||
+          [...scopedRoutes.values()].some((scoped) => scoped.has(path))
+        )
           throw new Error(`bridge route ${path} is already taken`)
         const lease = { route }
         routes.set(path, lease)
@@ -572,7 +683,8 @@ export function createBridgeServer(deps: BridgeServerDeps = {}): BridgeServer {
           if (routes.get(path) === lease) routes.delete(path)
         }
       }
-      if (routes.has(path)) throw new Error(`bridge route ${path} is already taken`)
+      if (privateRoutes.has(path) || routes.has(path))
+        throw new Error(`bridge route ${path} is already taken`)
       const scoped = scopedRoutes.get(remote) ?? new Map<string, RouteLease>()
       if (scoped.has(path)) throw new Error(`bridge route ${path} is already taken for ${remote}`)
       const lease = { route }
