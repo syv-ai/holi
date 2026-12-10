@@ -224,6 +224,7 @@ async function runShellSimulator() {
           GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z',
         }
         await writeFile(join(shellFixture, 'README.md'), 'Disposable offline shell fixture.\n')
+        await writeFile(join(shellFixture, 'selected.md'), 'Shell copy of the selected note.\n')
         await mkdir(join(shellFixture, 'Projects'), { recursive: true })
         await mkdir(join(shellFixture, 'Empty'), { recursive: true })
         await mkdir(join(shellFixture, 'Assets'), { recursive: true })
@@ -245,6 +246,8 @@ async function runShellSimulator() {
             (_, index) => `Note ${String(index + 1).padStart(2, '0')}.md`,
           ),
           'Projects/nested.md',
+          'README.md',
+          'selected.md',
         ]
         const ownedNoteHashes = async () =>
           Object.fromEntries(
@@ -323,8 +326,54 @@ async function runShellSimulator() {
           }
           return hash.digest('hex')
         }
+        const otherVaultNotes = {
+          vault: ['main.md', 'selected.md'],
+          partial: ['main.md'],
+          missing: ['main.md'],
+          cancel: ['main.md'],
+        }
+        const offlineVaultSnapshot = async () => ({
+          shell: {
+            notes: await ownedNoteHashes(),
+            identity: await readFile(join(shellFixture, '.git', 'holi-managed.json')),
+          },
+          ...Object.fromEntries(
+            await Promise.all(
+              Object.entries(otherVaultNotes).map(async ([name, paths]) => {
+                const root = join(appData, 'vaults', 'fixture', name)
+                const notes = Object.fromEntries(
+                  await Promise.all(
+                    paths.map(async (path) => [
+                      path,
+                      createHash('sha256')
+                        .update(await readFile(join(root, path)))
+                        .digest('hex'),
+                    ]),
+                  ),
+                )
+                return [
+                  name,
+                  { notes, identity: await readFile(join(root, '.git', 'holi-managed.json')) },
+                ]
+              }),
+            ),
+          ),
+        })
+        const offlineAssertion = async () => {
+          assert.equal(fixture.available, false)
+          assert.equal(fixture.requests.length, offlineRequestCount)
+          await assert.rejects(lstat(join(appData, `shell-unexpected-network-${runId}.txt`)), {
+            code: 'ENOENT',
+          })
+          assert.deepEqual(await offlineVaultSnapshot(), offlineSnapshot)
+        }
         let offlineSnapshot
+        let offlineRequestCount
         const phases = [
+          {
+            name: 'phase-0-default-launch',
+            tests: ['testDefaultLaunchIsShell'],
+          },
           {
             name: 'phase-0-picker-recovery-states',
             tests: ['testPickerRecoveryStates'],
@@ -332,7 +381,6 @@ async function runShellSimulator() {
           {
             name: 'phase-1-shell-and-picker',
             tests: [
-              'testDefaultLaunchIsShell',
               'testWaitingAndCancel',
               'testTransientErrorCanRetryAndCredentialPersists',
               'testOfflineVaultStatusRemainsVisible',
@@ -558,7 +606,13 @@ async function runShellSimulator() {
               'testNativeNotesBrowserReadsNestedNotesAndPreservesNavigationContext',
               'testNativeNotesEmptyFolderAndRecoverableReadFailure',
             ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
             after: async () => {
+              await offlineAssertion()
               const notesAfterBrowsing = await ownedNoteHashes()
               assert.deepEqual(notesAfterBrowsing, notesBeforeBrowsing)
               await receipt('native-notes-browser.json', {
@@ -572,26 +626,45 @@ async function runShellSimulator() {
           {
             name: 'phase-7-offline-remembered-vaults',
             tests: ['testReopensAndSwitchesRememberedVaultsOffline'],
-            before: async () => {
-              const checkout = join(appData, 'vaults', 'fixture', 'vault')
-              offlineSnapshot = {
-                identity: await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
-                content: await readFile(join(checkout, 'selected.md')),
-                requestCount: fixture.requests.length,
-              }
-              await fixture.offline()
-            },
+            after: offlineAssertion,
+          },
+          {
+            name: 'phase-8-native-notes-navigation',
+            tests: [
+              'testNativeNotesOverlaysRestoreNestedSourceAndRowTarget',
+              'testNativeNotesFailedSwitchPreservesSourceAndSuccessfulSwitchClearsHistory',
+              'testNativeNotesDynamicTypePreservesReachableRowsAndControls',
+            ],
+            after: offlineAssertion,
+          },
+          {
+            name: 'phase-9-native-notes-delayed-read',
+            tests: ['testNativeNotesDelayedReadCannotPublishAfterSwitch'],
             after: async () => {
-              const checkout = join(appData, 'vaults', 'fixture', 'vault')
+              await offlineAssertion()
               assert.equal(
-                await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
-                offlineSnapshot.identity,
+                await readFile(join(appData, `shell-delayed-read-${runId}.txt`), 'utf8'),
+                'completed',
               )
-              assert.deepEqual(
-                await readFile(join(checkout, 'selected.md')),
-                offlineSnapshot.content,
-              )
-              assert.equal(fixture.requests.length, offlineSnapshot.requestCount)
+              await receipt('native-notes-delayed-read.json', {
+                realStorageReadCompletedAfterSwitch: true,
+              })
+            },
+          },
+          {
+            name: 'phase-10-native-notes-metadata',
+            tests: [
+              'testNativeNotesCollectionsPersistOfflineAndSeparateSamePathAcrossVaults',
+              'testNativeNotesMetadataFaultsKeepSourceAndRetryPersists',
+            ],
+            after: async () => {
+              await offlineAssertion()
+              await receipt('native-notes-offline.json', {
+                vaults: Object.keys(offlineSnapshot),
+                noteHashesUnchanged: true,
+                managedIdentitiesUnchanged: true,
+                networkRequests: 0,
+              })
             },
           },
         ]
@@ -654,31 +727,34 @@ async function runShellSimulator() {
           } catch (error) {
             if (!phaseError) phaseError = error
           }
-          if (phaseError) {
+          let requestedTests
+          try {
+            if (phaseError) throw phaseError
+            const testsJson = await command(
+              'xcrun',
+              [
+                'xcresulttool',
+                'get',
+                'test-results',
+                'tests',
+                '--path',
+                resultBundle,
+                '--format',
+                'json',
+              ],
+              { drainProcessGroup: true },
+            )
+            requestedTests = validateRequestedTests(testsJson, phase.tests)
+            await phase.after?.()
+          } catch (error) {
             await receipt(`${phase.name}-outcome.json`, {
               phase: phase.name,
               status: 'failed',
               requestedTests: phase.tests,
               captures,
             })
-            throw phaseError
+            throw error
           }
-          const testsJson = await command(
-            'xcrun',
-            [
-              'xcresulttool',
-              'get',
-              'test-results',
-              'tests',
-              '--path',
-              resultBundle,
-              '--format',
-              'json',
-            ],
-            { drainProcessGroup: true },
-          )
-          const requestedTests = validateRequestedTests(testsJson, phase.tests)
-          await phase.after?.()
           await receipt(`${phase.name}-outcome.json`, {
             phase: phase.name,
             status: 'passed',
