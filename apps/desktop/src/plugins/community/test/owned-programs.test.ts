@@ -38,6 +38,7 @@ import * as community from '../main/capabilities'
 import { createChecks } from '../main/checks'
 import * as fetch from '../main/fetch'
 import { communityMain } from '../main/index'
+import { AGENT_INFO } from '../../agent/info'
 import { communityOwner, reserveInstall } from '../main/owner'
 import { runCheck, runSetup } from '../main/setup'
 import type { Install } from '../main/store'
@@ -603,6 +604,9 @@ async function ownedVault(userData: string, name: string, ids: string[]) {
       return unregister
     },
     emit,
+    hear: () => () => {},
+    activationSignal: new AbortController().signal,
+    reportDrainFailure() {},
     frameOrigin: () => () => {},
     onSnapshot: (callback: typeof onSnapshot) => {
       onSnapshot = callback
@@ -1345,6 +1349,7 @@ async function coreHostedCommunity(userData: string) {
   const idle = () => () => {}
   const host = createPluginHost({
     plugins: [
+      { info: AGENT_INFO, activate() {} },
       {
         ...communityMain,
         async activate(ctx) {

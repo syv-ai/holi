@@ -44,6 +44,8 @@ import { communityOwner } from '../main/owner'
 import type { Install } from '../main/store'
 import { PLUGIN_COMMANDS_DIR, pluginServerOrigin } from '@holi/shared'
 import { createFrameOrigins } from '../../../main/frame-origins'
+import { AGENT_INFO } from '../../agent/info'
+import { installCommunityCatalogue } from './catalogue'
 
 const roots: string[] = []
 const commandName = `holi-community-test-${process.pid}`
@@ -71,12 +73,14 @@ type Activation = {
   dispose: () => Promise<void>
 }
 async function harness() {
+  installCommunityCatalogue()
   const base = await mkdtemp(join(tmpdir(), 'holi-community-activation-'))
   roots.push(base)
   const userData = join(base, 'user-data')
   const owner = communityOwner({ userData })
   const activations: Activation[] = []
   const frameOrigins = createFrameOrigins()
+  installCommunityCatalogue()
   for (const [name, remote] of [
     ['a', 'owner/vault-a'],
     ['b', 'owner/vault-b'],
@@ -101,6 +105,9 @@ async function harness() {
         return () => {}
       },
       emit: (_target: string, name: string, payload: unknown) => events.push({ name, payload }),
+      hear: () => () => {},
+      activationSignal: new AbortController().signal,
+      reportDrainFailure() {},
       frameOrigin: (origin: string) => {
         origins.add(origin)
         const release = frameOrigins.acquire(origin)
@@ -172,6 +179,7 @@ async function hostedRaceHarness() {
   const idle = () => () => {}
   const host = createPluginHost({
     plugins: [
+      { info: AGENT_INFO, activate() {} },
       {
         ...communityMain,
         async activate(ctx) {
