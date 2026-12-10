@@ -5,6 +5,9 @@ import { listGitHubBranches, listGitHubRepositories } from './github-repositorie
 import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createShellView } from './shell'
+import { createMobileShell } from './shell-model'
+import { createNoteMetadata } from './note-metadata'
+import { noteMetadataSettings } from './note-metadata-settings.ios'
 import { createNativeVaultRoot } from './native-vault-root.ios'
 import { nativeFiles } from './native-files.ios'
 import { createVaultStorage } from './vault-storage'
@@ -42,5 +45,20 @@ export function createProductionMobileShell() {
         }),
       ),
   }
-  return createShellView(deps)
+  return createShellView((publish) =>
+    createMobileShell(
+      {
+        ...deps,
+        notesFor: (selection) =>
+          createNotesBrowser(
+            createVaultStorage(nativeFiles, {
+              remote: selection.remote,
+              root: createNativeVaultRoot()(selection.remote, false),
+            }),
+            () => createNoteMetadata(noteMetadataSettings, selection.remote),
+          ),
+      },
+      publish,
+    ),
+  )
 }

@@ -11,7 +11,9 @@ import { createVaultStorage } from './vault-storage'
 import { createNotesBrowser } from './notes-browser'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
-import type { ShellDependencies } from './shell-model'
+import { createMobileShell, type ShellDependencies } from './shell-model'
+import { createNoteMetadata } from './note-metadata'
+import { noteMetadataSettings } from './note-metadata-settings.ios'
 
 const runIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -323,5 +325,33 @@ export function createFixtureMobileShell() {
       }
     },
   }
-  return createShellView(dependencies)
+  return createShellView((publish) =>
+    createMobileShell(
+      {
+        ...dependencies,
+        notesFor: (selection) => {
+          const browser = createNotesBrowser(
+            createVaultStorage(nativeFiles, {
+              remote: selection.remote,
+              root: createNativeVaultRoot()(selection.remote, false),
+            }),
+            () => createNoteMetadata(noteMetadataSettings, selection.remote),
+          )
+          if (mode !== 'notes-error-once') return browser
+          let failed = false
+          return {
+            ...browser,
+            async note(path, signal) {
+              if (!failed) {
+                failed = true
+                throw new Error('Disposable note read failure')
+              }
+              return browser.note(path, signal)
+            },
+          }
+        },
+      },
+      publish,
+    ),
+  )
 }
