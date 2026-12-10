@@ -87,7 +87,7 @@ acquisition publish a notes browser and vault identity together and select Notes
 a failed or cancelled switch preserves the prior usable browser. The native shell
 provides a read-only notes library with recent and favourite collections, folder and
 note navigation, note metadata actions and distinct content and metadata recovery.
-Its native SearchBar searches note paths and bodies across the selected vault; results
+Its native search field matches note paths and bodies across the selected vault; results
 retain full relative paths and unreadable notes are reported without hiding matches.
 Browsing and search lists remain separate so clearing a query restores browsing and
 returning from a note preserves search results and position. Settings and vault selection
