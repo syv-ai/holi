@@ -89,7 +89,7 @@ for (const scenario of ['incomplete selector', 'request before selector', 'deadl
         artifactDirectory: join(root, 'artifacts'),
         // The fixture's whole budget: on a loaded CI runner the sandboxed probes
         // before the producer starts have taken over 10s, against under 1s locally.
-        timeout: scenario === 'deadline' ? 2500 : 15000,
+        timeout: scenario === 'deadline' ? 7500 : 15000,
       })
       // Which step stopped the run, and each process's receipt, for a failure on CI.
       const why = JSON.stringify({ detail: result.detail, cleanup: result.cleanup })
