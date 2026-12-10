@@ -122,7 +122,7 @@ const claimsAtom = atom((get): readonly PathClaim[] => {
 const sidebarAppsAtom = atom((get): readonly SidebarApp[] => {
   const rows = get(rowsAtom)?.rows ?? []
   return rows.flatMap((row, order) => {
-    if (!row.running || row.sidebar === undefined) return []
+    if (row.sidebar === undefined) return []
     const Icon = COMMUNITY_ICONS[row.sidebar.icon as keyof typeof COMMUNITY_ICONS]
     if (Icon === undefined) return []
     return [
@@ -131,12 +131,16 @@ const sidebarAppsAtom = atom((get): readonly SidebarApp[] => {
         label: row.sidebar.label,
         icon: Icon,
         order: 100 + order,
-        render: ({ visible }) => <PluginSidebarView id={row.id} visible={visible} />,
+        render: ({ visible }) => <PluginSidebarView id={row.id} visible={visible ?? true} />,
         keepMounted: true,
       },
     ]
   })
 })
+
+function PluginSidebarView({ id, visible }: { id: string; visible: boolean }) {
+  return <PluginFrame sidebarId={id} visible={visible} />
+}
 
 const DOCUMENT_SURFACE: Surface = {
   kind: SURFACE,
@@ -376,8 +380,14 @@ export const communityRenderer: RendererPlugin = {
   events: {
     server: ({ remote, payload }, store) => {
       if (remote !== store.get(activeRemoteAtom)) return
-      const { path, state } = payload as { path: string; state: ServerState }
-      store.set(serversAtom, (all) => ({ ...all, [path]: state }))
+      const { id, path, sidebar, state } = payload as {
+        id?: string
+        path?: string
+        sidebar?: boolean
+        state: ServerState
+      }
+      const key = sidebar ? `\0sidebar\0${id}` : path!
+      store.set(serversAtom, (all) => ({ ...all, [key]: state }))
     },
     'setup-log': ({ remote, payload }, store) => {
       if (remote !== store.get(activeRemoteAtom)) return
