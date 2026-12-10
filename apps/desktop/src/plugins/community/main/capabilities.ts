@@ -31,6 +31,7 @@ import {
   paramsObject,
   flagParam,
   readVaultSettings,
+  installedInfos,
   writeVaultSettings,
   withFileLock,
   stringParam,
@@ -311,7 +312,7 @@ async function pluginEntries(
     only === undefined ? deps.store.list() : deps.store.get(only).then((i) => (i ? [i] : [])),
     readVaultSettings(root),
   ])
-  const communityOn = resolvePlugins(settings.plugins, [COMMUNITY_INFO]).running.has(
+  const communityOn = resolvePlugins(settings.plugins, installedInfos()).running.has(
     COMMUNITY_INFO.id,
   )
   const byId = new Map<string, Install>()

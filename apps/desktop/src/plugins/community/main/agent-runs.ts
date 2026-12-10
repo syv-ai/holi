@@ -167,12 +167,10 @@ export function createCommunityAgentRuns(deps: CommunityAgentRunsDeps) {
       const status = item.status ?? item.state
       if (['finished', 'completed', 'done'].includes(status ?? '')) {
         row.state = 'completed'
-        sessions.get(owner)?.delete(row.id)
         publish(owner)
       }
       if (['failed', 'error'].includes(status ?? '')) {
         failed(owner, row, 'Agent session failed.')
-        sessions.get(owner)?.delete(row.id)
       }
     }
   }

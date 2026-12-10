@@ -318,6 +318,7 @@ export function PluginsSettings({
                           return
                         }
                         const generation = visibilityGeneration.current
+                        actionGeneration.current = generation
                         const snapshot = row
                         flow.openDialog((close) => (
                           <AgentConsent

@@ -121,6 +121,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       observer?: (signal: AbortSignal) => Promise<void>
     }
   >()
+  const agentDrains = new Set<(id: string) => Promise<void>>()
   let queue: Promise<unknown> = Promise.resolve()
   const admit = <T>(work: () => Promise<T>): Promise<T> => {
     const result = queue.then(work)
@@ -151,6 +152,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
     supervisor,
     attach(root, remote, adapters) {
       if (attached.has(root)) throw new Error(`community attachment already active: ${root}`)
+      if (adapters.drainAgents) agentDrains.add(adapters.drainAgents)
       const controller = new AbortController()
       // The host can revoke ordinary work while its disposer is still queued.
       const signal = adapters.activationSignal
@@ -209,6 +211,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
           if (closing) return closing
           controller.abort()
           closing = (async () => {
+            let drained = false
             try {
               // Abort and stop synchronously-owned starts before draining tasks
               // that may be waiting for server readiness.
@@ -220,7 +223,9 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
               const setupFailure = uncertainSetups.get(signal)
               if (setupFailure) throw setupFailure
               if (cleaned?.status === 'rejected') throw cleaned.reason
+              drained = true
             } finally {
+              if (drained && adapters.drainAgents) agentDrains.delete(adapters.drainAgents)
               if (attached.get(root) === attachment) attached.delete(root)
             }
           })()
@@ -244,9 +249,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       for (const result of results) if (result.status === 'rejected') throw result.reason
     },
     async drainAgents(id) {
-      const results = await Promise.allSettled(
-        [...attached.values()].map((attachment) => attachment.drainAgents?.(id)),
-      )
+      const results = await Promise.allSettled([...agentDrains].map((drain) => drain(id)))
       for (const result of results) if (result.status === 'rejected') throw result.reason
     },
     async notifyMutation() {

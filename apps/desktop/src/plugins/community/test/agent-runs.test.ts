@@ -67,6 +67,20 @@ describe('createCommunityAgentRuns', () => {
     expect(f.runs.list('grant')[0]?.state).toBe('stopped')
   })
 
+  test.each(['completed', 'failed'])(
+    'retains physical ownership after a %s outcome',
+    async (outcome) => {
+      const f = fixture()
+      const row = await f.runs.start('grant', 'Do useful work')
+      f.runs.observe('grant', [{ id: 'private-backend-id', state: outcome }])
+      expect(f.runs.list('grant')[0]?.state).toBe(outcome)
+      await f.runs.revoke('grant')
+      expect(f.stop).toHaveBeenCalledWith('grant', 'private-backend-id')
+      expect(f.runs.list('grant')[0]?.state).toBe('stopped')
+      expect(row.id).toBeTruthy()
+    },
+  )
+
   test('retains failed stops for retry and never reports a drained run prematurely', async () => {
     const stop = vi
       .fn<
