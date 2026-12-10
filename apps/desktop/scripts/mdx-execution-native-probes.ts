@@ -649,13 +649,27 @@ async function captureGuest(view: WebContentsView, bounds: Rectangle) {
     assert(view.getVisible(), 'The execution view is attached but hidden')
     assert.deepEqual(view.getBounds(), bounds, 'Guest placement changed before capture')
     viewport = await withinBudget(
-      contents.executeJavaScript(`({
-      width: innerWidth, height: innerHeight, scale: devicePixelRatio,
-      visibility: document.visibilityState,
-    })`),
+      contents.executeJavaScript(`new Promise(resolve => {
+        const resized = () => {
+          if (innerWidth !== ${bounds.width} || innerHeight !== ${bounds.height}) return;
+          removeEventListener('resize', resized);
+          resolve({
+            width: innerWidth, height: innerHeight, scale: devicePixelRatio,
+            visibility: document.visibilityState,
+          });
+        };
+        addEventListener('resize', resized);
+        resized();
+      })`),
     )
     assert.equal(viewport.width, bounds.width, 'Guest viewport width differs from placement')
     assert.equal(viewport.height, bounds.height, 'Guest viewport height differs from placement')
+    assert(view.getVisible(), 'The execution view became hidden before capture')
+    assert.deepEqual(
+      view.getBounds(),
+      bounds,
+      'Guest placement changed while awaiting its viewport',
+    )
     const { data } = await withinBudget(
       contents.debugger.sendCommand('Page.captureScreenshot', {
         format: 'png',
