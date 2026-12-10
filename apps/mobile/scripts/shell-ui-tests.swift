@@ -826,6 +826,132 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(try notesRow("note-Projects/nested.md").isHittable)
     }
 
+    func testNativeNotesSearchMatchesPathAndBodyAndRestoresContext() throws {
+        launchOffline("notes-checkout-unavailable-once")
+        openShellBrowser()
+        try notesRow("folder-Projects").tap()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        XCTAssertTrue(search.isHittable)
+        XCTAssertFalse(search.label.isEmpty)
+        XCTAssertGreaterThanOrEqual(search.frame.height, 44)
+        search.tap()
+        search.typeText("Projects/nested")
+        let results = app.tables["notes-search-list"]
+        XCTAssertTrue(results.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["notes-search-result-Projects/nested.md"].exists)
+        XCTAssertFalse(app.buttons["notes-search-result-Searchable.md"].exists)
+        capture("native-notes-search-path-results")
+        app.buttons["notes-search-clear"].tap()
+        search.tap()
+        search.typeText("PathOnly")
+        XCTAssertTrue(app.buttons["notes-search-result-PathOnly.md"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["notes-search-result-Searchable.md"].exists)
+        app.buttons["notes-search-clear"].tap()
+        search.tap()
+        search.typeText("needle body")
+        let searchable = app.buttons["notes-search-result-Searchable.md"]
+        XCTAssertTrue(searchable.waitForExistence(timeout: 20))
+        XCTAssertEqual(searchable.label, "Searchable.md")
+        XCTAssertFalse(app.buttons["notes-search-result-.secrets.md"].exists)
+        XCTAssertFalse(app.buttons["notes-search-result-USER.local.md"].exists)
+        XCTAssertFalse(app.buttons["notes-search-result-vendor/Ignored.md"].exists)
+        capture("native-notes-search-body-results")
+        let finalMatchId = "notes-search-result-SearchPages/Match 28.md"
+        let finalMatch = try notesRow(finalMatchId, in: "notes-search-list", swipingUp: true)
+        XCTAssertTrue(finalMatch.isHittable)
+        let rowFrame = finalMatch.frame
+        finalMatch.tap()
+        expectSource("SearchPages/Match 28.md", "needle body scrolling match 28.\n")
+        returnFromNotes()
+        XCTAssertEqual(search.value as? String, "needle body")
+        let restored = app.buttons[finalMatchId]
+        XCTAssertTrue(restored.exists)
+        XCTAssertEqual(restored.frame, rowFrame)
+        showVaults()
+        let unavailable = app.buttons["vault-open-fixture-vault"]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 20))
+        swipeUntilHittable(unavailable)
+        unavailable.tap()
+        XCTAssertTrue(app.staticTexts["vault-error"].waitForExistence(timeout: 20))
+        capture("native-notes-search-failed-switch-preserves-context")
+        overlayBack()
+        XCTAssertEqual(search.value as? String, "needle body")
+        XCTAssertTrue(app.buttons[finalMatchId].exists)
+        let clear = app.buttons["notes-search-clear"]
+        XCTAssertTrue(clear.isHittable)
+        XCTAssertFalse(clear.label.isEmpty)
+        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+        clear.tap()
+        XCTAssertTrue(app.tables["notes-folder-list"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["note-Projects/nested.md"].exists)
+        capture("native-notes-search-context-restored")
+        try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion])
+    }
+
+    func testNativeNotesSearchRetryAndDelayedCompletionDrain() throws {
+        launchOffline("notes-search-enumeration-error-once")
+        openShellBrowser()
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        search.typeText("needle body")
+        let retry = app.buttons["notes-search-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 20))
+        XCTAssertTrue(retry.isEnabled)
+        XCTAssertEqual(retry.label, "Retry search")
+        XCTAssertTrue(retry.isHittable)
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        capture("native-notes-search-enumeration-error")
+        retry.tap()
+        XCTAssertTrue(app.buttons["notes-search-result-Searchable.md"].waitForExistence(timeout: 20))
+        app.buttons["notes-search-clear"].tap()
+        app.terminate()
+
+        launchOffline("notes-search-read-error-once")
+        openShellBrowser()
+        let partialSearch = app.searchFields.firstMatch
+        partialSearch.tap()
+        partialSearch.typeText("Searchable.md")
+        XCTAssertTrue(app.staticTexts["notes-search-incomplete"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["notes-search-result-Searchable.md"].exists)
+        let incompleteRetry = app.buttons["notes-search-retry"]
+        XCTAssertTrue(incompleteRetry.isEnabled)
+        XCTAssertEqual(incompleteRetry.label, "Retry search")
+        XCTAssertTrue(incompleteRetry.isHittable)
+        XCTAssertGreaterThanOrEqual(incompleteRetry.frame.height, 44)
+        capture("native-notes-search-incomplete")
+        app.buttons["notes-search-retry"].tap()
+        XCTAssertTrue(app.staticTexts["notes-search-incomplete"].waitForNonExistence(timeout: 20))
+        app.buttons["notes-search-clear"].tap()
+        partialSearch.tap()
+        partialSearch.typeText("no such note")
+        XCTAssertTrue(app.staticTexts["notes-search-empty"].waitForExistence(timeout: 20))
+        capture("native-notes-search-complete-empty")
+        app.terminate()
+
+        launchOffline("notes-search-delayed-read")
+        openShellBrowser()
+        let delayedSearch = app.searchFields.firstMatch
+        delayedSearch.tap()
+        delayedSearch.typeText("needle body")
+        XCTAssertTrue(app.activityIndicators["notes-search-loading"].waitForExistence(timeout: 20))
+        capture("native-notes-search-real-read-pending")
+        app.buttons["notes-search-clear"].tap()
+        delayedSearch.tap()
+        delayedSearch.typeText("Searchable.md")
+        XCTAssertTrue(app.buttons["notes-search-result-Searchable.md"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["notes-search-result-SearchPages/Match 28.md"].exists)
+        capture("native-notes-search-superseding-query")
+        app.buttons["notes-search-clear"].tap()
+        openRememberedVault("fixture/vault")
+        XCTAssertFalse(app.tables["notes-search-list"].exists)
+        openRememberedVault("fixture/shell")
+        XCTAssertFalse(app.tables["notes-search-list"].exists)
+        XCTAssertEqual(app.keyboards.count, 0)
+        capture("native-notes-search-drained-after-clear-and-switch")
+    }
+
     func testOfflineVaultStatusRemainsVisible() {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "offline"
         app.launch()

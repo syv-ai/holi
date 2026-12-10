@@ -116,6 +116,32 @@ export function createFixtureMobileShell() {
   let metadataWriteFault = mode === 'notes-metadata-write-once'
   let favouriteWriteFault = mode === 'notes-favourite-write-once'
   let releaseDelayedRead: (() => void) | undefined
+  let releaseSearchRead: (() => void) | undefined
+  let searchReadStarted = false
+  let fixtureSearchQuery = ''
+  let searchReadFault = mode === 'notes-search-read-error-once'
+  if (
+    mode === 'notes-search-delayed-read' ||
+    mode === 'notes-search-enumeration-error-once' ||
+    mode === 'notes-search-read-error-once'
+  ) {
+    NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
+      UITextFieldTextDidChangeNotification,
+      null,
+      NSOperationQueue.mainQueue,
+      (notification) => {
+        const field = notification?.object as UITextField | undefined
+        if (!(field instanceof UITextField)) return
+        let owner = field.superview
+        while (owner && !(owner instanceof UISearchBar)) owner = owner.superview
+        if (!(owner instanceof UISearchBar)) return
+        fixtureSearchQuery = field.text ?? ''
+        if (fixtureSearchQuery.trim() !== 'needle body') releaseSearchRead?.()
+      },
+    )
+  }
+  let searchEnumerationFault = mode === 'notes-search-enumeration-error-once'
+  let fixtureEntriesRead = 0
   let readFault = mode === 'notes-error-once'
   const metadataSettings: MetadataKeyValue = {
     get(key) {
@@ -385,14 +411,47 @@ export function createFixtureMobileShell() {
       return createNotesBrowser(
         {
           async entries() {
+            fixtureEntriesRead += 1
+            if (selection.remote !== 'fixture/shell') releaseSearchRead?.()
+            if (
+              searchEnumerationFault &&
+              fixtureEntriesRead > 1 &&
+              fixtureSearchQuery.trim() === 'needle body'
+            ) {
+              searchEnumerationFault = false
+              throw new Error('Disposable search enumeration failure')
+            }
             const entries = await storage.entries()
             if (selection.remote === 'fixture/vault') releaseDelayedRead?.()
             return entries
           },
           async read(path) {
+            if (
+              searchReadFault &&
+              fixtureSearchQuery.trim() === 'Searchable.md' &&
+              path === 'Searchable.md'
+            ) {
+              searchReadFault = false
+              throw new Error('Disposable search note read failure')
+            }
             if (readFault) {
               readFault = false
               throw new Error('Disposable note read failure')
+            }
+            if (
+              mode === 'notes-search-delayed-read' &&
+              fixtureSearchQuery.trim() === 'needle body' &&
+              selection.remote === 'fixture/shell' &&
+              path === 'Searchable.md' &&
+              !searchReadStarted
+            ) {
+              searchReadStarted = true
+              recordEvidence('search-delayed-read', 'waiting')
+              await new Promise<void>((resolve) => {
+                releaseSearchRead = resolve
+              })
+              releaseSearchRead = undefined
+              recordEvidence('search-delayed-read', 'completed')
             }
             const document = await storage.read(path)
             if (

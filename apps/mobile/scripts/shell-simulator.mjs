@@ -230,10 +230,28 @@ async function runShellSimulator() {
         await mkdir(join(shellFixture, 'Empty'), { recursive: true })
         await mkdir(join(shellFixture, 'Assets'), { recursive: true })
         await writeFile(join(shellFixture, 'Projects', 'nested.md'), 'Nested source fixture.\n')
+        await writeFile(
+          join(shellFixture, 'Searchable.md'),
+          'needle body fixture for literal search.\n',
+        )
+        await writeFile(join(shellFixture, 'PathOnly.md'), 'A distinct public path match.\n')
+        await mkdir(join(shellFixture, 'SearchPages'), { recursive: true })
+        for (let index = 1; index <= 28; index++) {
+          const number = String(index).padStart(2, '0')
+          await writeFile(
+            join(shellFixture, 'SearchPages', `Match ${number}.md`),
+            `needle body scrolling match ${number}.\n`,
+          )
+        }
         await writeFile(join(shellFixture, 'Assets', 'image.png'), Buffer.from([137, 80, 78, 71]))
-        await writeFile(join(shellFixture, '.secrets.md'), 'secret fixture\n')
-        await writeFile(join(shellFixture, 'USER.local.md'), 'local fixture\n')
-        await writeFile(join(shellFixture, '.env'), 'secret fixture\n')
+        await writeFile(join(shellFixture, '.secrets.md'), 'needle body excluded secret fixture\n')
+        await writeFile(join(shellFixture, 'USER.local.md'), 'needle body excluded local fixture\n')
+        await writeFile(join(shellFixture, '.env'), 'needle body excluded secret fixture\n')
+        await mkdir(join(shellFixture, 'vendor'), { recursive: true })
+        await writeFile(
+          join(shellFixture, 'vendor', 'Ignored.md'),
+          'needle body ignored directory\n',
+        )
         for (let index = 1; index <= 24; index++) {
           const number = String(index).padStart(2, '0')
           await writeFile(
@@ -247,6 +265,16 @@ async function runShellSimulator() {
             (_, index) => `Note ${String(index + 1).padStart(2, '0')}.md`,
           ),
           'Projects/nested.md',
+          'Searchable.md',
+          'PathOnly.md',
+          ...Array.from(
+            { length: 28 },
+            (_, index) => `SearchPages/Match ${String(index + 1).padStart(2, '0')}.md`,
+          ),
+          '.secrets.md',
+          'USER.local.md',
+          '.env',
+          'vendor/Ignored.md',
           'README.md',
           'selected.md',
         ]
@@ -327,14 +355,12 @@ async function runShellSimulator() {
           }
           return hash.digest('hex')
         }
-        const otherVaultNotes = selectedPhaseNames.length
-          ? {}
-          : {
-              vault: ['main.md', 'selected.md'],
-              partial: ['main.md'],
-              missing: ['main.md'],
-              cancel: ['main.md'],
-            }
+        const otherVaultNotes = {
+          vault: ['main.md', 'selected.md'],
+          partial: ['main.md'],
+          missing: ['main.md'],
+          cancel: ['main.md'],
+        }
         const offlineVaultSnapshot = async () => ({
           shell: {
             notes: await ownedNoteHashes(),
@@ -651,6 +677,41 @@ async function runShellSimulator() {
               )
               await receipt('native-notes-delayed-read.json', {
                 realStorageReadCompletedAfterSwitch: true,
+              })
+            },
+          },
+          {
+            name: 'phase-11-native-notes-search',
+            tests: [
+              'testNativeNotesSearchMatchesPathAndBodyAndRestoresContext',
+              'testNativeNotesSearchRetryAndDelayedCompletionDrain',
+            ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
+            after: async () => {
+              await offlineAssertion()
+              assert.equal(
+                await readFile(join(appData, `shell-search-delayed-read-${runId}.txt`), 'utf8'),
+                'completed',
+              )
+              await receipt('native-notes-search.json', {
+                searchedFiles: ownedNotePaths.filter(
+                  (path) =>
+                    path === 'Searchable.md' ||
+                    path === 'PathOnly.md' ||
+                    path.startsWith('SearchPages/') ||
+                    path === '.secrets.md' ||
+                    path === 'USER.local.md' ||
+                    path === '.env' ||
+                    path === 'vendor/Ignored.md',
+                ),
+                delayedStorageReadCompleted: true,
+                vaults: Object.keys(offlineSnapshot),
+                noteHashesUnchanged: true,
+                networkRequests: 0,
               })
             },
           },
