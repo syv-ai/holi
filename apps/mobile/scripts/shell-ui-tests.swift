@@ -482,7 +482,13 @@ final class HoliShellAcceptance: XCTestCase {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(browser.waitForExistence(timeout: 20))
-        for cell in app.tables["notes-folder-list"].cells.allElementsBoundByIndex where cell.isHittable {
+        let list = app.tables["notes-folder-list"]
+        let viewport = list.frame.intersection(app.frame)
+        let visibleRows = list.cells.allElementsBoundByIndex.filter {
+            $0.isHittable && viewport.contains($0.frame)
+        }
+        XCTAssertFalse(visibleRows.isEmpty)
+        for cell in visibleRows {
             XCTAssertEqual(cell.buttons.count, 1)
         }
         capture("native-notes-edge-back")
