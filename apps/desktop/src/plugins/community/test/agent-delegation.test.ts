@@ -2,8 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createCommunityAgentDelegation } from '../main/agent-delegation'
 import type { PrivateRouteHandler } from '../../../main/plugin-api'
+import { createCommunityAgentDelegation } from '../main/agent-delegation'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -12,41 +12,177 @@ afterEach(async () => {
   )
 })
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+function setup(userData: string, options: { provider?: () => Promise<string> } = {}) {
+  const routes = new Map<string, PrivateRouteHandler>()
+  const disposed: string[] = []
+  const launches: {
+    owner: string
+    input: { provider: string; allow: string[]; prompt: string; name: string }
+  }[] = []
+  const stops: { owner: string; sessionId: string }[] = []
+  const delegation = createCommunityAgentDelegation({
+    userData,
+    root: '/vault',
+    remote: 'owner/repo',
+    snapshot: async (id) => ({ source: { id }, manifest: {}, pin: {}, allow: ['read'] }),
+    provider: options.provider ?? (async () => 'claude'),
+    launch: async (owner, input) => {
+      launches.push({ owner, input })
+      return { ok: true, sessionId: `session-${launches.length}` }
+    },
+    stop: async (owner, sessionId) => {
+      stops.push({ owner, sessionId })
+      return { ok: true }
+    },
+    privateRoute: (path, handler) => {
+      routes.set(path, handler)
+      return {
+        url: `http://local${path}`,
+        token: 'route-token',
+        dispose: () => {
+          disposed.push(path)
+          routes.delete(path)
+        },
+      }
+    },
+  })
+  const routeCall = async (plugin: string, body: unknown) => {
+    const env = await delegation.environment(plugin)
+    const route = [...routes.entries()].find(([path]) => env.env.HOLI_AGENT_URL?.endsWith(path))
+    if (!route) throw new Error('No route for plugin')
+    return route[1](JSON.stringify(body), new AbortController().signal)
+  }
+  return { delegation, routes, disposed, launches, stops, routeCall }
+}
+
+async function directory() {
+  const userData = await mkdtemp(join(tmpdir(), 'community-agent-'))
+  directories.push(userData)
+  return userData
+}
+
 describe('community agent delegation', () => {
   it('creates a grant, exposes its route, and revokes persisted access', async () => {
-    const userData = await mkdtemp(join(tmpdir(), 'community-agent-'))
-    directories.push(userData)
-    let handler: PrivateRouteHandler | undefined
-    let disposed = false
-    const delegation = createCommunityAgentDelegation({
-      userData,
-      root: '/vault',
-      remote: 'owner/repo',
-      snapshot: async () => ({ source: {}, manifest: {}, pin: {}, allow: [] }),
-      provider: async () => 'claude',
-      launch: async () => ({ ok: true, sessionId: 'session' }),
-      stop: async () => ({ ok: true }),
-      privateRoute: (_path, route) => {
-        handler = route
-        return {
-          url: 'http://local',
-          token: 'token',
-          dispose: () => {
-            disposed = true
-          },
-        }
-      },
-    })
+    const { delegation, routeCall, disposed } = setup(await directory())
     const pending = await delegation.approval('plugin')
-    const grant = await delegation.grant('plugin', pending.token)
-    expect(grant.approved).toBe(true)
+    expect((await delegation.grant('plugin', pending.token)).approved).toBe(true)
     const environment = await delegation.environment('plugin')
-    expect(environment.env.HOLI_AGENT_URL).toBe('http://local')
-    const response = await handler?.('{"method":"list"}', new AbortController().signal)
-    expect(response).toMatchObject({ status: 200 })
+    expect(environment.env.HOLI_AGENT_URL).toContain('http://local/community/')
+    expect((await routeCall('plugin', { method: 'list' })).status).toBe(200)
     await delegation.revoke('plugin')
-    expect(disposed).toBe(true)
+    expect(disposed).toHaveLength(2)
     expect((await delegation.approval('plugin')).approved).toBe(false)
+    await delegation.close()
+  })
+
+  it('does not grant code-only approval and scopes persisted grants by vault and plugin', async () => {
+    const userData = await directory()
+    const first = setup(userData)
+    const approval = await first.delegation.approval('plugin-a')
+    expect(approval.approved).toBe(false)
+    expect((await first.delegation.grant('plugin-a', approval.token)).approved).toBe(true)
+    expect((await first.delegation.approval('plugin-b')).approved).toBe(false)
+    await first.delegation.close()
+    const otherVault = createCommunityAgentDelegation({
+      userData,
+      root: '/other-vault',
+      remote: 'owner/repo',
+      snapshot: async () => ({
+        source: { id: 'plugin-a' },
+        manifest: {},
+        pin: {},
+        allow: ['read'],
+      }),
+      provider: async () => 'claude',
+      launch: async () => ({ ok: true, sessionId: 'other' }),
+      stop: async () => ({ ok: true }),
+      privateRoute: () => ({ url: 'http://local', token: 'token', dispose() {} }),
+    })
+    expect((await otherVault.approval('plugin-a')).approved).toBe(false)
+    await otherVault.close()
+  })
+
+  it('restores consent after restart without restoring old runs', async () => {
+    const userData = await directory()
+    const first = setup(userData)
+    const grant = await first.delegation.grant(
+      'plugin',
+      (await first.delegation.approval('plugin')).token,
+    )
+    await first.routeCall('plugin', { method: 'start', prompt: 'hello' })
+    await first.delegation.close()
+    const next = setup(userData)
+    expect((await next.delegation.approval('plugin')).approved).toBe(true)
+    expect((await next.routeCall('plugin', { method: 'list' })).body).toBe('[]')
+    expect(grant.approved).toBe(true)
+    await next.delegation.close()
+  })
+
+  it.each(['claude', 'pi', 'codex'])(
+    'routes starts to the approved %s provider',
+    async (provider) => {
+      const setupResult = setup(await directory(), { provider: async () => provider })
+      const { delegation, routeCall, launches } = setupResult
+      await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+      const result = await routeCall('plugin', { method: 'start', prompt: 'do work' })
+      expect(result.status).toBe(200)
+      expect(launches[0]?.input).toMatchObject({ provider, allow: ['read'], prompt: 'do work' })
+      await delegation.close()
+    },
+  )
+
+  it('rejects stale approval tokens after the displayed provider changes', async () => {
+    let provider = 'claude'
+    const { delegation } = setup(await directory(), { provider: async () => provider })
+    const pending = await delegation.approval('plugin')
+    provider = 'codex'
+    await expect(delegation.grant('plugin', pending.token)).rejects.toThrow()
+    await delegation.close()
+  })
+
+  it('lets only the owning plugin list and stop its runs', async () => {
+    const { delegation, routeCall, launches } = setup(await directory())
+    for (const id of ['one', 'two'])
+      await delegation.grant(id, (await delegation.approval(id)).token)
+    await routeCall('one', { method: 'start', prompt: 'work' })
+    const run = launches[0]
+    const ownList = await routeCall('one', { method: 'list' })
+    const otherList = await routeCall('two', { method: 'list' })
+    const runId = JSON.parse(ownList.body)[0].id
+    expect(JSON.parse(otherList.body)).toEqual([])
+    expect((await routeCall('two', { method: 'stop', id: runId })).status).toBe(403)
+    expect(run?.owner).not.toBe(launches[1]?.owner)
+    expect((await routeCall('one', { method: 'stop', id: runId })).status).toBe(200)
+    await delegation.close()
+  })
+
+  it('revokes the exact route while a request is waiting for validation', async () => {
+    const validation = deferred<string>()
+    let holdValidation = false
+    const result = setup(await directory(), {
+      provider: async () => (holdValidation ? validation.promise : 'claude'),
+    })
+    const { delegation, routes, disposed, launches } = result
+    await delegation.grant('plugin', (await delegation.approval('plugin')).token)
+    const env = await delegation.environment('plugin')
+    const [path, handler] = [...routes.entries()][0]!
+    holdValidation = true
+    const request = handler('{"method":"start","prompt":"wait"}', new AbortController().signal)
+    await Promise.resolve()
+    await delegation.revoke('plugin')
+    validation.resolve('claude')
+    expect((await request).status).toBe(403)
+    expect(disposed).toContain(path)
+    expect(launches).toHaveLength(0)
+    expect(env.env.HOLI_AGENT_URL).toContain(path)
     await delegation.close()
   })
 })
