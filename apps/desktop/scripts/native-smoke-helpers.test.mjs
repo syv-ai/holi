@@ -8,9 +8,22 @@ import { runInNewContext } from 'node:vm'
 import { JSDOM } from 'jsdom'
 import { sessionTerminalTextExpression } from './native-smoke-session-surface.mjs'
 import { createMdxSmokeUi, rejectOnRetirement } from './mdx-native-smoke-ui.mjs'
+import { createMdxSmokeClient } from './mdx-native-smoke-client.mjs'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { rowSnapshotExpression } from './native-smoke-row-snapshot.mjs'
 import { assertExclusiveRowHover, assertStableRowBoxes } from './native-smoke-row-assertions.mjs'
+
+test('native mdx client refusal includes its operation and router reason', async () => {
+  const reason = 'publication is no longer current'
+  const page = {
+    evaluate: async () => ({ ok: false, message: reason }),
+  }
+  const { call } = createMdxSmokeClient(page)
+  await assert.rejects(
+    call('compileModules', {}),
+    (error) => error.message.includes('compileModules') && error.message.includes(reason),
+  )
+})
 
 test('native mdx readiness cancels an outstanding probe', { timeout: 5000 }, async () => {
   const controller = new AbortController()
