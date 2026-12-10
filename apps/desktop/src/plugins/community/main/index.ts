@@ -172,16 +172,12 @@ export const communityMain: MainPlugin = {
     return async () => {
       draining = true
       beginDrain()
-      try {
-        await attachment.close(async () => {
-          const proofs = await Promise.allSettled([checks.stop(), agentDrain ?? delegation.close()])
-          await unlinkWhenOff(ctx.root, installedInfos())
-          for (const proof of proofs) if (proof.status === 'rejected') throw proof.reason
-        })
-      } catch (error) {
-        ctx.reportDrainFailure(error)
-        throw error
-      }
+      await attachment.close(async () => {
+        const proofs = await Promise.allSettled([checks.stop(), agentDrain ?? delegation.close()])
+        const [unlinked] = await Promise.allSettled([unlinkWhenOff(ctx.root, installedInfos())])
+        for (const proof of proofs) if (proof.status === 'rejected') throw proof.reason
+        if (unlinked?.status === 'rejected') throw unlinked.reason
+      })
     }
   },
 }
