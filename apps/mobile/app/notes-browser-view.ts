@@ -103,10 +103,25 @@ export function createNotesBrowserView(navigation: Navigation) {
     }
     return {
       run,
-      header: (title: string, nested: boolean, vaultLabel: string) =>
+      header: (title: string, nested: boolean, vaultLabel: string, accessibleTitle?: string) =>
         h(
           ActionBar,
-          { title },
+          {
+            title,
+            titleView: accessibleTitle
+              ? h('Label', {
+                  text: title,
+                  accessibilityLabel: accessibleTitle,
+                  accessible: true,
+                  style: {
+                    ...dynamicType,
+                    fontSize: 17,
+                    fontWeight: 'bold',
+                    textAlignment: 'center',
+                  },
+                })
+              : undefined,
+          },
           {
             default: () => [
               nested
@@ -213,7 +228,7 @@ export function createNotesBrowserView(navigation: Navigation) {
             onUnloaded: leave,
           },
           [
-            nav.header(name(path), true, 'Vaults'),
+            nav.header(name(path), true, 'Vaults', `Note: ${name(path).replace(/\.md$/i, '')}`),
             h('GridLayout', { rows: 'auto,*' }, [
               h('StackLayout', { row: 0 }, [
                 nav.recovery(),
