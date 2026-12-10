@@ -12,7 +12,7 @@ import { createNotesBrowser } from './notes-browser'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
 import { createMobileShell, type ShellDependencies } from './shell-model'
-import { createNoteMetadata } from './note-metadata'
+import { createNoteMetadata, type MetadataKeyValue } from './note-metadata'
 import { noteMetadataSettings } from './note-metadata-settings.ios'
 
 const runIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -81,6 +81,47 @@ export function createFixtureMobileShell() {
   const runId = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RUN_ID') as string
   const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as string | undefined
   const config = readFixtureConfig(runId)
+  const offline = mode === 'offline' || mode?.startsWith('notes-')
+  const recordEvidence = (name: string, value: string) => {
+    const file = File.fromPath(`${knownFolders.documents().path}/shell-${name}-${runId}.txt`)
+    file.writeTextSync(value, (error) => {
+      throw error
+    })
+  }
+  const rejectOfflineNetwork = (): never => {
+    recordEvidence('unexpected-network', 'attempted')
+    throw new Error('Unexpected network request in offline fixture')
+  }
+  let checkoutUnavailable = mode === 'notes-checkout-unavailable-once'
+  let metadataReadFault = mode === 'notes-metadata-read-once'
+  let metadataWriteFault = mode === 'notes-metadata-write-once'
+  let favouriteWriteFault = mode === 'notes-favourite-write-once'
+  let releaseDelayedRead: (() => void) | undefined
+  let readFault = mode === 'notes-error-once'
+  const metadataSettings: MetadataKeyValue = {
+    get(key) {
+      if (metadataReadFault) {
+        metadataReadFault = false
+        throw new Error('Disposable metadata read failure')
+      }
+      return noteMetadataSettings.get(key)
+    },
+    set(key, value) {
+      if (metadataWriteFault) {
+        metadataWriteFault = false
+        throw new Error('Disposable metadata write failure')
+      }
+      if (favouriteWriteFault) {
+        const previous = noteMetadataSettings.get(key)
+        const favourites = previous ? JSON.parse(previous).favourites : []
+        if (JSON.stringify(favourites) !== JSON.stringify(JSON.parse(value).favourites)) {
+          favouriteWriteFault = false
+          throw new Error('Disposable favourite write failure')
+        }
+      }
+      noteMetadataSettings.set(key, value)
+    },
+  }
   const credentials = () =>
     createGitHubCredentials(createNativeCredentialStore({ runId, slot: 'primary' }))
   const fixtureRoot = `${knownFolders.documents().path}/vaults/fixture/shell`
@@ -112,8 +153,12 @@ export function createFixtureMobileShell() {
     registry.activate({ remote: 'fixture/shell', branch: 'main' })
   const acquisition = createNativeVaultAcquisition({
     registry,
-    credential: () => credentials().readToken(),
+    credential: () => (offline ? rejectOfflineNetwork() : credentials().readToken()),
     workingCopy: (selection, token) => {
+      if (checkoutUnavailable && selection.remote === 'fixture/vault') {
+        checkoutUnavailable = false
+        throw new Error('Disposable checkout unavailable')
+      }
       if (selection.remote === 'fixture/shell') return createManagedWorkingCopyIOS(selection, token)
       const endpoint = config?.endpoints[selection.remote]
       if (!config || !endpoint) throw new Error('Fixture acquisition endpoint is unavailable')
@@ -130,7 +175,7 @@ export function createFixtureMobileShell() {
   let expiredRejected = false
   let expiredReauthorized = false
   const request: NativeRequest = async (options) => {
-    if (mode === 'offline') throw new Error('Disposable GitHub response failure')
+    if (offline) rejectOfflineNetwork()
     if (options.url.startsWith('https://api.github.com/')) {
       repositoryRequestCount += 1
       if (mode === 'error-once' && repositoryRequestCount === 1)
@@ -289,7 +334,12 @@ export function createFixtureMobileShell() {
   const dependencies: ShellDependencies = {
     credentials,
     authOptions: { clientId: 'fixture-client-id', fetch: http.deviceAuth },
-    openUrl: async (url) => await Utils.openUrlAsync(url),
+    openUrl: async (url) => {
+      if (offline) rejectOfflineNetwork()
+      const endpoint = config?.endpoints['fixture/vault']
+      if (url !== 'https://github.com/login/device' || !endpoint) return false
+      return Utils.openUrlAsync(new URL('/fixture/drop.git/shell-verification', endpoint).href)
+    },
     restoreVault: () => acquisition.restore(),
     openVault: (selection) => acquisition.open(selection),
     listVaults: () => acquisition.list(),
@@ -305,53 +355,41 @@ export function createFixtureMobileShell() {
     },
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
     notesFor: (selection) => {
-      const browser = createNotesBrowser(
-        createVaultStorage(nativeFiles, {
-          remote: selection.remote,
-          root: createNativeVaultRoot()(selection.remote, false),
-        }),
-      )
-      if (mode !== 'notes-error-once') return browser
-      let failed = false
-      return {
-        ...browser,
-        async note(path) {
-          if (!failed) {
-            failed = true
-            throw new Error('Disposable note read failure')
-          }
-          return browser.note(path)
+      const storage = createVaultStorage(nativeFiles, {
+        remote: selection.remote,
+        root: createNativeVaultRoot()(selection.remote, false),
+      })
+      return createNotesBrowser(
+        {
+          async entries() {
+            const entries = await storage.entries()
+            if (selection.remote === 'fixture/vault') releaseDelayedRead?.()
+            return entries
+          },
+          async read(path) {
+            if (readFault) {
+              readFault = false
+              throw new Error('Disposable note read failure')
+            }
+            const document = await storage.read(path)
+            if (
+              mode === 'notes-delayed-read' &&
+              selection.remote === 'fixture/shell' &&
+              path === 'Note 02.md'
+            ) {
+              recordEvidence('delayed-read', 'waiting')
+              await new Promise<void>((resolve) => {
+                releaseDelayedRead = resolve
+              })
+              releaseDelayedRead = undefined
+              recordEvidence('delayed-read', 'completed')
+            }
+            return document
+          },
         },
-      }
+        () => createNoteMetadata(metadataSettings, selection.remote),
+      )
     },
   }
-  return createShellView((publish) =>
-    createMobileShell(
-      {
-        ...dependencies,
-        notesFor: (selection) => {
-          const browser = createNotesBrowser(
-            createVaultStorage(nativeFiles, {
-              remote: selection.remote,
-              root: createNativeVaultRoot()(selection.remote, false),
-            }),
-            () => createNoteMetadata(noteMetadataSettings, selection.remote),
-          )
-          if (mode !== 'notes-error-once') return browser
-          let failed = false
-          return {
-            ...browser,
-            async note(path, signal) {
-              if (!failed) {
-                failed = true
-                throw new Error('Disposable note read failure')
-              }
-              return browser.note(path, signal)
-            },
-          }
-        },
-      },
-      publish,
-    ),
-  )
+  return createShellView((publish) => createMobileShell(dependencies, publish))
 }

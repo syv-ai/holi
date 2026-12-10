@@ -10,60 +10,107 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RUN_ID"] = ProcessInfo.processInfo.environment["HOLI_MOBILE_SHELL_FIXTURE_RUN_ID"] ?? ""
     }
 
-    private func signIn() {
-        if app.buttons["github-sign-out"].waitForExistence(timeout: 2) { return }
-        let signIn = app.buttons["github-sign-in"]
-        XCTAssertTrue(signIn.waitForExistence(timeout: 30))
-        signIn.tap()
-        let retry = app.buttons["github-retry"]
-        if retry.waitForExistence(timeout: 10) { retry.tap() }
-        XCTAssertTrue(app.buttons["github-sign-out"].waitForExistence(timeout: 30))
+    private func showSettings() {
+        let settings = app.buttons["notes-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 30))
+        XCTAssertTrue(settings.isHittable)
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["github-status"].waitForExistence(timeout: 20))
     }
 
-    private func swipeUntilHittable(_ element: XCUIElement) {
+    private func showVaults() {
+        let vaults = app.buttons["notes-vaults"]
+        XCTAssertTrue(vaults.waitForExistence(timeout: 30))
+        XCTAssertTrue(vaults.isHittable)
+        vaults.tap()
+        XCTAssertTrue(app.staticTexts["vault-status"].waitForExistence(timeout: 20))
+    }
+
+    private func overlayBack() {
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 20))
+        XCTAssertTrue(back.isHittable)
+        XCTAssertFalse(back.label.isEmpty)
+        back.tap()
+    }
+
+    private func signIn() {
+        showSettings()
+        if !app.buttons["github-sign-out"].exists {
+            let signIn = app.buttons["github-sign-in"]
+            XCTAssertTrue(signIn.waitForExistence(timeout: 30))
+            signIn.tap()
+            let retry = app.buttons["github-retry"]
+            if retry.waitForExistence(timeout: 10) { retry.tap() }
+            XCTAssertTrue(app.buttons["github-sign-out"].waitForExistence(timeout: 30))
+        }
+        overlayBack()
+    }
+
+    private func addVault() {
+        showVaults()
+        let add = app.buttons["vault-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 20))
+        swipeUntilHittable(add)
+        add.tap()
+    }
+
+    private func swipeUntilHittable(_ element: XCUIElement, swipingUp: Bool = true) {
         for _ in 0..<8 {
             if element.isHittable { return }
-            app.swipeUp()
+            if swipingUp { app.swipeUp() } else { app.swipeDown() }
         }
         XCTAssertTrue(element.isHittable)
     }
 
-    private func returnFromNotes(browserExpected: Bool = true) {
+    private func returnFromNotes() {
         let back = app.buttons["notes-back"]
-        if back.waitForExistence(timeout: 10) {
-            XCTAssertTrue(back.isHittable)
-            back.tap()
-        } else {
-            let nativeBack = app.navigationBars.buttons.firstMatch
-            XCTAssertTrue(nativeBack.exists)
-            nativeBack.tap()
-        }
-        if browserExpected {
-            XCTAssertTrue(app.descendants(matching: .any)["notes-browser"].waitForExistence(timeout: 20))
-        } else {
-            XCTAssertTrue(app.staticTexts["vault-status"].waitForExistence(timeout: 20))
-        }
+        XCTAssertTrue(back.waitForExistence(timeout: 20))
+        XCTAssertTrue(back.isHittable)
+        XCTAssertFalse(back.label.isEmpty)
+        back.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["notes-browser"].waitForExistence(timeout: 20))
     }
 
-    private func openRememberedVault(_ button: XCUIElement) {
-        button.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["notes-browser"].waitForExistence(timeout: 20))
-        returnFromNotes(browserExpected: false)
+    private func notesHome(_ remote: String, timeout: TimeInterval = 30) {
+        let identity = app.staticTexts["notes-vault-identity"]
+        let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND label == %@", remote), object: identity)
+        XCTAssertEqual(XCTWaiter.wait(for: [matches], timeout: timeout), .completed)
+        XCTAssertTrue(app.tables["notes-folder-list"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["notes-recents"].isHittable)
+        XCTAssertTrue(app.buttons["notes-favourites"].isHittable)
+    }
+
+    private func expectVaultStatus(_ remote: String, _ branch: String) {
+        let status = app.staticTexts["vault-status"]
+        let current = NSPredicate(format: "exists == true AND label CONTAINS %@ AND label CONTAINS %@", remote, "(\(branch))")
+        let match = XCTNSPredicateExpectation(predicate: current, object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 30), .completed)
+    }
+
+    private func openRememberedVault(_ remote: String) {
+        showVaults()
+        let open = app.buttons["vault-open-" + remote.replacingOccurrences(of: "/", with: "-")]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        swipeUntilHittable(open)
+        open.tap()
+        notesHome(remote)
     }
 
     private func openShellBrowser() {
-        let status = app.staticTexts["vault-status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 30))
-        let current = NSPredicate(format: "label CONTAINS %@", "fixture/shell")
-        let saved = app.buttons["vault-open-fixture-shell"]
-        if saved.waitForExistence(timeout: 2) {
-            swipeUntilHittable(saved)
-            saved.tap()
-        } else {
-            XCTAssertTrue(current.evaluate(with: status))
-            app.buttons["vault-open"].tap()
-        }
-        XCTAssertTrue(app.descendants(matching: .any)["notes-browser"].waitForExistence(timeout: 30))
+        let identity = app.staticTexts["notes-vault-identity"]
+        XCTAssertTrue(identity.waitForExistence(timeout: 30))
+        if identity.label != "fixture/shell" { openRememberedVault("fixture/shell") }
+        notesHome("fixture/shell")
+    }
+
+    private func verifyRememberedStatus(_ remote: String, _ branch: String) {
+        showVaults()
+        expectVaultStatus(remote, branch)
+        XCTAssertTrue(app.staticTexts["github-status"].exists)
+        XCTAssertFalse(app.staticTexts["vault-error"].exists)
+        overlayBack()
+        notesHome(remote)
     }
 
     private func capture(_ name: String) {
@@ -86,6 +133,7 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "waiting"
         app.launch()
         XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
+        showSettings()
         app.buttons["github-sign-in"].tap()
         XCTAssertTrue(app.buttons["github-cancel"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts["github-code"].waitForExistence(timeout: 20))
@@ -103,12 +151,14 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "error-once"
         app.launch()
         XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
+        showSettings()
         app.buttons["github-sign-in"].tap()
         XCTAssertTrue(app.buttons["github-retry"].waitForExistence(timeout: 20))
         app.buttons["github-retry"].tap()
         XCTAssertTrue(app.buttons["github-sign-out"].waitForExistence(timeout: 30))
         app.terminate()
         app.launch()
+        showSettings()
         XCTAssertTrue(app.buttons["github-sign-out"].waitForExistence(timeout: 30))
         capture("native-persisted-credential")
         app.buttons["github-sign-out"].tap()
@@ -116,6 +166,7 @@ final class HoliShellAcceptance: XCTestCase {
         app.terminate()
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "offline"
         app.launch()
+        showSettings()
         XCTAssertTrue(app.buttons["github-sign-in"].waitForExistence(timeout: 30))
         XCTAssertFalse(app.buttons["github-sign-out"].exists)
         capture("native-sign-out-survives-relaunch")
@@ -129,7 +180,7 @@ final class HoliShellAcceptance: XCTestCase {
             app.launch()
             XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
             signIn()
-            app.buttons["vault-add"].tap()
+            addVault()
             let heading = app.staticTexts["repository-heading"]
             XCTAssertTrue(heading.waitForExistence(timeout: 30))
 
@@ -149,12 +200,14 @@ final class HoliShellAcceptance: XCTestCase {
                     XCTAssertFalse(app.buttons["acquisition-start"].isEnabled)
                 } else {
                     XCTAssertTrue(app.staticTexts["branch-error"].waitForExistence(timeout: 30))
+                    swipeUntilHittable(app.buttons["branch-refresh"])
                     app.buttons["branch-refresh"].tap()
                     XCTAssertTrue(app.buttons["branch-main"].waitForExistence(timeout: 30))
                 }
                 capture("picker-recovery-\(mode)")
             case "error-once":
                 XCTAssertTrue(app.staticTexts["repository-error"].waitForExistence(timeout: 30))
+                swipeUntilHittable(app.buttons["repository-refresh"])
                 app.buttons["repository-refresh"].tap()
                 XCTAssertTrue(app.buttons["repository-fixture-vault"].waitForExistence(timeout: 30))
                 capture("picker-recovery-repository-retry")
@@ -162,21 +215,28 @@ final class HoliShellAcceptance: XCTestCase {
                 XCTAssertTrue(app.staticTexts["repository-error"].waitForExistence(timeout: 30))
                 XCTAssertTrue(app.buttons["repository-refresh"].isEnabled)
                 XCTAssertTrue(app.buttons["github-sign-out"].exists)
-                capture("picker-recovery-\\(mode)")
+                capture("picker-recovery-\(mode)")
                 if mode == "expired" {
+                    swipeUntilHittable(app.buttons["repository-refresh"])
                     app.buttons["repository-refresh"].tap()
                     XCTAssertTrue(app.staticTexts["repository-error"].waitForExistence(timeout: 30))
+                    swipeUntilHittable(app.buttons["vault-picker-close"], swipingUp: false)
                     app.buttons["vault-picker-close"].tap()
+                    showSettings()
                     app.buttons["github-sign-out"].tap()
+                    XCTAssertTrue(app.buttons["github-sign-in"].waitForExistence(timeout: 20))
+                    overlayBack()
                     signIn()
-                    app.buttons["vault-add"].tap()
+                    addVault()
                 } else {
+                    swipeUntilHittable(app.buttons["repository-refresh"])
                     app.buttons["repository-refresh"].tap()
                 }
                 XCTAssertTrue(app.buttons["repository-fixture-vault"].waitForExistence(timeout: 30))
-                capture("picker-recovered-\\(mode)")
+                capture("picker-recovered-\(mode)")
             case "delayed":
                 XCTAssertTrue(app.activityIndicators["repository-loading"].waitForExistence(timeout: 10))
+                swipeUntilHittable(app.buttons["vault-picker-close"], swipingUp: false)
                 app.buttons["vault-picker-close"].tap()
                 let headingReturns = XCTNSPredicateExpectation(
                     predicate: NSPredicate(format: "exists == true"),
@@ -184,14 +244,19 @@ final class HoliShellAcceptance: XCTestCase {
                 )
                 headingReturns.isInverted = true
                 XCTAssertEqual(XCTWaiter.wait(for: [headingReturns], timeout: 3), .completed)
+                notesHome("fixture/shell")
+                showVaults()
                 XCTAssertTrue(app.buttons["vault-add"].exists)
+                XCTAssertFalse(heading.exists)
                 capture("picker-recovery-delayed-closed")
             default:
                 XCTFail("Unexpected picker fixture mode")
             }
         }
-        if app.buttons["vault-picker-close"].exists { app.buttons["vault-picker-close"].tap() }
-        if app.buttons["github-sign-out"].exists { app.buttons["github-sign-out"].tap() }
+        overlayBack()
+        showSettings()
+        app.buttons["github-sign-out"].tap()
+        XCTAssertTrue(app.buttons["github-sign-in"].waitForExistence(timeout: 20))
     }
 
     func testPickerAcquiresPagedRepositoryAndBranch() {
@@ -199,7 +264,7 @@ final class HoliShellAcceptance: XCTestCase {
         app.launch()
         XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
         signIn()
-        app.buttons["vault-add"].tap()
+        addVault()
         let readonly = app.buttons["repository-fixture-readonly"]
         XCTAssertTrue(readonly.waitForExistence(timeout: 30))
         XCTAssertFalse(readonly.isEnabled)
@@ -211,11 +276,11 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(branch.waitForExistence(timeout: 30))
         swipeUntilHittable(branch)
         branch.tap()
+        swipeUntilHittable(app.buttons["acquisition-start"])
         app.buttons["acquisition-start"].tap()
-        let status = app.staticTexts["vault-status"]
-        let active = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/vault", "review/mobile")
-        expectation(for: active, evaluatedWith: status)
-        waitForExpectations(timeout: 60)
+        notesHome("fixture/vault", timeout: 60)
+        XCTAssertTrue(app.buttons["note-selected.md"].exists)
+        verifyRememberedStatus("fixture/vault", "review/mobile")
         capture("picker-acquired-paged-selection")
     }
 
@@ -223,20 +288,23 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "partial"
         app.launch()
         signIn()
-        app.buttons["vault-add"].tap()
+        addVault()
         let repository = app.buttons["repository-fixture-partial"]
         XCTAssertTrue(repository.waitForExistence(timeout: 30))
+        swipeUntilHittable(repository)
         repository.tap()
         let branch = app.buttons["branch-main"]
         XCTAssertTrue(branch.waitForExistence(timeout: 30))
+        swipeUntilHittable(branch)
         branch.tap()
+        swipeUntilHittable(app.buttons["acquisition-start"])
         app.buttons["acquisition-start"].tap()
         XCTAssertTrue(app.staticTexts["acquisition-error"].waitForExistence(timeout: 60))
-        XCTAssertTrue(app.staticTexts["vault-status"].label.contains("fixture/vault"))
+        expectVaultStatus("fixture/vault", "review/mobile")
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.staticTexts["vault-status"].waitForExistence(timeout: 30))
-        XCTAssertTrue(app.staticTexts["vault-status"].label.contains("fixture/vault"))
+        notesHome("fixture/vault")
+        verifyRememberedStatus("fixture/vault", "review/mobile")
         capture("partial-pack-failure-keeps-previous-vault-after-relaunch")
     }
 
@@ -244,75 +312,63 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "partial-retry"
         app.launch()
         signIn()
-        app.buttons["vault-add"].tap()
+        addVault()
         let repository = app.buttons["repository-fixture-partial"]
         XCTAssertTrue(repository.waitForExistence(timeout: 30))
+        swipeUntilHittable(repository)
         repository.tap()
         let branch = app.buttons["branch-main"]
         XCTAssertTrue(branch.waitForExistence(timeout: 30))
+        swipeUntilHittable(branch)
         branch.tap()
+        swipeUntilHittable(app.buttons["acquisition-start"])
         app.buttons["acquisition-start"].tap()
-        let status = app.staticTexts["vault-status"]
-        let active = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/partial", "main")
-        expectation(for: active, evaluatedWith: status)
-        waitForExpectations(timeout: 60)
+        notesHome("fixture/partial", timeout: 60)
+        verifyRememberedStatus("fixture/partial", "main")
         capture("partial-pack-retry-acquired-vault")
-        let saved = app.buttons["vault-open-fixture-vault"]
-        XCTAssertTrue(saved.waitForExistence(timeout: 30))
-        swipeUntilHittable(saved)
-        openRememberedVault(saved)
-        let restored = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/vault", "review/mobile")
-        expectation(for: restored, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
+        openRememberedVault("fixture/vault")
+        verifyRememberedStatus("fixture/vault", "review/mobile")
     }
 
     func testMissingBranchAcquisitionPreservesSavedVault() {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "missing-branch"
         app.launch()
         signIn()
-        app.buttons["vault-add"].tap()
+        addVault()
         let repository = app.buttons["repository-fixture-missing"]
         XCTAssertTrue(repository.waitForExistence(timeout: 30))
+        swipeUntilHittable(repository)
         repository.tap()
         let branch = app.buttons["branch-missing/mobile"]
         XCTAssertTrue(branch.waitForExistence(timeout: 30))
+        swipeUntilHittable(branch)
         branch.tap()
+        swipeUntilHittable(app.buttons["acquisition-start"])
         app.buttons["acquisition-start"].tap()
         XCTAssertTrue(app.staticTexts["acquisition-error"].waitForExistence(timeout: 30))
-        let status = app.staticTexts["vault-status"]
-        XCTAssertTrue(status.label.contains("fixture/vault"))
+        expectVaultStatus("fixture/vault", "review/mobile")
         capture("missing-branch-keeps-previous-selection")
         let main = app.buttons["branch-main"]
         XCTAssertTrue(main.waitForExistence(timeout: 30))
+        swipeUntilHittable(main, swipingUp: false)
         main.tap()
+        swipeUntilHittable(app.buttons["acquisition-start"])
         app.buttons["acquisition-start"].tap()
-        let recovered = NSPredicate(
-            format: "label CONTAINS %@ AND label CONTAINS %@",
-            "fixture/missing",
-            "main",
-        )
-        expectation(for: recovered, evaluatedWith: status)
-        waitForExpectations(timeout: 60)
+        notesHome("fixture/missing", timeout: 60)
+        verifyRememberedStatus("fixture/missing", "main")
         capture("missing-branch-recovery-selects-main")
+        showVaults()
         XCTAssertTrue(app.buttons["vault-add"].waitForExistence(timeout: 20))
-        let remembered = app.buttons["vault-open-fixture-vault"]
-        XCTAssertTrue(remembered.waitForExistence(timeout: 20))
-        swipeUntilHittable(remembered)
-        openRememberedVault(remembered)
-        let restored = NSPredicate(
-            format: "label CONTAINS %@ AND label CONTAINS %@",
-            "fixture/vault",
-            "review/mobile",
-        )
-        expectation(for: restored, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
+        overlayBack()
+        openRememberedVault("fixture/vault")
+        verifyRememberedStatus("fixture/vault", "review/mobile")
     }
 
     func testCancelsNativeAcquisitionAndReopensSavedVault() {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "cancel"
         app.launch()
         signIn()
-        app.buttons["vault-add"].tap()
+        addVault()
         let repository = app.buttons["repository-fixture-cancel"]
         XCTAssertTrue(repository.waitForExistence(timeout: 30))
         swipeUntilHittable(repository)
@@ -321,29 +377,22 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(branch.waitForExistence(timeout: 30))
         swipeUntilHittable(branch)
         branch.tap()
+        swipeUntilHittable(app.buttons["acquisition-start"])
         app.buttons["acquisition-start"].tap()
         let cancel = app.buttons["acquisition-cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 30))
         capture("native-acquisition-stalled-before-cancel")
+        swipeUntilHittable(cancel)
         cancel.tap()
         XCTAssertTrue(app.buttons["acquisition-start"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["acquisition-error"].exists)
+        swipeUntilHittable(app.buttons["vault-picker-close"], swipingUp: false)
         app.buttons["vault-picker-close"].tap()
-        let status = app.staticTexts["vault-status"]
-        let shell = app.buttons["vault-open-fixture-shell"]
-        XCTAssertTrue(shell.waitForExistence(timeout: 20))
-        swipeUntilHittable(shell)
-        openRememberedVault(shell)
-        let shellStatus = NSPredicate(format: "label CONTAINS %@", "fixture/shell")
-        expectation(for: shellStatus, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
-        let saved = app.buttons["vault-open-fixture-vault"]
-        XCTAssertTrue(saved.waitForExistence(timeout: 20))
-        swipeUntilHittable(saved)
-        openRememberedVault(saved)
-        let selected = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/vault", "review/mobile")
-        expectation(for: selected, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
+        notesHome("fixture/vault")
+        openRememberedVault("fixture/shell")
+        verifyRememberedStatus("fixture/shell", "main")
+        openRememberedVault("fixture/vault")
+        verifyRememberedStatus("fixture/vault", "review/mobile")
         capture("native-acquisition-cancelled-saved-vault-selected")
     }
 
@@ -351,75 +400,62 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "cancel"
         app.launch()
         signIn()
-        app.buttons["vault-add"].tap()
+        addVault()
         let repository = app.buttons["repository-fixture-cancel"]
         XCTAssertTrue(repository.waitForExistence(timeout: 30))
+        swipeUntilHittable(repository)
         repository.tap()
         let branch = app.buttons["branch-main"]
         XCTAssertTrue(branch.waitForExistence(timeout: 30))
+        swipeUntilHittable(branch)
         branch.tap()
+        swipeUntilHittable(app.buttons["acquisition-start"])
         app.buttons["acquisition-start"].tap()
-        let status = app.staticTexts["vault-status"]
-        let active = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/cancel", "main")
-        expectation(for: active, evaluatedWith: status)
-        waitForExpectations(timeout: 60)
+        notesHome("fixture/cancel", timeout: 60)
+        verifyRememberedStatus("fixture/cancel", "main")
         capture("cancelled-acquisition-retry-succeeds")
-        let saved = app.buttons["vault-open-fixture-vault"]
-        XCTAssertTrue(saved.waitForExistence(timeout: 30))
-        swipeUntilHittable(saved)
-        openRememberedVault(saved)
-        let restored = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/vault", "review/mobile")
-        expectation(for: restored, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
+        openRememberedVault("fixture/vault")
+        verifyRememberedStatus("fixture/vault", "review/mobile")
     }
 
     func testReopensAndSwitchesRememberedVaultsOffline() {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "offline"
         app.launch()
         XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
+        showSettings()
         if app.buttons["github-sign-out"].exists {
             app.buttons["github-sign-out"].tap()
             XCTAssertTrue(app.buttons["github-sign-in"].waitForExistence(timeout: 20))
         }
-        let status = app.staticTexts["vault-status"]
-        let shell = NSPredicate(format: "label CONTAINS %@", "fixture/shell")
+        overlayBack()
         openShellBrowser()
-        returnFromNotes(browserExpected: false)
-        expectation(for: shell, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
-        let savedVault = app.buttons["vault-open-fixture-vault"]
-        XCTAssertTrue(savedVault.waitForExistence(timeout: 20))
-        swipeUntilHittable(savedVault)
-        openRememberedVault(savedVault)
-        let acquired = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/vault", "review/mobile")
-        expectation(for: acquired, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
-        XCTAssertFalse(app.staticTexts["vault-error"].exists)
+        verifyRememberedStatus("fixture/shell", "main")
+        openRememberedVault("fixture/vault")
+        verifyRememberedStatus("fixture/vault", "review/mobile")
         capture("offline-remembered-acquired-vault-opened")
         app.terminate()
         app.launch()
-        expectation(for: acquired, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
+        notesHome("fixture/vault")
+        showSettings()
         XCTAssertFalse(app.buttons["github-sign-out"].exists)
-        let openedShell = app.buttons["vault-open-fixture-shell"]
-        XCTAssertTrue(openedShell.waitForExistence(timeout: 20))
-        swipeUntilHittable(openedShell)
-        openRememberedVault(openedShell)
-        expectation(for: shell, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
-        XCTAssertFalse(app.staticTexts["vault-error"].exists)
+        overlayBack()
+        openRememberedVault("fixture/shell")
+        verifyRememberedStatus("fixture/shell", "main")
         capture("offline-remembered-shell-vault-reopened")
         app.terminate()
         app.launch()
-        expectation(for: shell, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
+        notesHome("fixture/shell")
+        showSettings()
         XCTAssertFalse(app.buttons["github-sign-out"].exists)
+        overlayBack()
         capture("offline-vault-selection-persists-after-relaunch")
     }
 
-    private func notesRow(_ identifier: String, swipingUp: Bool? = nil) throws -> XCUIElement {
+    private func notesRow(
+        _ identifier: String, in table: String = "notes-folder-list", swipingUp: Bool? = nil
+    ) throws -> XCUIElement {
         for attempt in 0...8 {
-            let cells = app.tables["notes-folder-list"].cells
+            let cells = app.tables[table].cells
                 .containing(.button, identifier: identifier).allElementsBoundByIndex
                 .filter { $0.isHittable }
             if !cells.isEmpty {
@@ -484,6 +520,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(browser.waitForExistence(timeout: 20))
         let list = app.tables["notes-folder-list"]
         let viewport = list.frame.intersection(app.frame)
+        XCTAssertTrue(app.frame.contains(list.frame))
         let visibleRows = list.cells.allElementsBoundByIndex.filter {
             $0.isHittable && viewport.contains($0.frame)
         }
@@ -515,21 +552,249 @@ final class HoliShellAcceptance: XCTestCase {
         capture("native-notes-read-retry")
     }
 
+    private func launchOffline(_ mode: String = "offline") {
+        app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = mode
+        app.launch()
+    }
+
+    @discardableResult
+    private func expectSource(_ path: String, _ bytes: String) -> XCUIElement {
+        let source = app.textViews["note-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        XCTAssertEqual(source.label, path)
+        XCTAssertEqual(source.value as? String, bytes)
+        XCTAssertEqual(app.keyboards.count, 0)
+        return source
+    }
+
+    private func favouriteButton(_ label: String, enabled: Bool = true) -> XCUIElement {
+        let favourite = app.buttons["note-favourite"]
+        XCTAssertTrue(favourite.waitForExistence(timeout: 20))
+        XCTAssertTrue(favourite.isHittable)
+        XCTAssertEqual(favourite.label, label)
+        XCTAssertEqual(favourite.isEnabled, enabled)
+        return favourite
+    }
+
+    private func collection(_ id: String, contains path: String, expected: Bool) throws {
+        let button = app.buttons[id]
+        XCTAssertTrue(button.isHittable)
+        button.tap()
+        let table = app.tables["notes-library-list"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            table.exists || self.app.staticTexts["notes-empty"].exists
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed)
+        let row = "note-\(path)"
+        if expected {
+            let item = try notesRow(row, in: "notes-library-list", swipingUp: true)
+            XCTAssertEqual(item.label, path)
+        } else {
+            XCTAssertFalse(table.cells.containing(.button, identifier: row).firstMatch.exists)
+        }
+        returnFromNotes()
+    }
+
+    private func openNestedSource() throws {
+        try notesRow("folder-Projects").tap()
+        XCTAssertTrue(app.buttons["note-Projects/nested.md"].waitForExistence(timeout: 20))
+        try notesRow("note-Projects/nested.md").tap()
+        expectSource("Projects/nested.md", "Nested source fixture.\n")
+    }
+
+    func testNativeNotesOverlaysRestoreNestedSourceAndRowTarget() throws {
+        launchOffline()
+        openShellBrowser()
+        try notesRow("folder-Projects").tap()
+        XCTAssertTrue(app.buttons["note-Projects/nested.md"].waitForExistence(timeout: 20))
+        let row = try notesRow("note-Projects/nested.md")
+        let rowFrame = row.frame
+        let rowLabel = row.label
+        row.tap()
+        let source = expectSource("Projects/nested.md", "Nested source fixture.\n")
+        let sourceFrame = source.frame
+        XCTAssertEqual(app.buttons["notes-settings"].label, "Settings")
+        XCTAssertEqual(app.buttons["notes-vaults"].label, "Switch vault")
+        XCTAssertFalse(app.buttons["notes-back"].label.isEmpty)
+        XCTAssertTrue(app.buttons["note-favourite"].isEnabled)
+        XCTAssertFalse(app.buttons["note-favourite"].label.isEmpty)
+        try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion])
+
+        showSettings()
+        capture("settings-above-nested-source")
+        overlayBack()
+        XCTAssertEqual(expectSource("Projects/nested.md", "Nested source fixture.\n").frame, sourceFrame)
+        showVaults()
+        expectVaultStatus("fixture/shell", "main")
+        overlayBack()
+        XCTAssertEqual(expectSource("Projects/nested.md", "Nested source fixture.\n").frame, sourceFrame)
+        returnFromNotes()
+        let returned = try notesRow("note-Projects/nested.md")
+        XCTAssertEqual(returned.label, rowLabel)
+        XCTAssertEqual(returned.frame, rowFrame)
+        XCTAssertTrue(app.tables["notes-folder-list"].frame.contains(returned.frame))
+        capture("native-accessibility-row-return-target")
+        returned.tap()
+        expectSource("Projects/nested.md", "Nested source fixture.\n")
+    }
+
+    func testNativeNotesFailedSwitchPreservesSourceAndSuccessfulSwitchClearsHistory() throws {
+        launchOffline("notes-checkout-unavailable-once")
+        notesHome("fixture/shell")
+        try openNestedSource()
+        showVaults()
+        let saved = app.buttons["vault-open-fixture-vault"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 20))
+        swipeUntilHittable(saved)
+        saved.tap()
+        let error = app.staticTexts["vault-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["vault-retry"].isEnabled)
+        expectVaultStatus("fixture/shell", "main")
+        capture("failed-remembered-switch-keeps-current-vault")
+        overlayBack()
+        expectSource("Projects/nested.md", "Nested source fixture.\n")
+        XCTAssertTrue(app.buttons["note-favourite"].isEnabled)
+        returnFromNotes()
+        try notesRow("note-Projects/nested.md").tap()
+        expectSource("Projects/nested.md", "Nested source fixture.\n")
+        openRememberedVault("fixture/vault")
+        XCTAssertFalse(app.buttons["notes-back"].exists)
+        XCTAssertEqual(app.navigationBars.buttons.count, 2)
+        XCTAssertFalse(app.textViews["note-source"].exists)
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        notesHome("fixture/vault")
+        capture("successful-switch-clears-native-notes-history")
+        openRememberedVault("fixture/shell")
+    }
+
+    func testNativeNotesDelayedReadCannotPublishAfterSwitch() throws {
+        launchOffline("notes-delayed-read")
+        openShellBrowser()
+        try notesRow("note-Note 02.md", swipingUp: true).tap()
+        XCTAssertTrue(app.activityIndicators["notes-loading"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.textViews["note-source"].exists)
+        capture("native-note-read-pending-before-switch")
+        openRememberedVault("fixture/vault")
+        XCTAssertFalse(app.activityIndicators["notes-loading"].exists)
+        XCTAssertFalse(app.textViews["note-source"].exists)
+        openRememberedVault("fixture/shell")
+        try collection("notes-recents", contains: "Note 02.md", expected: false)
+        capture("native-delayed-read-discarded-after-switch")
+    }
+
+    func testNativeNotesCollectionsPersistOfflineAndSeparateSamePathAcrossVaults() throws {
+        launchOffline()
+        openShellBrowser()
+        let samePath = "selected.md"
+        try notesRow("note-\(samePath)", swipingUp: true).tap()
+        expectSource(samePath, "Shell copy of the selected note.\n")
+        favouriteButton("Add favourite").tap()
+        _ = favouriteButton("Remove favourite")
+        app.terminate()
+        launchOffline()
+        notesHome("fixture/shell")
+        try collection("notes-recents", contains: samePath, expected: true)
+        try collection("notes-favourites", contains: samePath, expected: true)
+        openRememberedVault("fixture/vault")
+        try collection("notes-recents", contains: samePath, expected: false)
+        try collection("notes-favourites", contains: samePath, expected: false)
+        try notesRow("note-\(samePath)").tap()
+        expectSource(samePath, "selected branch bytes\n")
+        favouriteButton("Add favourite").tap()
+        _ = favouriteButton("Remove favourite")
+        capture("same-path-uses-other-vault-source-and-metadata")
+        openRememberedVault("fixture/shell")
+        app.buttons["notes-favourites"].tap()
+        XCTAssertTrue(app.tables["notes-library-list"].waitForExistence(timeout: 20))
+        try notesRow("note-\(samePath)", in: "notes-library-list").tap()
+        expectSource(samePath, "Shell copy of the selected note.\n")
+        favouriteButton("Remove favourite").tap()
+        _ = favouriteButton("Add favourite")
+        app.terminate()
+        launchOffline()
+        notesHome("fixture/shell")
+        try collection("notes-favourites", contains: samePath, expected: false)
+        try collection("notes-recents", contains: samePath, expected: true)
+        capture("unfavourite-and-recents-persist-offline")
+        openRememberedVault("fixture/vault")
+        try collection("notes-favourites", contains: samePath, expected: true)
+        try collection("notes-recents", contains: samePath, expected: true)
+        openRememberedVault("fixture/shell")
+    }
+
+    func testNativeNotesMetadataFaultsKeepSourceAndRetryPersists() throws {
+        let scenarios = [
+            ("notes-metadata-read-once", "Note 03.md", "Public note 03.\n", "loaded", "Favourite unavailable"),
+            ("notes-metadata-write-once", "Note 04.md", "Public note 04.\n", "Recents", "Add favourite"),
+            ("notes-favourite-write-once", "Note 05.md", "Public note 05.\n", "favourite", "Add favourite"),
+        ]
+        for (mode, path, bytes, failure, beforeRetry) in scenarios {
+            launchOffline(mode)
+            notesHome("fixture/shell")
+            try notesRow("note-\(path)", swipingUp: true).tap()
+            expectSource(path, bytes)
+            let savingFavourite = mode == "notes-favourite-write-once"
+            if savingFavourite { favouriteButton("Add favourite").tap() }
+            let error = app.staticTexts["note-metadata-error"]
+            XCTAssertTrue(error.waitForExistence(timeout: 20))
+            XCTAssertTrue(error.label.localizedCaseInsensitiveContains(failure))
+            XCTAssertFalse(app.staticTexts["notes-error"].exists)
+            _ = favouriteButton(beforeRetry, enabled: mode != "notes-metadata-read-once")
+            let retry = app.buttons["note-metadata-retry"]
+            XCTAssertTrue(retry.isHittable)
+            XCTAssertTrue(retry.label.localizedCaseInsensitiveContains(savingFavourite ? "saving favourite" : "note metadata"))
+            capture("recoverable-\(mode)")
+            retry.tap()
+            XCTAssertTrue(error.waitForNonExistence(timeout: 20))
+            expectSource(path, bytes)
+            if !savingFavourite { favouriteButton("Add favourite").tap() }
+            _ = favouriteButton("Remove favourite")
+            app.terminate()
+            launchOffline()
+            notesHome("fixture/shell")
+            try collection("notes-recents", contains: path, expected: true)
+            try collection("notes-favourites", contains: path, expected: true)
+            app.terminate()
+        }
+        launchOffline()
+        notesHome("fixture/shell")
+        capture("metadata-retries-survive-offline-relaunch")
+    }
+
+    func testNativeNotesDynamicTypePreservesReachableRowsAndControls() throws {
+        launchOffline()
+        openShellBrowser()
+        try notesRow("folder-Projects").tap()
+        XCTAssertTrue(app.buttons["note-Projects/nested.md"].waitForExistence(timeout: 20))
+        let standardHeight = try notesRow("note-Projects/nested.md").frame.height
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]
+        launchOffline()
+        notesHome("fixture/shell")
+        try notesRow("folder-Projects").tap()
+        XCTAssertTrue(app.buttons["note-Projects/nested.md"].waitForExistence(timeout: 20))
+        let row = try notesRow("note-Projects/nested.md")
+        XCTAssertGreaterThan(row.frame.height, standardHeight)
+        XCTAssertTrue(app.tables["notes-folder-list"].frame.intersection(app.frame).contains(row.frame))
+        row.tap()
+        expectSource("Projects/nested.md", "Nested source fixture.\n")
+        XCTAssertTrue(app.buttons["notes-settings"].isHittable)
+        XCTAssertTrue(app.buttons["notes-vaults"].isHittable)
+        XCTAssertTrue(app.buttons["note-favourite"].isHittable)
+        capture("native-notes-accessibility-text-size")
+        returnFromNotes()
+        XCTAssertTrue(try notesRow("note-Projects/nested.md").isHittable)
+    }
+
     func testOfflineVaultStatusRemainsVisible() {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "offline"
         app.launch()
         XCTAssertTrue(app.otherElements["shell-root"].waitForExistence(timeout: 30))
-        let status = app.staticTexts["vault-status"]
-        let ready = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "fixture/shell", "main")
-        expectation(for: ready, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
-        XCTAssertTrue(app.staticTexts["github-status"].exists)
-        XCTAssertFalse(app.staticTexts["vault-error"].exists)
-        XCTAssertTrue(app.buttons["vault-open"].exists)
-        openRememberedVault(app.buttons["vault-open"])
-        expectation(for: ready, evaluatedWith: status)
-        waitForExpectations(timeout: 30)
-        XCTAssertFalse(app.staticTexts["vault-error"].exists)
+        notesHome("fixture/shell")
+        verifyRememberedStatus("fixture/shell", "main")
         capture("offline-saved-checkout-reopened")
     }
 }
