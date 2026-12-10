@@ -42,7 +42,7 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true) =
     onTap,
     isEnabled,
     accessibilityState: isEnabled ? undefined : AccessibilityState.Disabled,
-    style: dynamicType,
+    style: { ...dynamicType, minHeight: 44 },
   })
 const label = (text: string, id: string) =>
   h('Label', { text, automationText: id, textWrap: true, style: dynamicType })
@@ -523,6 +523,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                             text: item.path,
                             textWrap: true,
                             automationText: `notes-search-result-${item.path}`,
+                            accessibilityLabel: `Open note ${item.path}`,
                             onTap: () => open(item, true),
                             style: dynamicType,
                             padding: 16,
