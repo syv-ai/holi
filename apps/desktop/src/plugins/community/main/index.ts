@@ -175,7 +175,12 @@ export const communityMain: MainPlugin = {
       await attachment.close(async () => {
         const proofs = await Promise.allSettled([checks.stop(), agentDrain ?? delegation.close()])
         const [unlinked] = await Promise.allSettled([unlinkWhenOff(ctx.root, installedInfos())])
-        for (const proof of proofs) if (proof.status === 'rejected') throw proof.reason
+        for (const proof of proofs) {
+          if (proof.status !== 'rejected') continue
+          if (unlinked?.status === 'rejected')
+            console.error('[community] commands:', unlinked.reason)
+          throw proof.reason
+        }
         if (unlinked?.status === 'rejected') throw unlinked.reason
       })
     }
