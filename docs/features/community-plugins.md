@@ -274,6 +274,9 @@ by the plugin installation in that vault, not by the displayed tab. Switching th
 does not end them. Revoking approval, disabling the plugin, changing its provider or declaration,
 updating or removing its installation drains pending launches and owned runs. A late successful
 launch is stopped, and a failed stop blocks replacement rather than being treated as success.
+Pi retains a stop receipt after its process and ownership have drained, even when its visible
+session expires. Later cleanup uses that receipt instead of falling through to Claude Code;
+missing sessions without a receipt still do not count as successful teardown.
 See [ADR 0008](../adr/0008-community-plugin-agent-delegation.md) for the trust and lifecycle decision.
 
 ## Rules
