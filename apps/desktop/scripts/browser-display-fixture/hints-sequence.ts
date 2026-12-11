@@ -1585,9 +1585,14 @@
       entered,
     }
     const before = await crossA.executeJavaScript('qaClicks.length')
+    let delayedActivation: any
     try {
       await pressLabel(delayed.key)
       await pending
+      delayedActivation = hintUiCalls
+        .filter((call) => call.name === 'browser.hints-activate')
+        .at(-1)?.params
+      assert(delayedActivation, 'selected child activation did not reach the capability')
       await pageNativePress('Escape')
       await until(async () => (await hostHintCount()) === 0, 'delayed child cancellation')
     } finally {
@@ -1595,10 +1600,32 @@
       release()
     }
     await until(
-      () => hintUiCalls.some((call) => call.name === 'browser.hints-clear'),
-      'child cancellation clear acknowledged',
+      () =>
+        hintUiCalls.some((call) => {
+          const scope = call.params
+          return (
+            call.name === 'browser.hints-clear' &&
+            scope.tab === delayedActivation?.owner.tab &&
+            scope.nonce === delayedActivation?.owner.nonce &&
+            scope.attachment === delayedActivation?.owner.attachment &&
+            scope.request === delayedActivation?.owner.request
+          )
+        }),
+      'this child request cancellation clear acknowledged',
     )
-    await wait(150)
+    await until(
+      () =>
+        hintOperations.some(
+          (operation) =>
+            operation.name === 'browser.hints-activate' &&
+            operation.scope.tab === delayedActivation?.owner.tab &&
+            operation.scope.nonce === delayedActivation?.owner.nonce &&
+            operation.scope.attachment === delayedActivation?.owner.attachment &&
+            operation.scope.request === delayedActivation?.owner.request &&
+            operation.settledAt !== undefined,
+        ),
+      'cancelled child activation settled',
+    )
     assert.equal(await crossA.executeJavaScript('qaClicks.length'), before)
     hintMark('direct-child-delayed-selection-cancelled-before-native-input')
 
