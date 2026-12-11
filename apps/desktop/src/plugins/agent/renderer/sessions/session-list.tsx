@@ -1,10 +1,3 @@
-/**
- * The Agents mode's session cards (docs/features/agent-sessions.md, The
- * Agents view), drawn twice: the sidebar's **Sessions**, the conversations
- * and runs that are open, each with its ×; and **History**, every one of
- * them by day under a "Search conversations…" field with a filter menu
- * (`./session-filters`).
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { BrainIcon, HistoryIcon, InboxIcon, MessageSquarePlusIcon } from 'lucide-react'
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
@@ -57,15 +50,8 @@ function LoadingCards(): React.JSX.Element {
   )
 }
 
-/** A run of cards under a heading, or none: the sidebar's open ones are one
- *  run without. */
 type CardGroup = Pick<SessionGroup, 'rows'> & { id: string; label?: string }
 
-/**
- * Cards in groups, with arrow keys between them, their menus, Rename in place
- * and Delete asked first. An open card's menu offers Close, and with `closable`
- * it shows its × too.
- */
 function SessionCards({
   groups,
   now,
@@ -89,7 +75,6 @@ function SessionCards({
 
   const rows = groups.flatMap((g) => g.rows)
   const order = rows.map((r) => r.item.key)
-  // One card in the tab order: the focused one, else the open one, else the first.
   const tabKey =
     (focusKey !== null && order.includes(focusKey) && focusKey) ||
     rows.find((r) => r.current)?.item.key ||
@@ -104,7 +89,6 @@ function SessionCards({
     if (cards.length === 0) return
     e.preventDefault()
     const at = cards.findIndex((c) => c === document.activeElement)
-    // Up from the first card goes back to the History's field (⌘J's).
     if (at === 0 && e.key === 'ArrowUp') {
       const field = listRef.current
         ?.closest('[data-agents-history]')
@@ -154,7 +138,6 @@ function SessionCards({
                   onRename={() => setRenaming(row.item.key)}
                   onRenamed={() => {
                     setRenaming(null)
-                    // Back to the card, as the field found it.
                     requestAnimationFrame(() =>
                       listRef.current
                         ?.querySelector<HTMLButtonElement>(
@@ -173,18 +156,13 @@ function SessionCards({
                     focusable={row.item.key === tabKey}
                     onFocus={() => setFocusKey(row.item.key)}
                     onOpen={() => void open(row.item)}
-                    // A row that can be a tab drags as one, onto the content
-                    // or the strip.
                     {...tabDrag(tabOf(row.item, live))}
                     onKeyDown={(e) => {
-                      // F2 renames, as it does in the documents tree.
                       if (e.key === 'F2' && abilities.get(keyOwner(row.item.key))?.rename) {
                         e.preventDefault()
                         setRenaming(row.item.key)
                       }
                     }}
-                    // Room for the buttons the hover shows: ⋯, and × on an
-                    // open card.
                     className={
                       withClose
                         ? 'group-hover/card:pe-16 group-focus-within/card:pe-16'
@@ -202,14 +180,11 @@ function SessionCards({
   )
 }
 
-/** The keys of the rows open in the Sessions list. */
 function useOpenKeys(): ReadonlySet<string> {
   const rows = useAtomValue(openSessionRowsAtom)
   return useMemo(() => new Set(rows.map((r) => r.item.key)), [rows])
 }
 
-/** The sidebar's Sessions: the open ones, what needs you first, each with
- *  its ×. Closed ones are in History. */
 export function SessionList(): React.JSX.Element {
   const settings = useAtomValue(activeVaultSettingsAtom)
   const historyEnabled = settings?.agentHistory === true
@@ -303,8 +278,6 @@ export function SessionList(): React.JSX.Element {
   )
 }
 
-/** History: every conversation and run, open or closed, by day, narrowed by
- *  the search and the filter (`SessionSearch`). */
 export function SessionHistory(): React.JSX.Element {
   const rows = useAtomValue(sessionRowsAtom)
   const status = useAtomValue(sessionsStatusAtom)

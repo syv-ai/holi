@@ -36,6 +36,8 @@ A vault's settings are YAML files it carries itself, in two pairs. `.holi/settin
 
 **The ritual.** Creating a vault asks the three `askedAtBirth` settings in its settings act and the seed writes exactly those. Joining an existing vault asks nothing; its files already speak. See [onboarding](onboarding.md).
 
+Generated settings files and frozen user-owned seeds follow [the seed lifecycle decision](../adr/0010-user-owned-vault-seeds.md).
+
 ## Rules
 
 - Data, never code: settings name which of Holi's behaviours apply and can never carry a script or a path to run.

@@ -91,7 +91,6 @@ interface HintSession {
   asyncLabels: Map<AsyncHostHintAdapter, { id: string; key: string }[]>
 }
 
-/** The shell owns transient input; editors only request it through the library seam. */
 export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
   const enabled = useAtomValue(vimCodeEditingAtom)
   const store = useStore()
@@ -403,8 +402,6 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
       )
       const member = pane?.dataset.pane
       if (member && split && isSplit(split) && split.views.includes(member)) {
-        // Commit the new scope before capturing hints: its layout-effect cleanup
-        // must retire the old session, not the one about to start. Native focus stays put.
         flushSync(() => {
           store.set(shellWorkspaceAtom, (current) => focusMember(current, split.id, member))
         })
@@ -544,7 +541,6 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
     }
     store.set(hostHintKeyAtom, () => onKey)
     window.addEventListener(HOST_HINT_REQUEST, onRequest)
-    // Hints never move focus: cancellation leaves the original caret/control intact.
     window.addEventListener('pointerdown', cancel, true)
     window.addEventListener('focusin', cancel, true)
     window.addEventListener('compositionstart', cancel, true)
@@ -598,7 +594,6 @@ export function HostHintLayer({ scopeKey }: { scopeKey: string }) {
   }, [enabled, scopeKey, store, change, start])
 
   if (!enabled) return null
-  // A fixed, pointer-transparent annotation layer, not a modal or focus trap.
   return createPortal(
     <>
       <Kbd data-host-hint-presentation aria-hidden="true" className="invisible absolute">

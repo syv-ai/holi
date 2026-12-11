@@ -25,7 +25,6 @@ import { LinkIcon, CheckIcon, Link2OffIcon, ExternalLinkIcon, PencilIcon } from 
 
 const BARE_DOMAIN = /^[\w-]+(\.[\w-]+)+(:\d+)?([/?#]\S*)?$/
 
-/** A typed address as an href, or null when it is not a web, mail or phone link. */
 function normalizeHref(value: string) {
   const href = value.trim()
 
@@ -54,7 +53,6 @@ function LinkForm({ editor, href, inputRef, onDone, draft, setDraft }: LinkFormP
   const vim = useVimField('rich-text-link-address', draft)
 
   function apply() {
-    // Enter on an empty field is a no-op, not an error.
     if (!activity.focused || !draft.trim()) return
 
     const next = normalizeHref(draft)
@@ -66,7 +64,6 @@ function LinkForm({ editor, href, inputRef, onDone, draft, setDraft }: LinkFormP
 
     const { empty } = editor.state.selection
 
-    // With nothing selected, the address becomes the link text itself.
     if (empty && !editor.isActive('link')) {
       editor
         .chain()
@@ -113,8 +110,7 @@ function LinkForm({ editor, href, inputRef, onDone, draft, setDraft }: LinkFormP
             }}
           />
           <InputGroupAddon align="inline-end">
-            {/* Announced disabled, never natively disabled: a native one
-              dims the whole field with it. */}
+            {}
             <InputGroupButton
               size="icon-xs"
               aria-label="Apply link"
@@ -165,7 +161,6 @@ export function RichTextLinkPopover({
   const target = editor
     ? `${editor.state.selection.from}:${editor.state.selection.to}:${state.link ?? ''}`
     : ''
-  // Suspension keeps this target's draft; a different passage starts from its own link.
   if (open && target !== draftTarget) {
     setDraftTarget(target)
     setDraft(state.link ?? '')
@@ -175,7 +170,7 @@ export function RichTextLinkPopover({
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <Tooltip>
-        {/* The span carries the tooltip, so the trigger keeps its own props. */}
+        {}
         <TooltipTrigger asChild>
           <span className="flex">
             <PopoverTrigger asChild>
@@ -210,7 +205,7 @@ export function RichTextLinkPopover({
           if (activity.focused) editor?.view.focus()
         }}
       >
-        {/* The field may unmount; its draft belongs to this passage, not the portal. */}
+        {}
         <LinkForm
           editor={editor}
           href={state.link}
@@ -240,7 +235,6 @@ interface RichTextLinkBubbleProps {
   onEdit: () => void
 }
 
-/** Surfaces the address under the caret, which the text alone never shows. */
 export function RichTextLinkBubble({ editor, onEdit }: RichTextLinkBubbleProps) {
   const activity = useEditorActivity(editor)
   useEffect(() => {
@@ -254,7 +248,6 @@ export function RichTextLinkBubble({ editor, onEdit }: RichTextLinkBubbleProps) 
         ? ((current.getAttributes('link').href as string | undefined) ?? null)
         : null,
   })
-  // Stored JSON skips Link's own check, so only a vetted address goes live.
   const safeHref = href ? normalizeHref(href) : null
 
   return (
@@ -265,7 +258,7 @@ export function RichTextLinkBubble({ editor, onEdit }: RichTextLinkBubbleProps) 
       options={BUBBLE_OPTIONS}
       className="z-50"
     >
-      {/* One outline group: the address, then its two actions. */}
+      {}
       <ButtonGroup aria-label="Link">
         {safeHref ? (
           <Button

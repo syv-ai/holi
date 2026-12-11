@@ -1,28 +1,7 @@
 /**
- * Paper run: the vault's Holis at work on the empty view's grid.
- *
- * Written for Holi on MonoCode's grid-arcade model
- * (https://github.com/hardbeat920/monocode), MIT License, Copyright (c) 2026
- * Nick; see license in this folder. The two grids, the tile lattice the movers
- * walk with a fractional `progress`, the boot fade, the greedy idle brain, the
- * buffered steering and the speech timing follow MonoCode's snake and pac-man
- * (`snakeArcade.ts`, `pacmanArcade.ts`); the game itself is Holi's.
- *
- * Papers, documents and tasks, land on the board. A Holi picks them up, carries
- * them as a stack that trails behind it, and files them in the outbox. Merge
- * conflicts wander about, and walking into one scatters the stack. Filing more
- * at once scores more (1 + 2 + … + n), so a player weighs a bigger stack
- * against the conflicts. Idle, every Holi plays itself; taken over, the player
- * steers the first of the cast and the rest are rivals for the same papers.
- *
- * Everything lives on two grids, as in MonoCode's pac-man. The background grid
- * is one cell per square, which is what `stamp` paints the papers and the
- * outbox into. On top sits the lattice of `TILE`-cell tiles the movers walk on;
- * `sprites` hands their positions back in fractional cells so the caller can
- * draw them mid-step.
- *
- * Random on purpose (`Math.random`): where papers land, and how the idle brain
- * breaks a tie.
+ * Written for Holi on MonoCode's `gridArcade.ts`, `snakeArcade.ts` and
+ * `pacmanArcade.ts` model (https://github.com/hardbeat920/monocode), MIT License,
+ * Copyright (c) 2026 Nick; see license in this folder.
  */
 import { HOLI_COLOURS, holiMascotOf, type HoliMascot } from '@holi/shared'
 
@@ -38,68 +17,45 @@ import type {
 
 const BOOT_FADE_MS = 420
 
-/**
- * Cells to a tile: a Holi gets a 4×4 square of the grid.
- * @public exported for its test
- */
+/** @public */
 export const TILE = 4
 
-/** Smallest board worth running; below this the surface stays a plain grid. */
 const MIN_TILE_COLS = 8
 const MIN_TILE_ROWS = 5
 
-/** ms per tile for the Holis, idle and at each of the player's speeds. */
 const IDLE_TICK = 230
 const MODE_TICK: Record<ArcadeMode, number> = { low: 200, mid: 150, hard: 110 }
-/** The rivals keep an idle pace while you play, so you can outrun them. */
 const RIVAL_TICK = 240
-/** Conflicts dawdle: this many Holi steps to one of theirs. */
 const CONFLICT_SLOW = 2.2
 
-/** How long a Holi stands dazed after walking into a conflict. */
 const STUN_MS = 900
 const STUN_BLINK_MS = 120
 
-/** A new paper every so often, until the board holds its share. */
 const PAPER_GAP_MS = 1300
 const PLAYER_PAPER_GAP_MS = 850
 const PAPER_FADE_MS = 400
 const TASK_SHARE = 0.35
 
-/** What an idle Holi carries before it heads for the outbox. */
 const IDLE_CAPACITY = [3, 4, 3, 5, 4] as const
-/** The player's stack can grow until the trail would wrap the board. */
 const PLAYER_CAPACITY = 12
 
-/**
- * The cast on the board at once; a vault with more brings its first few.
- * @public exported for its test
- */
+/** @public */
 export const MAX_CAST = 5
 
-/** The outbox is two tiles to a side. */
 const OUTBOX_TILES = 2
 const OUTBOX_FLASH_MS = 600
 
-/** Conflicts on the board: one idle, and one more every so many points. */
 const CONFLICT_EVERY = 30
 const MAX_CONFLICTS = 4
 
 const SPEECH_FADE_MS = 260
-/** How long a line stays up after whoever said it opened their mouth. */
 const SPEECH_HOLD_MS = 2200
-/** How long a Holi's mouth keeps moving after it speaks. */
 const TALK_MS = 700
 
-/** Brightness of the stamped pieces, before the renderer's own dimming. */
 const PAPER_VALUE = 0.85
 const PAPER_SOFT = 0.5
 const OUTBOX_VALUE = 0.55
 
-/**
- * The papers and the outbox, traced on the grid: `#` lit, `+` half lit. A
- * document is a page with its corner turned; a task is an open checkbox.
- */
 const GLYPHS: Record<PaperKind | 'outbox', readonly string[]> = {
   doc: ['##+.', '#+#.', '#+#.', '###.'],
   task: ['###.', '#.#.', '###.', '....'],
@@ -115,7 +71,6 @@ const GLYPHS: Record<PaperKind | 'outbox', readonly string[]> = {
   ],
 }
 
-/** What any Holi says when it files a stack. */
 const FILED_LINES = [
   'FILED!',
   'INBOX ZERO',
@@ -130,10 +85,8 @@ const FILED_LINES = [
   'NOTES IN ORDER',
 ]
 
-/** A stack of four or more. */
 const STACK_LINES = ['A WHOLE STACK!', 'WORK OF THE WEEK', 'BATCH FILED', 'ALL OF IT, DONE']
 
-/** Each figure's own way of putting it. */
 const VOICE: Record<HoliMascot, readonly string[]> = {
   captain: ['CAPTAIN ON DECK', 'FILED. CASE CLOSED'],
   strategist: ['ALL ACCORDING TO PLAN', 'A STRATEGIC FILING'],
@@ -147,7 +100,6 @@ const VOICE: Record<HoliMascot, readonly string[]> = {
   benchmarker: ['NEW HIGH SCORE', 'TOP OF THE BENCHMARK'],
 }
 
-/** The Holi that just walked into a conflict. */
 const CONFLICT_LINES = [
   'MERGE CONFLICT!',
   'WHO EDITED THIS?',
@@ -156,10 +108,7 @@ const CONFLICT_LINES = [
   'SHOULD HAVE PULLED',
 ]
 
-/**
- * Who plays when the vault has no Holis, or the holis plugin is off.
- * @public exported for its test
- */
+/** @public */
 export const DEFAULT_CAST: readonly ArcadeCastMember[] = [
   { id: 'captain', name: 'Captain', mascot: 'captain', color: HOLI_COLOURS[0] },
   {
@@ -190,24 +139,18 @@ type Mover = {
   ty: number
   dx: number
   dy: number
-  /** 0 → 1 across the step from this tile to the next. */
   progress: number
 }
 
 type Holi = Mover & {
   member: ArcadeCastMember
-  /** The stack it carries, oldest first. */
   carry: PaperKind[]
-  /** Tiles it has just left, newest first: where the stack rides. */
   trail: Tile[]
   cap: number
   stun: number
   talk: number
-  /** Tiles walked, for the two-frame walk. */
   steps: number
-  /** The paper it is after, so two Holis don't chase the same one. */
   goal: number | null
-  /** Somewhere to stroll to when there is nothing to do. */
   wander: Tile | null
 }
 
@@ -223,7 +166,6 @@ function pick<T>(items: readonly T[]): T {
   return items[Math.floor(Math.random() * items.length)]!
 }
 
-/** The board's stack score: filing n papers at once is worth 1 + 2 + … + n. */
 export function stackScore(count: number): number {
   return (count * (count + 1)) / 2
 }
@@ -233,13 +175,11 @@ export function createPaperRun(): GridArcade {
   let rows = 0
   let tileCols = 0
   let tileRows = 0
-  /** Cell offset of the lattice's top-left corner, keeping it centred. */
   let originX = 0
   let originY = 0
   let ready = false
 
   let keepOut: readonly CellRect[] = []
-  /** 1 where a tile overlaps the keep-out: nothing is put there. */
   let kept = new Uint8Array(0)
 
   let cast: readonly ArcadeCastMember[] = DEFAULT_CAST
@@ -263,7 +203,6 @@ export function createPaperRun(): GridArcade {
   const wrapX = (x: number) => (tileCols ? ((x % tileCols) + tileCols) % tileCols : 0)
   const wrapY = (y: number) => (tileRows ? ((y % tileRows) + tileRows) % tileRows : 0)
 
-  /** Shortest signed run from a to b on a board that wraps. */
   const span = (a: number, b: number, size: number) => {
     const direct = b - a
     if (!size) return direct
@@ -277,7 +216,6 @@ export function createPaperRun(): GridArcade {
   const cellX = (tx: number) => originX + tx * TILE
   const cellY = (ty: number) => originY + ty * TILE
 
-  /** Where a mover actually is, in fractional tiles. */
   const atX = (m: Mover) => m.tx + m.dx * m.progress
   const atY = (m: Mover) => m.ty + m.dy * m.progress
 
@@ -291,8 +229,6 @@ export function createPaperRun(): GridArcade {
 
   const paperAt = (x: number, y: number) => papers.find((paper) => paper.x === x && paper.y === y)
 
-  /** Never the same line twice running, whoever says it. A line already up
-   *  keeps the floor unless `force` (the player's own). */
   const say = (lines: readonly string[], from: string, force = false) => {
     if (speech && !force && speech.age < SPEECH_HOLD_MS) return
     let text = lastLine
@@ -310,8 +246,6 @@ export function createPaperRun(): GridArcade {
     return Math.min(fadeIn, fadeOut)
   }
 
-  /** A free tile: not kept clear, not the outbox, not under a paper, and not
-   *  next to a Holi unless it is looking `near` one spot. */
   const freeTile = (near?: Tile, radius = 0): Tile | null => {
     for (let attempt = 0; attempt < 80; attempt++) {
       const x = near
@@ -397,7 +331,6 @@ export function createPaperRun(): GridArcade {
   const conflictCount = () =>
     player ? Math.min(MAX_CONFLICTS, 1 + Math.floor(score / CONFLICT_EVERY)) : 1
 
-  /** A conflict, somewhere well away from every Holi. */
   const spawnConflict = (): Mover => {
     let best: Tile = { x: 0, y: 0 }
     let bestReach = -1
@@ -435,7 +368,6 @@ export function createPaperRun(): GridArcade {
     placeHolis()
     conflicts = []
     for (let i = 0; i < conflictCount(); i++) conflicts.push(spawnConflict())
-    // A few to start on, so the board is busy from the first frame.
     for (let i = 0; i < 4; i++) spawnPaper()
     paperTimer = PAPER_GAP_MS
     speech = null
@@ -463,7 +395,6 @@ export function createPaperRun(): GridArcade {
     rebuild()
   }
 
-  /** Turn on the spot, keeping the sprite where it already is. */
   const reverse = (m: Mover) => {
     if (!m.dx && !m.dy) return
     if (m.progress > 0) {
@@ -481,11 +412,6 @@ export function createPaperRun(): GridArcade {
         distance({ x, y }, { x: wrapX(Math.round(atX(c))), y: wrapY(Math.round(atY(c))) }) <= 1,
     )
 
-  /**
-   * The idle brain. A full stack goes to the outbox; otherwise the nearest
-   * paper nobody else is after, then the outbox with whatever it has, then a
-   * stroll. Tiles next to a conflict count as far worse than a detour.
-   */
   const think = (holi: Holi) => {
     const here = { x: holi.tx, y: holi.ty }
     const nearestOutbox = () => {
@@ -550,7 +476,6 @@ export function createPaperRun(): GridArcade {
     holi.dy = choice.y
   }
 
-  /** The player's Holi takes the buffered turn, or keeps going. */
   const steerPlayer = (holi: Holi) => {
     if (!pending) return
     holi.dx = pending.x
@@ -558,7 +483,6 @@ export function createPaperRun(): GridArcade {
     pending = null
   }
 
-  /** Strew a dropped stack about the tiles around where it fell. */
   const scatter = (holi: Holi) => {
     for (const kind of holi.carry) {
       const spot = freeTile({ x: holi.tx, y: holi.ty }, 3)
@@ -568,7 +492,6 @@ export function createPaperRun(): GridArcade {
     holi.trail = []
   }
 
-  /** What a Holi does on reaching a tile: pick up, file, then choose a way. */
   const arrive = (holi: Holi, isPlayer: boolean) => {
     const paper = paperAt(holi.tx, holi.ty)
     const cap = isPlayer ? PLAYER_CAPACITY : holi.cap
@@ -632,8 +555,6 @@ export function createPaperRun(): GridArcade {
       conflict.progress -= 1
       conflict.tx = wrapX(conflict.tx + conflict.dx)
       conflict.ty = wrapY(conflict.ty + conflict.dy)
-      // Mostly on its way, sometimes a turn; while you play, it leans
-      // towards your Holi now and then.
       const lead = player ? holis[0] : undefined
       const roll = Math.random()
       if (lead && roll < 0.3) {
@@ -654,8 +575,6 @@ export function createPaperRun(): GridArcade {
     }
   }
 
-  /** A Holi walking into a conflict drops its stack and stands dazed; the
-   *  conflict is resolved, and another turns up elsewhere. */
   const collide = () => {
     holis.forEach((holi, index) => {
       if (holi.stun > 0) return
@@ -674,7 +593,6 @@ export function createPaperRun(): GridArcade {
     })
   }
 
-  /** 0 while fading in, ramping to 1 — keeps resizes from popping. */
   const bootAlpha = () => Math.min(1, booted / BOOT_FADE_MS)
 
   const centreX = (x: number) => cellX(x) + (TILE - 1) / 2
@@ -699,7 +617,6 @@ export function createPaperRun(): GridArcade {
       keepOut = rects
       if (!ready) return
       markKeepOut()
-      // Papers already under the new keep-out go; the rest stay put.
       papers = papers.filter((paper) => !isKept(paper.x, paper.y))
     },
 
@@ -718,24 +635,18 @@ export function createPaperRun(): GridArcade {
       if (ready) placeHolis()
     },
 
-    /** Hands the first Holi over to the caller; the rest keep their brains. */
     takeControl() {
       if (player) return
       player = true
       boot()
     },
 
-    /** Puts the idle brain back in the seat. */
     releaseControl() {
       if (!player) return
       player = false
       boot()
     },
 
-    /**
-     * Queue the next heading, taken at the next tile. A turn back the way it
-     * came lands at once, as in pac-man.
-     */
     steer(x: number, y: number) {
       if (!player || !ready) return
       if (Math.abs(x) + Math.abs(y) !== 1) return
@@ -806,7 +717,6 @@ export function createPaperRun(): GridArcade {
       collide()
     },
 
-    /** The line to float over whoever said it. */
     speechBubble(): SpeechBubble | null {
       if (!speech || !ready) return null
       const from = speech.from
@@ -821,7 +731,6 @@ export function createPaperRun(): GridArcade {
       }
     },
 
-    /** The Holis, their stacks and the conflicts, ready to draw. */
     sprites(): ArcadeSprite[] {
       if (!ready) return []
       const alpha = bootAlpha()
@@ -830,7 +739,6 @@ export function createPaperRun(): GridArcade {
       holis.forEach((holi, index) => {
         const isPlayer = player && index === 0
         const rival = player && !isPlayer
-        // The stack rides the tiles just left, sliding along with the Holi.
         holi.trail.forEach((tile, i) => {
           const kind = holi.carry[holi.carry.length - 1 - i] ?? 'doc'
           const from = { x: tile.x, y: tile.y }
@@ -881,7 +789,6 @@ export function createPaperRun(): GridArcade {
       return out
     },
 
-    /** 0 → 1 over the first paint after mount or resize. */
     fade() {
       return bootAlpha()
     },

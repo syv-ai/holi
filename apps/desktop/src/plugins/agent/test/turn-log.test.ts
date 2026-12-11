@@ -1,10 +1,3 @@
-/**
- * The turn log — two shas per turn, and nothing else.
- *
- * The constraint that shapes every case: a broken log must never break a turn.
- * The bracket this hangs off also resumes sync, so losing a record is a smaller
- * failure than a vault left paused, and every read failure answers `[]`.
- */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -69,9 +62,6 @@ describe('reading', () => {
   })
 
   it('reads a record written before a vault could run two sessions', async () => {
-    // `sessionId` and `overlapped` arrived with several sessions per vault. Every record already on
-    // disk has neither, and must keep reading as one session and no overlap —
-    // which is exactly what those turns were.
     await mkdir(join(root, '.holi/state'), { recursive: true })
     await writeFile(file(), JSON.stringify([record(1)]), 'utf8')
     const [read] = await openTurnLog(root).list()
@@ -124,7 +114,6 @@ describe('appending', () => {
   })
 
   it('creates .holi/ in a freshly cloned vault', async () => {
-    // A clone may have no `.holi/` at all until something writes one.
     const log = openTurnLog(root)
     await log.append(record(1))
     expect(JSON.parse(await readFile(file(), 'utf8'))).toHaveLength(1)
@@ -187,7 +176,6 @@ describe('appending', () => {
     for (let n = 0; n < 51; n++) await log.append({ ...record(1), base: `b${n}`, end: `e${n}` })
     const list = await log.list()
     expect(list).toHaveLength(50)
-    // The oldest is the one that fell off.
     expect(list.map((r) => r.base)).not.toContain('b0')
     expect(list[0]!.base).toBe('b50')
   })
@@ -215,8 +203,6 @@ describe('appending', () => {
   })
 
   it('never syncs, because the name says so', () => {
-    // `.local.` is the whole mechanism: the seeded ignore covers it, and a
-    // teammate pulling your turn boundaries would be reading your session.
     expect(file().endsWith('.local.json')).toBe(true)
   })
 })

@@ -1,18 +1,3 @@
-/**
- * Runs the installed plugins (docs/architecture.md, Plugins).
- *
- * A plugin runs in a vault when the vault's settings enable it
- * (`resolvePlugins`). The host answers that question for dispatch, which
- * refuses a disabled plugin's capabilities, and for the seeder, which writes
- * only enabled plugins' files. And it keeps what is started in step with it:
- * `reconcile` starts what the open vault runs and stops what it no longer
- * does, at the open, on a settings write and on any change to the files (a
- * hand edit). A plugin it requires starts first and stops last. Each vault is
- * its own world: leaving one stops every plugin, so nothing started in one
- * vault carries into the next.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   pluginLabels,
@@ -50,10 +35,7 @@ import type { SeedContribution, SeedResult } from '../vault/seed/types'
 import { readVaultSettings } from '../vault/settings'
 import type { ActivityWrite } from '../activity/log'
 
-/**
- * The open vault, as far as a plugin's `PluginCtx` drives it.
- * @public exported for its test
- */
+/** @public */
 export type OpenVault = LiveVault &
   Pick<ActiveVault, 'pause' | 'resume' | 'commitNow' | 'drainSync'> & {
     repo: Pick<ActiveVault['repo'], 'head'>
@@ -63,59 +45,31 @@ export interface PluginHostDeps {
   plugins: readonly MainPlugin[]
   registry: Pick<CapabilityRegistry, 'register'>
   userData: string
-  /** What core seeds into every vault, ahead of any plugin. */
   coreSeeds: readonly SeedContribution[]
-  /** The running Holi's version, recorded when seeding writes shipped files. */
   release?: string
-  /** The open vault, whose answer is cached; null with none open. */
   active(): OpenVault | null
-  /** The clone of the vault `remote` names, open or not; null for none. */
   rootFor(remote: string): Promise<string | null>
-  /** The window and `ipcMain`, for plugin events. */
   events: PluginEventsDeps
-  /** The capability host's app door, which one plugin opens and the host
-   *  closes when that plugin stops. */
   openAppDoor(opener: AppDoorOpener, remote: string): AppDoor
   appFrames?: AppFrameLeases
-  /** Serve a path on the bridge. Returns the undo. */
   route(path: string, route: BridgeRoute, remote: string): () => void
   privateRoute?(path: string, handler: PrivateRouteHandler, signal: AbortSignal): PrivateRouteLease
-  /** Where the `holi` command lives. */
   binDir(remote: string): string | Promise<string>
-  /** The signed-in GitHub token, or null. */
   githubToken(): string | null
-  /** Confine frames on `origin` to it (`window-guard.ts`). Returns the undo. */
   frameOrigin(origin: string): () => void
-  /** A native notification, raised only while no Holi window has focus
-   *  (`PluginCtx.notify`). */
   notify(notice: Notice): boolean
-  /** Navigate to a vault, then deliver an event to that plugin's renderer. */
   navigate?(plugin: string, remote: string, name: string, payload: unknown): void
-  /** Whether a Holi window has focus. */
   focused(): boolean
-  /** Holi's window, or null with none open. Absent, as in most tests, it is
-   *  null. */
   window?: () => BrowserWindow | null
   readSettings?: (root: string) => Promise<ResolvedVaultSettings>
-  /** One capability call at the UI door in the vault `remote`, for
-   *  `ctx.call`. Absent, a call is refused. */
   call?: (
     remote: string,
     name: string,
     params: unknown,
     beforeInvoke?: (target: { remote: string; root: string }) => Promise<void>,
-    /** Main-only disposer authority, separate from ordinary target validation. */
     finalization?: (target: { remote: string; root: string }) => Promise<void>,
   ) => Promise<unknown>
-  /** The activity log (`activity/log.ts`), for `ctx.log` and for a plugin
-   *  that would not start. Absent, as in most tests, lines are dropped. */
   activity?: ActivityWrite
-  /**
-   * Plugins' work across vaults (`MainPlugin.background`): the vaults this
-   * machine has registered, what a background context offers beyond them,
-   * and who hears which plugins run in the background now (the tray and the
-   * keep-alive). Absent, as in most tests, nothing runs in the background.
-   */
   background?: Omit<AppCtx, 'userData' | 'vaults'> & {
     registered(): Promise<LiveVault[]>
     onChange(whys: readonly string[]): void
@@ -123,72 +77,29 @@ export interface PluginHostDeps {
 }
 
 export interface PluginHost {
-  /** The plugins the vault at `root` runs. Cached for the open vault. */
   enabled(root: string): Promise<ReadonlySet<string>>
-  /**
-   * The plugins whose capabilities and events are open in the vault at
-   * `root`: what it runs, and a plugin of the open vault until its disposer
-   * has finished. Turning a plugin off writes the setting first, so without
-   * the second its disposer could neither tell its renderer nor hear back
-   * (a meeting's last audio, docs/features/meetings.md).
-   */
   serving(root: string, allowDrain?: boolean): Promise<ReadonlySet<string>>
-  /** What the scanner claims in the vault at `root`: its enabled plugins'.
-   *  Cached for the open vault, like `enabled`. */
   scanClaimsFor(root: string): Promise<ScanClaim[]>
-  /** The commit transforms of the plugins the vault at `root` runs, each
-   *  with its default from its toggle. */
   transformsFor(root: string): Promise<(Transform & { default: boolean })[]>
-  /** Seed the vault at `root`: core's contributions and its enabled plugins'. */
   seed(root: string): Promise<SeedResult>
-  /** Every contribution that seeds the vault at `root`, for `holi skills update`. */
   contributions(root: string): Promise<SeedContribution[]>
-  /**
-   * Reconcile the explicitly supplied vault's plugins and stop what it no
-   * longer enables, in dependency order. `why` is what
-   * prompted it: an `open` (after `host.open`, which seeded), a `settings`
-   * write, or a `snapshot` (any change to the files, a hand edit to the
-   * settings among them). A plugin joining on a write or a snapshot is
-   * seeded first. One that failed to start is tried again on an open or a
-   * write, or when what the vault runs changes, never on a bare snapshot.
-   * Calls for one remote are serialized; different remotes proceed independently.
-   */
   reconcile(vault: OpenVault, why: 'open' | 'settings' | 'snapshot'): Promise<void>
-  /** Stop a remote while its vault remains available to draining disposers. */
   stop(remote: string): Promise<void>
-  /** Stop all remote lifetimes, newest first within each vault. */
   stopAll(): Promise<void>
-  /** Permanently prevent new vault and background plugin work in this process. */
   preventActivation(): void
-  /** The renderer's currently displayed remote; independent of running lifetimes. */
   displayed(): string | null
   setDisplayed(remote: string | null): void
   onDisplayChange(cb: (remote: string | null) => void): () => void
-  /** Why each plugin the open vault `remote` runs did not start, by id. */
   failures(remote: string): Record<string, string>
-  /** What the renderer reports about the vault `remote`. */
   report(remote: string, report: UiReport): void
-  /** A pull brought comments or tasks into the vault `remote` that mention the person. */
   mentioned(remote: string, mentions: readonly Mention[]): void
-  /** A fresh scan of the vault `remote`, for the plugins started in it. */
   snapshot(remote: string, snapshot: VaultSnapshot): void
-  /** The questions the started plugins' quit guards ask right now. */
   quitQuestions(): QuitQuestion[]
-  /** The open vault's settings files may have changed on disk. */
   invalidate(remote?: string): void
-  /**
-   * Start each plugin's work across vaults that some registered vault runs
-   * and stop the rest, then tell `background.onChange` what runs. At launch,
-   * and again after anything that may change it: a settings write, an open,
-   * a change to what the open vault runs, no vault open, or a vault leaving
-   * the registry. Runs one at a time.
-   */
   syncBackground(): Promise<void>
-  /** Stop every plugin's work across vaults: at quit. */
   stopBackground(): Promise<void>
 }
 
-/** One plugin started in the open vault. */
 interface Started {
   id: string
   dispose: Disposer
@@ -203,7 +114,6 @@ interface Started {
   }
   establish(): void
   closeEvents(): void
-  /** Outstanding undos and whether they must be retained on owner failure. */
   undos: Map<() => void, boolean>
   cancel: () => void
 }
@@ -213,19 +123,15 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
   const infos = deps.plugins.map((p) => p.info)
   const readSettings = deps.readSettings ?? readVaultSettings
   const quitGuards = new Set<() => QuitQuestion | null>()
-  /** State and serialization belong to a remote, not the displayed window. */
   type VaultRun = {
     vault: OpenVault
     started: Started[]
     failed: Map<string, string>
     lastWant: string
     queue: Promise<void>
-    /** Temporary disposal parking; it does not end a lifetime. */
     parked: boolean
-    /** Set by stop, cleared only by a queued explicit open after cleanup. */
     closed: boolean
     generation: number
-    /** Supersedes configuration work synchronously, before settings reads. */
     configuration: number
     holds: { reasons: Map<() => void, string> } | null
     stopping: Map<string, boolean>
@@ -264,8 +170,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     generation: number
     cb: (report: UiReport) => void
   }>()
-  /** What one plugin's main side tells the plugins that require it
-   *  (`publish`/`hear`), by `<from>/<name>`. */
   const heard = new Map<string, Set<(payload: unknown) => void>>()
   const mentionListeners = new Set<{
     remote: string
@@ -278,8 +182,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     cb: (s: VaultSnapshot) => void
   }>()
   const snapshots = new Map<string, { snapshot: VaultSnapshot; generation: number }>()
-  /** A disposer call may temporarily use established providers, only while
-   *  the awaited call is active and its owning disposer lease is draining. */
   type FinalizationOperation = {
     remote: string
     root: string
@@ -295,11 +197,9 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     live(): boolean
     cb: (e: VaultEvent) => void
   }>()
-  /** Cached plugin settings are keyed by vault root. */
   const cache = new Map<string, ReadonlySet<string>>()
   const cacheVersions = new Map<string, number>()
 
-  /** Read off disk, and cache only if no invalidation raced the read. */
   async function read(root: string): Promise<PluginResolution> {
     const version = cacheVersions.get(root) ?? 0
     cacheVersions.set(root, version)
@@ -339,12 +239,10 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return going.length === 0 ? on : new Set([...on, ...going])
   }
 
-  /** The plugins working across vaults now, by id, in start order. */
   const inBackground = new Map<string, { why: string; dispose: Disposer }>()
   let backgroundQueue: Promise<void> = Promise.resolve()
   let activationPrevented = false
 
-  /** The registered vaults that run `plugin`. */
   async function vaultsRunning(plugin: MainPlugin): Promise<LiveVault[]> {
     const all = (await deps.background?.registered()) ?? []
     const runs = await Promise.all(
@@ -399,7 +297,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return run
   }
 
-  /** What runs in a vault with `enabled` on. */
   const running = (enabled: ReadonlySet<string>): MainPlugin[] =>
     deps.plugins.filter((p) => enabled.has(p.info.id))
 
@@ -417,12 +314,8 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return pluginEvents(deps.events, id, runs, undefined, isLive)
   }
 
-  /** What seeds the vault at `root`, read fresh: a write to its settings
-   *  seeds before the watcher has said anything. */
   async function seeding(root: string) {
     const { running: enabled, addingTo } = await read(root)
-    // What an owner holds (the agent's `.claude/`) waits for it: core's part
-    // there until it runs, a plugin's until it is adding to it (`addsTo`).
     const owned = deps.plugins.flatMap((p) =>
       (p.seed?.owns ?? []).map((prefix) => ({ id: p.info.id, prefix })),
     )
@@ -451,8 +344,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       error ?? new Error('plugin teardown failed', { cause: error }))
   }
 
-  /** What runs in the vault, providers before what requires them; otherwise
-   *  in list order. */
   function startOrder(want: ReadonlySet<string>): MainPlugin[] {
     const byId = new Map(deps.plugins.map((p) => [p.info.id, p]))
     const ordered: MainPlugin[] = []
@@ -470,8 +361,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return ordered
   }
 
-  /** Start `plugin` in `vault`; null when it threw, with what it registered
-   *  undone and why kept in `failed`. */
   async function start(
     plugin: MainPlugin,
     vault: OpenVault,
@@ -491,8 +380,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       drainFailed: false,
       events: events(id, remote, root, () => lease.phase !== 'closed'),
       cancel: () => {
-        // Cancellation revokes ordinary work once. A later stop must not
-        // discard completion output queued by the already draining disposer.
         if (controller.signal.aborted) return
         if (state.leases.has(lease)) state.invalidated.add(id)
         controller.abort()
@@ -522,8 +409,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       )
     }
     const undos = new Map<() => void, boolean>()
-    // Each undo runs once, and leaves the map when it does: a sync hold taken
-    // every turn must not pile up for the life of the vault.
     const keep = (undo: () => void, retainOnFailure = false): (() => void) => {
       const once = (): void => {
         if (!undos.delete(once)) return
@@ -563,13 +448,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       },
       onDisplayChange: (cb) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        return keep(
-          // Display changes must still reach presentation owners while stop is
-          // queued behind activation/reconcile work. Their callback may detach
-          // owned native UI; window access and presentation leases stay revoked
-          // by valid() immediately when the run generation changes.
-          onDisplayChange(cb),
-        )
+        return keep(onDisplayChange(cb))
       },
       active: () => vault,
       register: (namespaces, table) => {
@@ -655,8 +534,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       },
       pauseSyncAndDrain: async (reason, options) => {
         if (!valid()) throw new Error(`${remote} plugin context is no longer active`)
-        // A pending acquisition cannot have admitted a writer. Protect the
-        // hold only once the drain succeeded and the owner can use the release.
         const release = holdSync(reason)
         try {
           await vault.drainSync()
@@ -763,8 +640,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       log: (level, message, detail) => {
         if (!valid() && !draining()) return
         deps.activity?.({
-          // The agent's lines are a channel of their own; every other
-          // plugin's share one.
           channel: id === 'agent' ? 'agent' : 'plugins',
           level,
           message: id === 'agent' ? message : `${plugin.info.label}: ${message}`,
@@ -785,7 +660,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       },
       hear: (from, name, handler) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
-        // Only what it builds on: a plugin's news is for those that require it.
         if (!(plugin.info.requires ?? []).includes(from)) {
           throw new Error(`${id} hears ${from}, which it does not require`)
         }
@@ -793,8 +667,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         const set = heard.get(key) ?? new Set()
         heard.set(key, set)
         const guarded = (payload: unknown): void => {
-          // Providers remain available to fresh disposer work while their
-          // dependants drain, but a stopping listener cannot restart work.
           if (valid() || (state.parked && lease.phase === 'active' && lease.established))
             handler(payload)
         }
@@ -851,8 +723,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (valid() || draining()) deps.navigate?.(id, at, name, payload)
       },
       focused: deps.focused,
-      // Display authority is separate from vault lifetime: a retained vault's
-      // activation may work on its data but cannot touch Holi's native window.
       window: () => (valid() && displayed === remote ? deps.window?.() : null) ?? null,
       onSnapshot: (cb) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
@@ -874,8 +744,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         return keep(() => void snapshotListeners.delete(entry))
       },
       events: {
-        // Heard after the emitter's own step, never inside it: a listener that
-        // emits back must not re-enter.
         emit: (event) => {
           const admittedDuringDrain = draining()
           if (!valid() && !admittedDuringDrain) return
@@ -944,8 +812,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       lease.phase = 'closed'
       state.leases.delete(lease)
       eventsLive = false
-      // Superseded startup is retried by the newest reconciliation. Only an
-      // actual startup failure latches the failure shown in plugin settings.
       if (!cancelled) {
         console.error(`[plugins] ${id} did not start:`, err)
         state.failed.set(id, err instanceof Error ? err.message : String(err))
@@ -964,15 +830,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           state,
           new AggregateError([err, ...cleanupFailures], `plugin ${id} activation cleanup failed`),
         )
-      // A protected writer hold still outstanding after failed startup is
-      // unproven, not a recoverable configuration failure.
       if (undos.size > 0) throw latchTeardownFailure(state, err)
       if (state.teardownFailure !== null) throw state.teardownFailure
       return null
     }
   }
 
-  /** Call one listener; its throw is logged, never the caller's. */
   function tell<T>(cb: (value: T) => void, value: T, what: string): void {
     try {
       cb(value)
@@ -999,7 +862,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return failures
   }
 
-  /** Its disposer, then what it registered. It is served until both are done. */
   async function stopOne(s: Started, state: VaultRun): Promise<void> {
     state.stopping.set(s.id, true)
     s.lease.cancel()
@@ -1008,8 +870,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     let disposerFailed = false
     try {
       try {
-        // Join the owner's phase deadlines. An outer race here would latch a
-        // generic error before the disposer can report native teardown proof.
         await Promise.resolve().then(s.dispose)
       } catch (err) {
         disposerFailed = true
@@ -1054,7 +914,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         await stopOne(s, state)
       } catch (err) {
         failures.push(err)
-        // Keep providers alive when a dependent's cleanup cannot be proven.
         break
       }
     }
@@ -1069,8 +928,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     if (state.teardownFailure !== null) throw state.teardownFailure
     if (failures.length > 0)
       throw new AggregateError(failures, `plugins in ${remote} failed to stop`)
-    // The hold stack and release handles belong to this lifetime while a
-    // failure is sticky. Only a completed stop can discard the stack.
     state.holds = null
   }
 
@@ -1091,8 +948,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     if (state.teardownFailure !== null) throw state.teardownFailure
     state.vault = vault
     if (why === 'open') {
-      // This job is behind the prior stop in the remote's queue. Only an
-      // explicit open can begin a new lifetime after cleanup is proven.
       state.closed = false
       state.parked = false
     } else if (state.closed) return
@@ -1156,8 +1011,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         (s !== null && state.invalidated.has(id))
       ) {
         if (s !== null) await stopDuringReconcile(s, state)
-        // Another reconcile may have cancelled established dependencies while
-        // this startup yielded. Their disposers still own finalization authority.
         if (
           state.stopPromise === null &&
           state.teardownFailure === null &&
@@ -1181,9 +1034,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return run
   }
 
-  /** Revoke ordinary authority even if cleanup already failed. Cancellation
-   * is idempotent: providers and an existing disposer's final output remain
-   * available through their narrow finalization authority, not ordinary calls. */
   function revoke(remote: string, state: VaultRun): void {
     if (!state.closed) {
       appFrames.revokeActivation(remote, state.generation)
@@ -1227,10 +1077,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       if (state.teardownFailure !== null) throw state.teardownFailure
       state.vault = vault
       const scheduledGeneration = state.generation
-      // Admission, not the queued read, supersedes old joining work. Pending
-      // startups cannot keep ordinary authority while the new read is blocked.
       const configuration = ++state.configuration
-      // A superseded read must not overwrite dispatch's current enablement.
       forget(vault.remote)
       for (const lease of state.leases) {
         if (!lease.established) {
@@ -1284,8 +1131,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     async stopAll() {
       const entries = [...runsByRemote.entries()]
       for (const [remote, state] of entries) {
-        // Repeated stops join cleanup, but sticky failure must never leave
-        // a retained provider's ordinary activation authority alive.
         revoke(remote, state)
       }
       const results = await Promise.allSettled(

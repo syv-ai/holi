@@ -7,8 +7,6 @@ import { requestHostHints } from '@/lib/host-hints'
 type VimMode = 'normal' | 'insert' | 'visual'
 type ModeChange = (mode: VimMode | '') => void
 
-// Host hints own normal f; insert mode remains ordinary text input. The
-// capture adapter below routes it before the Vim engine's character-find.
 Vim.map('f', '<Esc>', 'normal')
 
 function modeFor(view: EditorView): VimMode {
@@ -84,7 +82,6 @@ function vimExtensions(onModeChange: ModeChange): Extension[] {
   ]
 }
 
-/** Owns Vim's compartment, mode lifecycle and keyboard routing for one editor. */
 export function useVimEditor(
   view: EditorView | null,
   enabled: boolean,

@@ -1,7 +1,3 @@
-/**
- * The compose intent: rules about who receives a message, bugs invisible
- * to the sender and obvious to everybody else on the thread.
- */
 import { describe, expect, it } from 'vitest'
 import { composeFrom, type ComposeIntent } from '../renderer/compose-intent'
 import type { ThreadMessage } from '../renderer/mail-types'
@@ -46,7 +42,6 @@ describe('composeFrom — subject', () => {
   })
 
   it('leaves a subject that was already Re: Re: alone rather than tidying it', () => {
-    // Idempotent, not normalising: tidying renames the thread for everyone.
     const intent = { ...reply(), subject: 'Re: Re: Q2 budget' } as ComposeIntent
 
     expect(composeFrom(intent, SELF).subject).toBe('Re: Re: Q2 budget')
@@ -107,8 +102,6 @@ describe('composeFrom — recipients', () => {
   })
 
   it('reply-all excludes every alias in self, not just the connected address', () => {
-    // The alias half is the one that breaks: the user would be copied on their
-    // own reply.
     const draft = composeFrom(
       reply(
         {
@@ -155,7 +148,6 @@ describe('composeFrom — recipients', () => {
   })
 
   it('drops an address the header carried no address for', () => {
-    // An unmailable chip would fail at Google on send.
     const to = [
       { name: 'Nobody', email: '' },
       { name: 'Dan', email: 'dan@example.com' },
@@ -167,8 +159,6 @@ describe('composeFrom — recipients', () => {
   })
 
   it('still addresses the sender when replying to your own message', () => {
-    // Subtracting `self` from `to` would leave no recipient and an unexplained
-    // disabled Send.
     const draft = composeFrom(reply({ from: { name: 'Ada Holm', email: 'ada@syv.ai' } }), SELF)
 
     expect(draft.to.map((a) => a.email)).toEqual(['ada@syv.ai'])
@@ -217,7 +207,6 @@ describe('composeFrom — the quoted body', () => {
   })
 
   it('quotes real markdown when the parent exists only as html', () => {
-    // A quoted table stays a table.
     const html =
       '<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table>'
 
@@ -241,7 +230,6 @@ describe('composeFrom — the quoted body', () => {
     const body = composeFrom(reply({ body: '', html: null }), SELF).body
 
     expect(body).toContain('wrote:')
-    // Not a lone `>` dangling under the attribution.
     expect(body).not.toMatch(/^>\s*$/m)
   })
 

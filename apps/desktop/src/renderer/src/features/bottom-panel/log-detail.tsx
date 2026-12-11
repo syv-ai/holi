@@ -9,15 +9,8 @@ import {
 } from '@/components/ui/code-block/code-block'
 import { Button } from '@/components/ui/button'
 
-/**
- * A log line, opened under its row (docs/features/status-bar.md), for the
- * Output and the Logs tab alike: its fields, the detail it came with, and
- * the line as JSON. After the expandable rows of ReUI's `c-data-grid-8`.
- */
-
 export type LogDetailField = { label: string; value: ReactNode }
 
-/** Keyed by line by the caller, so a "Copied" state never carries over. */
 function CopyLineButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
   return (
@@ -56,9 +49,7 @@ export function LogDetail({
 }: {
   id: number
   fields: LogDetailField[]
-  /** The lines after the first: a stack, git's error text. */
   detail: string | undefined
-  /** The line as kept, shown as JSON. */
   raw: object
   copyText: string
 }) {

@@ -120,8 +120,6 @@ describe('community frame hint protocol', () => {
       'https://host.example',
     )
     expect(sent('holi-hints:snapshot')).toHaveLength(0)
-    // The first legitimate parent init establishes the origin; only subsequent
-    // messages can be checked against that pinned origin.
     init()
     const snapshot = sent('holi-hints:snapshot').at(-1)!
     host({ type: 'holi-hints:init', nonce, enabled: true }, window, 'https://attacker.example')
@@ -438,8 +436,6 @@ describe('community frame hint protocol', () => {
   it('preserves link default action through click and loading twice leaves one listener', () => {
     setup()
     const link = document.querySelector('a')!
-    // The link is behind the button in this deterministic hit-test fixture;
-    // give it its own non-overlapping rectangle so it is genuinely targetable.
     rect(link, 90)
     const click = vi.fn()
     link.addEventListener('click', click)
@@ -458,4 +454,26 @@ describe('community frame hint protocol', () => {
     window.dispatchEvent(f)
     expect(sent('holi-hints:start')).toHaveLength(1)
   })
+})
+
+it('discovers and activates named icon controls inside the active native dialog only', () => {
+  setup()
+  const dialog = document.createElement('dialog')
+  dialog.open = true
+  const button = document.createElement('button')
+  button.setAttribute('aria-label', 'Save changes')
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  icon.setAttribute('aria-hidden', 'true')
+  button.append(icon)
+  dialog.append(button)
+  document.body.append(dialog)
+  rect(dialog, 300)
+  rect(button, 310)
+  const click = vi.fn()
+  button.addEventListener('click', click)
+  init()
+  const snapshot = sent('holi-hints:snapshot').at(-1)
+  expect(snapshot?.targets.map(({ label }) => label)).toEqual(['Save changes'])
+  activate(snapshot!.revision, snapshot!.targets[0]!.id)
+  expect(click).toHaveBeenCalledOnce()
 })

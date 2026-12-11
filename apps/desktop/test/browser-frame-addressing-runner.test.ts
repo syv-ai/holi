@@ -83,7 +83,6 @@ async function drainOwnedBuild(pid: number): Promise<{ failures: Error[]; termGr
     }
   }
 
-  // TERM is only a grace period. Its timeout or failure never prevents escalation.
   await attempt('build group TERM', () => signalGroup('SIGTERM'))
   let termGraceful = false
   await attempt('build group TERM grace', async () => {
@@ -130,7 +129,6 @@ describe('browser frame addressing smoke supervision', () => {
       let assertionFailure: unknown
       const cleanupFailures: Error[] = []
       try {
-        // Keep ten seconds of the declared test deadline available for teardown.
         const deadline = Date.now() + 15_000
         while (
           !checkpoint &&
@@ -223,7 +221,6 @@ describe('browser frame addressing smoke supervision', () => {
     async () => {
       const parent = await mkdtemp(join(tmpdir(), 'holi-670-term-ignore-'))
       const receiptPath = join(parent, 'owned-build.json')
-      // This disposable detached process is the test's only process-group target.
       const build = spawn(
         process.execPath,
         [

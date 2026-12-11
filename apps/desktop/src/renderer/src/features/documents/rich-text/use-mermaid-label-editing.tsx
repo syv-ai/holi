@@ -10,7 +10,6 @@ import { activeModeAtom } from '@/state/color-scheme'
 import { renderMermaid, type MermaidTarget } from '@/lib/mermaid-renderer'
 import { MermaidLabelEditor } from './mermaid-label-editor'
 
-/** Owns label-editing sessions; the diagram node view only requests and displays them. */
 export function useMermaidLabelEditing({
   node,
   editor,
@@ -77,8 +76,6 @@ export function useMermaidLabelEditing({
       (store.get(activeModeAtom) === 'dark' ? 'dark' : 'default') !== current.theme
     )
       return undefined
-    // React may replace the SVG without changing its source node. The anchor is
-    // only a focus target; document mapping and node identity own validation.
     try {
       const liveNode = editor.state.doc.nodeAt(current.position)
       return liveNode === current.node && liveNode.textContent === current.source

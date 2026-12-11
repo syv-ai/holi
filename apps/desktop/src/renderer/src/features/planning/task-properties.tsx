@@ -1,18 +1,4 @@
 import { useEditorActivity } from '@/hooks/use-editor-activity'
-/**
- * An open task's properties: the same fields as New task, labelled, each
- * change written to the file at once. Where they sit is the person's
- * `propertiesLayout`: `inline`, a collapsible Properties section of two
- * columns of rows above the text, or `sidebar`, stacked in a panel beside it.
- * Draws nothing for a document that is not a task.
- *
- * Every write first saves what the editor has pending (`beforeWrite`): the
- * editor writes the file whole, frontmatter included, so a save still queued
- * from before the change would put the old fields back. A new project moves
- * the file, and so does Sharing (a private task is its `.local.` file), and
- * `onMoved` lets whatever shows it follow the new path. Making a task private
- * asks first: it leaves every teammate's board (docs/features/tasks.md).
- */
 import { useState } from 'react'
 import { isPrivateTask, type PropertiesLayout, type Task } from '@holi/shared'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
@@ -48,13 +34,10 @@ function valuesOf(task: Task): TaskFieldValues {
   }
 }
 
-/** A change as the file's patch: a cleared field is `null`, a cleared list
- *  is empty. */
 function patchOf(change: TaskFieldChange): Record<string, unknown> {
   return { [change.field]: change.value ?? null }
 }
 
-/** Whether a document has properties to show: whether it is a task. */
 export function useHasTaskProperties(path: string): boolean {
   return useAtomValue(tasksAtom).has(path)
 }
@@ -81,9 +64,7 @@ export function TaskProperties({
   const move = useSetAtom(moveTaskAtom)
   const share = useSetAtom(shareTaskAtom)
   const makePrivate = useSetAtom(makeTaskPrivateAtom)
-  /** Make private, waiting for its answer. */
   const [asking, setAsking] = useState(false)
-  /** The inline section's fold, for as long as the document is open. */
   const [open, setOpen] = useState(true)
   if (task === undefined) return null
 
@@ -92,7 +73,6 @@ export function TaskProperties({
       description: err instanceof Error ? err.message : String(err),
     })
 
-  /** A rename that gives the task a new path, followed by whatever shows it. */
   const renamed = async (rename: () => Promise<string | null>) => {
     const remote = store.get(activeRemoteAtom)
     await beforeWrite()
@@ -142,7 +122,6 @@ export function TaskProperties({
       today={today}
       onChange={(change) => void write(change)}
       layout={layout === 'sidebar' ? 'stacked' : 'rows'}
-      // A row's tint reaches past the text's edge, and its words sit on it.
       className={layout === 'sidebar' ? undefined : '-mx-2'}
     />
   )

@@ -1,4 +1,3 @@
-/** Core owns vault CLI credentials and installation layout; plugins receive only a bin directory. */
 import { lstat, mkdir } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { isRemote } from '@holi/shared'
@@ -7,8 +6,6 @@ import { publishCliEndpoint, type CliEndpoint } from './cli-endpoint'
 import { installNodeFallback } from './node-fallback'
 import type { BridgeServer } from './server'
 
-/** One installation per normalized remote for this running bridge. Disposal must
- * follow plugin/process drain and precede bridge shutdown. */
 export function createVaultCliInstallations(
   userDataDir: string,
   bridge: Pick<BridgeServer, 'port' | 'tokenForVault'>,
@@ -38,8 +35,6 @@ export function createVaultCliInstallations(
   async function prepare(remote: string) {
     const port = bridge.port()
     if (port === null) throw new Error('vault CLI bridge is not listening')
-    // Reversible remote segments, not generated vault IDs. Hex has no Windows
-    // device names or trailing dots/spaces, and cannot collapse distinct names.
     const segments = remote
       .toLowerCase()
       .split('/')

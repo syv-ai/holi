@@ -1,9 +1,3 @@
-/**
- * The Notifier seam's real adapter: the pure `notificationsFor` decision fed to
- * the background context's native notifications (`AppCtx.notify`). A per-fire
- * spec carries a `task` (its click opens that task); a coalesced summary
- * carries none, since it speaks for several and there is nothing single to open.
- */
 import type { AppCtx } from '../../../../main/plugin-api'
 import { notificationsFor } from './notifications'
 import type { RemindersEvent } from './types'

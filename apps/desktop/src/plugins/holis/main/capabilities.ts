@@ -1,18 +1,3 @@
-/**
- * The `holis.*` capabilities (docs/features/holis.md): list a vault's Holis,
- * approve one on this machine, send one a document, make, edit and remove
- * one, read and save its soul and memory; from a run, say what came of it and
- * keep its memory; and, for an automation, how to run one.
- *
- * Writing a Holi is writing its files, which the agent may do with its own
- * tools. **Approving one is the UI door's alone**: it approves what will run
- * with the person's credentials and rules, and an approval the agent could
- * give, however a permission rule is worded, would be none. The dialog sends
- * back the fingerprint it showed, so it approves exactly that text and not
- * whatever a pull or a run wrote since.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { holiMascotOf, type HoliDraft, type HoliMascot, type MemoryHit } from '@holi/shared'
 import {
   cap,
@@ -40,7 +25,6 @@ export const HOLI_NAMESPACES = ['holis'] as const
 
 export interface HoliCapabilitiesDeps {
   holis: Holis
-  /** Tell the renderer a Holi's files moved: its page reads them again. */
   changed(remote: string): void
   now?: () => Date
 }
@@ -65,7 +49,6 @@ const strings = (raw: unknown, key: string): string[] | undefined => {
 
 const mascotParam = (v: unknown): HoliMascot | undefined => {
   if (v === undefined || v === null || v === '') return undefined
-  // An older arcade name still reads, as the character that stands in for it.
   const mascot = holiMascotOf(v)
   if (mascot === undefined) throw new CapabilityError('BAD_REQUEST', 'unknown mascot')
   return mascot
@@ -141,8 +124,6 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         deps.holis.send(vaultOf(ctx), holi, path),
     }),
 
-    /** What came of this run, in the Holi's own words: its entry on the
-     *  Holi's page. `--needs-you` asks the person to act. */
     'holis.report': cap({
       doors: ['cli'],
       cli: {
@@ -189,15 +170,12 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
       },
     }),
 
-    /** How an automation runs the Holi: from the automations plugin's main
-     *  side, through `ctx.call`. */
     'holis.context': cap({
       doors: ['ui'],
       params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
       run: (ctx, { holi }): Promise<HoliContext> => deps.holis.context(vaultOf(ctx), holi),
     }),
 
-    /** Its soul and memory, for its page. */
     'holis.files': cap({
       doors: ['ui'],
       params: (raw) => ({ holi: stringParam(paramsObject(raw), 'holi') }),
@@ -205,7 +183,6 @@ export const holiCapabilities = (deps: HoliCapabilitiesDeps) => {
         deps.holis.withFiles(vaultOf(ctx), holi, (dir) => readFiles(ctx.root, dir)),
     }),
 
-    /** The page's soul or memory, saved over the text it opened only. */
     'holis.save': cap({
       doors: ['ui'],
       writes: true,

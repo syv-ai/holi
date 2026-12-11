@@ -1,9 +1,3 @@
-/**
- * A folder document a New item made, named in place in the Files tree, opens
- * as its own surface at the new name, through the shell's own open: the
- * shell resolves the path from the snapshot as it is when it opens, not as it
- * was at its last render.
- */
 import { Provider, createStore } from 'jotai'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
@@ -35,8 +29,6 @@ const vault = vi.hoisted(() => ({
   store: null as unknown as ReturnType<typeof createStore>,
 }))
 
-// The vault's own procedures act on the store's snapshot; anything else the
-// shell asks answers nothing.
 vi.mock('@/lib/trpc', () => {
   const snapshot = async () => vault.store.get((await import('@/state/vaults')).snapshotAtom)
   const move = async ({ moves }: { moves: { from: string; to: string }[] }) => {
@@ -109,7 +101,6 @@ vi.mock('motion-panels/react', () => ({
   Separator: () => <div role="separator" />,
 }))
 
-// The sidebar is the Files tree alone, given the shell's own open and move.
 vi.mock('@/features/sidebar/app-sidebar', async () => {
   const { FilesSection } = await import('@/features/sidebar/files-section')
   const { SettingsNavBody, SettingsNavHeader } = await import('@/features/settings/settings-nav')

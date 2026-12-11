@@ -1,27 +1,3 @@
-/**
- * A meeting's groups (docs/features/meetings.md): contiguous stretches of
- * the transcript on one subject, the backbone of the minutes and tasks.
- *
- * - **The scribe writes them** with `holi meeting group` (`parseGroup`,
- *   `applyGroup`): one group a call, named by the `[i]` of its first line.
- *   That line starting an existing group writes it; a line inside the open
- *   group cuts it there and starts a new open group; a line inside a closed
- *   group is refused, since a closed group's start does not move. Fields
- *   left out keep their value. Code derives every group's lines and times;
- *   the model never gives one.
- * - **A person reshapes them** (`splitTopic`, `mergeTopic`, `editTopic`), and
- *   joins groups from different parts of the meeting into one topic
- *   (`joinTopic`, `separateTopic`, `../shared/joins.ts`) without moving a
- *   line.
- *   Groups stay contiguous: re-sorting single lines into groups was measured
- *   and is not reliable (not-built). A split or merge marks the groups it
- *   touched stale, for the scribe to write again; a field a person edited is
- *   theirs, and the scribe's write leaves it (`kept`).
- * - **New lines join the open group** (`extendTopics`); the first line of a
- *   meeting starts it.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { CapabilityError } from '../../../main/plugin-api'
 import { tidyJoins } from '../shared/joins'
 import {
@@ -33,11 +9,9 @@ import {
   type TopicField,
 } from '../shared/meeting'
 
-/** The most groups a meeting keeps: about one every two minutes of a long one. */
 const MAX_TOPICS = 60
 const MAX_TITLE_WORDS = 8
 const MAX_TITLE_CHARS = 60
-/** A person's title is theirs: longer, and not cut at words. */
 const MAX_PERSON_TITLE = 120
 const MAX_BULLETS = 4
 const MIN_KEYWORDS = 2
@@ -59,15 +33,12 @@ const TOPIC_FIELDS: readonly TopicField[] = [
 ]
 
 const GROUP_KEYS = new Set(['startIndex', ...TOPIC_FIELDS, 'suggestions', 'people'])
-/** At most this many people a group names, each a name of at most `MAX_NAME`. */
 const MAX_PEOPLE = 20
 const MAX_NAME = 80
 const SUGGESTION_KEYS = new Set(['kind', 'title', 'why', 'segments'])
 
-/** A suggestion as the scribe gives it: code gives its id. */
 type SuggestionInput = Omit<Suggestion, 'id'>
 
-/** One group as the scribe gives it. */
 export interface GroupInput {
   startIndex: number
   title: string
@@ -91,8 +62,6 @@ const cut = (text: string, max: number): string =>
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
-/** A list of text: each item on one line and cut, empty ones and repeats
- *  (ignoring case) dropped, the list cut to `max`. */
 function texts(raw: unknown, key: string, max: number, itemMax: number): string[] {
   if (!Array.isArray(raw)) bad(`${key} is a list of text`)
   const seen = new Set<string>()
@@ -107,7 +76,6 @@ function texts(raw: unknown, key: string, max: number, itemMax: number): string[
   return out.slice(0, max)
 }
 
-/** A title of at most 8 words and 60 characters. */
 function scribeTitle(raw: unknown): string {
   if (typeof raw !== 'string') bad('a group’s title is text')
   const words = oneLine(raw).split(' ').filter(Boolean)
@@ -156,8 +124,6 @@ function suggestions(raw: unknown): SuggestionInput[] {
   })
 }
 
-/** The group the scribe sent, read from its JSON: every field typed and
- *  bounded, a field a group does not have refused. */
 export function parseGroup(json: string): GroupInput {
   let raw: unknown
   try {
@@ -190,7 +156,6 @@ export function parseGroup(json: string): GroupInput {
   return out
 }
 
-/** A group over `lines` with nothing written yet. */
 function blank(lines: readonly number[], open: boolean): Topic {
   return {
     id: `t${lines[0]}`,
@@ -207,8 +172,6 @@ function blank(lines: readonly number[], open: boolean): Topic {
   }
 }
 
-/** Every group's id, start and end from its lines, each end no later than
- *  the next group's start. */
 function timed(topics: readonly Topic[], segments: readonly Segment[]): Topic[] {
   const at = new Map(segments.map((s) => [s.i, s]))
   const out = topics.map((t) => ({
@@ -223,9 +186,6 @@ function timed(topics: readonly Topic[], segments: readonly Segment[]): Topic[] 
   return out
 }
 
-/** The groups with every line newer than any group's joining the open one
- *  (the last, when none is open): new lines belong to what is being talked
- *  about now. The meeting's first line starts its first group. */
 export function extendTopics(topics: readonly Topic[], segments: readonly Segment[]): Topic[] {
   if (segments.length === 0) return [...topics]
   if (topics.length === 0)
@@ -249,27 +209,20 @@ export function extendTopics(topics: readonly Topic[], segments: readonly Segmen
   )
 }
 
-/** The groups with none open: the meeting stopped. One closed unwritten is
- *  stale, for the scribe's final pass to write. */
 export function closeTopics(topics: readonly Topic[]): Topic[] {
   return topics.map((t) =>
     t.open ? { ...t, open: false, ...(t.summary.length === 0 ? { stale: true } : {}) } : t,
   )
 }
 
-/** The index of the group holding line `i`. */
 const holding = (topics: readonly Topic[], i: number): number =>
   topics.findIndex((t) => t.lines.includes(i))
 
-/** Same suggestion: same kind, and the same title or a line in common. */
 const sameSuggestion = (a: SuggestionInput, b: Suggestion): boolean =>
   a.kind === b.kind &&
   (a.title.toLowerCase() === b.title.toLowerCase() ||
     a.segments.some((i) => b.segments.includes(i)))
 
-/** The scribe's suggestions for a group, each keeping the id of the one it
- *  rewrites, a new one numbered past every id in the meeting; and every
- *  suggestion a person sent (`sent`) that the scribe left out, kept. */
 function suggestionsFor(
   given: readonly SuggestionInput[],
   old: readonly Suggestion[],
@@ -290,23 +243,12 @@ function suggestionsFor(
   return [...out, ...left.filter((o) => sent.has(o.id))]
 }
 
-/** What `applyGroup` did: the groups after, the one written, and the fields
- *  of it a person edited, which the scribe's write left as they were. */
 export interface GroupResult {
   topics: Topic[]
   topic: Topic
   kept: TopicField[]
 }
 
-/**
- * The scribe's group written into `topics`. Its `startIndex` is a line the
- * scribe was sent (up to `cursor`): the first line of a group writes that
- * group; a line inside the open group starts a new open group there, the one
- * before closing (stale if it was never written); a line inside a closed
- * group is refused. A suggestion cites lines of this group or an earlier one.
- * `sent` are the ids of suggestions a person sent: kept if the scribe drops
- * them.
- */
 export function applyGroup(
   topics: readonly Topic[],
   segments: readonly Segment[],
@@ -385,17 +327,12 @@ export function applyGroup(
     if (input.people.length === 0) delete written.people
     else written.people = input.people
   }
-  // Written as it stands: a closed group the scribe wrote is current.
   if (!written.open) delete written.stale
   list.splice(k, 1, written)
   list = timed(list, segments)
   return { topics: list, topic: list[k]!, kept }
 }
 
-/** The groups with a new one starting at line `i`, a person's split. Both
- *  halves are stale: the scribe writes them again. The new one takes the
- *  suggestions that cite a line from `i` on, and stays open if the split one
- *  was. */
 export function splitTopic(
   topics: readonly Topic[],
   segments: readonly Segment[],
@@ -430,9 +367,6 @@ export function splitTopic(
 
 const union = (a: readonly string[], b: readonly string[]): string[] => [...new Set([...a, ...b])]
 
-/** The groups with `id` joined to the one before it, a person's merge: one
- *  group with both's lines, words and suggestions, stale unless open, the
- *  earlier one's title kept. */
 export function mergeTopic(
   topics: readonly Topic[],
   segments: readonly Segment[],
@@ -463,17 +397,12 @@ export function mergeTopic(
   }
   if (b.open) delete merged.stale
   else merged.stale = true
-  // Groups joined to the later one are joined to the merged one now.
   const rest = topics.map((t) => (t.joinedTo === b.id ? { ...t, joinedTo: a.id } : t))
   return tidyJoins(timed([...rest.slice(0, k - 1), merged, ...rest.slice(k + 1)], segments))
 }
 
-/** The set a group is in, by its head's id. */
 const setOf = (t: Topic): string => t.joinedTo ?? t.id
 
-/** A person joins group `id`, and any it was joined with, to the set of
- *  `into`: one topic from then on, headed by the earliest. The open group
- *  cannot be joined while it is still being written. */
 export function joinTopic(topics: readonly Topic[], id: string, into: string): Topic[] {
   const tidy = tidyJoins(topics)
   const a = tidy.find((t) => t.id === id)
@@ -491,7 +420,6 @@ export function joinTopic(topics: readonly Topic[], id: string, into: string): T
   )
 }
 
-/** A person separates a joined topic: each of its groups its own again. */
 export function separateTopic(topics: readonly Topic[], id: string): Topic[] {
   const tidy = tidyJoins(topics)
   const t = tidy.find((x) => x.id === id)
@@ -504,10 +432,8 @@ export function separateTopic(topics: readonly Topic[], id: string): Topic[] {
   })
 }
 
-/** What a person may change of a group. */
 export type TopicPatch = Partial<Pick<Topic, TopicField>>
 
-/** A person's patch, checked: the fields a group has, typed and bounded. */
 export function topicPatchParam(raw: unknown): TopicPatch {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new CapabilityError('BAD_REQUEST', 'patch is an object')
@@ -547,7 +473,6 @@ export function topicPatchParam(raw: unknown): TopicPatch {
   return out
 }
 
-/** The group with a person's edits, which are theirs from now on. */
 export function editTopic(topic: Topic, patch: TopicPatch, now: number): Topic {
   const fields = Object.keys(patch) as TopicField[]
   if (fields.length === 0) return topic

@@ -1,10 +1,3 @@
-/**
- * A vault file's bytes for a viewer: read over IPC (`files.read`, the PDF
- * viewer's route, since a renderer `fetch` of `holi-vault://` fails on CORS),
- * read again on Retry, and read again when the file changes on disk under the
- * open tab (a pull, another tool). This plugin never writes, so every change
- * the snapshot reports is a foreign one.
- */
 import { useAtomValue } from 'jotai'
 import { useEffect, useState } from 'react'
 import { activeRemoteAtom, snapshotAtom, trpc } from '@/plugin-api'
@@ -26,8 +19,6 @@ export function useFileBytes(path: string): FileBytes {
     setResult((now) => (now.state === 'ready' ? now : { state: 'loading' }))
     trpc.files.read.query({ remote, path }).then(
       (bytes) => {
-        // tRPC types a `Uint8Array` output as a JSON stand-in; structured
-        // clone delivered the real thing (see `files.read`).
         if (!cancelled)
           setResult((now) => ({
             state: 'ready',
@@ -47,7 +38,6 @@ export function useFileBytes(path: string): FileBytes {
     return () => {
       cancelled = true
     }
-    // `updatedAt` is the trigger: a new mtime is a new version of the file.
   }, [remote, path, attempt, updatedAt])
 
   return result

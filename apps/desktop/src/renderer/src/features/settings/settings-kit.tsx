@@ -1,11 +1,3 @@
-/**
- * The settings pages' vocabulary, after ReUI's profile-9 block but laid into
- * the view rather than on cards: a section with a title and one line under
- * it, rows of label and muted explanation on the left with the control on the
- * right, hairlines between them, and a footer only where an edit waits for
- * Save. Nothing paints a fill, so the window's surface shows through. Every section is built from these and nothing else, so the
- * pages cannot drift apart.
- */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { VAULT_SETTINGS, type VaultSettingKey } from '@holi/shared'
 import { SettingOrigin } from './setting-origin'
@@ -30,7 +22,6 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
-/** A row's two columns: what it is about, then its control. */
 const ROW_COLUMNS = {
   '--settings-row-columns': 'minmax(0,clamp(15.5rem,43%,17.8rem)) minmax(0,1fr)',
 } as CSSProperties
@@ -44,10 +35,8 @@ export function SettingsGroup({
 }: {
   title: string
   description?: ReactNode
-  /** Beside the title: a link out, or the card's one action. */
   action?: ReactNode
   children: ReactNode
-  /** Cancel and Save, for a card whose edits wait to be saved. */
   footer?: ReactNode
 }) {
   return (
@@ -80,11 +69,9 @@ export function SettingsFieldRow({
   flag?: string
   title: ReactNode
   description?: ReactNode
-  /** The control's id, when it is one control a label can name. */
   htmlFor?: string
   children?: ReactNode
   titleAddon?: ReactNode
-  /** What the row is about, on the onboarding's tile (`pluginMark`). */
   mark?: ReactNode
   align?: 'center' | 'start'
 }) {
@@ -127,7 +114,6 @@ export function SettingsFieldRow({
   )
 }
 
-/** A card's body while what it shows is still being read. */
 export function SettingsRowsLoading({ rows = 2, label }: { rows?: number; label: string }) {
   return (
     <div role="status" aria-label={label} className="flex flex-col">
@@ -150,8 +136,6 @@ export type Choice<TValue extends string> = {
   icon?: ReactNode
 }
 
-/** A pick-one setting's row as `VAULT_SETTINGS` declares it: its label,
- *  explanation and options, so the row restates none of them. */
 export function choiceSetting<TValue extends string>(
   key: VaultSettingKey,
 ): { title: string; description: string; choices: readonly Choice<TValue>[] } {
@@ -164,7 +148,6 @@ export function choiceSetting<TValue extends string>(
   }
 }
 
-/** Pick one of a few, all visible: Theme, Transparency, the notes' font. */
 export function Segmented<TValue extends string>({
   label,
   value,
@@ -180,7 +163,6 @@ export function Segmented<TValue extends string>({
     <ToggleGroup
       type="single"
       value={value}
-      // A value is always chosen, so pressing the chosen one changes nothing.
       onValueChange={(next) => next && onChange(next as TValue)}
       variant="outline"
       spacing={0}
@@ -197,7 +179,6 @@ export function Segmented<TValue extends string>({
   )
 }
 
-/** Pick one of a list too long to lay out: a Select at the row's end. */
 export function OptionSelect<TValue extends string>({
   id,
   label,

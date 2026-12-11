@@ -1,8 +1,3 @@
-/**
- * The real Silero model on onnxruntime-web, under plain Node: it hears a
- * synthetic voice and not the noise around it, and a chunk built from both
- * uploads only the voice.
- */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -19,8 +14,6 @@ const rand = () => {
   return seed / 2 ** 32
 }
 
-/** Formant synthesis: a glottal pulse train with a moving pitch through three
- *  vowel resonators, a syllable every 220 ms. Silero takes it for a voice. */
 function voice(seconds: number): Float32Array {
   const vowels = [
     [730, 1090, 2440],
@@ -57,7 +50,6 @@ function voice(seconds: number): Float32Array {
   return out.map((v) => (v / peak) * 0.3)
 }
 
-/** White noise at about -45 dBFS. */
 const noise = (seconds: number) =>
   Float32Array.from({ length: seconds * RATE }, () => (rand() - 0.5) * 0.02)
 

@@ -1,27 +1,3 @@
-/**
- * Fenced sessions: a session Holi runs (`pty-sessions.ts`) in a scratch
- * folder of its own rather than the vault, for a provider with `fenced` and
- * no supervisor (Codex). docs/features/agent-sessions.md, Fenced sessions.
- *
- * It is an ordinary session in the one list, in its terminal, where the
- * person watches it, answers its approvals and adds to it. What fences it is
- * the folder: `<userData>/agent-scratch/<vault-key>/fenced/<id>/`, the files
- * it reads copied in at their vault paths, its writes sandboxed there by
- * the agent's own rules.
- * As each turn ends, and once more when its process exits, what it wrote
- * inside its write scope is copied back by the jobs' own copy
- * (`jobs.ts`, `copyBack`: the vault's shared content only, no symlink
- * followed, `app.yaml` last, nothing past the caps). A new folder it makes
- * (`folder/**`) must not be in the vault when it starts, and is never
- * written over: a copy into one that holds anything this session did not
- * write there is refused (`jobs.ts`). Beside the folder is the agent's own
- * state folder (`<id>.agent/`, its own Codex home), outside what it may
- * write; once the process exits the provider takes back what it keeps of
- * the person's there (`AgentProvider.release`). Both go when the process
- * exits, and every folder when the agent leaves the vault.
- *
- * NOTE: no `electron` import, so this loads under vitest.
- */
 import { randomBytes } from 'node:crypto'
 import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -45,20 +21,15 @@ import type { PresentationLease } from './terminals'
 
 export interface FencedSessionsDeps {
   vault: VaultRef
-  /** This vault's private scratch root from `agentScratchRoots`. */
   scratchRoot: string
   own: Pick<PtySessions, 'start' | 'discard'>
   copyBack: Jobs['copyBack']
   log?: (msg: string) => void
-  /** Revokes admission synchronously when this vault activation is invalidated. */
   activationSignal?: AbortSignal
-  /** POSIX registry already recovered for this scratch root, before admission. */
   ownership?: ActivationOwnership
 }
 
 export interface FencedSessions {
-  /** A session of `provider` whose first turn is `prompt` (after `system`:
-   *  the agent has no system prompt of Holi's), fenced to `scope`. */
   start(
     args: Geometry & {
       provider: AgentProvider
@@ -69,11 +40,7 @@ export interface FencedSessions {
     },
     lease: PresentationLease,
   ): Promise<StartResult>
-  /** The vault is being left: a start under way opens no session, and
-   *  once this resolves every session it opened is one `PtySessions.leave`
-   *  ends. Called before that. */
   closing(): Promise<void>
-  /** Wait for the copies under way, then delete every folder. */
   leave(): Promise<void>
 }
 
@@ -93,8 +60,6 @@ export function createFencedSessions(deps: FencedSessionsDeps): FencedSessions {
   const cancellations = new Set<AbortController>()
   const drainErrors = new Set<unknown>()
   let retirement: Promise<void> | undefined
-  // POSIX recovery inspects its scope before creating owners. Without recovery
-  // authority, retain unknown scratch on every platform instead of sweeping it.
   const swept = (async () => {
     if (!deps.ownership && scratchEntries(deps.scratchRoot).length !== 0)
       throw new Error(`Retaining unlinked fenced scratch: ${deps.scratchRoot}`)
@@ -104,7 +69,6 @@ export function createFencedSessions(deps: FencedSessionsDeps): FencedSessions {
   })
   void swept.catch(() => {})
 
-  /** Bumped as the vault is left: a start that began before sees it. */
   let generation = 0
   let closing = deps.activationSignal?.aborted === true
   const starting = new Set<Promise<StartResult>>()
@@ -141,8 +105,6 @@ export function createFencedSessions(deps: FencedSessionsDeps): FencedSessions {
     const id = randomBytes(6).toString('hex')
     const dir = join(deps.scratchRoot, id)
     const state = join(deps.scratchRoot, `${id}.agent`)
-    // Link before even creating the scratch. A crash in staging is an
-    // unknown intent until it has an explicit refusal or physical proof.
     const ownership = deps.ownership?.allocate('fenced', id)
     let firstFailure: { error: unknown } | undefined
     const recordFailure = (error: unknown): unknown => {
@@ -193,9 +155,6 @@ export function createFencedSessions(deps: FencedSessionsDeps): FencedSessions {
       recordFailure(err)
       throw err
     }
-    // What it was given and what it wrote, each written again only while
-    // the vault still holds it, and what it wrote into new folders, which
-    // no copy writes over otherwise.
     const made: Made = new Map()
     let unread: string | null
     try {
@@ -214,8 +173,6 @@ export function createFencedSessions(deps: FencedSessionsDeps): FencedSessions {
       return { ok: false, message: unread }
     }
 
-    // One copy at a time: a turn's end and the exit never overlap.
-    // How it went goes on the session's row, where its caller reads it.
     let chain: Promise<unknown> = Promise.resolve()
     const copy = (deadline?: AbortSignal): Promise<FenceCopy> => {
       const next = chain.then(async (): Promise<FenceCopy> => {
@@ -234,7 +191,6 @@ export function createFencedSessions(deps: FencedSessionsDeps): FencedSessions {
           return leftOut === undefined ? {} : { leftOut }
         } catch (err) {
           deadline?.throwIfAborted()
-          // Ordinary cancellation only succeeds after rollback and cleanup.
           if (err instanceof CopyBackCancelled) return {}
           log(`${name}: ${String(err)}`)
           throw recordFailure(err)
@@ -310,8 +266,6 @@ export function createFencedSessions(deps: FencedSessionsDeps): FencedSessions {
                   if (signal?.aborted) abort()
                   else signal?.addEventListener('abort', abort, { once: true })
                 })
-                // Join the PTY's callback deadline, not a new timer. A timed-out
-                // provider may still resolve; the work above must not retire it.
                 const finalizer = Promise.race([work, cancelled]).finally(() => {
                   if (abort !== undefined) signal?.removeEventListener('abort', abort)
                 })
@@ -356,15 +310,11 @@ export function createFencedSessions(deps: FencedSessionsDeps): FencedSessions {
           throw error
         }
       } else if (startFailure !== undefined || started.cleanupUnconfirmed) {
-        // A throw can happen after the terminal opened. Without authority
-        // to verify cleanup, never drop this source or permit replacement.
         const error = startFailure ? startFailure.error : new Error(started.message)
         failedStarts.set(id, error)
         recordFailure(error)
         throw error
       }
-      // A structured refusal without pending cleanup comes from before
-      // native entry. A returned cleanup receipt still has to be joined.
       await discard(launchCleanup === undefined)
       failedStarts.delete(id)
       if (startFailure !== undefined) throw startFailure.error
@@ -415,8 +365,6 @@ export function createFencedSessions(deps: FencedSessionsDeps): FencedSessions {
       if (retirement === undefined) {
         const work = rm(deps.scratchRoot, { recursive: true, force: true })
         retirement = work
-        // A timeout never releases ownership. Only a settled failure may
-        // retry; a completed retirement must not delete a replacement root.
         void work.catch(() => {
           if (retirement === work) retirement = undefined
         })

@@ -19,7 +19,6 @@ it('keeps live sessions and persisted turn records independent of the history sw
   )
   await enter(A)
 
-  // History controls browsing, not the active session or turn-record APIs.
   const sessions = await call(A, 'agent.sessions')
   expect(sessions).toEqual([expect.objectContaining({ id: 'abc12345', state: 'idle' })])
   expect(await call(A, 'agent.history')).toEqual([])

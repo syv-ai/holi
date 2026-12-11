@@ -1,8 +1,3 @@
-/**
- * What you do to the vault's assistant: the agents list, a session's
- * window, starting one, sending an ask. Store-level: nothing here renders,
- * because none of it belongs to a component.
- */
 import { createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
@@ -57,7 +52,6 @@ const send = vi.fn()
 const stop = vi.fn()
 const duplicate = vi.fn()
 const detach = vi.fn()
-/** The vault's opening lists, which these tests never answer. */
 const pending = () => new Promise<never>(() => {})
 const deferred = <T>() => {
   let resolve!: (value: T) => void
@@ -92,7 +86,6 @@ beforeEach(() => {
   duplicate.mockResolvedValue({ ok: true, sessionId: 'copy0000', terminalId: 'copied' })
 })
 
-/** A store with whatever sessions and terminals main has pushed. */
 function storeWith(sessions: AgentSession[] = [], terminals: AgentTerminal[] = []) {
   const store = createStore()
   store.set(activeRemoteAtom, 'o/vault')
@@ -101,7 +94,6 @@ function storeWith(sessions: AgentSession[] = [], terminals: AgentTerminal[] = [
   return store
 }
 
-/** The agent tab showing, if the showing tab is one at all. */
 const shown = (store: ReturnType<typeof createStore>): string | null =>
   store.get(activeSurfaceIdAtom('agent'))
 
@@ -550,7 +542,6 @@ test('switching vaults detaches none of the old vault’s terminals', () => {
   const stopVault = agentVault('o/vault', store)
   store.set(openSurfaceAtom, 'agent', 't-a')
 
-  // The strip changes with the vault before the plugin's vault is torn down.
   store.set(activeRemoteAtom, 'o/other')
   stopVault()
 

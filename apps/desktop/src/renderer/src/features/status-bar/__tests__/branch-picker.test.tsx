@@ -1,7 +1,3 @@
-/**
- * The status bar's branch picker (docs/features/status-bar.md): what it lists,
- * what choosing does, the inline name check, and its loading and error states.
- */
 import { Provider, createStore } from 'jotai'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 

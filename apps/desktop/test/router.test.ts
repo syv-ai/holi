@@ -44,17 +44,11 @@ describe('pasted Holi links', () => {
 })
 
 describe('settings', () => {
-  // Reachability, not resolution: the resolver is tested on strings in
-  // `@holi/shared` and on disk in `vault-settings.test.ts`. What only this rig
-  // can prove is that the procedure is wired into the root router and answers
-  // over a real vault — a missing registration typechecks fine on the main side
-  // and fails at the first call.
   it('answers with the seeded vault’s settings', async () => {
     const { caller } = await rig()
     const settings = await caller.settings.read({ remote: REMOTE })
     expect(settings.editorFont).toBe(VAULT_SETTING_DEFAULTS.editorFont)
     expect(settings.dailyNotes).toBe(true)
-    // The seed writes a hooks block.
     expect(settings.hooks).toEqual({
       relink: true,
       'normalize-md': true,
@@ -91,7 +85,6 @@ describe('settings', () => {
       remote: REMOTE,
       committedJson: JSON.stringify({ dailyNotes: false }),
     })
-    // The hook transforms are seeded; a write about daily notes must not drop them.
     expect((await caller.settings.read({ remote: REMOTE })).hooks).toEqual({
       relink: true,
       'normalize-md': true,
@@ -122,7 +115,6 @@ describe('settings', () => {
       committedJson: JSON.stringify({ editorFont: 'comic' }),
     })
     expect(result.warnings.length).toBeGreaterThan(0)
-    // The vault still opens the way it did before.
     expect((await caller.settings.read({ remote: REMOTE })).editorFont).toBe(
       VAULT_SETTING_DEFAULTS.editorFont,
     )
@@ -177,8 +169,6 @@ describe('vaults', () => {
   it('open returns the vault contents and stamps lastOpenedAt', async () => {
     const { caller, registry } = await rig({ 'a.md': '# A\n' })
     const snap = await caller.vaults.open({ remote: REMOTE })
-    // A real vault also carries its seeded files, so this asserts the
-    // note is there rather than that nothing else is.
     expect(snap.docs.map((d) => d.path)).toContain('a.md')
     expect((await registry.list())[0]!.lastOpenedAt).toBe('2026-07-21T12:00:00Z')
   })
@@ -191,11 +181,6 @@ describe('vaults', () => {
     )
   })
 
-  /**
-   * An open seeds what a vault must have, but never a skill or hook
-   * script: those are the vault's after creation, and a newer version arrives
-   * only through `holi skills update`.
-   */
   it('open leaves a hook script the vault deleted deleted', async () => {
     const { caller, root } = await rig({ 'a.md': '# A\n' })
     const gate = join(root, '.claude/hooks/google-send-gate.mjs')
@@ -209,7 +194,6 @@ describe('vaults', () => {
   it('open wires the send gate into a settings.json that predates it', async () => {
     const { caller, root } = await rig({ 'a.md': '# A\n' })
     const settings = join(root, '.claude/settings.json')
-    // Exactly what a vault seeded before the send gate looks like.
     await writeFile(
       settings,
       JSON.stringify({
@@ -362,13 +346,10 @@ describe('vaults', () => {
     const { caller, root } = await rig({ 'a.md': '# A\n' })
     await caller.vaults.remove({ remote: REMOTE })
     expect(await caller.vaults.list()).toEqual([])
-    // unpublished work must never be a casualty of forgetting a vault
     await expect(readFile(join(root, 'a.md'), 'utf8')).resolves.toBe('# A\n')
   })
 
   it('unpushed is advisory: a clone whose git status cannot be read is omitted, not fatal', async () => {
-    // The rig's clone is a plain dir, not a git repo, so `status()` throws. The
-    // summary must swallow that and report nothing rather than breaking sign-out.
     const { caller } = await rig({ 'a.md': '# A\n' })
     await expect(caller.vaults.unpushed()).resolves.toEqual([])
   })
@@ -376,8 +357,6 @@ describe('vaults', () => {
   it('deleteClones trashes every clone (recoverable) and clears the registry', async () => {
     const { caller, root, trashItem } = await rig({ 'a.md': '# A\n' })
     await caller.vaults.deleteClones()
-    // Recoverable delete: the clone went to the OS trash, not an rm — so the
-    // private vault, or one deleted by mistake, can be restored and re-ingested.
     expect(trashItem).toHaveBeenCalledWith(root)
     expect(await caller.vaults.list()).toEqual([])
   })
@@ -417,14 +396,11 @@ describe('vaults', () => {
     const { caller, trashItem } = await rig({ 'a.md': '# A\n' })
     trashItem.mockRejectedValueOnce(new Error('trash unavailable'))
     await caller.vaults.deleteClones()
-    // Best-effort: a clone still on disk stays in the registry, not stranded.
     expect((await caller.vaults.list()).map((v) => v.remote)).toEqual([REMOTE])
   })
 })
 
 describe('files', () => {
-  /** Bytes with a PDF header and a NUL in the middle, so a utf8 round trip
-   *  would visibly corrupt them. */
   const PDF = new Uint8Array([
     0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x00, 0xff, 0x7e,
   ])
@@ -435,7 +411,6 @@ describe('files', () => {
     const bytes = await caller.files.read({ remote: REMOTE, path: 'case.pdf' })
     expect(bytes).toBeInstanceOf(Uint8Array)
     expect(Array.from(bytes)).toEqual(Array.from(PDF))
-    // A pooled Buffer view would drag its 8 KB pool across the seam.
     expect(bytes.byteOffset).toBe(0)
     expect(bytes.buffer.byteLength).toBe(PDF.byteLength)
   })
@@ -473,7 +448,6 @@ describe('files', () => {
     expect(Array.from(await readFile(join(root, 'case.pdf')))).toEqual(Array.from(next))
     const { stat } = await import('node:fs/promises')
     expect(updatedAt).toBe((await stat(join(root, 'case.pdf'))).mtime.toISOString())
-    // The write is a vaultMutation: the very next snapshot read already carries it.
     const snap = await caller.vaults.snapshot({ remote: REMOTE })
     expect(snap.files.find((f) => f.path === 'case.pdf')?.updatedAt).toBe(updatedAt)
   })
@@ -627,8 +601,6 @@ describe('notes', () => {
   })
 
   it("waits for an app's write to the same note before saving", async () => {
-    // An app's `docs.write` checks the text it read and writes under the
-    // file's lock; a save landing between the two would be written over.
     const { caller, root } = await rig({ 'a.md': '# A\n' })
     let release!: () => void
     const held = withFileLock((await exactPath(root, 'a.md'))!, async () => {
@@ -649,24 +621,11 @@ describe('notes', () => {
     expect(await readFile(join(root, 'projects/q2/new.md'), 'utf8')).toBe('hi')
   })
 
-  /**
-   * The write-then-read contract, and the whole of the "new note does nothing"
-   * bug. The renderer creates a note and immediately re-reads the snapshot to
-   * find it; `vaults.snapshot` answers from `ActiveVault`'s cache, which used to
-   * be refreshed only by the filesystem watcher — and chokidar drops `add`
-   * events on macOS (see watcher.ts), so the note stayed invisible until the
-   * 30-second heal tick. Creating it again then failed with "already exists" for
-   * a file the user could not see.
-   *
-   * The watcher is deliberately still a hint here: these assertions run well
-   * inside its debounce, so only an explicit refresh can make them pass.
-   */
   it('makes a created note visible to the very next snapshot read', async () => {
     const { caller } = await rig({ 'a.md': '# A\n' })
     await caller.vaults.open({ remote: REMOTE })
     await caller.notes.create({ remote: REMOTE, path: 'fresh.md', text: '# Fresh\n' })
     const snap = await caller.vaults.snapshot({ remote: REMOTE })
-    // Containment, not equality: a real vault also carries its seeded files.
     expect(snap.docs.map((d) => d.path)).toEqual(expect.arrayContaining(['a.md', 'fresh.md']))
   })
 
@@ -779,8 +738,6 @@ describe('notes', () => {
   })
 
   it('move carries a moved folder whole and leaves nothing behind', async () => {
-    // The document moves never list a `.gitkeep`, an empty subfolder or an
-    // ignored `node_modules`; they held the source folder on the tree.
     const { caller, root } = await rig({
       'talk.deck/slides.md': 'S',
       'talk.deck/public/.gitkeep': '',
@@ -847,11 +804,6 @@ describe('notes', () => {
   })
 
   it('deleteMany lets no writer that checks one deleted file bring back another', async () => {
-    // A recording meeting writes its minutes only while its transcript is
-    // there. Someone holds the transcript while the delete starts; the writer
-    // then queues on the minutes. A delete that let go of the minutes before
-    // taking the transcript would let the writer find the transcript and
-    // bring the minutes back.
     const { caller, root } = await rig({ 'm/minutes.md': 'minutes', 'm/transcript.md': 'mine' })
     const key = async (rel: string) => (await exactPath(root, rel))!
     let open!: () => void
@@ -873,9 +825,6 @@ describe('notes', () => {
   })
 
   it('deleteMany takes a deleted folder with it, keeping what it never listed', async () => {
-    // A folder's `.gitkeep` and empty subfolders are not documents, so the
-    // delete never listed them; they held the folder on the tree with nothing
-    // left to delete. A local file is not the delete's to take.
     const { caller, root } = await rig({
       'gone/.gitkeep': '',
       'gone/a.md': 'A',
@@ -916,7 +865,6 @@ describe('notes', () => {
 
   it('getOrCreateDaily creates today’s note once, using the local date', async () => {
     const { caller, root } = await rig()
-    // The rig pins today to TODAY = 2026-07-21 → stem 21-07-2026.
     expect(await caller.notes.getOrCreateDaily({ remote: REMOTE })).toEqual({
       path: '21-07-2026.md',
       created: true,
@@ -936,7 +884,6 @@ describe('notes', () => {
   })
 })
 
-/** `tasks.create`, the capability the board calls at the UI door. */
 async function createTask(
   caller: Awaited<ReturnType<typeof rig>>['caller'],
   { remote, ...params }: { remote: string } & Record<string, unknown>,
@@ -948,7 +895,6 @@ async function createTask(
   })) as { path: string }
 }
 
-/** One of the board's own `tasks.*` capabilities, at the UI door. */
 async function tasksCall(
   caller: Awaited<ReturnType<typeof rig>>['caller'],
   verb: 'update' | 'move' | 'delete',
@@ -984,16 +930,12 @@ describe('tasks', () => {
   })
 
   it('suffixes a colliding slug rather than refusing or clobbering', async () => {
-    // Two tasks can honestly share a title, and a board quick-add that errors on
-    // a repeated title reads as a bug.
     const { caller } = await rig({
       'task.call-the-vendor.md': '---\ntitle: Call the vendor\n---\n',
     })
     const shared = { remote: REMOTE, title: 'Call the vendor', shared: true }
     expect((await createTask(caller, shared)).path).toBe('task.call-the-vendor-2.md')
     expect((await createTask(caller, shared)).path).toBe('task.call-the-vendor-3.md')
-    // The private twin of a taken name is taken too, so either can be renamed
-    // into the other later.
     expect((await createTask(caller, { remote: REMOTE, title: 'Call the vendor' })).path).toBe(
       'task.call-the-vendor-4.local.md',
     )
@@ -1015,9 +957,6 @@ describe('tasks', () => {
       'mine [[ops/task.fix-login.md]]',
     )
 
-    // Making it private leaves the shared note's link at the shared path, which
-    // history holds: teammates never get a link to a file they cannot have.
-    // This machine's own local file follows.
     const unshare = privateTaskPath(share)!
     await caller.notes.rename({ remote: REMOTE, from: share, to: unshare, localLinksOnly: true })
     expect(await tasks()).toEqual(['ops/task.fix-login.local.md'])
@@ -1065,8 +1004,6 @@ describe('tasks.update', () => {
   })
 
   it('carries unknown frontmatter keys through the rewrite', async () => {
-    // A whole-file rewrite is what an edit IS, so anything the parser did not
-    // understand — an old `id`, a key another tool owns — must survive it.
     const { caller, root } = await rig({
       'task.legacy.md': '---\ntitle: Legacy\nstatus: todo\nid: abc\n---\n',
     })
@@ -1121,7 +1058,6 @@ describe('tasks.update', () => {
     })
     expect(standup.status).toBe('next')
     expect(standup.due).toBe('2026-07-27')
-    // A word the vault does not list is kept as it is, open.
     const qa = await tasksCall(caller, 'update', {
       remote: REMOTE,
       path: 'task.ship.md',
@@ -1154,8 +1090,6 @@ describe('tasks.update: done is completion', () => {
   })
 
   it('rolls a recurring task forward instead of persisting done', async () => {
-    // The card's checkbox goes through here, never a bare `status: done` write —
-    // this is the single roll-forward path (features/tasks.md).
     const { caller } = await rig({
       'task.standup.md': [
         '---',
@@ -1176,7 +1110,6 @@ describe('tasks.update: done is completion', () => {
   })
 
   it('catches a stale recurring task up to on-or-after today', async () => {
-    // A decade-stale daily task must not roll to a date still in the past.
     const { caller } = await rig({
       'task.water.md': [
         '---',
@@ -1311,7 +1244,6 @@ describe('tasks.move', () => {
       folder: 'personal',
     })
 
-    // The identity slug is preserved — the basename rides along, not a re-slug of title.
     expect(task.path).toBe('personal/task.fix-login.md')
     expect(task.status).toBe('todo')
     await expect(
@@ -1339,8 +1271,6 @@ describe('tasks.move', () => {
   })
 
   it('diagonal into Done rolls a recurring task forward, not persists done', async () => {
-    // Done routes through the single roll-forward path even on a lane move: the
-    // task advances to its next occurrence and returns to Todo, at the new path.
     const { caller } = await rig({
       'task.standup.md': [
         '---',
@@ -1363,7 +1293,6 @@ describe('tasks.move', () => {
   })
 
   it('lands the card at its aimed rank in the same write as the lane and status', async () => {
-    // A drop lands where the gap opened: the rank rides along with the diagonal.
     const { caller, root } = await rig({ 'task.foo.md': '---\ntitle: Foo\nstatus: todo\n---\n' })
     const task = await tasksCall(caller, 'move', {
       remote: REMOTE,
@@ -1379,11 +1308,8 @@ describe('tasks.move', () => {
   })
 
   it('reads a field change made meanwhile before writing its own', async () => {
-    // The status rides along under the file's lock, as `tasks.update` writes:
-    // a field another writer set while the move waited is kept.
     const { caller, root } = await rig({ 'task.foo.md': '---\ntitle: Foo\nstatus: todo\n---\n' })
     let release!: () => void
-    // Held by its canonical key, as every writer takes it (`lockPath`).
     const held = withFileLock((await exactPath(root, 'task.foo.md'))!, async () => {
       await new Promise<void>((r) => (release = r))
       await writeFile(join(root, 'task.foo.md'), '---\nstatus: todo\ndue: 2026-08-01\n---\n')
@@ -1421,8 +1347,6 @@ describe('tasks.delete', () => {
 })
 
 describe('path safety', () => {
-  // The only thing between an input and the user's filesystem, now that
-  // server-side authorization is gone.
   const escapes = ['../outside.md', '/etc/passwd', 'a/../../b.md']
 
   it('refuses to read outside the vault', async () => {
@@ -1485,8 +1409,6 @@ describe('input validation', () => {
   })
 })
 
-// ─── auth & github ─────────────────────────────────────────────────────────
-
 interface Scripted {
   status?: number
   body: unknown
@@ -1532,7 +1454,6 @@ const seeded = (): StoredAuth => ({
   scopes: ['repo', 'read:user', 'read:org'],
 })
 
-/** A caller wired to a scripted network, and a recording `openExternal`. */
 async function authRig(routes: Record<string, Scripted[]>, seed?: StoredAuth) {
   const base = await mkdtemp(join(tmpdir(), 'holi-auth-'))
   dirs.push(base)
@@ -1615,17 +1536,11 @@ describe('auth', () => {
   })
 
   it('status never returns the token', async () => {
-    // Asserted on the serialized result, not on the type. A type says what we
-    // meant; this says what we shipped, and it is the kind of thing a later
-    // convenience field silently re-adds.
     const { caller } = await authRig({}, seeded())
     expect(JSON.stringify(await caller.auth.status())).not.toContain(TOKEN)
   })
 
   it('status returns exactly three fields', async () => {
-    // accountId is our identity key, not the renderer's, and it is absent.
-    // Asserted on the *keys*: searching the JSON for the id itself would
-    // always hit, because GitHub embeds the account id in the avatar URL.
     const { caller } = await authRig({}, seeded())
     const { viewer } = await caller.auth.status()
     expect(Object.keys(viewer ?? {}).sort()).toEqual(['avatarUrl', 'login', 'name'])
@@ -1640,8 +1555,6 @@ describe('auth', () => {
   })
 
   it('signIn opens the verification uri in the system browser', async () => {
-    // The URI GitHub returned, not a hardcoded one: GitHub is free to change
-    // it, and the code on screen belongs to whatever it says.
     const { caller, openExternal } = await authRig(SIGN_IN)
     await caller.auth.signIn()
     expect(openExternal).toHaveBeenCalledWith('https://github.com/login/device')
@@ -1718,10 +1631,6 @@ describe('github', () => {
   })
 
   it('returns collaborators with the repo visibility', async () => {
-    // A vault silently becoming public is the highest-severity thing that can
-    // happen to it, and the members panel is the only surface that would show
-    // it — so it arrives with the members, not from a second call the UI can
-    // forget to make.
     const { caller } = await authRig(
       {
         [`/repos/${REMOTE}`]: [{ body: ghRepo({ visibility: 'public', private: false }) }],
@@ -1761,23 +1670,18 @@ describe('github', () => {
   })
 
   it('opens the repo collaborator settings page', async () => {
-    // Holi does not implement invitation, it deep-links to the flow
-    // that does.
     const { caller, openExternal } = await authRig({}, seeded())
     await caller.github.openCollaboratorSettings({ remote: REMOTE })
     expect(openExternal).toHaveBeenCalledWith(`https://github.com/${REMOTE}/settings/access`)
   })
 
   it('refuses to open a settings page for a remote that is not owner/repo', async () => {
-    // The value is interpolated into a URL. Validate before, not after.
     const { caller, openExternal } = await authRig({}, seeded())
     await expect(caller.github.openCollaboratorSettings({ remote: '../../evil' })).rejects.toThrow()
     expect(openExternal).not.toHaveBeenCalled()
   })
 
   it('surfaces saml-required with its url', async () => {
-    // "403 Forbidden" sends the user nowhere. The authorization URL is the
-    // whole difference between a dead end and a fix.
     const { caller } = await authRig(
       {
         '/user/repos': [
@@ -1798,8 +1702,6 @@ describe('github', () => {
   })
 
   it('fails clearly when signed out', async () => {
-    // UNAUTHORIZED before a request goes out — not an unauthenticated call
-    // that 401s its way to the same place by accident.
     const { caller } = await authRig({})
     await expect(caller.github.repos()).rejects.toThrow(/not signed in/)
   })
@@ -1847,11 +1749,7 @@ describe('vaults.add', () => {
     await caller.vaults.add({ remote: 'syv-ai/notes', url: origin })
     expect(order).toEqual(['prepare', 'seed'])
 
-    // The repo's own content plus the once-files, because seeding happens on
-    // the way in rather than at some later activation. No skills: this joins a
-    // vault that already exists, and its skills are its own.
     expect(snap.docs.map((d) => d.path).sort()).toEqual([
-      // A new vault is seeded with the memory directory, not a MEMORY.md.
       '.holi/memory/index.md',
       'AGENTS.md',
       'README.md',
@@ -1859,17 +1757,11 @@ describe('vaults.add', () => {
     const entry = (await caller.vaults.list()).find((v) => v.remote === 'syv-ai/notes')
     expect(entry?.path).toBe(join(base, 'Holi', 'syv-ai', 'notes'))
     expect(host.active()?.remote).toBe('syv-ai/notes')
-    // Seeded on the way in, so the `.gitignore` is in place before the first
-    // commit can carry a machine-local file.
     expect(await readFile(join(entry!.path, '.gitignore'), 'utf8')).toContain('*.local.*')
     expect(await readFile(join(entry!.path, 'AGENTS.md'), 'utf8')).toContain('# Agent rules')
   })
 
   it('refuses to adopt a repo that is not a Holi vault, and registers nothing', async () => {
-    // The picker filters to vaults, but a remote can reach this procedure
-    // directly. Adopting seeds the clone, so a plain code repo (no `.holi`
-    // marker) must be refused before the seed can commit `AGENTS.md`/`.claude/`
-    // into it — otherwise the next auto-push corrupts someone's codebase.
     const prepare = vi.fn(async () => {})
     const { caller, base } = await rig({}, undefined, prepare)
     const origin = await makeNonVaultRemote()
@@ -1880,7 +1772,6 @@ describe('vaults.add', () => {
 
     expect((await caller.vaults.list()).map((v) => v.remote)).toEqual([REMOTE])
     expect(prepare).not.toHaveBeenCalled()
-    // The clone made to inspect it is removed, so a refused adopt leaves nothing.
     await expect(
       readFile(join(base, 'Holi', 'syv-ai', 'just-code', 'README.md'), 'utf8'),
     ).rejects.toThrow()
@@ -1919,7 +1810,6 @@ describe('vaults.add', () => {
   })
 
   it('does not register a vault whose clone failed', async () => {
-    // A half-registered vault is one the switcher can never open.
     const { caller } = await rig()
     await expect(
       caller.vaults.add({ remote: 'syv-ai/notes', url: '/nowhere/at/all.git' }),
@@ -1929,7 +1819,6 @@ describe('vaults.add', () => {
 })
 
 describe('vaults large-file actions', () => {
-  /** Adopt a real clone and return its on-disk path. */
   async function adopted() {
     const { caller } = await rig()
     await caller.vaults.add({ remote: 'syv-ai/notes', url: await makeRemote() })
@@ -1952,10 +1841,8 @@ describe('vaults large-file actions', () => {
     await writeFile(join(path, 'sub', 'video[1].mov'), 'x'.repeat(50), 'utf8')
 
     await caller.vaults.keepFileLocal({ remote: 'syv-ai/notes', path: 'video[1].mov' })
-    // No longer dirty (git-ignored locally) but still on disk.
     expect(await plainGit(path, ['status', '--porcelain', '--', 'video[1].mov'])).toBe('')
     await expect(readFile(join(path, 'video[1].mov'), 'utf8')).resolves.toHaveLength(50)
-    // That one file, not a pattern: the same name in another folder still syncs.
     expect(await plainGit(path, ['status', '--porcelain', '-uall'])).toContain('sub/')
   })
 })
@@ -1979,15 +1866,9 @@ describe('vaults.create', () => {
     const snap = await caller.vaults.create({ name: 'fresh', owner: 'syv-ai', url: origin })
 
     expect(session.api.createRepo).toHaveBeenCalledWith({ name: 'fresh', owner: 'syv-ai' })
-    // The new repo is stamped a vault, so it reads as one and passes the guard.
     expect(markVault).toHaveBeenCalledWith('syv-ai/fresh')
     expect(snap.docs.map((d) => d.path).sort()).toContain('AGENTS.md')
-    // The README is written from this vault's own answer, in the first commit.
     expect(snap.docs.map((d) => d.path)).toContain('README.md')
-    // Seeded, committed AND pushed, so the vault exists for everyone else.
-    // The push is automatic (open-drain + the explicit kick in vaults.create),
-    // and can land a moment after create() returns — so poll origin/main rather
-    // than assuming it is there the instant the mutation resolves.
     const dest = join(base, 'Holi', 'syv-ai', 'fresh')
     expect(await plainGit(dest, ['status', '--porcelain'])).toBe('')
     let pushed = false
@@ -2000,11 +1881,6 @@ describe('vaults.create', () => {
   })
 
   it('creates under the personal account via /user/repos, not the org endpoint', async () => {
-    // Regression: the owner picker defaults to the signed-in user, but GitHub
-    // has no "create under another user" — only `/user/repos` (no owner) or
-    // `/orgs/{org}/repos`. Passing the viewer's own login as `owner` used to hit
-    // the org endpoint and 404. The router must collapse a self-owner to
-    // undefined so a personal-account vault can be created at all.
     const { caller, session } = await rig({}, seeded())
     const origin = await makeRemote()
     vi.spyOn(session.api, 'createRepo').mockResolvedValue({
@@ -2032,8 +1908,6 @@ describe('sync', () => {
     expect(host.active()).not.toBeNull()
 
     const state = await caller.sync.state()
-    // A freshly added vault settles at up-to-date (or, briefly, pulling on the
-    // open fetch, or ahead while an open-time commit waits for its push).
     expect(['up-to-date', 'pulling', 'unsynced']).toContain(state.kind)
     expect(base).toBeTruthy()
   })
@@ -2043,7 +1917,6 @@ describe('sync', () => {
     await caller.vaults.add({ remote: 'syv-ai/notes', url: await makeRemote() })
     const dest = join(base, 'Holi', 'syv-ai', 'notes')
 
-    // Commit the seed first, so the next commit is about the note alone.
     await caller.sync.commitNow()
 
     await caller.notes.create({ remote: 'syv-ai/notes', path: 'fresh.md', text: '# Fresh\n' })
@@ -2069,16 +1942,11 @@ describe('sync', () => {
   })
 
   it('pushNow leaves a conflicting divergence in the conflict state, pushing nothing', async () => {
-    // A non-fast-forward push recovers by pulling; a real conflict routes
-    // to the reconcile path, and the user's work stays local and intact.
     const { caller, base } = await rig()
     const origin = await makeRemote()
     await caller.vaults.add({ remote: 'syv-ai/notes', url: origin })
     const dest = join(base, 'Holi', 'syv-ai', 'notes')
 
-    // Push is automatic now, so the vault's seed reaches origin on its own — wait
-    // until it has (nothing left ahead) before the teammate branches, or the
-    // seed's push races the teammate's and one of them is rejected non-ff.
     await caller.sync.commitNow()
     await caller.sync.pushNow()
     for (let i = 0; i < 200; i++) {
@@ -2112,8 +1980,6 @@ describe('sync', () => {
 })
 
 describe('history', () => {
-  // rig() makes a plain dir; version history needs real git material, so init a
-  // repo and land two commits on note.md (v1 = "write", v2 = "Update") first.
   async function withHistory() {
     const rigged = await rig({ 'note.md': 'v1\n' })
     const { root, caller } = rigged
@@ -2191,7 +2057,7 @@ describe('history', () => {
 
   it('lists the files a commit changed', async () => {
     const { caller } = await withHistory()
-    const top = (await caller.history.log())[0]! // 'Update note.md'
+    const top = (await caller.history.log())[0]!
     expect(await caller.history.changed({ sha: top.sha })).toEqual(['note.md'])
   })
 
@@ -2249,8 +2115,6 @@ describe('cap.run', () => {
 })
 
 describe('comments', () => {
-  // Only `holi comments` marks a comment as the agent's. What the panel sends
-  // is the person's own, whoever's agent is running beside it.
   it('signs what the panel writes as the person, never as their agent', async () => {
     const { caller, root } = await rig({ 'a.md': 'One passage here.\n' }, seeded())
     await caller.vaults.open({ remote: REMOTE })

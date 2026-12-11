@@ -1,4 +1,3 @@
-/** Members: who can see the vault. */
 import { useAtomValue } from 'jotai'
 import { useCallback, useEffect, useState } from 'react'
 import { type Collaborator } from '@holi/shared'
@@ -31,8 +30,6 @@ export function MembersPage() {
         ({ visibility, collaborators }) =>
           live && setState({ kind: 'ready', visibility, collaborators }),
       )
-      // Ordinary (offline, not on GitHub, a token without the scope): say so
-      // rather than show an empty list, which would read as "nobody else".
       .catch(
         (error: unknown) =>
           live &&

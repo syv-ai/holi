@@ -1,12 +1,3 @@
-/**
- * The colour swatch, restyled.
- *
- * `@replit/codemirror-css-color-picker` paints `outline: 1px solid #eee` on its
- * wrapper, which is a bright ring on a near-black editor. The fix is precedence
- * — `EditorView.theme` over the extension's `baseTheme` — and precedence is
- * exactly the kind of thing that looks right in the source and is wrong on
- * screen, so it is pinned here rather than eyeballed.
- */
 import { render } from '@/test/render'
 import { useEffect, useRef } from 'react'
 import { expect, test } from 'vitest'
@@ -22,9 +13,6 @@ function mount(doc: string): EditorView {
     const host = useRef<HTMLDivElement | null>(null)
     useEffect(() => {
       const state = EditorState.create({ doc, extensions: plainTextExtensions(THEME_FILE) })
-      // The swatch plugin rebuilds on document/viewport changes, not a late
-      // parser-only update. Start this look fixture with fully parsed CSS so
-      // its constructor sees the colour even if initial parsing yielded.
       expect(ensureSyntaxTree(state, state.doc.length)).not.toBeNull()
       view = new EditorView({
         state: state.update({}).state,
@@ -45,12 +33,6 @@ test('a hex in a CSS file gets the published swatch', () => {
 })
 
 test('the swatch carries no outline of its own', () => {
-  // **The emitted RULE, not a computed style.** jsdom does not resolve the
-  // stylesheet CodeMirror injects at runtime, so `getComputedStyle` reports ''
-  // whatever either extension says — a test on that would pass with the
-  // override deleted. What can be checked here is that our rule is emitted at
-  // all; that `EditorView.theme` outranks the extension's `baseTheme` is
-  // CodeMirror's documented contract, and is what the override relies on.
   const view = mount("[data-theme='dark'] {\n  --primary: #8b5cf6;\n}\n")
   const rules = [...document.styleSheets]
     .flatMap((sheet) => {

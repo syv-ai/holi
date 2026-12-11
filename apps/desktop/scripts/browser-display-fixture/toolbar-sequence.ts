@@ -6,8 +6,6 @@
     if (event.sender !== win.webContents || id !== 'browser') return
     for (const listener of [...listeners]) listener(message)
   })
-  // Native-fixture-only delay at this adapter's UI capability seam. It cannot
-  // evaluate renderer/guest code and does not exist in the production app.
   let hintActivationGate:
     | {
         wait: Promise<void>
@@ -184,8 +182,6 @@
   const field = async (code: string) => inPage(view, code)
   const text = () => field(`document.querySelector('#text').value`)
   const captureFrame = async (wc: any) => {
-    // A freshly attached native view may not have a Viz surface yet. Require
-    // a real capture, but allow the compositor a bounded startup interval.
     for (let attempt = 0; ; attempt++) {
       try {
         await wc.capturePage()
@@ -222,7 +218,6 @@
   await pref(true)
   await badge('insert')
 
-  // Exercise two simultaneous native views whose tab IDs differ within one vault.
   await invoke('A', 'open', { reopen: 'other', url: `${url}/a?other-pane`, shown: false })
   await ui('qa.setOtherPane(true)')
   win.webContents.send('qa:event', {
@@ -771,8 +766,6 @@
   }
   recordMultiline('inline-nested-br-mixed-empty-wrappers-and-element-offsets')
 
-  // Compare exact native edit results with Vim disabled, rather than inventing
-  // Blink's insertion affinity, paragraph splitting or edit-history semantics.
   const scenarios = [
     {
       name: 'link-insertion',

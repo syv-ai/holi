@@ -1,10 +1,3 @@
-/**
- * Core's capabilities: the vault's notes (and an app's write of one), search, recents, settings, members,
- * history and sync, and bringing this release's skills to it. They run
- * whatever features are on.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, readFile, writeFile, unlink, mkdir, open, readdir, rename } from 'node:fs/promises'
@@ -39,12 +32,8 @@ import { flagParam, limitParam, noParams, paramsObject, pathParams, stringParam 
 import { cap, type CapabilityContext } from './registry'
 import { renderNote } from './render-note'
 
-/** Recents an app may see: things it can name or open. The renderer leaves
- *  out the tabs `holi.open` cannot open (a terminal). */
 const APP_RECENT_KINDS: ReadonlySet<RecentEntry['kind']> = new Set(['path', 'surface'])
 
-/** The nav's words for the state, and the conflicting paths, which the nav's
- *  banner carries. */
 function syncText(state: SyncState | null): string {
   if (state === null) return 'not open'
   const text = syncLabel(state).text
@@ -53,56 +42,27 @@ function syncText(state: SyncState | null): string {
     : text
 }
 
-/** The namespaces core owns. */
 export const VAULT_NAMESPACES = ['docs', 'vault', 'sync', 'skills'] as const
 
-/**
- * What an update of the vault's skills did. Holi cannot merge a file the vault
- * changed too; `conflicts` then carries the first turn of a session that
- * would, and the summary to show once one is on it. Starting that session is
- * the renderer's, through the agent service, so with no agent the new
- * versions just wait beside the files.
- */
 export interface SkillsUpdated {
   summary: string
-  /** The vault files it replaced, added or merged, by path. */
   changed: string[]
   conflicts: { prompt: string; summary: string } | null
 }
 
-/** Where the vault's skills stand against this release. */
 export interface SkillsStatus {
-  /** The shipped files an update would bring, by vault path. */
   pending: string[]
-  /** The Holi version that last wrote shipped files on this machine, or null
-   *  when none has (a clone this machine never seeded or updated). */
   release: string | null
-  /** Whether the vault asks for the update to run on open
-   *  (`autoUpdateSkills` in `.holi/settings/app.yaml`). */
   autoUpdate: boolean
 }
 
 export interface VaultCapabilitiesDeps {
-  /**
-   * Bring this release's skills and hooks into the vault, merged with its own
-   * changes. Throws the refusal.
-   */
   updateSkills(remote: string): Promise<SkillsUpdated>
-  /** Whether an update would bring the vault anything, and what it said
-   *  last; writes nothing. */
   skillsStatus(remote: string): Promise<SkillsStatus>
-  /** Show `path` to the person in a tab of `remote`'s window. Throws the
-   *  refusal. */
   open(remote: string, path: VaultRelPath): void
-  /** Show `path` the same way, then a PNG of its tab once it has drawn.
-   *  Throws the refusal. */
   screenshot(remote: string, path: VaultRelPath): Promise<Uint8Array>
 }
 
-/** A path the agent may show, by its normalised name (`shownPath`): a file
- *  the vault's snapshot holds, or a vault app (a directory, which the snapshot
- *  lists among `dirs`). A trailing slash is dropped: a shell completes a folder
- *  with one, and an app's bundle is a folder. */
 async function shownFile(ctx: CapabilityContext, path: string): Promise<VaultRelPath> {
   const rel = shownPath(path.replace(/\/+$/, ''))
   if (isAppBundlePath(rel) && (await ctx.snapshot()).dirs.includes(rel)) return rel
@@ -113,7 +73,6 @@ const revision = (bytes: Buffer): string => createHash('sha256').update(bytes).d
 
 async function writePath(ctx: CapabilityContext, path: string): Promise<string> {
   const rel = readablePath(path)
-  // A file a plugin claims, such as a task, is that plugin's to write.
   if (!isOrdinaryNotePath(rel, await ctx.claims())) {
     throw new CapabilityError('FORBIDDEN', path)
   }
@@ -168,8 +127,6 @@ function receipt(
 async function writableAbs(ctx: Parameters<typeof readNote>[0], rel: string): Promise<string> {
   const abs = await exactPath(ctx.root, rel)
   if (abs === null) throw new CapabilityError('FORBIDDEN', rel)
-  // On case-insensitive filesystems, reject alternate spellings of any existing
-  // component instead of letting a caller address a protected path by alias.
   let parent = ctx.root
   for (const part of rel.split('/')) {
     const entries = await readdir(parent).catch(() => [])
@@ -192,8 +149,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     doors: ['app', 'cli'],
     cli: { args: [], summary: 'every note an app may read, one path per line' },
     params: noParams,
-    // The listing, not just the read: an app that cannot open a memory but can
-    // see every memory's path has still been told what the vault remembers.
     run: async (ctx): Promise<VaultSnapshot['docs']> =>
       (await ctx.snapshot()).docs.filter((d) => readableOrNull(d.path) !== null),
     text: (docs) => docs.map((d) => d.path).join('\n'),
@@ -221,7 +176,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
       if (bytes.length > MAX_NOTE_BYTES)
         throw new CapabilityError('BAD_REQUEST', 'Note is too large')
       await mkdir(dirname(abs), { recursive: true })
-      // Revalidate after directory creation; never create through a swapped symlink.
       if ((await exactPath(ctx.root, rel)) !== abs) throw new CapabilityError('FORBIDDEN', path)
       await writeFile(abs, bytes, { flag: 'wx' }).catch((err: NodeJS.ErrnoException) => {
         if (err.code === 'EEXIST') throw new CapabilityError('CONFLICT', path)
@@ -277,8 +231,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
           } finally {
             await tempHandle.close()
           }
-          // Recheck immediately before replacement; the editor uses this same
-          // per-file lock, and the canonical path check rejects symlink swaps.
           await checkCurrent()
           await rename(temporary, abs)
         } finally {
@@ -312,7 +264,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
         } finally {
           await handle.close()
         }
-        // Revalidate the path immediately before unlink, under the editor lock.
         if ((await exactPath(ctx.root, rel)) !== abs) {
           throw new CapabilityError('CONFLICT', 'Stale revision')
         }
@@ -365,8 +316,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
   }),
 
   'docs.inspect': cap({
-    // A CLI-only read paired with a revision from the exact bytes it returns.
-    // Apps retain their existing docs.read string contract.
     doors: ['cli'],
     cli: { args: ['path'], summary: "a note's body and SHA256 revision from the same read" },
     params: pathParams,
@@ -392,14 +341,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     text: (html) => html,
   }),
 
-  /**
-   * Show a note, task, PDF, vault app or any vault file in a tab, so the
-   * agent can say "here it is" rather than "go to X". The CLI door only: the
-   * agent may show the person its own surface, and an app has `holi.open`.
-   * Never a secret file or this machine's state (`.holi/state/` holds the
-   * bridge's tokens): a prompt-injected agent must not put either on screen.
-   * Reversible: the tab closes.
-   */
   'docs.open': cap({
     doors: ['cli'],
     cli: { args: ['path'], summary: 'show a note, task or other vault file in a tab' },
@@ -413,13 +354,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     text: ({ path }) => `opened ${path}`,
   }),
 
-  /**
-   * A PNG of a file's tab as the person sees it, in this vault's theme and
-   * mode, so the agent can look at what it made: a vault app, a note's
-   * diagram. Opens the tab first, as `docs.open` does (it brings the window
-   * forward), and waits for it to finish drawing. Prints the PNG's absolute
-   * path, an owner-only file in the OS temp directory the agent reads back.
-   */
   'docs.screenshot': cap({
     doors: ['cli'],
     cli: {
@@ -436,18 +370,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     text: ({ png }) => png,
   }),
 
-  /**
-   * A note written by an app, as a member's editor would write it: the whole
-   * text, under `writablePath`'s fences, and only over the text the app read.
-   * `base` is that text, or null for a note that must not exist yet; a file
-   * that changed since (a teammate's pull, the agent, the person typing) is a
-   * CONFLICT, so the app reads again rather than overwrite what it never saw.
-   * The text is the revision: an app already holds it, and nothing else about
-   * a file says for certain that it is unchanged. A file a running plugin
-   * claims is written as that plugin allows (`SnapshotClaim.checkNoteWrite`:
-   * a task's body only). The app door only: the agent writes files with its
-   * own tools.
-   */
   'docs.write': cap({
     doors: ['app'],
     writes: true,
@@ -470,8 +392,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
         throw new CapabilityError('BAD_REQUEST', `only a note (.md) can be written: ${rel}`)
       }
       const abs = await writableFile(ctx, rel)
-      // One app write to a file at a time, so two over the same base cannot
-      // both pass the check below.
       await withFileLock(abs, async () => {
         const current = await readFile(abs, 'utf8').catch(() => null)
         if (current !== base) {
@@ -497,8 +417,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
   }),
 
   'docs.search': cap({
-    // The app door only, like `vault.settings` and `vault.history`: the agent has Grep,
-    // Read and git, and a CLI twin would be a second way to do the same.
     doors: ['app'],
     params: (raw) => {
       const q = stringParam(paramsObject(raw), 'q').trim()
@@ -513,8 +431,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
   }),
 
   'vault.recents': cap({
-    // Both: "the note I had open before this one" is what the agent cannot
-    // find with its own tools.
     doors: ['app', 'cli'],
     cli: { args: [], summary: 'what the user opened recently, newest first' },
     params: noParams,
@@ -522,8 +438,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
       ctx.core
         .recents()
         .filter((e) => APP_RECENT_KINDS.has(e.kind))
-        // A path, and a surface's id when it has one (an app's is its
-        // bundle's path), go through the same fence a read does.
         .filter((e) => (e.kind === 'path' ? readableOrNull(e.key) : true))
         .filter((e) => e.id === undefined || readableOrNull(e.id) !== null),
     text: (entries) =>
@@ -545,7 +459,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     doors: ['app', 'cli'],
     cli: { args: [], summary: 'the people who can reach this vault on GitHub' },
     params: noParams,
-    // Login and avatar only: an app has no use for who may push.
     run: (ctx) =>
       unavailable(async () =>
         (await ctx.core.members()).map((m) => ({
@@ -566,9 +479,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     run: async (ctx, { path, limit }) => {
       const repo = ctx.core.repo()
       if (path !== undefined) {
-        // A deleted file's history is still history, so the snapshot is not
-        // asked here; `--literal-pathspecs` and git's own case-sensitive match
-        // are what keep `.holi/Memory/x.md` from naming `.holi/memory/x.md`.
         const rel = readablePath(path)
         return (await repo.log({ path: rel, limit })).map(({ sha, subject, date, author }) => ({
           sha,
@@ -577,15 +487,9 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
           author,
         }))
       }
-      // The vault's history, with each commit's files. A commit that touched
-      // only the agent surface (a memory, the index regen) is not shown at all,
-      // and the surface's paths are dropped from the rest: an app that cannot
-      // read a memory must not learn from history that one was written.
       const [commits, touched] = await Promise.all([repo.log({ limit }), repo.commitFiles(limit)])
       const filesBySha = new Map(touched.map((t) => [t.sha, t.files]))
       return commits.flatMap(({ sha, subject, date, author }) => {
-        // A commit the file listing did not cover (one landed between the two
-        // runs) is dropped rather than shown with no files to vouch for it.
         const all = filesBySha.get(sha)
         if (all === undefined) return []
         const files = all.filter((f) => readableOrNull(f) !== null)
@@ -602,8 +506,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     params: noParams,
     run: async (ctx): Promise<SyncState | null> => {
       const state = ctx.core.syncState()
-      // An app is not told the names of conflicting agent-surface files; the
-      // agent, at the CLI door, is.
       if (ctx.bundle === null || state === null) return state
       if (state.kind !== 'conflict' && state.kind !== 'reconciling') return state
       return { ...state, paths: state.paths.filter((p) => readableOrNull(p) !== null) }
@@ -611,7 +513,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     text: syncText,
   }),
 
-  /** `holi skills status`, and the nav's notice that an update exists. */
   'skills.status': cap({
     doors: ['ui', 'cli'],
     cli: {
@@ -630,7 +531,6 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
         .join('\n'),
   }),
 
-  /** `holi skills update`, and the palette's Update skills. */
   'skills.update': cap({
     doors: ['ui', 'cli'],
     cli: {

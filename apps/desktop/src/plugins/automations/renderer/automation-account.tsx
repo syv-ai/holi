@@ -1,4 +1,3 @@
-/** The watched connection is explicit; a vault default is never a substitute. */
 import { useEffect, useState } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
 import {
@@ -29,7 +28,6 @@ type Props = { value?: string; onChange: (account: string) => void }
 export function AutomationAccount(props: Props): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const revision = useAtomValue(activeRemoteRevisionValueAtom)
-  // Remount even on A -> B -> A. No previous vault's choices survive a transition.
   return remote === null ? (
     <span role="status">Open a vault to choose a Google account.</span>
   ) : (

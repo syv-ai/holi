@@ -1,32 +1,13 @@
 /**
- * A Holi's memory (docs/features/holis.md, Memory): `MEMORY.md` in its folder,
- * one dated fact per bullet, with topic notes in `memory/` beside it and what
- * no longer fits in `memory/archive.md`.
- *
- * ```
- * - 2026-10-04 · The customer prefers proposals in Danish · until 2026-11-01
- * - ~~2026-09-01 · Old fact~~ · superseded 2026-10-04
- * ```
- *
- * Edits are text in and text out, so every entry the agent writes has the same
- * shape: one dated bullet, superseded rather than deleted, and never a secret.
- * Lines without a date are a person's own and are never moved.
- *
  * Ported from MonoCode's `monoMemory.ts` (MIT, Copyright (c) 2026 Nick; see
  * apps/desktop/src/plugins/holis/NOTICE.md).
- *
- * Pure and browser-safe: the Memory page and `holi holis memory` read the same
- * rules.
  */
 
-/** How much of `MEMORY.md` goes into a run: whole lines, up to both. */
 export const MEMORY_MAX_LINES = 200
 export const MEMORY_MAX_BYTES = 24 * 1024
 
-/** One entry is at most this long, so a single note cannot crowd out the rest. */
 export const MEMORY_ENTRY_MAX = 1000
 
-/** The memory file, its topic folder and the archive, inside a Holi's folder. */
 export const MEMORY_FILE = 'MEMORY.md'
 export const MEMORY_TOPICS_DIR = 'memory'
 export const MEMORY_ARCHIVE = 'archive'
@@ -34,7 +15,6 @@ export const MEMORY_ARCHIVE = 'archive'
 const DATED = /^- (?:~~)?(\d{4}-\d{2}-\d{2}) · /
 const UNTIL = / · until (\d{4}-\d{2}-\d{2})\s*$/
 
-/** The local calendar date, the way entries are dated. */
 export function memoryDate(now = new Date()): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
@@ -51,8 +31,6 @@ const SECRETS: RegExp[] = [
   /\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi,
 ]
 
-/** Anything that looks like a credential, replaced before it reaches disk: a
- *  Holi's memory is committed and synced like any note. */
 export function redactSecrets(text: string): string {
   return SECRETS.reduce(
     (out, pattern) => out.replace(pattern, (match) => `«redacted ${match.length} chars»`),
@@ -60,7 +38,6 @@ export function redactSecrets(text: string): string {
   )
 }
 
-/** A fact as one dated bullet: `- 2026-10-04 · fact · until 2026-11-01`. */
 export function memoryEntry(fact: string, date: string, until?: string): string {
   const text = redactSecrets(fact).replace(/\s+/g, ' ').trim()
   if (text === '') throw new Error('the fact is empty')
@@ -81,7 +58,6 @@ function join(list: readonly string[]): string {
   return list.length === 0 ? '' : `${list.join('\n')}\n`
 }
 
-/** The fact a line holds, without its date, strike-through or until. */
 function factOf(line: string): string {
   return line
     .replace(DATED, '')
@@ -92,7 +68,6 @@ function factOf(line: string): string {
     .trim()
 }
 
-/** The entry appended, unless the same fact is already there. */
 export function addMemoryEntry(text: string, entry: string): { text: string; added: boolean } {
   const list = lines(text)
   const fact = factOf(entry)
@@ -102,7 +77,6 @@ export function addMemoryEntry(text: string, entry: string): { text: string; add
   return { text: join([...list, entry]), added: true }
 }
 
-/** The one live line containing `find`; anything else is an error in words. */
 function findLine(list: readonly string[], find: string): number {
   const needle = find.trim()
   if (needle === '') throw new Error('`find` is empty')
@@ -115,8 +89,6 @@ function findLine(list: readonly string[], find: string): number {
   return hits[0]!
 }
 
-/** The old line struck through and the new fact after it, so the file itself
- *  shows what changed and when. */
 export function supersedeMemoryEntry(
   text: string,
   find: string,
@@ -133,7 +105,6 @@ export function supersedeMemoryEntry(
   return join(list)
 }
 
-/** A line taken out entirely, for an entry that was simply wrong. */
 export function removeMemoryEntry(text: string, find: string): { text: string; removed: string } {
   const list = lines(text)
   const index = findLine(list, find)
@@ -147,12 +118,6 @@ function overBudget(list: readonly string[]): boolean {
   return list.length > MEMORY_MAX_LINES || bytesOf(join(list)) > MEMORY_MAX_BYTES
 }
 
-/**
- * `MEMORY.md` kept within what loads by moving the oldest dated entries out to
- * the archive: struck-through ones first, then expired ones, then the oldest
- * live ones. A person's undated lines and `keep` (the entry just written)
- * never move, so the file can still overflow when those fill it alone.
- */
 export function fitMemoryBudget(
   text: string,
   keep: string | undefined,
@@ -180,7 +145,6 @@ export function fitMemoryBudget(
   return { text: join(list), moved }
 }
 
-/** Lines moved out of `MEMORY.md`, appended to the archive with the day. */
 export function archiveMemoryEntries(
   archive: string,
   moved: readonly string[],
@@ -190,10 +154,6 @@ export function archiveMemoryEntries(
   return join([...header, ...moved.map((line) => `${line} · moved ${date}`)])
 }
 
-/**
- * What of `MEMORY.md` goes into a run: whole lines from the top while they
- * fit, and how many did not.
- */
 export function loadedMemory(text: string): { text: string; dropped: number } {
   const list = lines(text)
   const kept: string[] = []
@@ -207,7 +167,6 @@ export function loadedMemory(text: string): { text: string; dropped: number } {
   return { text: join(kept), dropped: list.length - kept.length }
 }
 
-/** A topic note's name: letters, digits, spaces, dots and dashes. */
 export function topicName(value: string): string {
   const name = value.trim().replace(/\.md$/i, '')
   if (
@@ -228,7 +187,6 @@ export interface MemoryHit {
   date?: string
 }
 
-/** Words too common to say which note a question is after. */
 const STOPWORDS = new Set(
   "the and for are was were with that this what when where which who how why did does have has had you your our not but can will from into about there their them then than just any all its it's".split(
     ' ',
@@ -247,7 +205,6 @@ function queryWords(query: string): string[] {
   ]
 }
 
-/** `2026-10-01`, or a span back from `today`: `7d`, `24h`, `2w`. */
 export function sinceDate(value: string, today: Date): string {
   const span = /^(\d{1,4})\s*([hdw])$/i.exec(value.trim())
   if (span !== null) {
@@ -259,11 +216,6 @@ export function sinceDate(value: string, today: Date): string {
   throw new Error('`since` is a date like 2026-10-01 or a span like 7d')
 }
 
-/**
- * Lines across a Holi's memory that share words with `query`, best first. A
- * long query needs two of its words on a line, so common words alone do not
- * drag in half the file. Newer entries win ties.
- */
 export function searchMemory(
   files: readonly { file: string; text: string }[],
   query: string,
@@ -292,20 +244,14 @@ export function searchMemory(
     .map(({ score: _score, ...hit }) => hit)
 }
 
-/** One line of `MEMORY.md` as the Memory page lists it. */
 export interface MemoryLine {
-  /** The line's index in the file, for editing or forgetting it. */
   index: number
-  /** The fact itself, without its bullet, date or markers. */
   text: string
   date?: string
   until?: string
-  /** Superseded by a newer entry; kept for the record. */
   struck: boolean
 }
 
-/** `MEMORY.md` as a list of facts. Blank lines and headings are left out; any
- *  other line is a fact, dated or not, so a hand-written file lists too. */
 export function memoryLines(text: string): MemoryLine[] {
   const out: MemoryLine[] = []
   text.split('\n').forEach((raw, index) => {
@@ -333,15 +279,12 @@ export function memoryLines(text: string): MemoryLine[] {
   return out
 }
 
-/** The file without one of its lines. */
 export function withoutLine(text: string, index: number): string {
   const list = text.split('\n')
   list.splice(index, 1)
   return list.join('\n')
 }
 
-/** The file with one fact reworded in place. A dated entry is redated to
- *  today and keeps its until; a line a person wrote stays undated. */
 export function withLineEdited(text: string, index: number, fact: string, date: string): string {
   const list = text.split('\n')
   const old = list[index] ?? ''

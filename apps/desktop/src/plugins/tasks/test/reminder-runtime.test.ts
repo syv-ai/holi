@@ -25,7 +25,6 @@ function makeDelivered(): DeliveredLog {
   }
 }
 
-// due 2026-07-29, reminder '1d' → fire 2026-07-28T09:00; NOW is after it.
 const NOW = '2026-07-28T10:00'
 const firingVault = (): VaultTasks => ({
   remote: 'o/r',
@@ -43,7 +42,6 @@ const firingVault = (): VaultTasks => ({
   ],
 })
 
-// Flush the awaits inside a tick (corpus.all + follow-up) without leaning on timers.
 const flush = async () => {
   await Promise.resolve()
   await Promise.resolve()
@@ -81,7 +79,7 @@ describe('createReminderRuntime', () => {
     rt.start()
     await flush()
     expect(events).toHaveLength(1)
-    await vi.advanceTimersByTimeAsync(60_000) // interval fires a second tick
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(events).toHaveLength(1)
     rt.close()
   })
@@ -135,8 +133,8 @@ describe('createReminderRuntime', () => {
       delivered: makeDelivered(),
       tickMs: 60_000,
     })
-    rt.start() // tick begins, awaits the gate
-    rt.close() // close before it resolves
+    rt.start()
+    rt.close()
     resolveAll([firingVault()])
     await flush()
     expect(events).toHaveLength(0)

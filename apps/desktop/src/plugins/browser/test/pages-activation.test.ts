@@ -630,7 +630,6 @@ describe('browser page activation', () => {
         } else if (change === 'focus') {
           wc.focusedFrame = { detached: false }
         } else if (change === 'document') {
-          // Dispatch Electron's public navigation event contract.
           wc.listeners.get('did-start-navigation')({ isMainFrame: true, isSameDocument: false })
         } else {
           native.views[0].webContents = undefined
@@ -1030,7 +1029,6 @@ describe('production browser activation and host event queues', () => {
     view.webContents.emit('before-input-event', { ...command, key: 'l' })
     await gate.waiting
     h.place('A', null)
-    // Display departure synchronously hides independently of the blocked event queue.
     h.host.setDisplayed('B')
     h.host.setDisplayed('A')
     gate.release()

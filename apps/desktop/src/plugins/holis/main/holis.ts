@@ -1,36 +1,3 @@
-/**
- * Holis (docs/features/holis.md): agents that belong to the vault, after
- * MonoCode's Monos. A Holi is a folder in `.holi/holis/`: `holi.yaml` (who it
- * is, which documents it takes, what it may do without asking), `SOUL.md` (its
- * standing instructions) and `MEMORY.md` (what it has learned). Sending it a
- * document starts a Claude Code session on it, with the person there to answer
- * its prompts; an automation it carries out runs it the same way, on a clock.
- *
- * **The definition is a vault folder; running it is this machine's choice.** A
- * Holi syncs like any other file, so a teammate's pull brings it, but nothing
- * runs it on this machine until its person approved what it says now: the
- * first send, and the first after its soul, model, `allow` or `accepts`
- * changed, asks, and confirming records a fingerprint (`holiApprovalText`).
- * The approvals live in `userData`, outside the clone the agent can write, and
- * `approve` opens only the UI door (`capabilities.ts`). An automation's own
- * approval covers its Holi's fingerprint too (the automations plugin).
- *
- * **Its memory is notes, not instructions.** A run writes its memory through
- * `holi holis remember` and its kin (`memory.ts`), so the memory is not in what
- * anyone approves. It goes into a run inside a `<memory>` block that says what
- * it is: facts the Holi wrote earlier.
- *
- * **A send is a session like any other**, started through the agent on
- * this machine's default agent, which its approval is bound to: a background
- * session on Claude Code (`claude --bg`) or a Holi-managed RPC run on Pi
- * (`agent.launch`), a job in the vault on Codex (`agent.job`). Who the Holi is
- * goes in as its system text; its first turn is one line naming the
- * document. **What came of it is the Holi's to say**, with `holi
- * holis report`, on the run's record. A report that asks for the person
- * (`--needs-you`) is told where they are.
- *
- * NOTE: no `electron` import, so this loads under vitest.
- */
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -63,62 +30,42 @@ import {
 import { CapabilityError, type JsonFileStore } from '../../../main/plugin-api'
 import { MEMORY_RULES, memoryTopics, readText } from './memory'
 
-/** Runs remembered per Holi. */
 const RUNS_KEPT = 20
-/** The longest report a run may leave: a line or two, not a document. */
 const REPORT_MAX = 2_000
 
-/** What a send may do without asking: say what came of it. */
 const REPORT_RULE = 'Bash(holi holis report:*)'
 
-/** What the Holi said came of a run (`holi holis report`). */
 interface RunReport {
   text: string
   at: string
-  /** The Holi asked the person to act. */
   needsYou: boolean
 }
 
-/** One send: the session it started, and the document it took. */
 export interface HoliRun {
   jobId: string
-  /** ISO time it was sent. */
   at: string
-  /** The document it was sent. */
   path: string
   report?: RunReport
 }
 
 interface HoliState {
-  /** sha256 of `holiApprovalText` when this machine approved it. */
   approved?: string
-  /** Newest first. */
   runs: HoliRun[]
 }
 
-/** Every vault's Holis on this machine: remote, then file path. */
 export type HolisFile = Record<string, Record<string, HoliState>>
 
-/** `approved`: sends run at once. `new`: never approved here. `changed`:
- *  approved, but the files say something else now. `invalid`: does not parse. */
 type HoliStatus = 'approved' | 'new' | 'changed' | 'invalid'
 
 export interface HoliSummary {
-  /** Its `holi.yaml`, or an older Holi's one file. */
   path: string
-  /** Its folder (`.holi/holis/<id>`), where its soul and memory are. */
   dir: string
-  /** What the CLI takes: the folder's name, or the file's without `.yaml`. */
   id: string
-  /** In a `.local.` file: this machine's alone. */
   local: boolean
-  /** A folder, with a soul and a memory; or an older single file. */
   folder: boolean
   name: string
   status: HoliStatus
-  /** Provider this machine will use; approval is scoped to it. */
   provider: AgentProviderId
-  /** Why it does not parse. */
   error?: string
   mascot?: HoliMascot
   color?: string
@@ -126,32 +73,22 @@ export interface HoliSummary {
   model?: string
   accepts?: string[]
   allow?: string[]
-  /** Its soul as a run reads it. */
   soul?: string
-  /** Keys this build does not know: kept, ignored. */
   unknownKeys?: string[]
-  /** What approving it approves, as the dialog shows it: `approve` takes it
-   *  back and refuses if a file has changed since. */
   fingerprint?: string
   runs: HoliRun[]
 }
 
-/** What an automation needs to run a Holi (`holis.context`): what approving
- *  it covers, and how a run is told who it is. */
 export interface HoliContext {
   id: string
   name: string
   provider: AgentProviderId
-  /** `holiApprovalText`, for the automation's own fingerprint. */
   approval: string
   model?: string
   allow: string[]
-  /** Appended to Claude Code's system prompt. */
   system: string
 }
 
-/** The file on disk, read leniently: a hand edit gone wrong costs the entries
- *  it broke, not every vault's. */
 export function parseHolisFile(raw: unknown): HolisFile {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const out: HolisFile = {}
@@ -186,7 +123,6 @@ interface HolisVault {
   root: string
 }
 
-/** A run's report that asks for the person: told where they are. */
 export interface NeedsYou {
   remote: string
   id: string
@@ -196,10 +132,7 @@ export interface NeedsYou {
 
 export interface HolisDeps {
   store: JsonFileStore<HolisFile>
-  /** This machine's agent for the vault (`agentProvider`). */
   provider(root: string): Promise<AgentProviderId>
-  /** A run through the agent on that agent: `agent.launch` on Claude Code or
-   *  Pi, `agent.job` on Codex. */
   launch(args: {
     name: string
     prompt: string
@@ -208,18 +141,14 @@ export interface HolisDeps {
     allow?: readonly string[]
     system?: string
   }): Promise<{ ok: true; sessionId: string } | { ok: false; message: string }>
-  /** Clean up a launch admitted before activation stopped. */
   cleanupLaunch?(vault: HolisVault, sessionId: string): Promise<void>
-  /** Tell the renderer the vault's Holis moved. */
   emit(remote: string, name: string, payload: unknown): void
   needsYou?(n: NeedsYou, lease: () => boolean): void
   presentationLease?(): () => boolean
-  /** Stop admission and join all admitted operations when this activation ends. */
   activationSignal?: AbortSignal
   now?: () => Date
 }
 
-/** A Holi's settings the page edits in `holi.yaml`, in place. */
 export interface HoliEdits {
   name?: string
   mascot?: HoliMascot
@@ -231,32 +160,21 @@ export interface HoliEdits {
 }
 
 export interface Holis {
-  /** Detach producers synchronously and settle all admitted work. */
   stop(): Promise<void>
-  /** Resolve a Holi's directory, then run file work as activation-owned work. */
   withFiles<T>(vault: HolisVault, ref: string, work: (dir: string) => Promise<T>): Promise<T>
   list(vault: HolisVault): Promise<HoliSummary[]>
-  /** Approve what a Holi says now, on this machine: only if that is still
-   *  the fingerprint the person was shown. */
   approve(vault: HolisVault, ref: string, seen: string): Promise<HoliSummary>
-  /** Send a document to an approved Holi: a session on it. */
   send(vault: HolisVault, ref: string, path: string): Promise<{ sessionId: string }>
-  /** Say what came of the Holi's latest send. */
   report(vault: HolisVault, ref: string, text: string, needsYou: boolean): Promise<HoliRun>
-  /** A new Holi's folder, from a draft or, with none, the next free face. */
   create(vault: HolisVault, draft?: Partial<HoliDraft>): Promise<HoliSummary>
-  /** Change some of its settings in `holi.yaml`, keeping the rest. */
   update(vault: HolisVault, ref: string, edits: HoliEdits): Promise<HoliSummary>
-  /** Take the Holi out of the vault: its folder, or its one file. */
   remove(vault: HolisVault, ref: string): Promise<void>
-  /** How an automation runs it: refused unless it parses. */
   context(vault: HolisVault, ref: string): Promise<HoliContext>
 }
 
 interface Entry {
   path: string
   parsed: HoliParse
-  /** A folder Holi's `SOUL.md`, or null. */
   soulText: string | null
 }
 
@@ -270,14 +188,11 @@ const fingerprintOf = (entry: ValidEntry, provider: AgentProviderId): string =>
     .update(`\nprovider:${provider}`)
     .digest('hex')
 
-/** A Holi's folder, whichever form it is: its soul and memory live there. */
 const dirOf = (path: string): string => holiFolder(holiIdOf(path))
 
 const isFile = async (abs: string): Promise<boolean> =>
   (await lstat(abs).catch(() => null))?.isFile() === true
 
-/** The vault's Holis, parsed. A missing directory is none. Only regular
- *  files and folders: a link could point a Holi at anything. */
 async function readHolis(root: string): Promise<Entry[]> {
   const names = await readdir(join(root, HOLIS_DIR)).catch(() => [] as string[])
   const out: Entry[] = []
@@ -306,8 +221,6 @@ function statusOf(
   return state.approved === fingerprintOf(entry as ValidEntry, provider) ? 'approved' : 'changed'
 }
 
-/** One Holi by its path or its id. An id two Holis share (`x/` and
- *  `x.local.yaml`) names neither. */
 function find(entries: readonly Entry[], ref: string): Entry {
   const byPath = entries.find((e) => e.path === ref)
   if (byPath !== undefined) return byPath
@@ -329,20 +242,12 @@ function valid(entry: Entry): ValidEntry {
   return entry as ValidEntry
 }
 
-/**
- * Who the Holi is, through Claude Code's own `--append-system-prompt`, after
- * MonoCode's mono context: who it is, its soul, how to keep its memory, and the
- * memory itself. Only what the approval covers is said as instructions (its
- * id, its folder and its soul), never its name or description, which anyone
- * may change without asking. The memory is marked as notes it wrote.
- */
 function holiSystemPrompt(args: {
   def: HoliDef
   dir: string
   soul: string
   memory: string
   topics: readonly string[]
-  /** A person sent it a document and is there; else an automation started it. */
   sent: boolean
 }): string {
   const { def, dir, soul, sent } = args
@@ -387,22 +292,17 @@ function holiSystemPrompt(args: {
   ].join('\n')
 }
 
-/** What every run of a Holi may do without asking: keep its memory. */
 const memoryRules = (): string[] =>
   ['remember', 'revise', 'forget', 'recall', 'search'].map((v) => `Bash(holi holis ${v}:*)`)
 
-/** The send's first turn: the one line naming the document. */
 function sendPrompt(path: string): string {
   return `Work on ${path}.`
 }
 
-/** A name for a new Holi, from its face: "Captain", "Scout". */
 const faceName = (mascot: HoliMascot): string => HOLI_MASCOT_LABELS[mascot]
 
 export function createHolis(deps: HolisDeps): Holis {
   const now = deps.now ?? (() => new Date())
-  /** Holis starting a session now, by path: a double click must not start
-   *  two. */
   const sending = new Set<string>()
   let stopping = false
   const owned = new Set<Promise<unknown>>()
@@ -604,10 +504,6 @@ export function createHolis(deps: HolisDeps): Holis {
       sending.add(entry.path)
       try {
         const base = path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, '')
-        // Keep the provider whose fingerprint was checked above; resolving
-        // settings again here could switch to an unapproved provider.
-        // Legacy Holi model aliases are Claude-specific; Pi accepts explicit
-        // provider/model-id values and otherwise uses its configured default.
         const model = provider === 'pi' && !def.model?.includes('/') ? undefined : def.model
         const system = await systemFor(vault, entry, true)
         if (stopping || deps.activationSignal?.aborted) {
@@ -618,8 +514,6 @@ export function createHolis(deps: HolisDeps): Holis {
           prompt: sendPrompt(path),
           provider,
           ...(model === undefined ? {} : { model }),
-          // Pi does not enforce them; Codex's job in the vault takes its
-          // writable folders from them.
           ...(provider === 'pi' ? {} : { allow: [...def.allow, ...memoryRules(), REPORT_RULE] }),
           system,
         })
@@ -676,8 +570,6 @@ export function createHolis(deps: HolisDeps): Holis {
       const taken = new Set(entries.map((e) => holiIdOf(e.path)))
       const faces = new Set(entries.flatMap((e) => (e.parsed.ok ? [e.parsed.def.mascot] : [])))
       const colours = new Set(entries.flatMap((e) => (e.parsed.ok ? [e.parsed.def.color] : [])))
-      // After MonoCode's `nextMonoLook`: the first face and colour no other
-      // Holi has yet.
       const mascot = draft.mascot ?? HOLI_MASCOTS.find((m) => !faces.has(m)) ?? HOLI_MASCOTS[0]
       const color = draft.color ?? HOLI_COLOURS.find((c) => !colours.has(c)) ?? HOLI_COLOURS[0]
       const name = draft.name?.trim() || faceName(mascot)

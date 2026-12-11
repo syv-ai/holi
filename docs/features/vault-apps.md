@@ -10,6 +10,9 @@ the note as it was, in a session the person can watch and add to ([editor](edito
 
 ## How it works
 
+The plugin boundary and capability rationale is recorded in
+[ADR 0013](../adr/0013-plugin-capability-seams.md).
+
 - **An app is a bundle: a directory named `<name>.app` holding `index.html` and
   `app.yaml`**, both at its root, anywhere in the vault except the agent surface, and not inside
   another bundle. Like a note it is identified by its vault-relative path (`Finance/Budget.app`);

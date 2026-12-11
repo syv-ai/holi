@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CronError, describeCron, nextCronTime, parseCron, shortestGapMinutes } from '../src/cron'
 
-/** A local wall-clock minute: the tests hold in any time zone. */
 const at = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi)
 
 describe('parseCron', () => {
@@ -43,12 +42,10 @@ describe('nextCronTime', () => {
   })
 
   it('skips the weekend for a weekday schedule', () => {
-    // 2026-10-09 is a Friday.
     expect(nextCronTime(parseCron('0 9 * * 1-5'), at(2026, 10, 9, 10))).toEqual(at(2026, 10, 12, 9))
   })
 
   it('matches either day field when both are restricted', () => {
-    // The 15th, or any Monday: Monday 12 October comes first.
     expect(nextCronTime(parseCron('0 8 15 * 1'), at(2026, 10, 9))).toEqual(at(2026, 10, 12, 8))
   })
 
@@ -66,7 +63,6 @@ describe('shortestGapMinutes', () => {
     expect(shortestGapMinutes(parseCron('*/30 * * * *'))).toBe(30)
     expect(shortestGapMinutes(parseCron('* * * * *'))).toBe(1)
     expect(shortestGapMinutes(parseCron('0 9 * * *'))).toBe(24 * 60)
-    // 23:58 to 00:01 across midnight.
     expect(shortestGapMinutes(parseCron('1,58 0,23 * * *'))).toBe(3)
   })
 })

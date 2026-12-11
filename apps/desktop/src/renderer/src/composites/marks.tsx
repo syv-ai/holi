@@ -1,17 +1,3 @@
-/**
- * The marks the app shows for the things it plugs into, each for an
- * `IconTile`: a brand's own mark in its own colours where there is a brand
- * (Claude, Google, a PDF), a lucide glyph in the foreground where the thing is
- * Holi's own (vault apps, community plugins), and a plug for anything new.
- *
- * Keyed by plugin id rather than read off the plugin, because a plugin's info
- * is shared and browser-free and a mark is a React element. A plugin with no
- * entry here still shows, with the plug.
- *
- * Brand colours are Tailwind's palette, each with its `dark:` pair: they are
- * categorical identity, the one job the palette keeps (`docs/ui-system.md`,
- * Colour).
- */
 import type { ReactNode } from 'react'
 import { SiClaude } from '@icons-pack/react-simple-icons'
 import { Astroid, Blocks, Plug, Puzzle, SquareTerminal } from 'lucide-react'
@@ -19,8 +5,6 @@ import { cn } from '@/lib/cn'
 import { FileType, getFileType } from '@/components/ui/file-type'
 import type { IconGlyph } from '@/lib/icon-glyph'
 
-/** Google's four-colour G. simple-icons draws it in one colour, which reads as
- *  a generic G; the four are the mark. */
 function GoogleG({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -44,7 +28,6 @@ function GoogleG({ className }: { className?: string }) {
   )
 }
 
-/** OpenAI's mark, for Codex. simple-icons no longer ships it. */
 function OpenAIMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden="true">
@@ -53,9 +36,6 @@ function OpenAIMark({ className }: { className?: string }) {
   )
 }
 
-/** The coding agents' marks (`agentProvider`): Pi and Codex keep their own;
- *  Claude outside General Settings, and an agent a person added in Settings,
- *  get a terminal. */
 const AGENT_MARKS: Record<string, { glyph: IconGlyph; className?: string }> = {
   codex: { glyph: OpenAIMark, className: 'text-foreground' },
   pi: { glyph: PiMark },
@@ -66,7 +46,6 @@ const CLAUDE_SETTINGS_MARK = {
   className: 'text-orange-500 dark:text-orange-400',
 }
 
-/** Pi's 4x4 staircase mark, drawn in the current foreground colour. */
 function PiMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -78,7 +57,6 @@ function PiMark({ className }: { className?: string }) {
   )
 }
 
-/** The mark of the agent a session runs, at a row's or a tab's size. */
 export function AgentMark({
   agent,
   size = 'sm',
@@ -88,7 +66,6 @@ export function AgentMark({
   agent: string | undefined
   size?: 'sm' | 'lg'
   className?: string
-  /** Only the Claude Code choice in General Settings uses its brand mark. */
   brandClaude?: boolean
 }) {
   const mark: { glyph: IconGlyph; className?: string } =
@@ -112,13 +89,10 @@ const PLUGIN_MARKS: Record<string, () => ReactNode> = {
   community: () => <Puzzle aria-hidden className="size-5" />,
 }
 
-/** The mark for a plugin, by id. */
 export function pluginMark(id: string): ReactNode {
   return (PLUGIN_MARKS[id] ?? (() => <Plug aria-hidden className="size-5" />))()
 }
 
-/** A folder document's mark (a deck, an app), by its name: its kind's file
- *  icon. The tree's row and the document's tab both draw this. */
 export function FolderDocumentMark({ name }: { name: string }) {
   return <FileType type={getFileType(name)} size="mini" aria-hidden="true" className="shrink-0" />
 }

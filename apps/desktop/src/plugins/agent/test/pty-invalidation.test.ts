@@ -213,7 +213,6 @@ it.runIf(process.platform !== 'win32').each(['session', 'fenced', 'list', 'attac
         await staged.promise
       }
       ctx!.invalidateActivation()
-      // Check immediately, before starting the async disposer.
       expect(fixture.control).toBeUndefined()
       fixture.go.mockReturnValue(false)
       stop = host.stop(host.A)
@@ -234,8 +233,6 @@ it.runIf(process.platform !== 'win32').each(['session', 'fenced', 'list', 'attac
       const reconciled = vi.fn()
       void replace.then(reconciled, reconciled)
       memory.resolve()
-      // The native root is gone, but its terminal output edge still owns the
-      // link. Reconciliation cannot replace it while close joins that edge.
       await new Promise<void>((done) => setImmediate(done))
       expect(reconciled).not.toHaveBeenCalled()
       await access(owner)

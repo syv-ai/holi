@@ -123,7 +123,6 @@ async function run(binary, args, { timeout = processTimeoutMs, onLine } = {}) {
   }
 }
 
-/** Execute the native public interface and supply production path-policy decisions. */
 export async function runNativeCommit(
   binary,
   { root, remote, branch, base },

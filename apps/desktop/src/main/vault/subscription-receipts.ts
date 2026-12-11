@@ -17,7 +17,6 @@ type Receipt = {
   valid: () => boolean
 }
 
-/** Captures committed text and issues short-lived, single-use proof for explicit subscriptions. */
 export function createSubscriptionReceipts() {
   const receipts = new Map<string, Receipt>()
   return {

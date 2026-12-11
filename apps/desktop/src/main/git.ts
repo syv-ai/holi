@@ -1,15 +1,3 @@
-/**
- * The git engine: Holi's sync, run against the system `git` binary.
- *
- * **Why the binary and not a JS implementation** (`docs/features/vaults-sync.md`):
- * the whole reconcile path rests on git *refusing* a merge rather than guessing,
- * which is isomorphic-git's weakest area. Shelling out also inherits credential
- * helpers, hooks and `.gitignore` semantics, and behaves like the terminal the
- * user and agent end up in when a merge goes wrong.
- *
- * **The rule that contains the cost:** parse only plumbing commands and
- * `--porcelain=v2`. Human-readable output is not a stable interface.
- */
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFile, lstat, mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
@@ -25,10 +13,7 @@ import {
 import { writeMemoryIndex } from './vault/hooks/memory-index'
 import { rawCommitParents, traceHasOnlyManagedBuiltins } from './git-provenance-evidence'
 
-/**
- * A git command that ran and failed.
- * @public exported for its test
- */
+/** @public */
 export class GitError extends Error {
   constructor(
     message: string,
@@ -40,10 +25,7 @@ export class GitError extends Error {
   }
 }
 
-/** There is no `git` on this machine. Its own type because the response is
- * advice (install git), not a stack trace.
- * @public exported for its test
- */
+/** @public */
 export class GitMissingError extends Error {
   constructor(readonly gitPath: string) {
     super(`\`${gitPath}\` was not found. Holi needs the git command-line tool installed.`)
@@ -51,7 +33,6 @@ export class GitMissingError extends Error {
   }
 }
 
-/** A bounded historical read could not complete within its fixed resource budget. */
 class GitEvidenceCommandError extends Error {
   constructor(readonly code: number) {
     super('Git evidence command failed.')
@@ -80,66 +61,31 @@ export class GitHistoricalPathMissingError extends Error {
 }
 
 export interface GitDeps {
-  /** The GitHub token, read lazily so a sign-out takes effect on the next
-   * operation rather than on the next restart. */
   token?: () => string | null
-  /** Commit identity, used **only** when the machine has none of its own — see
-   * `commitAll`. Holi does not overwrite a user's configured git identity. */
   identity?: { name: string; email: string }
-  /** Overridable for tests only. */
   gitPath?: string
-  /** Extra environment for the git child process. Tests use it to simulate a
-   * machine with no global config; nothing in the app needs it. */
   env?: Record<string, string>
-  /** Optional machine-local recorder used only by managed vault commits. */
   commitProvenance?: {
     begin(root: string): Promise<unknown> | unknown
     record(ticket: unknown, root: string, oid: string | null): Promise<void>
   }
 }
 
-/** Bounded so a large `git log` cannot silently truncate: execFile's default is
- * 1MB and it fails the command rather than streaming. */
 const MAX_BUFFER = 64 * 1024 * 1024
 
 const WINDOWS = process.platform === 'win32'
 
-/**
- * The credential answerer git will call, written to disk on first use.
- *
- * **Why the token goes through here at all.** It must not reach a command line —
- * `-c http.extraheader=…` puts it in argv, where other processes can read it —
- * and it must not be baked into the remote URL, where it would persist in
- * `.git/config` long after sign-out. An environment variable is readable only by
- * the same user, and `GIT_ASKPASS` is how git reads one.
- *
- * **Why it is materialized rather than shipped.** A file beside the source does
- * not survive `electron-vite`'s bundle of main into `out/main/`, and resolving
- * its path would need `import.meta.url`, which does not survive the CJS build
- * either. Writing it at runtime sidesteps both, and works identically under
- * vitest, `electron-vite dev`, and a packaged app.
- *
- * **Why a shell script and not node.** Git for Windows supplies the `sh.exe`
- * interpreter used for askpass scripts, while POSIX systems provide `/bin/sh`.
- * A `#!/usr/bin/env node` shebang would instead depend on Node being on PATH,
- * which is not a given in a packaged Electron app.
- *
- * The directory comes from `mkdtemp`, so it is 0700 and unpredictable — no other
- * user can pre-create the path and have git execute their script instead.
- */
 let askpassPromise: Promise<string> | null = null
 
-/** @public exported for its test */
+/** @public */
 export function askpassScript(platform: NodeJS.Platform = process.platform): string {
   if (platform !== 'win32') {
     return '#!/bin/sh\ncase "$1" in *sername*) echo "x-access-token";; *) echo "$HOLI_GIT_TOKEN";; esac\n'
   }
-  // Git for Windows provides sh.exe and runs shebang scripts, avoiding CMD's
-  // unsafe interpolation of the prompt argument into batch syntax.
   return '#!/bin/sh\ncase "$1" in [Uu][Ss][Ee][Rr][Nn][Aa][Mm][Ee]*) echo "x-access-token";; *) printf "%s\\n" "$HOLI_GIT_TOKEN";; esac\n'
 }
 
-/** @public exported for its test */
+/** @public */
 export function ensureAskpass(): Promise<string> {
   askpassPromise ??= (async () => {
     const dir = await mkdtemp(join(tmpdir(), 'holi-git-'))
@@ -151,47 +97,28 @@ export function ensureAskpass(): Promise<string> {
 }
 
 export interface RunOpts extends Pick<GitDeps, 'token' | 'gitPath' | 'env'> {
-  /**
-   * Written to the command's stdin, which is then closed. For commands that take
-   * a path list (`check-ignore`): thousands of paths as arguments hit `E2BIG`.
-   */
   input?: string
-  /** Limits for historical reads consumed by an agent turn; absent for ordinary git work. */
   executionBudget?: { maxBuffer: number; timeout: number }
 }
 
 export interface RepoStatus {
   branch: string
-  /** `origin/HEAD`'s target, or null when the remote has none. Informational:
-   * sync follows the checked-out branch, not this one. */
   defaultBranch: string | null
   ahead: number
   behind: number
   dirty: boolean
-  /**
-   * Vault-relative paths of everything changed, untracked or unmerged. Empty
-   * exactly when `dirty` is false. The autosave commit message is built from it.
-   */
   dirtyPaths: string[]
-  /** A merge is in progress — the state a reconcile runs inside. */
   merging: boolean
   detached: boolean
-  /** No commits yet. A repo "New vault" just created is one. */
   unborn: boolean
 }
 
-/** A conflict names its paths, because the reconcile prompt is built from them. */
 export type PullResult =
   | { kind: 'up-to-date' }
-  /** `from` and `to` are HEAD before and after: what the merge brought in is
-   *  the difference between them. */
   | { kind: 'merged'; commits: number; from: string; to: string }
   | {
       kind: 'conflict'
       paths: string[]
-      /** A merge refused before it started names no paths; these are the
-       *  uncommitted files here that the incoming side changed, the ones in
-       *  its way. Empty when the refusal was something else. */
       overwrites?: string[]
     }
 
@@ -203,38 +130,25 @@ type PushResult =
 export interface Commit {
   sha: string
   subject: string
-  /** ISO 8601, author date. */
   date: string
   author: string
-  /** Lines added across the commit, summed over its files, or over the ONE
-   *  file when `log` was given a path. */
   added: number
   removed: number
 }
 
-/** One file's change across a commit range — the unit an agent turn is reviewed
- *  in. */
 export interface RangeFile {
   path: string
   added: number
   removed: number
-  /** `A` | `M` | `D` | `R<score>`. A rename reports its NEW path. */
   status: string
 }
 
-/** The vault's branches, for the status bar's branch picker. */
 export interface BranchList {
-  /** The checked-out branch, or null on a detached HEAD. */
   current: string | null
-  /** Local branches, most recently committed first. */
   local: { name: string; upstream: string | null }[]
-  /** Branches on `origin` that have no local branch of the same name, most
-   *  recently committed first. Named without the `origin/` prefix. */
   remote: { name: string }[]
 }
 
-/** A branch switch or creation git or Holi would not do, in words for the
- *  person who asked. */
 export class BranchRefusedError extends Error {
   constructor(message: string) {
     super(message)
@@ -245,28 +159,17 @@ export class BranchRefusedError extends Error {
 export interface GitRepo {
   readonly root: string
   status(): Promise<RepoStatus>
-  /** The current commit, or **null** on an unborn branch (no commits yet): a
-   *  real state of a real vault, not an error. */
   head(): Promise<string | null>
-  /** Local-only, bounded HEAD capture for historical queries. Unborn is distinct from unavailable. */
   historicalHead(): Promise<
     { kind: 'commit'; sha: string } | { kind: 'unborn' } | { kind: 'unavailable' }
   >
-  /** Local-only ancestry check between full commit object ids. */
   isAncestor(ancestor: string, descendant: string): Promise<boolean>
-  /** The paths changed across `from..to`, with line counts. Missing or invalid
-   *  history is empty; an exhausted execution budget throws GitResourceError. */
   rangeFiles(
     from: string,
     to: string,
     executionBudget?: { maxBuffer: number; timeout: number },
   ): Promise<RangeFile[]>
-  /** The vault's history — which IS git history (`features/history.md`).
-   * `path` follows a file through renames; a `folder` is every commit under it,
-   * which `--follow` (one file only) cannot walk. */
   log(opts?: { path?: string; folder?: boolean; limit?: number }): Promise<Commit[]>
-  /** Bounded local-only commit/path changes between exact endpoints, excluding
-   * changes covered by the same path’s seen revision. All proofs share the traversal budget. */
   revisionChanges(
     from: string,
     to: string,
@@ -277,85 +180,32 @@ export interface GitRepo {
     reason: 'ok' | 'history-unavailable' | 'limit'
     changes: { sha: string; path: string }[]
   }>
-  /** A file's content at a past commit, for the history preview/restore
-   * (`features/history.md`). Rejects when `path` is absent at `sha` —
-   * e.g. a commit from before the file was renamed (`show` reads the given name,
-   * it does not `--follow`). A budgeted read throws typed historical-object,
-   * missing-path and resource errors. */
   show(
     sha: string,
     path: string,
     executionBudget?: { maxBuffer: number; timeout: number },
   ): Promise<string>
-  /** Bounded local-only receipt proof; preserves exact blob text and throws when unavailable. */
   readReceiptText(revision: string, path: string): Promise<string>
-  /** One commit's exact metadata and churn, even when it is outside a recent
-   * history listing. Null when the object is unavailable. */
   commit(sha: string): Promise<Commit | null>
-  /** The paths a commit changed vs its (first) parent — the file list for a
-   * commit's diff view. `--root` so the initial commit lists its files. */
   changedFiles(sha: string): Promise<string[]>
-  /** The paths each of the last `limit` commits changed, newest first: the
-   *  vault-wide history's file lists in one call rather than one per commit. */
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
-  /** Fetch and merge the checked-out branch's namesake on `origin`. Never
-   *  rebases; a conflict aborts. */
   pull(): Promise<PullResult>
-  /** Re-run the merge WITHOUT aborting, leaving the conflict markers + MERGE_HEAD
-   * in the tree for the reconcile flow (`features/agent-sessions.md`). Unlike
-   * `pull()`, which announces a conflict by aborting, this re-materialises it so
-   * the agent has something to resolve. Re-fetches, so it merges the current
-   * remote state, not a stale one. */
   remerge(): Promise<PullResult>
-  /** Push local commits to the checked-out branch's namesake on `origin`,
-   * setting the upstream on a branch's first push. The caller recovers from a
-   * non-fast-forward rejection by pulling and retrying (`active-vault.ts`
-   * `pushNow`). */
   push(): Promise<PushResult>
-  /** A no-op when no merge is in progress. */
   abortMerge(): Promise<void>
-  /** Stage everything and commit. Returns the new sha, or **null** when the tree
-   * was already clean — "nothing to commit" is the normal outcome of an idle
-   * timer on an untouched vault, not an error. */
   commitAll(message: string, paths: string[]): Promise<string | null>
-  /** "Commit anyway" for a held-back file: stage this one path and commit it with
-   *  `--no-verify` (the deliberate large-file hook bypass). Null if not dirty. */
   commitFileNoVerify(path: string): Promise<string | null>
-  /** Local and remote branches (`for-each-ref`, nothing fetched). */
   branches(): Promise<BranchList>
-  /** `git fetch origin`: the refs the branch picker lists. */
   fetch(): Promise<void>
-  /**
-   * Check out `name`: a local branch, or a branch only on `origin`, which gets
-   * a local branch tracking it. `create` makes a new branch at HEAD instead.
-   * Refuses (`BranchRefusedError`) a dirty tree, a merge in progress and an
-   * invalid name; the caller settles the tree first.
-   */
   switchBranch(name: string, opts?: { create?: boolean }): Promise<void>
-  /** "Keep local" for a held-back file: append it to `.git/info/exclude`, git's
-   *  machine-local ignore — the file stays on disk but stops being dirty/synced. */
   excludeLocally(path: string): Promise<void>
 }
 
-/**
- * Why a push was refused, or `null` when we genuinely cannot tell.
- *
- * **Returning null matters as much as the two answers.** A permission failure
- * must never be confused with a network or merge failure, and the inverse
- * (calling a full disk "you no longer have write access") sends someone to fix
- * a problem that is not there.
- *
- * The permission case is matched on stderr because a transport-level auth
- * failure kills the push before any ref is negotiated, so there is no porcelain
- * line to read: the one exception to the "plumbing and porcelain only" rule.
- * @public exported for its test
- */
+/** @public */
 export function classifyPushFailure(
   stdout: string,
   stderr: string,
 ): 'permission' | 'non-fast-forward' | null {
-  // GitHub's refusals, verbatim: `remote: Permission to <repo> denied to <user>`
-  // with a 403, or `Authentication failed` for a revoked or expired token.
   if (
     /\bpermission to .+ denied|error: 403|returned error: 403|authentication failed|invalid username or token/i.test(
       stderr,
@@ -363,27 +213,16 @@ export function classifyPushFailure(
   ) {
     return 'permission'
   }
-  // A ref git refused because ours is stale. Both spellings land here.
   const refRejected = stdout.split('\n').some((line) => line.startsWith('!'))
   if (refRejected && /non-fast-forward|fetch first|stale info/i.test(stdout))
     return 'non-fast-forward'
   return null
 }
 
-/**
- * The path field of a `--porcelain=v2 -z` entry: everything after the first `n`
- * space-separated fields.
- *
- * Counted rather than taken from the last space, because git tracks paths with
- * spaces in them and the field counts are fixed per record type: 8 for `1`
- * (ordinary), 9 for `2` (rename/copy — it carries an extra score field), 10 for
- * `u` (unmerged, which lists three stages), 1 for `?` and `!`.
- */
 function pathAfter(record: string, n: number): string {
   return record.split(' ').slice(n).join(' ')
 }
 
-/** The result of a command allowed to fail. */
 export interface GitOutcome {
   ok: boolean
   code: number
@@ -391,7 +230,6 @@ export interface GitOutcome {
   stderr: string
 }
 
-/** One bounded, replacement-proof Git evidence read. Evidence failures are deliberately distinct from operation failures. */
 async function readGitEvidence(
   cwd: string,
   args: string[],
@@ -410,9 +248,6 @@ async function readGitEvidence(
   return result.stdout.trim()
 }
 
-/** Run an invocation with Trace2 on a private fd3 pipe, never stderr. The Git
- * operation is not bounded by provenance: only waiting for a detached descendant
- * to close the observation pipe is bounded. */
 async function tryGitObservedOnce(
   cwd: string,
   args: string[],
@@ -545,14 +380,6 @@ function isMissingObject(stderr: string): boolean {
   )
 }
 
-/**
- * Run one git command and return its stdout, trimmed. Throws `GitError` on a
- * non-zero exit and `GitMissingError` when the binary is absent.
- *
- * Uses `execFile`, never a shell: every argument crosses as an argument, so a
- * filename containing a space or a semicolon is a filename and not a second
- * command.
- */
 export async function runGit(cwd: string, args: string[], opts: RunOpts = {}): Promise<string> {
   const result = await tryGit(cwd, args, opts)
   if (!result.ok) {
@@ -565,40 +392,19 @@ export async function runGit(cwd: string, args: string[], opts: RunOpts = {}): P
   return result.stdout.trim()
 }
 
-/**
- * Did this command lose the race for `.git/index.lock`?
- *
- * The caller must tell this apart from failures of the same shape: a merge that
- * cannot take the index reports no unmerged paths, and calling it a conflict
- * latches the sticky sync pause on a race that will be over in 200 ms.
- */
 function isIndexLockFailure(outcome: { ok: boolean; stderr: string }): boolean {
   return !outcome.ok && INDEX_LOCK.test(outcome.stderr)
 }
 
-/** The same question, asked of a thrown `GitError`. */
 export function isIndexLockError(err: unknown): boolean {
   return err instanceof GitError && INDEX_LOCK.test(err.stderr)
 }
 
 const INDEX_LOCK = /index\.lock/
 
-/** Long enough to outlast a commit (~215 ms on an 800-file vault) and short
- *  enough that a stale lock is reported rather than waited on. */
 const LOCK_ATTEMPTS = 5
 const LOCK_BACKOFF_MS = 80
 
-/**
- * Run one git command and report how it went without throwing. Failure is an
- * ordinary outcome here (a conflicting merge, a rejected push) and its exit code
- * carries information an exception would flatten.
- *
- * **Except losing `index.lock`, which is retried rather than reported.** The
- * user's or the agent's own git can hold the index, and git does not retry.
- * `git status` neither takes the lock nor fails on it, so the contended window
- * is only the commit and the merge. The reverse direction (our loop failing the
- * user's `git checkout`) is accepted.
- */
 export async function tryGit(cwd: string, args: string[], opts: RunOpts = {}): Promise<GitOutcome> {
   for (let attempt = 1; ; attempt++) {
     const outcome = await runGitOnce(cwd, args, opts)
@@ -607,12 +413,6 @@ export async function tryGit(cwd: string, args: string[], opts: RunOpts = {}): P
   }
 }
 
-/**
- * The files under `pathspec` that were added, changed or renamed between two
- * commits (a pull's before and after), each with the path it had at `from`
- * (`was`, the same path unless renamed). With rename detection, so a file that
- * only moved is compared with itself at its old path.
- */
 export async function changedBetween(
   root: string,
   from: string,
@@ -630,7 +430,6 @@ export async function changedBetween(
     '--',
     pathspec,
   ])
-  // `-z` name-status: a status, then one path, or two (old, new) for a rename.
   const fields = raw.split('\0').filter((p) => p !== '')
   const changes: { was: string; path: string }[] = []
   for (let i = 0; i < fields.length;) {
@@ -729,32 +528,15 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
       child.stderr?.on('data', accountOutput)
     }
     if (opts.input !== undefined) {
-      // EPIPE is normal here, not a failure: git may exit before reading all of
-      // it (`check-ignore` stops at a bad pathspec). The callback above still
-      // fires with the real exit code, which is the answer that matters.
       child.stdin?.on('error', () => {})
       child.stdin?.end(opts.input)
     }
   })
 }
 
-/**
- * A vault's clone, as an object you can ask questions of.
- *
- * Every method here is a git invocation — nothing is cached. A vault is written
- * to by Holi, by the user's editor, and by the agent's `Bash`, so a cache would
- * be a fourth opinion about a repo three other things are changing.
- */
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
 
-  /**
-   * Identity flags for a commit, **only** when the machine has none.
-   *
-   * `-c user.email=…` overrides rather than defaults, so passing it
-   * unconditionally would author every commit as Holi. But a machine with no
-   * configured identity cannot commit at all, so fill in only the gap.
-   */
   async function identityArgs(): Promise<string[]> {
     const configured = await runGit(root, ['config', '--get', 'user.email'], opts).catch(() => '')
     if (configured !== '') return []
@@ -762,27 +544,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`]
   }
 
-  /**
-   * Fetch, then merge: the inbound half of sync.
-   *
-   * **Merge, never rebase.** With dozens of unpushed autosave commits a rebase
-   * replays each one and can conflict *repeatedly on the same hunk*. Merge
-   * resolves the divergence once; non-linear history is the accepted price.
-   *
-   * **A conflict aborts before this returns.** Autosave would otherwise commit
-   * files full of `<<<<<<<` markers. Aborting means the failure is announced
-   * rather than inflicted; `remerge` re-creates it when someone chooses to deal
-   * with it.
-   */
   async function pull(): Promise<PullResult> {
     return mergeRemote({ abortOnConflict: true })
   }
 
-  /**
-   * The reconcile primitive: like `pull()`, but on a conflict it does **not**
-   * abort — the conflict markers and MERGE_HEAD are left in the tree so the
-   * agent (running inside this state) can resolve them and finish the merge.
-   */
   async function remerge(): Promise<PullResult> {
     return mergeRemote({ abortOnConflict: false })
   }
@@ -818,7 +583,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     try {
       await runGit(root, ['fetch', 'origin'], opts)
       const target = await remoteTarget()
-      // A branch never pushed has nothing on `origin` to merge yet.
       if (target === null) return { kind: 'up-to-date' }
 
       const before = await runGit(root, ['rev-parse', 'HEAD'], opts)
@@ -827,9 +591,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         readGitEvidence(root, args, opts, evidenceDeadline)
       let targetOid: string | null = null
       if (marker !== null) {
-        // `before` is the exact HEAD captured immediately before the merge.
-        // Re-reading it here adds a cold Git process to the same one-second
-        // evidence phase without adding an independent fact.
         beforeHead = before
         const observations = await Promise.allSettled([
           boundedMergeEvidence(['rev-parse', '--verify', target]),
@@ -859,29 +620,16 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       let settlementTraceComplete = true
       if (!merge.ok) {
         if (!(await isMerging())) {
-          // Refused before it started: git names no unmerged paths, only the
-          // uncommitted ones in its way, which are the incoming side's changes
-          // that are dirty here.
           return { kind: 'conflict', paths: [], overwrites: await dirtyIncoming(target) }
         }
-        // A settlement that throws must not leave markers and MERGE_HEAD behind
-        // for autosave to commit: a pull aborts, as it does on a conflict.
         const paths = await settleOneAnswerConflicts().catch(async (err: unknown) => {
           if (abortOnConflict) await abortMerge()
           throw err
         })
         if (paths.length > 0) {
           if (abortOnConflict) await abortMerge()
-          // Left in the tree for the reconcile otherwise.
           return { kind: 'conflict', paths }
         }
-        // Every conflict had one answer and was settled: the merge is whole,
-        // and committed as `git merge` commits one it finishes itself, with no
-        // pre-commit hook. Its changes were committed on both sides already,
-        // and the hook would hold this merge alone to a gate (large files) the
-        // clean ones skip. The transforms would not undo the settlement: relink
-        // deletes no kept file (`followNoteComments`), and memory-index writes
-        // the index this merge just wrote.
         const settleArgs = [...(await identityArgs()), 'commit', '--no-verify', '--no-edit']
         const settlementObservation =
           marker === null ? null : await tryGitObserved(root, settleArgs, mergeOpts)
@@ -898,8 +646,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
             settleCommit.stderr,
           )
         }
-        // A successful settlement is attributable only when both Git
-        // invocations independently supplied a complete, bounded observation.
         if (!mergeTraceComplete || !settlementTraceComplete) {
           console.error('[git] merge execution observation unavailable')
         }
@@ -968,24 +714,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
   }
 
-  /**
-   * Settle what a merge left unmerged that has only one answer, and return
-   * the paths still unmerged (`--diff-filter=U`, the paths git could not
-   * decide).
-   *
-   * Two kinds have one answer (docs/features/vaults-sync.md):
-   *
-   *   - **A file changed on one side and deleted on the other keeps the
-   *     change.** Deleting it would lose work; keeping it loses nothing, since
-   *     whoever deleted it can delete it again. A modify/delete never reaches
-   *     a merge driver, so this is also how a note's comment sidecar survives
-   *     its note being deleted (docs/features/note-comments.md). The changed
-   *     side is staged as it is in the tree, which is where git left it.
-   *     Which paths qualify is `keepsChangeOverDelete`.
-   *   - **`.holi/memory/index.md` is generated**, so whatever both sides did to
-   *     it, the index the merged tree's memories make is the answer. It is
-   *     written after the kept files are staged, so a kept memory is listed.
-   */
   async function settleOneAnswerConflicts(): Promise<string[]> {
     const stages = await unmergedStages()
     const keep: string[] = []
@@ -993,16 +721,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       if (keepsChangeOverDelete(path, s) && (await isFileInTree(path))) keep.push(path)
     }
     if (keep.length > 0) await runGit(root, ['add', '--', ...keep], opts)
-    // Read from the tree, so only once no memory there still holds markers;
-    // otherwise the index stays a conflict, and the commit that resolves the
-    // memory rebuilds it through the transform.
     const memoryStillUnmerged = [...stages.keys()].some(
       (p) => p !== MEMORY_INDEX && isSharedMemoryPath(p) && !keep.includes(p),
     )
     if (stages.has(MEMORY_INDEX) && !memoryStillUnmerged) {
-      // A dirty shared memory may be held back by the large-file gate. It is
-      // not part of the merge's staged tree, so indexing the worktree here
-      // would commit metadata for an edit that this merge must leave behind.
       const unstaged = await runGit(root, ['diff', '--name-only', '-z'], opts)
       const untracked = await runGit(
         root,
@@ -1023,13 +745,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return raw.split('\0').filter((p) => p !== '')
   }
 
-  /**
-   * Whether a path one side changed and the other deleted keeps the change:
-   * stage 1 (base) and exactly one of 2 (ours) and 3 (theirs). Not the
-   * generated index, which is rebuilt instead, and not a vault app's record,
-   * whose deletion is a deliberate act its store made: that goes to reconcile
-   * (docs/features/vault-apps.md).
-   */
   function keepsChangeOverDelete(path: string, stages: Set<string>): boolean {
     if (path === MEMORY_INDEX) return false
     const bundle = appBundleOf(path)
@@ -1037,16 +752,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return stages.has('1') && stages.has('2') !== stages.has('3')
   }
 
-  /** A file (or link) git left at the path itself. A directory/file conflict
-   *  moves the file aside to `path~<side>`, which staging the bare path would
-   *  not keep, so that one stays a conflict for reconcile. */
   async function isFileInTree(path: string): Promise<boolean> {
     const s = await lstat(join(root, path)).catch(() => null)
     return s !== null && (s.isFile() || s.isSymbolicLink())
   }
 
-  /** The uncommitted paths here that the incoming side changed: what makes
-   *  `git merge` refuse before it starts. */
   async function dirtyIncoming(target: string): Promise<string[]> {
     const raw = await runGit(
       root,
@@ -1062,7 +772,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function unmergedStages(): Promise<Map<string, Set<string>>> {
     const unmerged = await runGit(root, ['ls-files', '-u', '-z'], opts).catch(() => '')
-    // `<mode> <sha> <stage>\t<path>`: stage 1 base, 2 ours, 3 theirs.
     const stages = new Map<string, Set<string>>()
     for (const entry of unmerged.split('\0').filter((e) => e !== '')) {
       const tab = entry.indexOf('\t')
@@ -1073,35 +782,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return stages
   }
 
-  /**
-   * The file's, or the vault's, history. Git's object store is the snapshot
-   * store, and autosave commits give it resolution.
-   *
-   * Fields are delimited with **US (0x1f)**, which nobody types into a commit
-   * subject, so a commit message cannot corrupt the parse.
-   */
   async function log(
     o: { path?: string; folder?: boolean; limit?: number } = {},
   ): Promise<Commit[]> {
-    // **RS (0x1e) leads each record, rather than `-z` separating them.**
-    // `--numstat` writes its own newline-separated lines after each commit, and
-    // under `-z` it NUL-terminates paths as well — so the record separator and
-    // the payload would be the same byte. A leading RS keeps one unambiguous
-    // record boundary, and `%s` is the subject's FIRST line by definition, so
-    // no field inside a record can contain a newline either.
-    // `--literal-pathspecs`: the path is a name, never a glob. Without it
-    // `memor?/x.md` or `*x.md` would match a file the caller never named, and
-    // a vault app asking for one path's history would get another's.
     const args = ['--literal-pathspecs', 'log', '--numstat', '--format=%x1e%H%x1f%s%x1f%aI%x1f%an']
     if (o.limit !== undefined) args.push(`-n${o.limit}`)
-    // `--follow` needs exactly one pathspec, and must precede the `--`.
-    // `--raw` beside it, for the status letter that tells a copy from a rename.
-    // A folder is every commit under it, unfollowed.
     if (o.path !== undefined && o.folder === true) args.push('--', o.path)
     else if (o.path !== undefined) args.push('--raw', '--follow', '--', o.path)
 
-    // A repo with no commits makes `git log` fail rather than print nothing.
-    // That is not an error here: a brand-new vault simply has no history yet.
     const raw = await runGit(root, args, opts).catch(() => '')
 
     const commits = raw
@@ -1110,15 +798,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       .map((record) => {
         const [header = '', ...lines] = record.split('\n')
         const [sha = '', subject = '', date = '', author = ''] = header.split('\x1f')
-        // `--raw` lines lead with `:` and carry the status: `C055` is a copy.
         const raws = lines.filter((line) => line.startsWith(':'))
         const stats = lines.filter((line) => !line.startsWith(':'))
         const copied = raws.some((line) => line.split('\t')[0]?.split(' ').at(-1)?.startsWith('C'))
 
-        // `<added>\t<removed>\t<path>`. The path is deliberately not read: it
-        // is the one field git may quote, and the counts are all this needs.
-        // A BINARY file reports `-` for both, which `Number` makes NaN and `||`
-        // makes 0: an image has no lines.
         let added = 0
         let removed = 0
         for (const line of stats) {
@@ -1131,13 +814,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         return { commit: { sha: sha.trim(), subject, date, author, added, removed }, copied }
       })
 
-    /**
-     * **A copy is a birth, not a rename.** `--follow` walks copies as well, and
-     * two small files with the same frontmatter (every new task) are similar
-     * enough for git to call one a copy of the other, so a new file inherited
-     * an older one's commits. A rename leaves no source behind and is followed;
-     * at a copy the file's own history starts, and the log stops there.
-     */
     const birth = commits.findIndex((c) => c.copied)
     return (birth === -1 ? commits : commits.slice(0, birth + 1)).map((c) => c.commit)
   }
@@ -1275,16 +951,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       return { complete: true, reason: 'ok' as const, changes }
     } catch (error) {
       if (error instanceof GitResourceError) return incomplete('limit')
-      // Git may disappear, fail to spawn, or encounter a corrupt/missing object
-      // between validation and traversal. None of these is an empty history.
       return incomplete('history-unavailable')
     }
   }
 
-  /** A file's content at a commit. Unlike `runGit`, this must **not** trim:
-   * restore writes the result back verbatim, and a stripped trailing newline is
-   * a real edit. A budgeted read throws typed historical-object, missing-path
-   * and resource errors. */
   async function show(
     sha: string,
     path: string,
@@ -1312,7 +982,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
           pathType.stderr,
         )
       }
-      // A path that resolves to a tree is a directory, not a file-side value.
       if (pathType.stdout.trim() !== 'blob') throw new GitHistoricalPathMissingError()
     }
     const res = await tryGit(root, ['show', '--end-of-options', `${sha}:${path}`], readOpts)
@@ -1370,9 +1039,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function commit(sha: string): Promise<Commit | null> {
     if (!/^[0-9a-f]{4,64}$/i.test(sha)) throw new Error('Invalid commit SHA')
-    // Resolve the input specifically as a commit. Git rejects ambiguous
-    // abbreviations here; peeling also refuses blobs and trees. Passing only
-    // validated hex keeps the revision expression out of option injection.
     const resolved = await tryGit(
       root,
       ['rev-parse', '--verify', '--end-of-options', `${sha}^{commit}`],
@@ -1419,9 +1085,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]> {
-    // `-z` NUL-terminates every path and never quotes one, so a path with a
-    // tab or a quote in it reads back as itself. RS leads each record, as in
-    // `log`: after the sha comes NUL, a newline, then the NUL-terminated paths.
     const raw = await runGit(
       root,
       ['log', `-n${limit}`, '-z', '--name-only', '--format=%x1e%H'],
@@ -1474,8 +1137,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       return object.ok ? { kind: 'commit', sha, ref } : { kind: 'unavailable', ref }
     }
 
-    // A missing HEAD is a pending baseline only for a valid symbolic branch
-    // whose ref does not exist yet. All other rev-parse failures are unavailable.
     const symbolic = await run(['symbolic-ref', '--quiet', 'HEAD'])
     const workTree = await run(['rev-parse', '--is-inside-work-tree'])
     if (!symbolic.ok || !workTree.ok || workTree.stdout.trim() !== 'true')
@@ -1570,13 +1231,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return type === 'commit' || type === 'tree' ? type : null
   }
 
-  /**
-   * `from..to`, as paths with line counts.
-   *
-   * **Two calls, not one.** Passing `--numstat` and `--name-status` to one
-   * `git diff` silently drops the counts (the last flag wins), so this joins two
-   * results on the path.
-   */
   async function rangeFiles(
     from: string,
     to: string,
@@ -1599,9 +1253,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     )
     if (!stat.ok || !names.ok) return []
 
-    // `--numstat -z` is `added\tremoved\tpath\0`, and for a RENAME it spends
-    // three NUL-separated fields: the counts line ends after the tab, then old
-    // and new arrive as their own records.
     const counts = new Map<string, { added: number; removed: number }>()
     const statFields = stat.stdout.split('\0')
     for (let i = 0; i < statFields.length; i++) {
@@ -1610,14 +1261,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const first = field.indexOf('\t')
       const second = field.indexOf('\t', first + 1)
       if (first < 0 || second < 0) continue
-      // A binary file reports `-` for both counts. Zero is the honest number to
-      // show beside a picture; a dash in a `+N / -M` column reads as an error.
       const addedText = field.slice(0, first)
       const removedText = field.slice(first + 1, second)
       const added = addedText === '-' ? 0 : Number(addedText)
       const removed = removedText === '-' ? 0 : Number(removedText)
-      // Two tabs and a trailing path: an ordinary entry. One trailing empty
-      // field: a rename, whose two paths are the next two records.
       let path = field.slice(second + 1)
       if (path === '') {
         i += 2
@@ -1626,9 +1273,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       if (path !== '') counts.set(path, { added, removed })
     }
 
-    // `--name-status -z` is `status\0path\0`, except a rename, which is
-    // `R100\0old\0new\0`. Parsed as two fields the next file's status reads as
-    // a path and everything after it is wrong.
     const out: RangeFile[] = []
     const nameFields = names.stdout.split('\0')
     for (let i = 0; i < nameFields.length; i++) {
@@ -1647,23 +1291,13 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return out
   }
 
-  /** A no-op when no merge is in progress, so the control can be pressed twice
-   * without turning into an error. */
   async function abortMerge(): Promise<void> {
     if (await isMerging()) await runGit(root, ['merge', '--abort'], opts)
   }
 
-  /**
-   * The outbound half, and the only thing that leaves the machine. `--porcelain`
-   * gives the per-ref result as `<flag>\t<from>:<to>\t<summary>`; see
-   * `classifyPushFailure` for the stderr exception.
-   */
   async function push(): Promise<PushResult> {
     const branch = await currentBranch()
     if (branch === null) return { kind: 'nothing-to-push' }
-    // A repo created empty has no `origin/<branch>` ref yet, and neither has a
-    // branch made here and never pushed. Counting against a missing ref
-    // *errors*, which is not "nothing to push": count what no `origin` ref has.
     const hasRemote = (await remoteTarget()) !== null
     const range = hasRemote ? [`origin/${branch}..HEAD`] : ['HEAD', '--not', '--remotes=origin']
     const waiting = Number(
@@ -1671,8 +1305,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     )
     if (waiting === 0) return { kind: 'nothing-to-push' }
 
-    // `-u` only on a branch's first push, so its ahead and behind have
-    // something to count against. Every later push leaves `.git/config` alone.
     const upstream = await runGit(
       root,
       ['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`],
@@ -1693,8 +1325,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
     const reason = classifyPushFailure(res.stdout, res.stderr)
     if (reason !== null) return { kind: 'rejected', reason }
-    // Unrecognised: surface it as the error it is rather than inventing a
-    // reason. A wrong diagnosis here sends someone to fix the wrong thing.
     throw new GitError(
       `git push failed (${res.code}): ${res.stderr.split('\n')[0] ?? ''}`,
       res.code,
@@ -1715,10 +1345,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     let marker: string | null = null
     let before: string[] | null = null
     let beforeHead: string | null = null
-    // Separate budgets either side of the commit: native hooks keep their normal
-    // permissions and duration. Only provenance reads get a deadline/output cap.
     let deadline = Date.now() + 1000
-    // These are reads, not index mutations: never retry an evidence process.
     const evidence = (command: string[]) => readGitEvidence(root, command, opts, deadline)
     const probe = async (command: string[]) => {
       try {
@@ -1743,8 +1370,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         if (!(await mergeHeadExists())) {
           const head = await probe(['rev-parse', '--verify', 'HEAD'])
           beforeHead = head.ok ? await evidence(['rev-parse', '--verify', 'HEAD']) : null
-          // One previous entry and its exact parent are enough to anchor a
-          // single new entry. Never scan or materialize the historical reflog.
           before =
             beforeHead === null
               ? []
@@ -1797,29 +1422,16 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
     if (recorder !== undefined && ticket !== null) {
       try {
-        // Null is an explicit evidence gap, including pre-commit read failure.
         await recorder.record(ticket, root, exactOid)
       } catch (error) {
         console.error('[git] commit provenance write failed:', error)
       }
     }
-    // Preserve the historical API: return the current HEAD after hooks, even
-    // when exact invocation evidence is unavailable. Only exactOid is recorded.
     return runGit(root, ['rev-parse', 'HEAD'], opts)
   }
 
   async function commitAll(message: string, paths: string[]): Promise<string | null> {
-    // The caller decides what commits (the large-file gate holds oversized files
-    // out by simply not naming them); an empty pathspec is the idle/all-held-back
-    // path, nothing to do.
     if (paths.length === 0) return null
-    // `-A -- <paths>` so deletions and untracked files among the named paths ride
-    // along — a deleted note is a change to publish, a new one is the point — but
-    // only those paths, never the whole tree.
-    //
-    // A path in neither the tree nor the index is a deletion already staged
-    // (someone ran `git rm`). It is left out: naming it fails the whole add,
-    // and the commit carries it anyway.
     const indexed = new Set(
       (await runGit(root, ['ls-files', '-z', '--', ...paths], opts)).split('\0'),
     )
@@ -1833,15 +1445,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     )
     const toAdd = paths.filter((p, i) => present[i] || indexed.has(p))
     if (toAdd.length > 0) await runGit(root, ['add', '-A', '--', ...toAdd], opts)
-    // Nothing actually got staged (e.g. the named paths were already clean): not
-    // an error, just the idle path — do not create an empty commit.
     if ((await tryGit(root, ['diff', '--cached', '--quiet'], opts)).ok) return null
     return commitWithProvenance([...(await identityArgs()), 'commit', '-m', message])
   }
 
   async function commitFileNoVerify(path: string): Promise<string | null> {
-    // `--only` commits this working-tree path without consuming unrelated
-    // staged entries. Literal pathspecs keep bracketed names exact.
     if (!(await status()).dirtyPaths.includes(path)) return null
     await runGit(root, ['--literal-pathspecs', 'add', '-A', '--', path], opts)
     return commitWithProvenance([
@@ -1857,9 +1465,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     ])
   }
 
-  /** Uses `.git/info/exclude`, not the shared `.gitignore`: another clone
-   * decides for itself. An untracked file listed here stops being dirty, so it
-   * leaves the held-back set on its own. */
   async function excludeLocally(path: string): Promise<void> {
     const tracked = await tryGit(
       root,
@@ -1869,16 +1474,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     if (tracked.ok) throw new Error('A tracked file cannot be kept local')
     const excludeFile = join(root, '.git', 'info', 'exclude')
     await mkdir(dirname(excludeFile), { recursive: true })
-    // One file, not a pattern: anchored to the root so a same-named file in
-    // another folder keeps syncing, and its glob characters escaped.
     const literal = path.replace(/[\\*?[\]]/g, '\\$&').replace(/ $/, '\\ ')
     await appendFile(excludeFile, `/${literal}\n`, 'utf8')
   }
 
-  /**
-   * `git status --porcelain=v2 --branch -z`, and nothing else. `-z` matters:
-   * a path containing a newline would corrupt a line-based parse.
-   */
   async function status(): Promise<RepoStatus> {
     const raw = await runGit(
       root,
@@ -1898,27 +1497,18 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const record = records[i]!
       if (record === '') continue
       if (!record.startsWith('# ')) {
-        // Any entry at all (changed, untracked or unmerged) means dirty.
         const kind = record[0]
         if (kind === '1') dirtyPaths.push(pathAfter(record, 8))
         else if (kind === '2') {
           dirtyPaths.push(pathAfter(record, 9))
-          // A rename's ORIGINAL path is a second NUL-separated field belonging
-          // to this same record. Consume it, or the next loop reads it as an
-          // entry of its own and reports a file that is not dirty at all.
           i++
         } else if (kind === 'u') dirtyPaths.push(pathAfter(record, 10))
         else if (kind === '?') dirtyPaths.push(pathAfter(record, 1))
-        // `!` (ignored) cannot appear without --ignored, and must never count
-        // as dirty if it ever did — that is what .gitignore is for.
         continue
       }
       const [key, ...rest] = record.slice(2).split(' ')
       const value = rest.join(' ')
       if (key === 'branch.oid') {
-        // A repo with no commits reports the literal `(initial)` here — NOT
-        // `(unborn)` in branch.head, which is what it looks like it should do.
-        // branch.head still carries the branch name in that state.
         unborn = value === '(initial)'
       } else if (key === 'branch.head') {
         if (value === '(detached)') detached = true
@@ -1926,8 +1516,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
     }
 
-    // An unborn or detached HEAD still has a branch name worth reporting, and
-    // porcelain does not give one — ask the plumbing directly.
     if (branch === '') {
       branch = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'], opts).catch(() => '')
       if (branch === 'HEAD' || branch === '') {
@@ -1936,9 +1524,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
     }
 
-    // Holi always syncs with the namesake branch on origin, not Git's
-    // configurable upstream. Porcelain's branch.ab therefore reports the
-    // wrong counts when the upstream is absent or points elsewhere.
     if (!unborn && !detached && branch !== '') {
       const target = `refs/remotes/origin/${branch}`
       const exists = await tryGit(root, ['rev-parse', '--verify', '--quiet', target], opts)
@@ -1952,8 +1537,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         ahead = Number(local)
         behind = Number(remote)
       } else {
-        // A branch not yet on origin has no namesake commit to compare with.
-        // Count commits no origin branch contains as pending pushes.
         ahead = Number(
           await runGit(
             root,
@@ -1978,8 +1561,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
   }
 
-  /** The checked-out branch's name, or null on a detached HEAD. Works on an
-   *  unborn branch too, which has a name but no commit. */
   async function currentBranch(): Promise<string | null> {
     const name = await runGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'], opts).catch(
       () => '',
@@ -1987,15 +1568,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return name === '' ? null : name
   }
 
-  /**
-   * What sync merges from: `origin/<checked-out branch>`, or null when there
-   * is none (a detached HEAD, or a branch not pushed yet).
-   *
-   * **The namesake on `origin`, not `@{upstream}`.** Push writes to the same
-   * name, so pull and push always agree on one remote branch, whatever a
-   * hand-set upstream says. Holi sets the upstream to exactly this on a
-   * branch's first push, so the two only differ when someone changed it.
-   */
   async function remoteTarget(): Promise<string | null> {
     const branch = await currentBranch()
     if (branch === null) return null
@@ -2008,7 +1580,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function branches(): Promise<BranchList> {
-    // NUL between fields and a newline per ref: a ref name cannot hold either.
     const raw = await runGit(
       root,
       [
@@ -2031,12 +1602,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         })
       } else if (ref.startsWith('refs/remotes/origin/')) {
         const name = ref.slice('refs/remotes/origin/'.length)
-        // `origin/HEAD` is a pointer to the default branch, not a branch.
         if (name !== 'HEAD') remoteNames.push(name)
       }
     }
     const current = await currentBranch()
-    // An unborn branch has no ref yet, but it is still the one checked out.
     if (current !== null && !local.some((b) => b.name === current)) {
       local.unshift({ name: current, upstream: null })
     }
@@ -2068,8 +1637,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       if (await has(`refs/heads/${name}`)) {
         throw new BranchRefusedError(`A branch named “${name}” already exists`)
       }
-      // `--no-track`: the new branch's upstream is set by its first push, to
-      // its own namesake, never to the branch it was made from.
       await runGit(root, ['switch', '--no-track', '-c', name], opts)
       return
     }
@@ -2083,8 +1650,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
   }
 
-  /** What `origin/HEAD` points at. Null when the remote never published one —
-   * a local-only or freshly initialised repo. */
   async function defaultBranch(): Promise<string | null> {
     const ref = await runGit(
       root,
@@ -2094,9 +1659,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return ref === null ? null : ref.replace(/^origin\//, '')
   }
 
-  /** MERGE_HEAD is git's own record that a merge is underway. Asked via
-   * `rev-parse` rather than by stat-ing `.git/MERGE_HEAD`, because `.git` is a
-   * file rather than a directory in a worktree or submodule. */
   async function isMerging(): Promise<boolean> {
     const out = await runGit(root, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'], opts).catch(
       () => '',
@@ -2131,12 +1693,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 }
 
-/**
- * Is `name` a branch name git accepts as written? `check-ref-format --branch`
- * is git's own rule, run as an argument (never through a shell). It also
- * *expands* `@{-1}` into the previous branch, so only an answer equal to the
- * question counts; `@` is HEAD's alias and a leading dash reads as an option.
- */
 export async function validBranchName(
   cwd: string,
   name: string,
@@ -2147,38 +1703,22 @@ export async function validBranchName(
   return res.ok && res.stdout.trim() === name
 }
 
-/**
- * `owner/repo` -> the HTTPS URL git clones from. Owned here so no caller
- * hand-builds one with a token embedded, which would persist into `.git/config`.
- * The credential arrives via GIT_ASKPASS instead.
- */
 export function remoteUrl(remote: string): string {
   return `https://github.com/${remote}.git`
 }
 
-/**
- * Clone a vault. `url` rather than `owner/repo` so tests can point at a local
- * bare repo; production callers pass `remoteUrl(remote)`.
- */
 export async function cloneRepo(
   args: { url: string; dest: string },
   deps: GitDeps = {},
 ): Promise<GitRepo> {
   const { url, dest } = args
 
-  // Refuse rather than clobber: the directory may hold unpublished commits, and
-  // git's own "destination path already exists and is not an empty directory"
-  // arrives only after it has begun. Checking first keeps the message ours.
   const existing = await readdir(dest).catch(() => null)
   if (existing !== null && existing.length > 0) {
     throw new Error(`${dest} is not empty — refusing to clone over it`)
   }
 
   await mkdir(dirname(dest), { recursive: true })
-  // Run from the parent: `dest` may not exist yet, and cwd must.
-  // `core.autocrlf` is set before the checkout, over whatever the user's own
-  // config says: Git for Windows converts to CRLF by default, and preparing
-  // such a clone rewrites its files one at a time (`prepareManagedClone`).
   await runGit(dirname(dest), ['clone', '--config', 'core.autocrlf=false', url, dest], {
     token: deps.token,
     gitPath: deps.gitPath,

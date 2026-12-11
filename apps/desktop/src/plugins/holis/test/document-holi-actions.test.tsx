@@ -1,10 +1,3 @@
-/**
- * Send to Holi: the Holis plugin's rows in a document's Agent menu (core's
- * pane header draws the menu from the plugin slot; its own test covers that).
- * The Holis that take the document come first; a send to one not approved
- * here opens the approval dialog, showing its soul, instead of running; making
- * one starts from the document's folder.
- */
 import { render, screen } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'

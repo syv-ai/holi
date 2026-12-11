@@ -3,8 +3,6 @@ import { APP_METHODS } from '../shared/bridge'
 
 describe('APP_METHODS', () => {
   it('is exactly the shipped set and no more', () => {
-    // Asserted against a literal on purpose: widening what an untrusted frame
-    // can ask for should be a deliberate, reviewed edit here, not a side effect.
     expect([...APP_METHODS]).toEqual([
       'docs.list',
       'docs.read',
@@ -33,9 +31,6 @@ describe('APP_METHODS', () => {
   })
 
   it('has no theme method', () => {
-    // There is no `theme` getter because the theme is AMBIENT: the tokens are
-    // injected as CSS custom properties on serve, so a getter would be a second
-    // source for something an app already reads with `var(--primary)`.
     for (const method of APP_METHODS) expect(method.startsWith('theme')).toBe(false)
   })
 })

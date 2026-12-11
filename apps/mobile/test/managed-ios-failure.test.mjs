@@ -8,8 +8,6 @@ import { promisify } from 'node:util'
 import { createManagedGitFixture } from '../scripts/managed-git-fixture.mjs'
 import { runManagedIOSScenarios } from '../scripts/managed-ios-scenarios.mjs'
 
-// Host failure handling only: the real Git/TLS fixture owns and closes its listeners.
-// No simulator is used and this does not establish native integration acceptance.
 test('borrowed app session remains owned by its caller after managed work fails', async () => {
   const base = await realpath(await mkdtemp(join(tmpdir(), 'holi-borrowed-session-')))
   const artifacts = join(base, 'artifacts')
@@ -91,8 +89,6 @@ test.each([false, true])(
       await writeFile(join(documents, 'unrelated.md'), 'unrelated Documents content')
       await writeFile(reportPath, JSON.stringify(report))
       if (captureFailure) {
-        // A real filesystem failure in secondary evidence capture must not mask
-        // the rejected scenario command or prevent the other safe artifacts.
         await mkdir(join(artifacts, 'managed-http.json'))
       }
       const before = await lstat(secret, { bigint: true })
@@ -106,8 +102,6 @@ test.each([false, true])(
           artifacts,
           runId,
           command: async (file, args) => {
-            // Model an unavailable simulator tool: reject its command promise,
-            // never pretend a certificate was installed or an app was launched.
             assert.equal(file, 'xcrun')
             assert.equal(args[0], 'simctl')
             throw primary
@@ -129,8 +123,6 @@ test.each([false, true])(
         await readFile(join(artifacts, 'managed-failure-inventory.json'), 'utf8'),
       )
       assert.equal(inventory.runId, runId)
-      // No managed clone was acquired. Existing Documents content is not owned
-      // evidence; only the correlated report may supply bytes or metadata.
       assert.equal(inventory.entries.length, 1)
       const [entry] = inventory.entries
       assert.equal(entry.path, reportPath)

@@ -1,9 +1,3 @@
-/**
- * What the terminal's path links answer today, input by input, so a shared
- * rule can replace their prefix logic without changing a result. These record
- * behaviour, including answers that look wrong (a spaced name inside the clone
- * is not linked; a case-variant file URL is revealed, not opened).
- */
 import { describe, expect, it } from 'vitest'
 import { activateTerminalLink } from '../renderer/lib/terminal-link-activation'
 import { vaultLinks } from '../renderer/lib/terminal-links'
@@ -68,12 +62,9 @@ describe('activateTerminalLink for a file URL', () => {
 
   it.each([
     ['file:///C:/Users/ada/Holi/r/a.md', ['open:a.md']],
-    // A case-variant spelling of a file the vault has opens it (changed from reveal, by decision).
     ['file:///c:/users/ada/holi/r/a.md', ['open:a.md']],
     ['file:///C:/Users/ada/Holi/r/my%20notes/a%20b.md', ['open:my notes/a b.md']],
-    // Another case of a file the vault has opens it, in the vault's spelling.
     ['file:///C:/Users/ada/Holi/r/A.md', ['open:a.md']],
-    // In the clone but not a file the vault has: neither opened nor revealed.
     ['file:///C:/Users/ada/Holi/r/nope.md', []],
     ['file:///C:/Users/ada/Other/a.md', ['reveal:C:/Users/ada/Other/a.md']],
     ['file:///C:/Users/ada/Holi/r', ['reveal:C:/Users/ada/Holi/r']],

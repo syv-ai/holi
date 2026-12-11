@@ -1,16 +1,3 @@
-/**
- * Toolbar control that doubles as the color legend and the calendar picker,
- * from ReUI's `event-calendar-3` block. The trigger stacks a color dot per
- * calendar that is on; each row is a keyboard-operable checkbox item whose
- * visual is a checkbox in the calendar's colour.
- *
- * Switching one is the Agenda's setting (`google.setCalendar`), held in main
- * so the agent and vault apps honour it too. Yours are listed apart from the
- * ones you are subscribed to, as the Agenda's picker does.
- *
- * Dropped from the block: New, Edit and Delete calendar. Holi does not create
- * or delete Google calendars.
- */
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -49,15 +36,11 @@ export function CalendarsMenu({
       <DropdownMenuCheckboxItem
         key={calendar.id}
         checked={calendar.enabled}
-        // Radix closes on select by default; keep it open for several ticks.
         onSelect={(event) => event.preventDefault()}
         onCheckedChange={(checked) => onToggle(calendar.id, checked)}
         className="min-w-0 [&_[data-slot=dropdown-menu-checkbox-item-indicator]]:hidden"
       >
-        {/* Colored checkbox is the visual; the checkbox item owns the toggle
-            and a11y, so this control is inert. The item's hover cascade
-            recolors ALL descendants, so mirror that reach with
-            **:text-white! to keep the tick white on hover. */}
+        {}
         <Checkbox
           checked={calendar.enabled}
           aria-hidden="true"
@@ -97,7 +80,7 @@ export function CalendarsMenu({
           <>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              {/* "Subscribed" is Google's word; these are off until asked for. */}
+              {}
               <DropdownMenuLabel>Subscribed</DropdownMenuLabel>
               {others.map(row)}
             </DropdownMenuGroup>

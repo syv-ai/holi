@@ -1,16 +1,8 @@
-/**
- * Every editor buffer that might have unsaved text in it.
- *
- * Main commits only what is on disk, so the flush covers every open buffer, not
- * whichever pane is mounted. It answers with no buffers too (the sign-in screen).
- */
-
 type Flusher = () => Promise<void>
 
 export type BufferOwner = { remote: string; path: string }
 export type BufferScope = { remote: string | null; paths: ReadonlySet<string> }
 
-/** A flush failure tied to the buffer that could not be preserved. */
 export class BufferWriteError extends Error {
   constructor(
     readonly owner: BufferOwner,
@@ -23,13 +15,8 @@ export class BufferWriteError extends Error {
   }
 }
 
-/** The two ways a buffer can be asked to write itself. */
 interface Buffer {
-  /** Unconditional (quit, vault switch, a rename, move or delete): losing
-   *  keystrokes is worse than briefly invalid syntax; failures reject flush. */
   flush: Flusher
-  /** Gated (⌘S, window blur): holds off while syntax is broken, so a half-typed `tags: [`
-   *  is never the saved state. */
   save: Flusher
   freeze?: (frozen: boolean) => void
   owner?: BufferOwner
@@ -39,7 +26,6 @@ interface Buffer {
 const buffers = new Set<Buffer>()
 let freezeDepth = 0
 
-/** Synchronously freeze mounted and subsequently-mounted editors until released. */
 export function freezeBuffers(): () => void {
   freezeDepth += 1
   if (freezeDepth === 1) setFrozen(true)
@@ -60,7 +46,6 @@ function setFrozen(frozen: boolean): void {
   }
 }
 
-/** Register a buffer's writers. Returns the deregistration. */
 export function registerBuffer(
   flush: Flusher,
   save: Flusher = flush,
@@ -76,17 +61,10 @@ export function registerBuffer(
   return () => void buffers.delete(entry)
 }
 
-/**
- * Write every dirty buffer.
- *
- * Waits for every buffer and rejects if any write fails, so a caller can stop
- * a destructive lifecycle operation rather than discard dirty text.
- */
 export async function flushAllBuffers(scope?: BufferScope): Promise<void> {
   await writeAll((b) => b.flush, 'flush', true, scope)
 }
 
-/** Keep editors mounted and stable until closing can preserve their text. */
 export async function saveBeforeClosing(
   close: () => void,
   rejectErrors = false,
@@ -95,8 +73,6 @@ export async function saveBeforeClosing(
   await withSavedBuffers(async () => close(), rejectErrors, scope)
 }
 
-/** Persist every editor before an asynchronous operation can invalidate its context.
- *  Editors stay frozen until the complete operation settles, then always thaw. */
 export async function withSavedBuffers<T>(
   operation: () => Promise<T>,
   rejectErrors = true,
@@ -115,20 +91,11 @@ export async function withSavedBuffers<T>(
   }
 }
 
-/**
- * Write every buffer willing to be written, for ⌘S: every pane's work, not
- * just the focused one.
- */
-/** @public Used by buffer-registry tests to exercise the save policy directly. */
+/** @public */
 export async function saveAllBuffers(): Promise<void> {
   await writeAll((b) => b.save, 'save')
 }
 
-/**
- * Leaving the window saves every buffer, gated: nothing is lost by waiting,
- * and a half-typed settings file written on the way out would be read back
- * as empty. Returns the unsubscribe.
- */
 export function saveBuffersOnBlur(target: Window = window): () => void {
   const onBlur = () => void saveAllBuffers()
   target.addEventListener('blur', onBlur)

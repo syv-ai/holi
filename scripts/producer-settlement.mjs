@@ -63,7 +63,6 @@ export function readPrivate(path, limit) {
 
 function parseReceipt(bytes) {
   const record = JSON.parse(bytes)
-  // Reject duplicate members, invalid UTF-8, and noncanonical framing.
   if (!bytes.equals(Buffer.from(JSON.stringify(record))))
     throw new Error('Invalid private receipt framing')
   return record
@@ -77,9 +76,6 @@ const sameEntries = (path, expected) => {
 }
 const matches = (record, reference, keys) => keys.every((key) => record[key] === reference[key])
 
-// The on-disk HOLI-POSIX-1 format lives in posix-ownership-journal.ts and
-// posix-lease.c. A native SETTLED may cover a valid journal prefix (startup
-// cancelled before GO); a cold kernel-absence proof requires COMPLETE.
 function journalIdentities(journal, id) {
   const header = `HOLI-POSIX-1 ${id}\n`
   if (typeof journal !== 'string' || !journal.startsWith(header) || !journal.endsWith('\n'))
@@ -121,10 +117,6 @@ function readNativeRecords(path) {
   return { journal: read('journal'), ...(settled && { settled: read('settled') }) }
 }
 
-// Called only by the worker after joining the lease. Save the complete native
-// records under its pre-launch admission before the parent can retire the root.
-// Only a missing terminal marker needs the native cold inspector, which checks
-// every PID/group for ESRCH and rechecks for any final journal writes.
 export function cacheLeaseProof(root, identity, { id, role }, inspectOwnership) {
   const path = join(root, 'ownership', id)
   const admission = join(root, 'admissions', `${role}-${id}`)
@@ -207,9 +199,6 @@ export async function publishFinalSettlement(root, identity, leases, evidenceNam
   await rename(staging, join(root, 'settlement.json'))
 }
 
-// The outer ChildProcess receipt covers its own non-detached descendants, not
-// these leases. Join the private worker claim, pre-launch admissions, native
-// snapshots and the exact evidence bytes already read by the parent. No probes.
 export function readFinalSettlement(root, identity, leaseRoles, evidenceBytes, requireComplete) {
   const admissions = join(root, 'admissions')
   const ownership = join(root, 'ownership')

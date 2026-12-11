@@ -1,10 +1,3 @@
-/**
- * The Community plugins section of the settings tab
- * (docs/features/community-plugins.md). Two scopes, kept apart as the Google
- * section keeps them: whether a plugin runs in **this vault** is the vault's
- * `plugins:` switch and its pin, shared with everyone in it; what is
- * **installed on this machine**, and agreed to, is this person's alone.
- */
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import { SettingsHeading, SettingsList, SettingsNote, SettingsRow } from '@/composites/settings-ui'
@@ -18,7 +11,6 @@ import { PluginSearch } from './plugin-search'
 import { AgentConsent } from './agent-consent'
 import { refreshRows, refreshUpdates, rowsAtom, updatesAtom, type PluginRow } from './state'
 
-/** A row's state, in words. */
 const STATUS: Record<PluginRow['status'], string> = {
   'not-installed': 'Not installed on this machine',
   'pin-differs': 'This machine has another version',
@@ -43,8 +35,6 @@ function BusyLabel({ busy, children }: { busy: boolean; children: React.ReactNod
   )
 }
 
-/** Turn a plugin on or off for the vault: its `plugins.<id>` switch, beside
- *  the vault's other plugins, and its pin when it is a release. */
 async function setOn(remote: string, row: PluginRow, on: boolean): Promise<void> {
   if (on && row.install?.kind === 'release' && row.pin?.commit !== row.install.commit)
     await communityCap.pin(remote, { id: row.id })
@@ -52,9 +42,6 @@ async function setOn(remote: string, row: PluginRow, on: boolean): Promise<void>
   await setPluginSwitch(remote, row.id, on)
 }
 
-/** Once a plugin added here is set up, use it in this vault too: settings is
- *  always inside an open vault, and installing from it is asking for that.
- *  One already on stays as the vault has it. */
 async function turnOnHere(remote: string, id: string): Promise<void> {
   const row = (await communityCap.list(remote)).find((r) => r.id === id)
   if (row !== undefined && !row.on) await setOn(remote, row, true)
@@ -78,7 +65,6 @@ export function PluginsSettings({
   const rows = useAtomValue(rowsAtom)?.rows ?? []
   const updates = useAtomValue(updatesAtom)
 
-  // Opening the section asks GitHub now rather than trusting the hourly check.
   useEffect(() => {
     if (visible) {
       void refreshUpdates(remote, store, true)
@@ -129,13 +115,10 @@ export function PluginsSettings({
     }
   }
 
-  /** The one next step a row needs before it can run here. */
   const nextStep = (row: PluginRow) => {
     switch (row.status) {
       case 'not-installed':
       case 'pin-differs':
-        // Either side can be the one wanted: this machine's release (an
-        // update, once allowed, pinned for everyone) or the vault's.
         return (
           <span className="flex items-center gap-2">
             {row.install?.kind === 'release' && (

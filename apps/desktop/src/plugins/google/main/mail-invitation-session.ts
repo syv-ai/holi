@@ -29,12 +29,10 @@ type MailInvitation = ReturnType<typeof projectMailInvitation>
 type Channel = InvitationAttempt['delivery']['channel']
 type Reply = NonNullable<InvitationFacts['reply']>
 type RespondResult = {
-  /** Sent means Google accepted it, not that the organizer received it. */
   outcome: 'sent' | 'unchanged' | 'uncertain'
   channel: Channel
   answer: InviteAnswer
   invitation: MailInvitation | null
-  /** Read with mailInvitation to reconcile; never repeat the write on Retry. */
   refreshPending: boolean
 }
 
@@ -48,12 +46,10 @@ function sameWriteTarget(a: Reply, b: Reply): boolean {
   return a.channel === 'gmail' && b.channel === 'gmail' && a.target === b.target
 }
 
-// Only the session decides whether a candidate is eligible for dispatch.
 function canWrite(card: InvitationFacts): card is InvitationFacts & { reply: Reply } {
   return card.reply !== null && !card.responseUnverified && !card.responseFacts.pending
 }
 
-/** Resolve navigation only on the way out, never during write preflight. */
 function displayCard(
   card: InvitationFacts,
   navigation: Awaited<ReturnType<InvitationFacts['navigation']>>,
@@ -70,8 +66,6 @@ function displayCard(
   })
 }
 
-// A no-op found by final preflight must leave the gate before reservation.
-// It is not a provider refusal or an uncertain dispatch.
 class AlreadyRecorded extends Error {
   constructor(
     readonly result: Omit<RespondResult, 'invitation'>,
@@ -85,12 +79,8 @@ function conflict(): CapabilityError {
   return new CapabilityError('CONFLICT', 'This invitation changed; reload it before responding')
 }
 
-// A reconstructed owner must not reclaim a prepared reservation still in use
-// by another caller in this process. A restart has no live dispatches.
 const dispatching = new Set<string>()
 
-/** One Electron-process owner, used by every vault. A durable reservation
- * precedes dispatch; Retry reads Google and never replays a write. */
 export function createMailInvitationSession(store: ReturnType<typeof createMailInvitationStore>) {
   const busy = new Set<string>()
   const { readFacts, recordGmailOutcome } = createMailInvitationReconciler(store, dispatching)
@@ -112,8 +102,6 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
           target.assertBinding()
           meetings.push({ source: meeting.source, navigation })
         }
-        // A navigation page can restrict access for other cards on that same
-        // calendar. Project only after collecting all observations in this read.
         return {
           invitations: [
             ...resolved.map(({ card, navigation }) => displayCard(card, navigation)),
@@ -253,8 +241,6 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
           let absentTargets: Set<string> = new Set()
           let { blocksReservation, visibleMaterialSources } = current
           const validate = async () => {
-            // Runs after the write token has been obtained. Recheck the channel,
-            // exact Calendar target/ETag or proven absence, and the prior answer.
             const newest = await selected(id, visibleMaterialSources)
             if (
               !newest ||
@@ -326,8 +312,6 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
               },
               () => {
                 target.assertBinding()
-                // SQLite observations can commit while the JSON temporary file
-                // is being written. Check again at the synchronous rename seam.
                 assertCalendarAbsence(reserved!)
                 return true
               },
@@ -336,8 +320,6 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
           const gate: GoogleDispatchGate = {
             validate,
             reserveDispatch,
-            // Catch observations during JSON cleanup as well. New Calendar
-            // attempts observe their targets in the index before reserving.
             assertDispatch: () => assertCalendarAbsence(reserved!),
           }
           try {
@@ -348,7 +330,6 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
                 { attendeesOmitted: true, attendees: [{ ...attendee, responseStatus: answer }] },
                 { ...gate, ifMatch: etag },
               )
-              // A journal/readback failure after acceptance is never a failed send.
               await store
                 .changeAttempt(id, (entry) => ({ ...entry, state: 'accepted' }))
                 .catch(() => null)
@@ -368,8 +349,6 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
           } catch (error) {
             if (error instanceof GoogleWriteUncertainError) {
               if (channel === 'gmail') {
-                // This live operation knows it received no provider locator.
-                // Retry may use RFC-only evidence once this outcome is known.
                 await recordGmailOutcome(id, 'unresolved', { id: null, threadId: null })
               }
               return {
@@ -380,7 +359,6 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
                 refreshPending: true,
               }
             }
-            // Preflight refused before dispatch, or Google definitively refused.
             await store.changeAttempt(id, () => null)
             if (error instanceof AlreadyRecorded)
               return await showUnchanged(error.card, error.result)
@@ -402,10 +380,7 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
             target.assertBinding()
             confirmed = displayCard(refreshed, navigation)
           }
-        } catch {
-          // Google already accepted the write. A failed readback (including
-          // navigation or a retired binding) must not get reported as refusal.
-        }
+        } catch {}
         return {
           outcome: 'sent',
           channel,
@@ -415,8 +390,6 @@ export function createMailInvitationSession(store: ReturnType<typeof createMailI
             confirmed === null ||
             confirmed.responsePending ||
             confirmed.responseStatus !== answer ||
-            // A new conflicting Sent answer can surface during Calendar readback.
-            // Re-read before offering another response; never replay this one.
             (channel === 'calendar' &&
               confirmed.sentResponseStatus !== null &&
               confirmed.sentResponseStatus !== answer),

@@ -24,7 +24,6 @@ export async function runOwnedCommand(child, label) {
   return output
 }
 
-// Serialized into the existing owned PTY; its descendants retain the same supervisor.
 async function captureNativeOutput(args) {
   const { spawn } = await import('node:child_process')
   const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -58,7 +57,6 @@ async function captureNativeOutput(args) {
   )
 }
 
-/** Accept a candidate limitation only after complete native observations and cleanup. */
 export function validateDebugPromptInputEvidence(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   if (value.schema !== 'holi.codex-debug-prompt-input.v1') return false
@@ -153,7 +151,6 @@ export function validateDebugPromptInputEvidence(value) {
   return true
 }
 
-/** Observe the public debug command without personal state or non-loopback network access. */
 export async function runDebugPromptInputCandidate() {
   const report = {
     schema: 'holi.codex-debug-prompt-input.v1',

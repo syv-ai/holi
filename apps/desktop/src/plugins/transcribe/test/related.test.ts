@@ -1,13 +1,7 @@
-/**
- * Related lines for Send: BM25 over ~20 s windows of consecutive lines,
- * lowercased, Danish stopwords out, words cut to five characters; the top
- * five with any match, outside the lines the task already has.
- */
 import { describe, expect, it } from 'vitest'
 import type { Segment } from '../shared/meeting'
 import { relatedWindows } from '../main/related'
 
-/** A line every 5 s, so four lines make a 20 s window. */
 function meeting(texts: string[]): Segment[] {
   return texts.map((text, i) => ({
     i,
@@ -40,16 +34,13 @@ describe('related windows', () => {
     const found = relatedWindows(segs, 'CSV eksport')
     expect(found[0]).toMatchObject({ lines: [4, 5, 6, 7], start: 20, end: 39 })
     expect(found[0]!.text).toContain('eksportere boardet til CSV')
-    // Only windows that match at all.
     expect(found).toHaveLength(1)
     expect(found[0]!.score).toBeGreaterThan(0)
   })
 
   it('match words by their first five letters, and ignore stopwords and fillers', () => {
     const segs = meeting(['planlægningen af lokalplanerne', filler, filler, filler, filler])
-    // "lokalplan" and "lokalplanerne" share "lokal".
     expect(relatedWindows(segs, 'lokalplan')).toHaveLength(1)
-    // Only stopwords and fillers: nothing to look for.
     expect(relatedWindows(segs, 'og det er jo øh altså')).toEqual([])
     expect(relatedWindows(segs, '')).toEqual([])
   })

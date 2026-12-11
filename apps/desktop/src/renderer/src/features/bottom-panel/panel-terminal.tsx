@@ -20,24 +20,8 @@ import { TerminalContextChips } from './terminal-context-chips'
 import { openExternal } from '@/lib/open-external'
 import { createTerminalHintAdapter } from '@/lib/terminal-hints'
 
-/**
- * One of the bottom panel's shells in an xterm (docs/features/status-bar.md).
- *
- * Mounted for as long as its shell exists and hidden while another is in
- * front or the panel is closed, so its scrollback survives both; built on
- * first show, because xterm opened in a `display:none` box never paints.
- * Above it, the context chips (where the shell is, its branch, its changes);
- * its colours are the app's tokens (`lib/terminal-theme.ts`): no ground of
- * its own, the view's text colour and a tuned ANSI palette, read again when
- * light and dark swap.
- */
-
-/** A hidden box measures 0×0, and fitting there would shrink the shell to
- *  two columns. */
 const MIN_FITTABLE_PX = 10
 
-/** The panel's own keys pass through xterm to the shell's dispatcher, or
- *  ⌃` would be typed into the shell and the panel could not close. */
 const PANEL_KEYS = ['⌃`', '⇧⌘U']
 
 export function PanelTerminal({
@@ -47,11 +31,8 @@ export function PanelTerminal({
   exitCode,
 }: {
   id: string
-  /** In front, with the panel open. */
   visible: boolean
-  /** Where it is and the git work there; null until main first reads it. */
   context: TerminalContext | null
-  /** A stopped shell keeps its scrollback but cannot start link hints. */
   exitCode: number | null
 }) {
   const mountRef = useRef<HTMLDivElement | null>(null)
@@ -115,9 +96,6 @@ export function PanelTerminal({
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
-    // A URL in the output opens in the browser, through main.
-    // Capture the addon's public provider registration. Hints and mouse use
-    // this same recognizer and activation callback; no second URL parser.
     const registerLinkProvider = term.registerLinkProvider.bind(term)
     const linkProviders: ILinkProvider[] = []
     term.registerLinkProvider = ((provider: ILinkProvider) => {
@@ -153,15 +131,11 @@ export function PanelTerminal({
     const resize = term.onResize(terminalHints.invalidate)
     const bufferChange = term.buffer.onBufferChange(terminalHints.invalidate)
     term.open(mount)
-    // WebGL draws on the cell grid (see SessionTerminal); a lost context
-    // falls back to the DOM renderer.
     try {
       const webgl = new WebglAddon()
       webgl.onContextLoss(() => webgl.dispose())
       term.loadAddon(webgl)
-    } catch {
-      // No WebGL2: the DOM renderer stays.
-    }
+    } catch {}
     termRef.current = term
     fitRef.current = fit
 
@@ -175,8 +149,6 @@ export function PanelTerminal({
       }
     })
 
-    // What it printed before this xterm existed, then live output. Pushes
-    // that land before the replay answers are in it (see panel-terminals).
     let live = false
     const unregister = registerTerminalSink(id, (data) => {
       if (live && !disposed) void terminalHints.write(data)
@@ -254,9 +226,6 @@ export function PanelTerminal({
 
   useEffect(() => () => disposeRef.current?.(), [])
 
-  // Shown: build the first time, refit and focus every time, once flex
-  // layout has resolved (two frames). The first build waits for the mono
-  // font, or xterm measures its cells in the fallback's.
   useEffect(() => {
     if (!visible) return
     let cancelled = false
@@ -288,8 +257,7 @@ export function PanelTerminal({
     >
       <TerminalContextChips context={context} className="px-3 pt-2.5" />
       <div className="relative min-h-0 flex-1">
-        {/* The gutter is an inset, not padding: xterm measures the box it
-            opens in. */}
+        {}
         <div ref={mountRef} className="text-foreground absolute inset-3" />
       </div>
     </div>

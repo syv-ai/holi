@@ -1,12 +1,3 @@
-/**
- * Reads a vault's settings off disk and resolves them (docs/features/settings.md).
- *
- * Four optional files: `.holi/settings/app.yaml` and `plugins.yaml` (committed)
- * and their `.local.yaml` twins (this machine only). `resolveVaultSettings` in
- * `@holi/shared` merges, validates and defaults; this module is only the disk
- * half, where a missing or unreadable file degrades to `null`, never an error.
- * Deliberately the same shape as `vault/theme.ts`.
- */
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
@@ -34,7 +25,6 @@ async function readOrNull(abs: string): Promise<string | null> {
   }
 }
 
-/** Resolve `<root>`'s settings from its two files. Never throws. */
 export async function readVaultSettings(root: string): Promise<ResolvedVaultSettings> {
   const [app, appLocal, plugins, pluginsLocal] = await Promise.all([
     readOrNull(join(root, SETTINGS_FILE)),
@@ -45,15 +35,11 @@ export async function readVaultSettings(root: string): Promise<ResolvedVaultSett
   return resolveVaultSettings({ app, appLocal, plugins, pluginsLocal }, installedInfos())
 }
 
-/** A patch per file. Absent means "do not touch that file at all". */
 export interface VaultSettingsWrite {
   committed?: Record<string, unknown>
   local?: Record<string, unknown>
 }
 
-/** Merge one patch over one file's existing contents and write it atomically.
- *  `hooks` merges per transform, `plugins` per plugin and a plugin's block
- *  per setting; every other key replaces. */
 const settingsWriteQueues = new Map<string, Promise<void>>()
 
 async function mergeInto(
@@ -86,19 +72,12 @@ async function mergeIntoNow(
   beforeWrite?: () => void | Promise<void>,
 ): Promise<void> {
   const text = await readFile(abs, 'utf8').catch(() => null)
-  // A file that is unusable reads as `{}` rather than refusing the write forever.
   const existing = parseSettingsText(text)
-  // **The whole file, not the patch.** `writeSettingsText` regenerates the
-  // document, so a key it is not handed disappears, including `reminders`,
-  // machine state this module knows nothing about.
   const next: Record<string, unknown> = { ...existing, ...patch }
-  // A `null` answer unsets: the key leaves this file, and the other file's
-  // answer, or the default, is in force again (a front page's Reset).
   for (const [key, value] of Object.entries(patch)) {
     if (value === null) delete next[key]
   }
 
-  // Per transform, so a patch answering one does not silently disable the rest.
   if (patch.hooks !== undefined && patch.hooks !== null) {
     const before = existing.hooks
     const merged: Record<string, boolean> = {}
@@ -112,9 +91,6 @@ async function mergeIntoNow(
     }
     next.hooks = merged
   }
-  // Per plugin, for the same reason. Validated by `parseSettingsPatch`; what
-  // the file already held is kept as written, for the read to judge.
-  // A plugin's block per setting, for the same reason.
   if (file === 'plugins') {
     for (const key of Object.keys(patch)) {
       const before = existing[key]
@@ -126,9 +102,6 @@ async function mergeIntoNow(
   }
 
   await mkdir(dirname(abs), { recursive: true })
-  // Atomic rename: a half-written settings file is a vault that will not open
-  // the way it was asked to. `writeSettingsText` emits the whole document from
-  // `VAULT_SETTINGS`, so a comment a person wrote in the file does not survive.
   const tmp = `${abs}.tmp`
   const written =
     file === 'app'
@@ -144,13 +117,6 @@ async function mergeIntoNow(
   }
 }
 
-/**
- * Write answers into a vault's settings.
- *
- * **One merge-then-rename per file, never per key**, so a multi-answer write
- * cannot leave a vault half-configured. Keys this module does not know (the
- * local file's `reminders`) survive because the merge is over the values as read.
- */
 export async function writeVaultSettings(
   root: string,
   write: VaultSettingsWrite,
@@ -165,7 +131,6 @@ export async function writeVaultSettings(
   for (const target of ['committed', 'local'] as const) {
     const patch = write[target]
     if (patch === undefined) continue
-    // `plugins` and every plugin's block go to the plugins file; the rest to app.
     const split = { app: {} as Record<string, unknown>, plugins: {} as Record<string, unknown> }
     for (const [key, value] of Object.entries(patch)) {
       split[isPluginsFileKey(key, known) ? 'plugins' : 'app'][key] = value
@@ -180,11 +145,6 @@ export async function writeVaultSettings(
   await Promise.all(jobs)
 }
 
-/**
- * Write some of one plugin's own settings into the file each one names
- * (`PluginSetting.target`). Validated like any settings write; the warnings
- * say what was refused.
- */
 export async function writePluginSettings(
   root: string,
   pluginId: string,

@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path'
 
 const packageName = '@earendil-works/pi-coding-agent'
 const supportedVersion = '1.5.2'
-// Reviewed against the official npm tarball's SHA-512, not a version-shaped executable.
 const reviewedBundleDigest = 'c08ad70f102c06cb05809284d0ecc698c52320da4bf58e124c681b0b068747aa'
 const tarballIntegrity =
   'sha512-mUWI04rqF1Vd/m1q+Ps1XeWsTXEVvRUnsmRa83I3Dzua0Tx5bYS93imeqtIfrXf7PkkaR6ERz+AuQhIJlom5yA=='
@@ -23,7 +22,6 @@ class FixtureError extends Error {
   }
 }
 
-/** Inspect package bytes without executing producer code. */
 export async function verifyPiProvenance({ bin, expectedVersion }) {
   if (!bin || !expectedVersion) throw new Error('Pi binary and exact expected version are required')
   let executable

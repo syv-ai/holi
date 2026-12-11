@@ -13,9 +13,6 @@ import {
 } from '@holi/shared'
 
 const MAX_SOURCE_BYTES = 256 * 1024
-// JSON can use six bytes per UTF-16 code unit (e.g. a lone surrogate).
-// Each 128-byte allowance covers keys, positions and punctuation, or the UUID envelope.
-// The guest may send one extra dependency to signal overflow without returning a partial graph.
 const MAX_ARTIFACT_BYTES = MAX_MDX_ARTIFACT_BYTES
 const MAX_RESULT_BYTES =
   6 * MAX_ARTIFACT_BYTES +
@@ -43,7 +40,6 @@ interface MdxDependency {
 export interface MdxInspectResult {
   diagnostics: MdxDiagnostic[]
   dependencies: MdxDependency[]
-  /** Generated module text, returned as inert data and never evaluated by main. */
   artifact?: string
 }
 
@@ -82,7 +78,6 @@ interface Request {
 
 class MdxCompilerError extends Error {}
 
-/** Compile MDX in a fresh, offline, sandboxed renderer; never evaluate its output. */
 export function createMdxResources(assetDirectory: string): MdxResources {
   let closed = false
   let epoch = 0
@@ -154,8 +149,6 @@ export function createMdxResources(assetDirectory: string): MdxResources {
           mainFrame = false
         }
       }
-      // A URL allowlist alone is not ownership: only the active compiler guest
-      // may fetch the document, and its one script must be a script subresource.
       let permitted = false
       try {
         permitted =

@@ -1,20 +1,3 @@
-/**
- * A PDF's comment threads, read from the file on disk, for
- * `holi pdf comments`.
- *
- * **Through PDFium, the parser the viewer already uses**, running in Node: the
- * same `@embedpdf/pdfium` wasm and the same `PdfiumNative` engine the renderer
- * drives. A PDF saved by Holi keeps its comments as plain strings, but one saved
- * by Acrobat or most editors packs them into compressed object streams as UTF-16,
- * and the machine has no PDF library to fall back on, so reading the bytes
- * ourselves is not an option.
- *
- * PDFium is initialised once, on first use, and every call opens, reads and
- * closes its document. The engine is synchronous under its task API, so calls
- * do not interleave.
- *
- * NOTE: no `electron` import, so the node test project can load this.
- */
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { init } from '@embedpdf/pdfium'
@@ -35,7 +18,6 @@ type PdfCommentsResult =
   | { ok: true; threads: PdfCommentThread[] }
   | { ok: false; reason: 'not-found' | 'not-pdf' | 'password' }
 
-/** PDFium's error codes, as `@embedpdf/models` numbers them. */
 const PASSWORD = 4
 
 const arrayBuffer = (b: Buffer): ArrayBuffer =>
@@ -46,15 +28,11 @@ let opened = 0
 
 function engine(): Promise<PdfiumNative> {
   enginePromise ??= (async () => {
-    // Resolved from this module rather than bundled: main's build keeps
-    // dependencies external, so the wasm is read out of node_modules in dev and
-    // in a built app alike. `import.meta.url` does not survive the CJS build.
     const wasm = createRequire(__filename).resolve('@embedpdf/pdfium/pdfium.wasm')
     const mod = await init({ wasmBinary: arrayBuffer(await readFile(wasm)) })
     mod.PDFiumExt_Init()
     return new PdfiumNative(mod)
   })()
-  // A failed start is not cached: the next call tries again.
   enginePromise.catch(() => {
     enginePromise = null
   })
@@ -68,11 +46,10 @@ const flat = (r: Rect) => ({
   height: r.size.height,
 })
 
-/** The code a rejected PDFium task carries, if it carries one. */
 const codeOf = (error: unknown): number | undefined =>
   (error as { reason?: { code?: unknown } } | null)?.reason?.code as number | undefined
 
-/** @public exported for its test */
+/** @public */
 export async function readPdfComments(absPath: string): Promise<PdfCommentsResult> {
   let bytes: Buffer
   try {
@@ -85,8 +62,6 @@ export async function readPdfComments(absPath: string): Promise<PdfCommentsResul
   try {
     doc = await pdfium
       .openDocumentBuffer({
-        // Unique per call: PDFium keeps one document per id, so two reads of
-        // one file at once must not share one.
         id: `comments:${++opened}:${absPath}`,
         content: arrayBuffer(bytes),
       })
@@ -107,11 +82,6 @@ export async function readPdfComments(absPath: string): Promise<PdfCommentsResul
   }
 }
 
-/**
- * The text a mark covers. embedpdf writes it into the mark (`custom.text`);
- * another tool stores only rectangles, so the words are read back from the
- * page's glyphs under them. The glyphs are read at most once per page.
- */
 function markedTextReader(pdfium: PdfiumNative, doc: PdfDocumentObject, page: PdfPageObject) {
   let glyphs: Promise<{ x: number; y: number; width: number; height: number }[]> | null = null
   return async (a: PdfAnnotationObject): Promise<string | undefined> => {
@@ -155,13 +125,6 @@ async function toInput(
   }
 }
 
-/**
- * `holi pdf comments <path>`, for the vault at `root`: the path checked against
- * the vault, then read. Every refusal is a sentence the agent can act on.
- *
- * An absolute path inside the vault is taken as the vault path it names: the
- * agent's cwd is the vault, and it types either form.
- */
 export async function pdfCommentsInVault(
   root: string,
   typed: string,
@@ -171,7 +134,6 @@ export async function pdfCommentsInVault(
   let abs: string
   try {
     path = vaultRelPath(rel)
-    // Canonicalised, so a symlink inside the vault cannot lead the read out of it.
     abs = await resolveRelative(root, path)
   } catch {
     return { ok: false, error: `${typed} is not a path inside this vault` }

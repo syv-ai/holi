@@ -1,14 +1,3 @@
-/*
- * The personas' own motion (docs/features/holis.md): two frames of the figure
- * swapped on `step-end`, the way a sprite moves. Idle, a blink every few
- * seconds; working, the mouth opening and closing; waiting on you, a wave.
- * Nothing moves the figure itself, only which frame shows.
- *
- * Every duration is a multiple of `--motion-inflight`, the app's one loop
- * pace, so re-pacing the app re-paces these. Reduced motion holds the first
- * frame, as it stops every loop.
- */
-
 .pixel-persona-plate {
   opacity: 0.4;
 }

@@ -1,10 +1,3 @@
-/**
- * What tasks seeds into a vault (`vault/` beside this module): the
- * using-tasks skill, shipped, and the deny rules for Claude Code's own todo
- * tools, whose "tasks" are not the vault's `task.*.md` (TaskStop stays: it
- * stops background shells). Both live in the agent's `.claude/`, so they wait
- * until the agent runs.
- */
 import { seedFolder, type SeedContribution } from '../../../main/plugin-api'
 
 const folder = seedFolder(

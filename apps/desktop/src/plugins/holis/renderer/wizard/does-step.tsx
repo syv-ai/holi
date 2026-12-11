@@ -1,4 +1,3 @@
-/** The wizard's "does" step: its model and the documents it takes. */
 import { type WizardDraft } from './draft'
 import {
   Select,
@@ -10,7 +9,6 @@ import {
 import { Textarea } from '@/components/ui/textarea'
 import { FormField } from './step-parts'
 
-/** Claude Code's model aliases, as the settings offer them. */
 const MODELS = [
   { value: 'default', label: 'Default' },
   { value: 'opus', label: 'Opus' },
@@ -72,5 +70,3 @@ export function DoesStep({
     </div>
   )
 }
-
-// ── 5. What it may do ─────────────────────────────────────────────────────

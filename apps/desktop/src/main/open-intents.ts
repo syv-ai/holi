@@ -8,7 +8,6 @@ export type OpenIntent =
       payload: unknown
     }
 
-/** Holds intents until the renderer is ready, preserving arrival order across channels. */
 export function createOpenIntentQueue() {
   const held: OpenIntent[] = []
 

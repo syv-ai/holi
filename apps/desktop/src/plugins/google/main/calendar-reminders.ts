@@ -197,8 +197,6 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
                 log(String(e))
                 continue
               }
-              // Fetches and vault/account validation can cross the catch-up cutoff.
-              // Never persist or deliver a reminder that expired while waiting.
               const deliveryAt = now().getTime()
               if (deliveryAt < fireAt || deliveryAt - fireAt > CATCHUP) continue
               if (!(await valid())) continue

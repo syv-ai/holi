@@ -1,28 +1,8 @@
-/**
- * A person on a message, as the header spelled them.
- *
- * Both halves are kept: `name` is what a list shows, `email` is what identifies
- * them.
- */
 export interface MailAddress {
-  /** The display name, falling back to the address when the header had none. */
   name: string
-  /** The bare address, lowercased, or `''` when the header carried nothing that
-   *  looks like one. Empty means "do not offer a mailto:". */
   email: string
 }
 
-/**
- * `"Ada Holm" <ada@syv.ai>` → `{ name, email }`.
- *
- * **Both halves travel.** The name is what a list shows, but the address is the
- * only thing that identifies a person, and a renderer cannot recover what main
- * threw away.
- *
- * `email` is lowercased because addresses are compared, not just shown, and the
- * local part's case is not significant in any mail system anyone uses. `name`
- * falls back to the address so a display always has something to print.
- */
 export function parseAddress(value: string | null): MailAddress {
   if (value === null) return { name: '', email: '' }
   const match = /^\s*(?:"((?:[^"\\]|\\[\s\S])*)"|([^"<]*?))\s*<([^<>]+)>\s*$/.exec(value)
@@ -31,8 +11,6 @@ export function parseAddress(value: string | null): MailAddress {
     const name = (match[1] ?? match[2] ?? '').replace(/\\([\s\S])/g, '$1').trim()
     return { name: name === '' ? email : name, email }
   }
-  // A bare address, or a header this pattern does not fit. Treated as an
-  // address when it looks like one at all, so `mailto:` still works.
   const bare = value.trim()
   return { name: bare, email: bare.includes('@') ? bare.toLowerCase() : '' }
 }
@@ -55,9 +33,6 @@ function stripGroupLabel(mailbox: string): string {
 
 export function parseAddresses(value: string | null): MailAddress[] {
   if (value === null) return []
-  // RFC 5322 address lists can contain nested comments and named groups in
-  // addition to quoted commas. Remove comments outside quoted strings, then
-  // split only at top-level commas/semicolons; a group's label is not a mailbox.
   let uncommented = ''
   let quoted = false
   let escaped = false
@@ -117,7 +92,6 @@ export function parseAddresses(value: string | null): MailAddress[] {
   return addresses.filter((address) => address.name !== '')
 }
 
-/** Parse a header value and its complete RFC-style parameter list. */
 export function parseHeaderParameters(
   value: string,
 ): { main: string; parameters: Map<string, string> } | null {

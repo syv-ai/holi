@@ -1,16 +1,3 @@
-/**
- * ⌘D, as in VS Code: with a selection, add the next occurrence of its text
- * as another selection; with a caret, first select the word under it.
- *
- * ProseMirror draws one selection, so the editor's own selection is the main
- * one (the newest occurrence, which the view scrolls to and the format bubble
- * would follow) and the earlier ones are kept here as ranges, drawn as
- * decorations. Typing, Backspace, Delete, ← → and a one-line paste act on
- * every range at once, in one undo step. Anything else (Enter, Tab, a click,
- * ↑ ↓, a composition) lets the extra ranges go first and then acts on the main
- * selection alone, so a block-level key never runs at a place it cannot see.
- * Escape collapses back to the main selection.
- */
 import { Extension } from '@tiptap/react'
 import {
   Plugin,
@@ -29,9 +16,7 @@ export interface Range {
 }
 
 interface MultiCursorState {
-  /** The selections besides the editor's own, in document order. */
   extras: readonly Range[]
-  /** The occurrences are whole words: the first ⌘D started from a caret. */
   wholeWord: boolean
 }
 
@@ -39,14 +24,12 @@ const EMPTY: MultiCursorState = { extras: [], wholeWord: false }
 
 const multiCursorKey = new PluginKey<MultiCursorState>('multiCursor')
 
-/** The selections besides the main one, for tests and the format bubble. */
 export function extraSelections(state: EditorState): readonly Range[] {
   return multiCursorKey.getState(state)?.extras ?? EMPTY.extras
 }
 
 const WORD = /[\p{L}\p{N}_]/u
 
-/** The word around a caret, within its textblock; null between words. */
 function wordAt(state: EditorState, pos: number): Range | null {
   const $pos = state.doc.resolve(pos)
   const parent = $pos.parent
@@ -63,8 +46,6 @@ function wordAt(state: EditorState, pos: number): Range | null {
 
 const overlaps = (a: Range, b: Range) => a.from < b.to && b.from < a.to
 
-/** The next occurrence of the main selection's text after it, wrapping, that
- *  is not already selected. */
 function nextOccurrence(
   state: EditorState,
   ranges: readonly Range[],
@@ -97,7 +78,6 @@ function nextOccurrence(
   return null
 }
 
-/** ⌘D: select the caret's word, or add the next occurrence of the selection. */
 const selectNextOccurrence: Command = (state, dispatch) => {
   const { selection } = state
   if (!(selection instanceof TextSelection)) return false
@@ -131,8 +111,6 @@ const selectNextOccurrence: Command = (state, dispatch) => {
   return true
 }
 
-/** One edit at every selection. `op` edits the range in `tr` (whose doc is
- *  untouched up to the range's end) and says where its caret lands. */
 function editAll(state: EditorState, op: (tr: Transaction, range: Range) => number): Transaction {
   const main = state.selection
   const ranges = [
@@ -141,8 +119,6 @@ function editAll(state: EditorState, op: (tr: Transaction, range: Range) => numb
   ].sort((a, b) => b.from - a.from)
 
   const tr = state.tr
-  // Back to front, so each range's positions still hold when it is edited;
-  // each caret is then carried through the edits before it.
   const carets = ranges.map((range) => {
     const caret = op(tr, range)
     return { caret, step: tr.steps.length, main: range.main }
@@ -185,8 +161,6 @@ function deleteEverywhere(view: EditorView, dir: -1 | 1): boolean {
         return from
       }
       const $pos = tr.doc.resolve(from)
-      // A caret at its block's edge stays put: joining blocks is one
-      // selection's business.
       if (dir < 0 && $pos.parentOffset === 0) return from
       if (dir > 0 && $pos.parentOffset === $pos.parent.content.size) return from
       if (dir < 0) {
@@ -216,7 +190,6 @@ function dropExtras(view: EditorView) {
   view.dispatch(view.state.tr.setMeta(multiCursorKey, EMPTY))
 }
 
-/** Clear occurrence selections when a higher-priority editor mode takes over. */
 export function clearExtraSelections(view: EditorView) {
   if (extraSelections(view.state).length > 0) dropExtras(view)
 }
@@ -230,8 +203,6 @@ const caret = () => {
 
 export const MultiCursor = Extension.create({
   name: 'multiCursor',
-  // Ahead of the slash menu, Space-to-ask and the list keys, so a key with
-  // several selections is seen here first.
   priority: 1000,
 
   addKeyboardShortcuts() {
@@ -255,7 +226,6 @@ export const MultiCursor = Extension.create({
             const meta = tr.getMeta(multiCursorKey) as MultiCursorState | undefined
             if (meta !== undefined) return meta
             if (value.extras.length === 0) return value
-            // The main selection moved by other means: the rest let go.
             if (!after.selection.eq(before.selection.map(tr.doc, tr.mapping))) return EMPTY
             if (!tr.docChanged) return value
             const extras = value.extras.map((range) => ({
@@ -299,10 +269,7 @@ export const MultiCursor = Extension.create({
               return moveEverywhere(view, -1)
             if (plain && !event.shiftKey && event.key === 'ArrowRight')
               return moveEverywhere(view, 1)
-            // A printable character (⌥ types them too on a Mac).
             if (!mod && [...event.key].length === 1) return insertEverywhere(view, event.key)
-            // ⌘D, Escape, the marks and undo are keys the main selection
-            // keeps; anything else is for one selection.
             if (mod || event.key === 'Escape') return false
             if (['Shift', 'Alt', 'Meta', 'Control'].includes(event.key)) return false
             dropExtras(view)

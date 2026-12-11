@@ -1,47 +1,22 @@
-/**
- * A Holi release's notes, read from its GitHub release (docs/features/updates.md).
- *
- * The release is the feed, so it is also where the notes are: CI publishes
- * each version as `v<version>` with GitHub's generated notes. Read through
- * GitHub's public API rather than from `electron-updater`, which hands over
- * only the version it found, as HTML, and nothing for the running one. One
- * source answers both, as the Markdown it was written in.
- *
- * Plain Node (an injected `fetch`), so it runs under test.
- */
-
-/** Where releases are published: `publish` in `electron-builder.yml`. */
 const RELEASES_REPO = 'syv-ai/holi'
 
 interface ReleaseNotes {
   version: string
-  /** The release's title, as published. */
   name: string
-  /** Its notes, as Markdown; empty when it has none. */
   body: string
-  /** Its page on GitHub. */
   url: string
 }
 
-/** What asking for a release's notes found: them, no release by that tag (a
- *  local build), or no answer from GitHub (offline, rate-limited, down). */
 export type ReleaseNotesAnswer =
   { kind: 'found'; notes: ReleaseNotes } | { kind: 'none' } | { kind: 'unreachable' }
 
-/** A version as it can appear in a tag: semver, prerelease included. */
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
 export const isReleaseVersion = (version: string): boolean => VERSION.test(version)
 
-/** A release's page, from the tag CI publishes rather than from the answer. */
 const releaseUrl = (version: string): string =>
   `https://github.com/${RELEASES_REPO}/releases/tag/v${version}`
 
-/**
- * Notes per version, fetched once each. A version with no release answers
- * `none`, remembered; a request that failed answers `unreachable` and is asked
- * again next time.
- */
 export function createReleaseNotes(deps: {
   fetch: (url: string, init: { headers: Record<string, string> }) => Promise<Response>
 }): (version: string) => Promise<ReleaseNotesAnswer> {

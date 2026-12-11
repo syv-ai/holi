@@ -1,10 +1,3 @@
-/**
- * The field that finds a plugin to install: type part of a name or an
- * `owner/repo`, and a list drops below it with the matching repositories,
- * each read as a plugin or not (`community.search`). A plugin shows its name
- * and newest release and installs on choosing it; anything else says why it
- * cannot, so a typo or a missing manifest is visible as you type.
- */
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/plugin-api'
 import { Command, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -12,7 +5,6 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import type { Candidate } from '../main/search'
 import { communityCap } from './community-cap'
 
-/** Long enough that typing `syv-ai/prezzi` is one search, not thirteen. */
 const DEBOUNCE_MS = 300
 
 type Results =
@@ -30,7 +22,6 @@ export function PluginSearch({
   remote: string
   disabled: boolean
   visible?: boolean
-  /** A plugin with a release was chosen. */
   onChoose(candidate: Candidate & { latest: string }): void
 }): React.JSX.Element {
   const [query, setQuery] = useState('')
@@ -73,7 +64,6 @@ export function PluginSearch({
   }
 
   return (
-    // cmdk ranks nothing here: the order is main's, plugins first.
     <Command shouldFilter={false} className="h-auto overflow-visible bg-transparent">
       <Popover open={visible && open && query.trim() !== ''} onOpenChange={setOpen}>
         <PopoverAnchor asChild>
@@ -94,8 +84,6 @@ export function PluginSearch({
         <PopoverContent
           align="start"
           size="trigger"
-          // The input keeps the keyboard: arrows move through the list and
-          // Enter chooses, as in the palette.
           onOpenAutoFocus={(e) => e.preventDefault()}
           onInteractOutside={(e) => {
             if (anchor.current?.contains(e.target as Node)) e.preventDefault()
@@ -123,8 +111,7 @@ export function PluginSearch({
                     className="flex-col items-start text-xs"
                   >
                     <span className="flex w-full items-baseline justify-between gap-2">
-                      {/* Wraps rather than truncates: the path is how two
-                          plugins of one name are told apart. */}
+                      {}
                       <span
                         className={cn(
                           'min-w-0 break-words',
@@ -142,8 +129,7 @@ export function PluginSearch({
                         <span className="shrink-0 type-caption tabular-nums">{c.latest}</span>
                       )}
                     </span>
-                    {/* Wrapped, never truncated: a problem is the reason this
-                        repository cannot be installed. */}
+                    {}
                     <span className="w-full type-caption text-pretty break-words">
                       {c.problem ?? (c.plugin?.description || c.description)}
                     </span>

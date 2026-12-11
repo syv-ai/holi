@@ -14,7 +14,6 @@ import { documentSessionCleanupAtom } from '@/state/agents-slots'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeEntry, entryViews, focusedTab } from '@/state/shell-workspace'
 import { parseTabKey } from '@/state/tab-descriptor'
-// This integration test installs the actual agent contribution; production core stays plugin-free.
 // eslint-disable-next-line no-restricted-imports
 import { agentRenderer } from '../../../../../plugins/agent/renderer/index'
 // eslint-disable-next-line no-restricted-imports -- Exercise the real plugin view at the shell seam.

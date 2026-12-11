@@ -1,9 +1,3 @@
-/**
- * The wizard's steps (docs/features/holis.md, The wizard): two that explain
- * what a Holi is and how it gets work, then who it is, what it does, what it
- * may do without asking, an optional habit, and a review. Each is a body for
- * the block's step panel; the wizard owns the draft and the footer.
- */
 import {
   ArrowRight,
   Clock,
@@ -59,8 +53,6 @@ export function WhatStep(): React.JSX.Element {
   )
 }
 
-// ── 2. How it gets work ───────────────────────────────────────────────────
-
 function Way({
   icon: Glyph,
   title,
@@ -90,7 +82,6 @@ function Way({
   )
 }
 
-/** One stop on a run's path, for the small diagram under the two ways. */
 function Stop({ icon: Glyph, label }: { icon: typeof Clock; label: string }): React.JSX.Element {
   return (
     <li className="flex min-w-0 flex-1 flex-col items-center gap-1.5 text-center">

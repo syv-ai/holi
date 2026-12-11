@@ -1,13 +1,3 @@
-/**
- * The app: one window, one signed-in GitHub session, independent managed vault runtimes.
- *
- * Read the order in `whenReady` as a dependency chain: the session before the
- * host (the host hands git a closure over its token), the host before the
- * router, and the window before anything pushes to it.
- *
- * `electron-vite` resolves imports without typechecking, so an unresolvable
- * import anywhere on this path stops the window opening at all.
- */
 import { applyLiquidGlass, wantsLiquidGlass } from './liquid-glass'
 import { createOpenIntentQueue, type OpenIntent } from './open-intents'
 import { realpath } from 'node:fs/promises'
@@ -117,24 +107,17 @@ import { createCliTargetResolver } from './bridge/cli-target'
 import { createVaultCliInstallations } from './bridge/vault-cli'
 import { enterDemoMode } from './demo-mode'
 
-// First, before anything reads `userData` (docs/architecture.md, State outside the repo).
 const demo = enterDemoMode(app)
 configureSnapshotProfile(app.isPackaged, demo !== null)
 
-// The plugins this build has: the one place main imports them.
 install(MAIN_PLUGINS)
 
-/** The origins plugins frame right now (`PluginCtx.frameOrigin`), which the
- *  window guard confines; live, as their servers start and stop. */
 const { origins: FRAME_ORIGINS, acquire: acquireFrameOrigin } = createFrameOrigins()
 
-/** What seeds every vault, core first: its `.gitignore` is written before
- *  any file that could be committed. Enabled plugins' seeds follow. */
 const CORE_SEEDS = [coreSeed(MAIN_PLUGINS.map((p) => p.info))]
 
-// Declared before the launch check below, which starts `main()` synchronously:
-// a `let` still in its temporal dead zone would throw during startup.
 let mainWindow: BrowserWindow | null = null
+let openCommunityLink: (win: BrowserWindow, url: string, current: () => boolean) => void = () => {}
 let mdxDocumentReady = () => false
 let invalidateMdxDiagnostics = (_retireDocument?: boolean): void => {}
 let closeMdxDiagnostics = (): void => {}
@@ -150,49 +133,28 @@ const authorizeApplicationSender = (
     mainEntryDocument,
   )
 
-// Held at module scope, not inside `main()`: a `Tray` that gets garbage-collected
-// vanishes from the menu bar, so it must outlive the setup closure. It exists
-// only while some plugin works in the background (`MainPlugin.background`).
 let tray: Tray | null = null
 
-/** Why Holi stays open with its window closed: what each plugin working in
- *  the background says. Empty, closing the last window quits, as in any app. */
 let inBackground: readonly string[] = []
 
-// Every scheme this build serves, core's then each plugin's: vault assets, an
-// html file's page, and whatever plugins add (vault apps' `holi-app:`).
-// Electron takes them only before app-ready, so they are declared at module
-// top level, not in main().
 const SCHEMES = schemeEntries([vaultScheme, pageScheme], MAIN_PLUGINS)
 protocol.registerSchemesAsPrivileged(
   SCHEMES.map(({ scheme }) => ({ scheme: scheme.scheme, privileges: scheme.privileges })),
 )
 const FRAME_SCHEMES = frameSchemes(SCHEMES)
 
-// A screen share's system audio on macOS (`getDisplayMedia` with
-// `audio: 'loopback'` below): Chromium's Core Audio tap, behind a feature flag.
-// Switches are read at startup, so this is set at module top level too. Only
-// macOS reads the flag; Windows has loopback audio without one.
 if (process.platform === 'darwin') {
   app.commandLine.appendSwitch('enable-features', 'MacCatapLoopbackAudioForScreenShare')
 }
 
-/** A path main asks the renderer to show in a tab (`vault:open`). */
 interface OpenRequest {
   remote: string
   path: string
   heading?: string
   kind?: 'directory'
-  /** False when the tab opens without the caret moving into it. */
   focus?: false
 }
 
-/**
- * The renderer that said it can take an open (`vault:open-ready`, sent once its
- * vault has landed), or null while none has: a fresh window's page has not
- * loaded, or is still opening its vault, whose landing would bury the tab.
- * Opens asked for meanwhile wait in the shared open-intent queue.
- */
 let openTarget: Electron.WebContents | null = null
 const heldOpenIntents = createOpenIntentQueue()
 
@@ -201,16 +163,8 @@ function sendOpenIntent(contents: Electron.WebContents, intent: OpenIntent): voi
   contents.send(channel, request)
 }
 
-/**
- * Holi links (docs/features/holi-links.md), clicked anywhere on this machine.
- * macOS hands them to `open-url`, which can fire before the app is ready, so
- * the listener goes on at once and a link waits in `heldLinks` until `main()`
- * can answer it (`openLink`). Windows and Linux pass a link in argv instead:
- * at launch, and to the running Holi through `second-instance`.
- */
 const heldLinks: string[] = []
 let openLink: ((url: string) => void) | null = null
-/** `main()`'s create-or-focus for the window, once it has made the first one. */
 let showWindow: (() => void) | null = null
 const takeLink = (url: string): void => {
   if (openLink === null) heldLinks.push(url)
@@ -221,12 +175,6 @@ app.on('open-url', (event, url) => {
   takeLink(url)
 })
 
-// A second launch must not happen at all: one Holi process owns every vault,
-// so excluding a second app excludes a second writer on every clone, without a
-// per-clone lockfile's stale-lock handling. Must be claimed BEFORE `whenReady`.
-// Everything Holi prints, for the bottom panel's Logs
-// (docs/features/status-bar.md). Listening from the first line main prints,
-// so a launch's own lines are kept before there is a window to send them to.
 let pushLog: (entry: AppLogEntry) => void = () => {}
 const appLog = createAppLog({ onEntry: (entry) => pushLog(entry) })
 captureConsole(appLog)
@@ -237,22 +185,14 @@ if (!app.requestSingleInstanceLock()) {
   void main()
 }
 
-/** The main window. `show: false` for a launch at login: its page still loads
- *  and opens the vault, out of sight until the tray's Open Holi or the dock. */
-/** Restore, show and focus `win`: out of the dock, the tray or behind others. */
 function bringForward(win: BrowserWindow): void {
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
 }
 
-/** The title band's height: `h-11` on the header in
- *  `renderer/src/features/shell/title-bar.tsx`. Change the two together. */
 const TITLE_BAND_HEIGHT = 44
-/** A macOS window button's frame (14×16pt); `trafficLightPosition` places the
- *  frames' top-left corner, so `y` is the gap above them. */
 const TRAFFIC_LIGHT_HEIGHT = 16
-/** The lights' centre on the band's: (44 − 16) / 2 = 14. */
 const TRAFFIC_LIGHTS = { x: 14, y: (TITLE_BAND_HEIGHT - TRAFFIC_LIGHT_HEIGHT) / 2 }
 
 function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
@@ -261,14 +201,6 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     width: 1200,
     height: 800,
     show,
-    // No title bar on macOS: the traffic lights sit in the sidebar's top band
-    // and the tab strip is the window's handle (docs/ui-system.md, Window).
-    // The lights are centred on that band (TRAFFIC_LIGHTS).
-    // On macOS the window is glass (after MonoCode's): transparent, with the
-    // system's blur of what is behind it, which the shell's ground tints
-    // (index.css, Window). Elsewhere the ground is opaque.
-    // On macOS 26 and later the glass is the system's liquid glass instead
-    // (`liquid-glass.ts`), which wants a transparent window and no vibrancy.
     ...(process.platform === 'darwin'
       ? {
           titleBarStyle: 'hiddenInset' as const,
@@ -290,8 +222,6 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     if (mainWindow === win) invalidateMdxDiagnostics(retireDocument)
   })
   const devUrl = process.env['ELECTRON_RENDERER_URL']
-  // Pin authorization to the intended application document, never to a URL
-  // supplied by an IPC sender.
   mainEntryDocument = devUrl || pathToFileURL(join(__dirname, '../renderer/index.html')).href
   if (appFrameLeases !== null) {
     const stopTracking = trackAppFrameDocuments({
@@ -318,7 +248,6 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     mdxDocumentReady = () => false
     invalidateMdxDiagnostics()
   })
-  // The window's console joins main's in the Logs tab.
   win.webContents.on('console-message', (details) =>
     appLog.write({
       source: 'renderer',
@@ -326,13 +255,10 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
       text: details.message,
     }),
   )
-  // Fullscreen hides the traffic lights, so the sidebar's band for them goes.
   const sendFullScreen = () => win.webContents.send('window:fullscreen', win.isFullScreen())
   win.on('enter-full-screen', sendFullScreen)
   win.on('leave-full-screen', sendFullScreen)
   win.webContents.on('did-finish-load', sendFullScreen)
-  // DOM visibility alone is not a reliable signal for a window created hidden
-  // at login. The ready-update prompt uses the real native window state.
   const sendVisibility = () => win.webContents.send('window:visible', win.isVisible())
   win.on('show', sendVisibility)
   win.on('hide', sendVisibility)
@@ -342,9 +268,6 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'))
   }
-  // After the load, so the guard knows what "the app" is. A drop the renderer
-  // does not claim is a navigation, and Electron answers a navigation with a
-  // window — see window-guard.ts.
   guardNavigation(
     win,
     devUrl ?? pathToFileURL(join(__dirname, '../renderer/index.html')).href,
@@ -353,8 +276,8 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     },
     FRAME_SCHEMES,
     FRAME_ORIGINS,
+    (url, current) => openCommunityLink(win, url, current),
   )
-  // A reload is a new page, which has not landed its vault yet.
   win.webContents.on('did-navigate', () => {
     if (openTarget === win.webContents) openTarget = null
   })
@@ -362,34 +285,21 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
 }
 
 async function main(): Promise<void> {
-  // The login shell's PATH, for every tool Holi starts (`main/bin.ts`). Read
-  // while the app gets ready and awaited before anything can start an agent.
   const loginPath = loadLoginPath()
   app.on('second-instance', (_event, argv) => {
-    // A link clicked on Windows or Linux launches Holi again with the link in
-    // argv; `openLink` brings the window forward itself.
     const link = holiLinkInArgv(argv)
     if (link !== null) return takeLink(link)
-    // Someone tried to launch Holi again: show them the one they have, or a new
-    // one when they closed it and Holi stayed on in the tray. Before `main()`
-    // has a window there is nothing to bring forward: the launch is opening one.
     showWindow?.()
   })
 
   await app.whenReady()
 
-  // Electron does not consistently use the app icon for an unpackaged process.
-  // Packaged builds use electron-builder's generated native bundle icon.
   if (process.platform === 'darwin' && !app.isPackaged && app.dock) {
     app.dock.setIcon(nativeImage.createFromPath(join(app.getAppPath(), 'build/icon.png')))
   }
 
-  // After whenReady: the keychain is not available before it.
   const session = await (demo?.session() ?? createSession())
-  // The GitHub accounts behind commit emails, shared by the activity feed and
-  // a task mention's author.
   const commitAuthors = createCommitAuthors((remote) => session.api.commitAccounts(remote))
-  // One app-owned handle; never construct a separate trust store per renderer request.
   const mdxTrust = createMdxTrustStore(join(app.getPath('userData'), 'mdx-trust.json'))
   const mdxConsent = createMdxConsentStore(join(app.getPath('userData'), 'mdx-consent.json'))
   const mdxAdmission = createMdxAdmission()
@@ -407,14 +317,9 @@ async function main(): Promise<void> {
   const send = (channel: string, payload: unknown) => mainWindow?.webContents.send(channel, payload)
   const publishSnapshot = createSnapshotPublication()
 
-  // What Holi does in the background, for the bottom panel's Output
-  // (docs/features/status-bar.md). Kept from launch, so it holds what
-  // happened before the panel was ever opened.
   const activity = createActivityLog({ onEntry: (entry) => send('activity:entry', entry) })
   pushLog = (entry) => send('logs:entry', entry)
   activity.write({ channel: 'app', message: `Holi ${app.getVersion()} started`, global: true })
-  // The bottom panel's shells. `binDir` is read lazily: the `holi` command is
-  // installed below, long before anyone opens a terminal.
   const terminals = createTerminals({
     send: (event) => send(`terminal:${event.kind}`, event),
     runtime: (remote) => host.get(remote),
@@ -422,15 +327,8 @@ async function main(): Promise<void> {
   })
 
   const bridgeEnv = createBridgeEnv()
-  /** Runtime plugin work starts only after the router's seed/open/reconcile sequence. */
   const pluginReady = new WeakSet<object>()
-  /** remote → the undo of what the open vault's env file carries. */
   const vaultEnv = new Map<string, () => void>()
-  /**
-   * What an open vault's `bridge.local.env` carries: the bridge's port and
-   * the vault's standing token (the same one git's hooks in the clone use).
-   * Called at open; `bridge` exists long before any vault can open.
-   */
   const contributeVaultEnv = (remote: string): (() => void) => {
     const undo: Array<() => void> = []
     const bridgePort = bridge.port()
@@ -445,11 +343,6 @@ async function main(): Promise<void> {
     return () => undo.forEach((u) => u())
   }
 
-  /**
-   * A native notification kept off a Holi that has focus: Holi's banners never
-   * cover Holi. A click brings the window forward before `onClick` acts. The
-   * plugins' `notify` and the sync alert both come through here.
-   */
   const notifyUnfocused = (notice: NativeNotice): boolean => {
     if (BrowserWindow.getFocusedWindow() !== null) return false
     showNotification({
@@ -462,7 +355,6 @@ async function main(): Promise<void> {
     return true
   }
 
-  /** Plugin events, both ways, over the one window. */
   const eventsDeps: PluginEventsDeps = {
     send,
     listen: (channel, handler) =>
@@ -483,14 +375,9 @@ async function main(): Promise<void> {
         )
       )
         mdxEvents.emit(remote, 'changed', null)
-    } catch {
-      // The application document can disappear independently of a completed store write.
-    }
+    } catch {}
   }
 
-  // Every capability, from every door. Created ahead of the vault host so
-  // the plugin host can register into it; `host` and `rootFor` are read
-  // lazily.
   const capabilities = createCapabilityRegistry()
   const appFrames = createAppFrameLeases()
   appFrameLeases = appFrames
@@ -503,17 +390,13 @@ async function main(): Promise<void> {
     active: () => host.active(),
     rootFor: (remote) => rootFor(remote),
     events: eventsDeps,
-    // `capabilityHost` is built below, long before any vault opens.
     openAppDoor: (opener, remote) => capabilityHost.openAppDoor(opener, remote),
     appFrames,
-    // The bridge and the `holi` command exist before any vault can open.
     route: (path, route, remote) => bridge.route(path, route, remote),
     privateRoute: (path, handler, signal) => bridge.privateRoute(path, handler, signal),
     binDir: (remote) => vaultCli.forRemote(remote),
     githubToken: () => session.token(),
     frameOrigin: acquireFrameOrigin,
-    // One plugin's main side calling another's, at the UI door its renderer
-    // would use. `capabilityHost` is built below, before any vault opens.
     call: async (remote, name, params, beforeInvoke, finalization) =>
       (
         await capabilityHost.dispatch(
@@ -522,8 +405,6 @@ async function main(): Promise<void> {
         )
       ).value,
     activity: activity.write,
-    // A plugin's notification is the reminders' kind, kept off a Holi that
-    // has focus. A click brings the window forward before the plugin acts.
     focused: () => BrowserWindow.getFocusedWindow() !== null,
     window: () => (mainWindow === null || mainWindow.isDestroyed() ? null : mainWindow),
     notify: notifyUnfocused,
@@ -545,8 +426,6 @@ async function main(): Promise<void> {
       open: (remote, path) => showPath(remote, path),
       viewerLogin: () => session.viewer?.login ?? null,
       notify: (notice) => showNotification(notice),
-      // The tray is the way back in (Open Holi) and the way out (Quit, since
-      // ⌘W is not) for as long as something runs in the background.
       onChange: (whys) => {
         inBackground = whys
         if (whys.length === 0) {
@@ -564,9 +443,6 @@ async function main(): Promise<void> {
   const subscriptions = createSubscriptions(join(app.getPath('userData'), 'subscriptions.json'))
   const host = createVaultHost({
     registry,
-    // Do not initialise vault tools or agent sessions until the login shell's
-    // PATH has settled. This promise is started at launch; the window is not
-    // held behind it.
     beforeOpen: () => loginPath,
     prepareClone: async (remote) => {
       const entry = (await registry.list()).find((candidate) => candidate.remote === remote)
@@ -574,8 +450,6 @@ async function main(): Promise<void> {
       await prepareManagedClone(entry.path)
       await plugins.seed(entry.path)
     },
-    // A GETTER, not a string. Read lazily on every git operation, so a sign-out
-    // takes effect on the next pull rather than the next restart.
     gitDeps: { token: () => session.token() },
     commitProvenance: (remote, _root) =>
       createManagedCommitProvenance({
@@ -594,7 +468,6 @@ async function main(): Promise<void> {
     onSnapshot: (remote, snapshot, force) => {
       const runtime = gate.capture(remote)
       if (runtime === null) return
-      // Estimate on every attempt so suppressed sends do not remove diagnostic serialization work.
       const estimatedBytes = snapshotProfileEnabled
         ? Buffer.byteLength(JSON.stringify({ remote, snapshot }))
         : 0
@@ -611,14 +484,7 @@ async function main(): Promise<void> {
       } else send('vault:snapshot', { remote, snapshot })
       if (published && publishStarted !== null)
         recordSnapshotMetric('publications', performance.now() - publishStarted, estimatedBytes)
-      // Host startup snapshots arrive before the router has seeded and
-      // reconciled plugins. The router's `opened` callback supplies the initial
-      // snapshot after that sequence; later snapshots handle hand edits.
       if (!pluginReady.has(runtime)) return
-      // A hand edit to the settings files arrives this way too: what runs
-      // follows it now, not at the next open. When it changed which plugins
-      // claim files, that scan used the old claims: scan again with the new
-      // ones.
       const invalidateStarted = snapshotProfileEnabled ? performance.now() : null
       plugins.invalidate(remote)
       if (invalidateStarted !== null)
@@ -633,9 +499,6 @@ async function main(): Promise<void> {
         })
         .then(async () => {
           if (!gate.isCurrent(remote, active)) return
-          // What the started plugins read off the files: file triggers, tasks'
-          // due moments. A delayed reconcile from the former selection must not
-          // feed its snapshot into whichever vault became selected meanwhile.
           const callbackStarted = snapshotProfileEnabled ? performance.now() : null
           plugins.snapshot(remote, snapshot)
           if (callbackStarted !== null)
@@ -651,17 +514,12 @@ async function main(): Promise<void> {
         .catch((err) => console.error('[plugins] snapshot reconcile failed:', err))
     },
     onSyncState: (remote, state) => gate.run(remote, () => send('vault:sync', { remote, state })),
-    // Sync that keeps failing says so outside Holi too; inside, the activity
-    // log's error line marks the Output (docs/features/vaults-sync.md).
     onSyncFailing: (remote, text) =>
       gate.run(
         remote,
         () =>
           void notifyUnfocused({ title: `${remote}: sync is failing`, body: scrubSecrets(text) }),
       ),
-    // How everything inside the vault reaches us: its `bridge.local.env`,
-    // with what each part of Holi contributes while the vault is open. Made
-    // at open, so the file names this run's ports, which move on restart.
     bridgeEnv: {
       attach: async (remote, root) => {
         vaultEnv.get(remote)?.()
@@ -674,17 +532,11 @@ async function main(): Promise<void> {
         await bridgeEnv.detach(remote)
       },
     },
-    // The large-file gate's held-back set (empty clears the callout). Pushed
-    // every commit tick and once at open, so a vault switch resets it.
     onHeldBack: (remote, files) =>
       gate.run(remote, () => send('vault:heldback', { remote, files })),
     onCommitted: (remote, paths) =>
       gate.run(remote, () => send('vault:committed', { remote, paths })),
     activity: activity.write,
-    // A merge (a pull, or a reconcile landing) is the only way a teammate's
-    // comment or task arrives, so it is where a mention of the person signed
-    // in is found and handed to the plugins (the agent's inbox). Best-effort:
-    // a mention missed is still in the comments panel or the task.
     onPulled: ({ remote, root }, { from, to }) => {
       const runtime = gate.capture(remote)
       if (!runtime) return
@@ -692,14 +544,11 @@ async function main(): Promise<void> {
       const generation = session.generation
       const login = viewer?.login
       if (!login) return
-      // Each source on its own: a task that cannot be read loses no comment.
       const found = <T>(what: string, search: Promise<T[]>): Promise<T[]> =>
         search.catch((err: unknown) => {
           console.error(`[${what}] mentions after pull:`, err)
           return []
         })
-      // A task's author as the activity feed shows them: their GitHub login,
-      // asking GitHub when it is not known yet. Null offline or for no match.
       const accountOf = async (sha: string, email: string): Promise<string | null> => {
         if (session.generation !== generation) return null
         const known = commitAuthors.identify(remote, sha, email)
@@ -723,9 +572,6 @@ async function main(): Promise<void> {
         ])
       })
     },
-    // What plugins run in the vault stops here, the only place that still
-    // holds the vault they ran in. The panel's shells were started in its
-    // clone too, and stop with it.
     onLeave: async (remote) => {
       await plugins.stop(remote)
       await terminals.closeRemote(remote)
@@ -737,17 +583,12 @@ async function main(): Promise<void> {
     get: (remote) => host.get(remote),
   })
 
-  // Electron 43's protocol Request has no `webContentsId`. Capture the native
-  // requester in webRequest before Chromium hands the URL to protocol.handle.
-  // Ambiguous concurrent identical URLs fail closed instead of selecting a
-  // window by guesswork.
   const windowForAppRequest = createNativeRequestWindows({
     webRequest: electronSession.defaultSession.webRequest,
     contentsForId: (id) => webContents.fromId(id),
     windowForContents: (contents) => BrowserWindow.fromWebContents(contents),
   })
 
-  // Serve every scheme. A plugin's answers 404 while the open vault has it off.
   for (const entry of SCHEMES) {
     protocol.handle(
       entry.scheme.scheme,
@@ -761,31 +602,12 @@ async function main(): Promise<void> {
     )
   }
 
-  // What the renderer reports the person is looking at: capabilities and the
-  // router both read it.
   const uiReports = createUiReports()
 
-  /**
-   * Geolocation is refused outright. Electron answers it through Google's
-   * network location service, which needs an API key and does not answer on
-   * macOS, so a request would hang until the page's timeout. Refused, it fails
-   * at once and an app can offer a place search instead. Every other
-   * permission keeps Electron's answer.
-   */
   electronSession.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => {
     callback(permission !== 'geolocation')
   })
-  /**
-   * `getDisplayMedia`, which Electron refuses unless a handler answers it. The
-   * asker is Holi's own document: the Meetings tab recording the meeting's
-   * sound (`plugins/transcribe/renderer/audio/capture.ts`). A frame's request
-   * (a vault app's, whose origin is opaque) is refused, so only a top-level
-   * document is answered. It shares the main screen, with the system's sound
-   * when audio was asked for.
-   */
   electronSession.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
-    // No streams is how Electron is told no: `{}` throws when video was asked
-    // for. The typings do not say so.
     const refuse = (): void => (callback as unknown as (streams: null) => void)(null)
     if (request.frame === null || request.frame.parent !== null) return refuse()
     desktopCapturer
@@ -794,22 +616,9 @@ async function main(): Promise<void> {
         if (screen === undefined) return refuse()
         callback({ video: screen, ...(request.audioRequested ? { audio: 'loopback' } : {}) })
       })
-      // On macOS: Holi has not been allowed Screen & System Audio Recording.
       .catch(refuse)
   })
-  // Settings' member list reads the same cache as an app and the agent.
   const members = createMembersCache((remote) => session.api.collaborators(remote))
-  /**
-   * The clone the caller's vault lives in.
-   *
-   * Resolved from the **caller's remote**, not from `host.active()`: an
-   * agent session outlives a vault switch, and a `git commit` in one clone fires
-   * that clone's hook whatever Holi is showing. Resolving by what is on screen
-   * would run the pre-commit transforms against the wrong repository.
-   *
-   * The registry is the source, so a vault that is not currently open still
-   * resolves: its clone is on disk either way, and its git hook can fire.
-   */
   const rootFor = async (remote: string): Promise<string | null> => {
     return (
       host.get(remote)?.root ??
@@ -818,21 +627,6 @@ async function main(): Promise<void> {
     )
   }
 
-  /**
-   * Show a vault path in a tab: a clicked reminder's task, `holi docs open`, a
-   * Holi link. Brings the window forward and hands the path to the renderer,
-   * which owns the vault switch (so `activeRemoteAtom` stays truthful). The
-   * window may be gone entirely (tray-resident), so recreate it; either way the
-   * open waits until a renderer has landed its vault (`openTarget`), or the
-   * push arrives before anything can hear it, or under the vault's Home.
-   * Returns the window it was shown in.
-   *
-   * `focus: false` (`holi docs screenshot`) shows the window without taking
-   * focus, and the renderer opens the tab without moving the caret into it:
-   * the person may be typing to the agent that asked. A minimised window is
-   * still restored, since there is no restoring one without focus and a
-   * minimised page does not draw.
-   */
   const showPath = (
     remote: string,
     path: string,
@@ -862,7 +656,6 @@ async function main(): Promise<void> {
     )
     return win
   }
-  /** Who waits for a window's renderer to take opens (`openReadyIn`). */
   const readyWaiters: { contents: Electron.WebContents; resolve: () => void }[] = []
   ipcMain.on('vault:open-ready', (event) => {
     if (!authorizeApplicationSender(event)) return
@@ -873,14 +666,11 @@ async function main(): Promise<void> {
       w.resolve()
     }
   })
-  /** Settles once `win`'s renderer has taken the opens main held for it, so
-   *  what is asked of it next (`vault:locate`) comes after them. */
   const openReadyIn = (win: BrowserWindow): Promise<void> =>
     openTarget === win.webContents
       ? Promise.resolve()
       : new Promise((resolve) => {
           readyWaiters.push({ contents: win.webContents, resolve })
-          // A window closed first never sends it; the ask is then refused.
           win.webContents.once('destroyed', () => {
             const i = readyWaiters.findIndex((w) => w.resolve === resolve)
             if (i >= 0) readyWaiters.splice(i, 1)
@@ -888,12 +678,6 @@ async function main(): Promise<void> {
           })
         })
 
-  /**
-   * A Holi link from outside, untrusted: its shape is checked by
-   * `parseHoliLink`, then the vault must be one this machine has cloned and the
-   * file one that is in it. Anything else is said in a dialog and opens
-   * nothing. A link only ever opens a tab: it runs nothing.
-   */
   const checkAndOpenHoliLink = (url: string) =>
     openCheckedHoliLink(url, {
       vaults: () => registry.list(),
@@ -902,8 +686,6 @@ async function main(): Promise<void> {
   const openHoliLink = async (url: string): Promise<void> => {
     const result = await checkAndOpenHoliLink(url)
     if (result.ok) return
-    // A sheet on a minimised or tray-hidden window is a dialog nobody sees, so
-    // bring the window forward first; with no window the dialog stands alone.
     const options = {
       type: 'info' as const,
       message: result.message,
@@ -917,26 +699,18 @@ async function main(): Promise<void> {
   }
   const openPastedHoliLink = (url: string) => checkAndOpenHoliLink(url)
 
-  /** `holi docs open` and `holi docs screenshot` show a path only in the vault
-   *  Holi has open (`requireOpen`), asked again here since a switch can land
-   *  between the check and the show. */
   const showInActive = (remote: string, path: string, focus: boolean): BrowserWindow => {
     if (host.get(remote) === null) throw vaultNotOpen()
     return showPath(remote, path, { focus })
   }
-  /** One screenshot at a time, open and capture together: a second one's tab
-   *  would take the screen from the first while it waits to settle. */
   let screenshots: Promise<unknown> = Promise.resolve()
 
-  /** One skills update at a time, asked for or run on open: both write the
-   *  vault's skills and its seed state. */
   let skillsQueue: Promise<unknown> = Promise.resolve()
   const skillsExclusive = <T>(job: () => Promise<T>): Promise<T> => {
     const run = skillsQueue.then(job, job)
     skillsQueue = run.catch(() => {})
     return run
   }
-  /** An update's report as the renderer and the CLI are told it. */
   const skillsUpdated = async (root: string, report: UpdateReport): Promise<SkillsUpdated> => ({
     summary: describeUpdate(report, false),
     changed: changedBy(report),
@@ -948,11 +722,6 @@ async function main(): Promise<void> {
             summary: describeUpdate(report, true),
           },
   })
-  /**
-   * A vault that asks for its skills to update on open gets that once the open
-   * is through and its first pull has caught up; what it changed is pushed to
-   * the renderer, which only shows it.
-   */
   const updateSkillsOnOpen = (remote: string): void => {
     const vault = host.get(remote)
     if (vault === null) return
@@ -977,13 +746,8 @@ async function main(): Promise<void> {
       .catch((err) => console.error('[skills] update on open failed:', err))
   }
 
-  // What a vault app and the agent can ask for: core's capabilities, then
-  // each feature's, under the namespaces each owns. A feature's table closes
-  // over what it needs from the running app.
   const vaultCaps = vaultCapabilities({
     open: (remote, path) => void showInActive(remote, path, true),
-    // Opened the same way first, so what is captured is what the person sees,
-    // but without taking focus from whatever they are doing.
     screenshot: (remote, path) => {
       const run = () => {
         const win = showInActive(remote, path, false)
@@ -993,10 +757,6 @@ async function main(): Promise<void> {
       screenshots = shot.catch(() => {})
       return shot
     },
-    // `holi skills update` and the palette's Update skills: bring this
-    // release's skills and hooks to a vault. A conflict is answered with the
-    // first turn of a session that would resolve it, which the renderer
-    // starts through the agent service.
     skillsStatus: async (remote) => {
       const root = await rootFor(remote)
       if (root === null) throw new CapabilityError('UNAVAILABLE', 'No vault is open.')
@@ -1018,13 +778,10 @@ async function main(): Promise<void> {
   })
   capabilities.register(VAULT_NAMESPACES, vaultCaps)
   capabilities.register(['logs'], logsCapabilities(activity))
-  // Comment threads on notes, for the agent: written as the signed-in person.
   capabilities.register(
     COMMENT_NAMESPACES,
     commentCapabilities({ login: () => session.viewer?.login ?? null }),
   )
-  // The one way every door runs a capability: the renderer's UI door (the
-  // router) and the agent's `holi` CLI (the bridge server, below).
   const capabilityHost = createCapabilityHost({
     registry: capabilities,
     rootFor,
@@ -1034,21 +791,53 @@ async function main(): Promise<void> {
       members,
       reports: uiReports,
     }),
-    // A plugin being turned off keeps its capabilities until its disposer is
-    // done, so what it finishes on the way out still reaches it.
     pluginEnabled: async (plugin, root, allowDrain) =>
       (await plugins.serving(root, allowDrain)).has(plugin),
     claims: (root) => plugins.scanClaimsFor(root),
   })
   const dispatch = capabilityHost.dispatch
+  openCommunityLink = (win, url, sourceCurrent) => {
+    const active = host.active()
+    const current = () =>
+      active !== null &&
+      host.active() === active &&
+      mainWindow === win &&
+      !win.isDestroyed() &&
+      sourceCurrent()
+    if (!current()) return
+    if (!/^https?:/.test(url)) {
+      void shell.openExternal(url)
+      return
+    }
+    void (async () => {
+      const names = await capabilityHost.names(active!.remote, 'ui')
+      if (!current()) return
+      if (!names.includes('browser.open')) {
+        await shell.openExternal(url)
+        return
+      }
+      await dispatch({
+        door: 'ui',
+        remote: active!.remote,
+        name: 'browser.open',
+        params: { url },
+        beforeInvoke: async () => {
+          if (!current())
+            throw new CapabilityError('UNAVAILABLE', 'The source frame is no longer active.')
+        },
+      })
+    })().catch(() => {
+      if (current())
+        activity.write({
+          channel: 'plugins',
+          level: 'error',
+          message: 'Could not open the link in Holi’s browser.',
+        })
+    })
+  }
 
-  // The vault's own `.pre-commit-config.yaml`: who allowed it, and its runs.
   const preCommit = createVaultPreCommit({ file: join(userDataDir, 'pre-commit-allowed.json') })
 
-  // Updating Holi itself. Installing is a quit, so it runs the quit's confirm
-  // and teardown first and then lets the updater's own quit through.
-  /** The update's state as the log last heard it, so a check that finds
-   *  nothing every few hours is not a line each time. */
   let loggedUpdate = ''
   const updater: Updater = createUpdater({
     send: (status) => {
@@ -1082,9 +871,6 @@ async function main(): Promise<void> {
       loggedUpdate = line
     },
     beforeInstall: prepareQuit,
-    // The vault, plugins and terminals are already stopped and `quitting` is
-    // set, so staying open would leave a window with nothing behind it: say
-    // why, then finish the exit. The next launch offers the update again.
     installFailed: (message) => {
       console.error('[updates] install failed after teardown:', message)
       const options: Electron.MessageBoxOptions = {
@@ -1120,7 +906,6 @@ async function main(): Promise<void> {
     opened: updateSkillsOnOpen,
     members,
     commitAuthors,
-    // GitHub named more of the feed's people: the activity popover reads again.
     onCommitAuthors: (remote) => gate.run(remote, () => send('vault:authors', { remote })),
     reportUi: (remote, report) => {
       uiReports.set(remote, report)
@@ -1175,8 +960,6 @@ async function main(): Promise<void> {
   const holiCliPath = await installHoliCli(app.getPath('userData'))
   await installNodeFallback(app.getPath('userData'), process.execPath)
 
-  // The bridge: what runs inside a vault (the `holi` command, the agent's
-  // hooks, git's hook and merge driver) reaching this Holi on loopback.
   const targetResolver = createCliTargetResolver(registry, async (remote, root) => {
     const runtime = host.get(remote)
     if (runtime === null) return false
@@ -1211,8 +994,6 @@ async function main(): Promise<void> {
     claims: (root) => plugins.scanClaimsFor(root),
     transforms: (root) => plugins.transformsFor(root),
     preCommit,
-    // The agent's `agent.message`, through the one dispatch: refused as no
-    // such method in a vault that has the agent off.
     tellSession: (remote, job, text) =>
       dispatch({ door: 'ui', remote, name: 'agent.message', params: { session: job, text } }),
   })
@@ -1228,9 +1009,6 @@ async function main(): Promise<void> {
   const vaultCli = createVaultCliInstallations(app.getPath('userData'), bridge, process.execPath)
   const binDir = dirname(holiCliPath)
 
-  // Warm every existing managed clone only after bridge, CLI and login PATH are
-  // ready. Keep this serial and isolate failures so one broken clone cannot
-  // prevent the remaining registered vaults from starting.
   const vaultStartup = loginPath
     .then(async () => {
       const entries = await registry.list()
@@ -1254,23 +1032,11 @@ async function main(): Promise<void> {
     })
     .catch((error) => console.error('[vault] startup registry failed:', error))
 
-  // Opened at login, Holi starts out of sight: the window loads (so the
-  // vault opens) without showing, until the dock or the tray's Open Holi.
   const atLogin = process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin
   const win = createWindow({ show: !atLogin })
-  // What works across vaults (reminders) starts once the login shell's PATH
-  // is read (begun at launch, settled within its timeout), so a tool it
-  // starts is found; the window does not wait for it. Its launch catch-up
-  // comes with it, whichever vault opens.
   void loginPath.then(() => plugins.syncBackground())
-  // Pull on focus. The interval exists for the case where the window never
-  // loses focus at all.
   win.on('focus', () => host.active()?.onFocus())
 
-  // Holi links, from now on and those that came before the window did. Only a
-  // packaged app claims the scheme: a dev build would take every `holi:` link
-  // on the machine from an installed Holi, and on macOS it is the bare
-  // Electron.app that would be registered, not this app.
   if (app.isPackaged) app.setAsDefaultProtocolClient(HOLI_LINK_SCHEME)
   openLink = (url) => void openHoliLink(url)
   const launchLink = holiLinkInArgv(process.argv)
@@ -1289,29 +1055,13 @@ async function main(): Promise<void> {
   }
   showWindow = () => void openWindow()
 
-  // The dock: the main window, opened if it was closed and brought out if a
-  // launch at login left it out of sight.
   app.on('activate', () => {
     if (mainWindow === null || mainWindow.isDestroyed() || !mainWindow.isVisible()) openWindow()
   })
 
-  // After the first window: the Developer menu sends to whatever window is
-  // current, and there has to be one for the send to land.
   installAppMenu(() => mainWindow)
 
-  /**
-   * Quit has to WAIT for the flush.
-   *
-   * `before-quit` is synchronous: fire the teardown unawaited and the app can
-   * exit before it finishes, losing the edit the commit debounce was holding.
-   * So veto the first quit, flush, then quit for real. `quitting` makes the
-   * second pass fall through, or this vetoes forever.
-   */
   let quitting = false
-  /**
-   * What the plugins' quit guards ask, asked at the start, before anything
-   * is torn down. Several questions are put as one.
-   */
   async function confirmQuit(): Promise<boolean> {
     const questions = plugins.quitQuestions()
     if (questions.length === 0) return true
@@ -1338,8 +1088,6 @@ async function main(): Promise<void> {
     confirm: confirmQuit,
     teardown,
     recover: async (error) => {
-      // Cleanup did not complete as a whole. A renderer may reopen vaults for
-      // presentation, but it must not reactivate stopped lifetimes or work.
       plugins.preventActivation()
       const diagnostics = formatAppLogDiagnostic(error)
       console.error('[quit] cleanup unconfirmed; keeping Holi open:', diagnostics)
@@ -1352,9 +1100,6 @@ async function main(): Promise<void> {
         detail:
           'Some features may have stopped, and cleanup is unconfirmed. Keep this window open and preserve any editor work. Check that the affected local files and processes are available, save or copy your work, then try quitting again. Do not restart Holi until you have preserved your work. Copy diagnostics to share the cleanup failure.',
       }
-      // The window may have been closed before a tray-initiated quit failed.
-      // Reopen the app so the person can preserve their work; this is not a
-      // claim that restoring partially stopped services is safe.
       openWindow()
       const result =
         mainWindow === null
@@ -1378,13 +1123,9 @@ async function main(): Promise<void> {
 
   async function teardownAndQuit(): Promise<void> {
     if (!(await prepareQuit())) return
-    // Only install a candidate downloaded from the selected channel. Squirrel
-    // may have staged a different channel's candidate during its check.
     await finishQuit({ installOnQuit: updater.installOnQuit, quit: () => app.quit() })
   }
 
-  /** Everything a quit does before the process goes: by ⌘Q, the tray, or an
-   *  update's restart. */
   async function teardown(): Promise<boolean> {
     let channel: ReturnType<typeof createRendererFlushChannel> | undefined
     try {
@@ -1408,16 +1149,12 @@ async function main(): Promise<void> {
           else await dialog.showMessageBox(mainWindow, options)
         },
         async proceed() {
-          // Retrying consent removals and flushing buffers can both veto quit
-          // before tearing down the compiler, plugins, vaults or updater.
           channel = createRendererFlushChannel(mainWindow, authorizeApplicationSender)
           const result = await requestFlush(channel)
           if (result !== 'flushed') {
             console.error(`[quit] buffer flush ${result}; quit cancelled so edits remain available`)
             return false
           }
-          // Teardown is irreversible beyond this point; do not admit new work
-          // while stopping, including work requested by a recovery renderer.
           plugins.preventActivation()
           invalidateMdxDiagnostics(false)
           await drainShutdown({
@@ -1454,11 +1191,6 @@ async function main(): Promise<void> {
   }
 }
 
-// Closing the last window quits, as in any app, except on macOS, where an app
-// stays in the dock. While a plugin works in the background (reminders) Holi
-// stays open everywhere, in the tray: a real quit is then the tray's Quit or
-// ⌘Q → `before-quit`. The handler must stay registered: with none, Electron's
-// default quits on Windows and Linux whatever runs.
 app.on('window-all-closed', () => {
   if (inBackground.length === 0 && process.platform !== 'darwin') app.quit()
 })

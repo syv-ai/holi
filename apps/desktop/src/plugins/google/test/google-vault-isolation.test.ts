@@ -196,8 +196,6 @@ describe('Google vault isolation', () => {
   it('migrates only explicit legacy links and never assigns an unlinked stored grant', async () => {
     await clients.write(ownClient('machine'))
     await tokenStore.write({ subject: grant })
-    // A legacy link is the pre-manager state: startup must migrate this one,
-    // without interpreting every stored grant as belonging to a vault.
     await vaults.link('owner/legacy', grant.sub)
     const accounts = await manager()
     expect(await accounts.sessionFor('owner/legacy')).not.toBeNull()

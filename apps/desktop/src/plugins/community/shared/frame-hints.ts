@@ -1,13 +1,3 @@
-/**
- * Opt-in protocol across the host/plugin-frame postMessage seam. The host sends
- * init once per presentation with a fresh nonce; the guest pins that message's
- * parent origin, then emits bounded snapshots/revisions. `start` requests the
- * host coordinator, which acknowledges a current revision with `session`; only
- * then are fixed hint keys and Escape/Backspace emitted. The host sends
- * `activate` with a current ID/revision, or `clear`/`disable`. Target identity,
- * labels and key interpretation stay with the guest DOM and host coordinator;
- * no plugin URL, code, capability, or arbitrary key crosses this protocol.
- */
 const FRAME_HINT_LIMITS = {
   targets: 100,
   label: 160,
@@ -63,7 +53,6 @@ function isFrameHintTarget(value: unknown): value is FrameHintTarget {
   )
 }
 
-/** Reject unknown keys, oversized arrays, duplicate IDs and malformed values. */
 export function isFrameHintsMessage(value: unknown): value is FrameHintsMessage {
   if (
     !record(value) ||

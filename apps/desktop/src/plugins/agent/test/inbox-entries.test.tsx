@@ -1,9 +1,3 @@
-/**
- * The Inbox's entries from the agent (docs/features/agent-inbox.md): newest
- * first, X dismisses one, being shown reads them all
- * while the unread keep their mark, and the count leaves out a waiting
- * session's own "needs you", which the session already counts.
- */
 import { render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -17,8 +11,6 @@ import { agentSessionsAtom, type AgentSession } from '../renderer/state/sessions
 import { agentsViewAtom } from '../renderer/state/agents-view'
 import { inboxEvents } from '../renderer/state/inbox'
 
-// These workflows run with the public settings contract enabled. Dynamic
-// settings loading and disabled views are covered in optional-navigation.
 vi.mock('@/plugin-api', async (original) => {
   const real = await original<typeof import('@/plugin-api')>()
   const { atom } = await import('jotai')
@@ -173,6 +165,5 @@ test("the count leaves out a waiting session's own entry", () => {
   store.set(agentSessionsAtom, [
     { id: 'abcd1234', provider: 'claude', name: 'Triage', state: 'needs-you' } as AgentSession,
   ])
-  // The session, and the one unread entry that is not its own.
   expect(store.get(inboxCountAtom)).toBe(2)
 })

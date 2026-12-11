@@ -53,7 +53,6 @@ interface GitCompatibilityConfiguration {
   password: string
 }
 
-/** Exercises only the narrow native transport bridge; it is not the vault Git adapter. */
 export async function runGitCompatibilityCheck(
   runId: string,
   configuration?: GitCompatibilityConfiguration,
@@ -201,8 +200,6 @@ export async function runGitCompatibilityCheck(
     throw new Error(
       'Native Git did not refuse conflicting move recovery without preserving evidence',
     )
-  // The host created this commit. Prepare the disposable fixture ref explicitly;
-  // transport itself must not merge or silently advance local HEAD during fetch.
   File.fromPath(`${root}/.git/refs/heads/fixture-start`).writeTextSync(`${fetch.fetchTarget}\n`)
   const push = await run('push', root, remote, username, password)
   const captureFailure = async (operation: () => Promise<unknown>) => {

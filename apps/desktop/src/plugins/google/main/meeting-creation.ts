@@ -1,10 +1,3 @@
-/** Person-created meetings only. A submitted operation is immutable and recorded
- * before the POST, outside the vault. Reads never replay it. Event ids deduplicate
- * inserts; conference request ids alone do not. No queue or background sender.
- *
- * Google contracts: Calendar v3 events.insert (base32hex id, sendUpdates,
- * conferenceDataVersion), calendars.get (calendar.readonly already granted),
- * and conferenceProperties.allowedConferenceSolutionTypes. */
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -57,7 +50,6 @@ const bad = (message: string): never => {
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex')
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** Narrow trusted shape; unknown fields can never reach events.insert. */
 export function meetingParams(raw: unknown): MeetingInput {
   const p = paramsObject(raw)
   const operation = stringParam(p, 'operation')
@@ -223,8 +215,6 @@ function accept(op: MeetingOperation, event: CreatedEvent | null): boolean {
   return true
 }
 
-// Activations for different vaults share the same userData. Serialize by exact
-// journal path even across those owners; unrelated accounts do not block each other.
 const flights = new Map<string, Promise<unknown>>()
 const submissions = new Map<string, { fingerprint: string; promise: Promise<MeetingOperation> }>()
 async function serial<T>(key: string, work: () => Promise<T>): Promise<T> {
@@ -238,8 +228,6 @@ async function serial<T>(key: string, work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The consumed seam: state/recovery are read-only at Google; submit is the
- * sole outbound action. Clearing is allowed only once acceptance is known. */
 export function createMeetingCreation(deps: {
   userData: string
   accounts: GoogleAccountsManager
@@ -283,7 +271,6 @@ export function createMeetingCreation(deps: {
     const session = await assertBound(remote, sub)
     return new GoogleApi({
       fetch: async (input, init) => {
-        // Last async account check before handing the authenticated request to transport.
         await assertBound(remote, sub)
         if (session.accountSub === null)
           throw new CapabilityError('UNAUTHORIZED', 'The Google connection changed.')
@@ -355,8 +342,6 @@ export function createMeetingCreation(deps: {
       await write(path, op)
     } catch (error) {
       if (!(error instanceof GoogleApiError && error.status === 404)) throw error
-      // Not found is not proof that an earlier POST did not reach Google.
-      // Retain the operation; only an explicit submit may retry the same id.
       onMissing?.()
     }
     return op
@@ -404,9 +389,6 @@ export function createMeetingCreation(deps: {
           )
         return active.promise
       }
-      // Serialization alone is not single-flight: after an unknown outcome a
-      // queued double click would be a second POST. Share this exact result,
-      // including uncertainty, with callers already overlapping this attempt.
       const promise = serial(path, async () => {
         const api = await boundApi(remote, input.sub)
         let op = await read(path)
@@ -421,8 +403,6 @@ export function createMeetingCreation(deps: {
             return op
           }
           if (op.refused && recoveryFound === false) {
-            // A previous first-send refusal plus exact-id 404 proves that this
-            // rejected event was not created. Drop its evidence before any retry.
             delete op.refused
             await write(path, op)
             if (op.fingerprint !== fingerprint || op.input.operation !== input.operation) {
@@ -453,12 +433,9 @@ export function createMeetingCreation(deps: {
           htmlLink: null,
           conferenceUrl: null,
         }
-        // A fresh explicit send supersedes any older refusal evidence. If this
-        // delivery becomes unknown, that evidence must not authorize a later clear.
         delete op.refused
         op.attempts += 1
         await write(path, op)
-        // No token/client can be resolved from a newly linked account.
         await boundApi(remote, input.sub)
         let definiteRefusal: GoogleApiError | null = null
         try {
@@ -468,8 +445,6 @@ export function createMeetingCreation(deps: {
           )
           if (accept(op, event)) await write(path, op)
         } catch (error) {
-          // Only a definite Google 4xx on the very first send can be a correctable
-          // refusal. Conflicts, timeouts, transport errors and prior attempts stay uncertain.
           if (
             firstAttempt &&
             error instanceof GoogleApiError &&
@@ -484,22 +459,16 @@ export function createMeetingCreation(deps: {
             await write(path, op)
           }
         }
-        // Bounded read-only recovery, also covering malformed 2xx responses and
-        // asynchronous conference creation. No timer, replay or new event id.
         recoveryFound = null
         if (!op.accepted || op.conference === 'pending') {
           try {
             await recover(api, path, op, () => {
               recoveryFound = false
             })
-          } catch {
-            /* remains recoverable */
-          }
+          } catch {}
         }
         if (definiteRefusal && !op.accepted) {
           if (recoveryFound === false) {
-            // recover() returns unresolved only when the exact event id was 404.
-            // Remove only this first, definitively refused attempt; preserve provider cause.
             await unlink(path)
           }
           throw new CapabilityError('BAD_REQUEST', definiteRefusal.message)

@@ -1,14 +1,3 @@
-/**
- * What `holi apps open` and `holi apps init` actually do.
- *
- * Kept out of `capabilities.ts`, which is params and refusals: these are
- * filesystem questions about a specific vault, and they are the part worth
- * testing against real files.
- *
- * **Every refusal names the fix.** The agent is the caller, and the worst
- * failure is an app that does not appear with nothing saying why. "no app.yaml,
- * write one, or run holi apps init Retro.app" is a next step.
- */
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isAppBundlePath, vaultRelPath } from '@holi/shared'
@@ -23,23 +12,8 @@ export type AppInitResult = { ok: true; created: string[] } | { ok: false; error
 const BUNDLE_RULE =
   'an app is a folder whose name ends in .app, given by its path in the vault, e.g. Finance/Budget.app'
 
-/** `Finance/Budget.app/` and `./Finance/Budget.app` are the same answer. */
 const tidy = (path: string): string => path.replace(/^\.\//, '').replace(/\/+$/, '')
 
-/**
- * May this app be opened in a tab?
- *
- * The same rule the sidebar applies — manifest **and** entry document, at the
- * bundle's own root — re-implemented here because main cannot read a jotai
- * atom. The validator hook states it too; the atoms' module doc says why that is
- * deliberate.
- *
- * **Opening is the only thing local authorship does.** Nothing auto-opens when
- * an app appears in the snapshot: apps sync, and a tab appearing because a
- * teammate finished writing one is a pull deciding what is on your screen.
- *
- * Answers with the tidied bundle path, which is what the tab is keyed by.
- */
 export async function openAppOp(
   root: string,
   path: string,
@@ -63,13 +37,6 @@ export async function openAppOp(
   return { ok: true, bundle }
 }
 
-/**
- * Scaffold a bundle: a manifest and a placeholder entry document.
- *
- * **Never overwrites.** `created` lists only what was newly written, so running
- * it on a finished app is `{ok:true, created:[]}` rather than an error: the
- * agent's intent ("make sure this app exists") is satisfied.
- */
 export async function initAppOp(root: string, path: string): Promise<AppInitResult> {
   const bundle = tidy(path)
   if (!isAppBundlePath(bundle)) return { ok: false, error: `${path}: ${BUNDLE_RULE}` }
@@ -87,10 +54,6 @@ export async function initAppOp(root: string, path: string): Promise<AppInitResu
   return { ok: true, created }
 }
 
-/** A placeholder that renders something rather than a blank tab, which is
- *  indistinguishable from a broken app. No heading with the app's name: the tab
- *  and the tree already say it. It carries no bridge script: the bridge is
- *  injected on serve, and a hand-added one is what the validator refuses. */
 function entryFor(rawName: string): string {
   const name = rawName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   return `<!doctype html>

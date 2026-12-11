@@ -1,10 +1,3 @@
-/**
- * The Agents mode's sidebar: the Inbox with what needs you and History, the
- * places other plugins add beside them, their sections by order, then the
- * open sessions (the slots' rows and the live sessions) as cards, what needs
- * you first; History with every one, by day, under the search; and the status
- * the mode toggle reports.
- */
 import { act, render, screen, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore, type PrimitiveAtom } from 'jotai'
@@ -25,8 +18,6 @@ import {
 } from '../renderer/state/session-list'
 import { agentSessionsAtom } from '../renderer/state/sessions'
 
-// These workflows run with the public settings contract enabled. Dynamic
-// settings loading and disabled views are covered in optional-navigation.
 vi.mock('@/plugin-api', async (original) => {
   const real = await original<typeof import('@/plugin-api')>()
   const { atom } = await import('jotai')
@@ -59,7 +50,6 @@ vi.mock('@/state/agents-slots', async (orig) => {
   )
   const archive = atom(null, () => {})
   const close = atom(null, (_get, set, key: string) => set(calls, (c) => [...c, `close ${key}`]))
-  // What the menus asked the fake slot to do, in order.
   const calls = atom<string[]>([])
   const rename = atom(null, (_get, set, key: string, title: string) =>
     set(calls, (c) => [...c, `rename ${key} ${title}`]),
@@ -106,8 +96,6 @@ vi.mock('@/state/agents-slots', async (orig) => {
   }
 })
 
-// The mock's own atoms, reached as the mocked module (a dynamic import: a
-// plugin's code imports core only through @/plugin-api).
 const slots: unknown = await import('@/state/agents-slots')
 const fixtures = (
   slots as {
@@ -145,7 +133,6 @@ function setup({
     fake('c3', { title: 'Old notes', archived: true }),
   ],
   status = 'ready' as 'loading' | 'ready' | 'error',
-  // Since 0: every row the person started is open.
   open = { since: 0, opened: {}, closed: {} } as OpenRecord,
   history = false,
 } = {}) {
@@ -267,7 +254,6 @@ test("a card's × closes it: it leaves Sessions for History and what it runs sto
 
   await userEvent.click(sessions.getByRole('button', { name: 'Close Notes pass' }))
   expect(agentCap.stop).toHaveBeenCalledWith('o/notes', { id: 'efgh5678' })
-  // History draws no ×: closing is the open list's.
   expect(
     within(screen.getByRole('region', { name: 'History' })).queryByRole('button', {
       name: /^Close /,
@@ -284,7 +270,6 @@ test('each state reads in words, never colour alone', () => {
   expect(within(working!).getByText('Opus')).toBeTruthy()
   expect(done!.getAttribute('aria-label')).toBe('Weekly review, done, unread')
   expect(read!.getAttribute('aria-label')).toBe('Notes pass')
-  // Every card is in the open vault, so none repeats its name.
   expect(within(read!).queryByText(/notes$/)).toBeNull()
 })
 
@@ -445,7 +430,6 @@ test('an error offers Retry, which asks the slots again', async () => {
   expect(store.get(fixtures.reloads)).toBe(1)
 })
 
-/** Open a card's ⋯ menu in Sessions and list what it offers. */
 async function menuOf(title: RegExp): Promise<string[]> {
   const card = within(screen.getByRole('region', { name: 'Sessions' })).getByRole('button', {
     name: title,
@@ -498,7 +482,6 @@ test('Pin to top asks the owner, and a pinned row sits in Pinned above the days'
   })
   store.set(fixtures.calls, [])
   expect(groupsOf('History')).toEqual(['Needs you', 'Pinned', 'Today'])
-  // Open, it sits above the others in Sessions too.
   expect(cardKeys().slice(1)).toEqual(['fake:c2', 'fake:c1', 'agent:efgh5678'])
   await menuOf(/^Weekly review/)
   await userEvent.click(screen.getByRole('menuitem', { name: 'Pin to top' }))

@@ -78,7 +78,6 @@ function isSpace(value: string): boolean {
   return /^\s+$/u.test(value)
 }
 
-/** Handle one keydown; false leaves the browser and host shortcuts untouched. */
 export function handleNativeFieldKey(
   event: React.KeyboardEvent<NativeField>,
   state: NativeFieldVimState,

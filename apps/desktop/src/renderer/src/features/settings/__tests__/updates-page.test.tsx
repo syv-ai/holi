@@ -1,10 +1,3 @@
-/**
- * Settings → Updates: a release's notes open formatted, the open vault's
- * skills say where they stand and update on request, Update skills
- * automatically is the vault's committed setting, and the account menu
- * offers the update while there is one, with a dot on the avatar that only a
- * ready update earns.
- */
 import { VAULT_SETTING_DEFAULTS, type ResolvedVaultSettings } from '@holi/shared'
 import userEvent from '@testing-library/user-event'
 import { createStore, Provider } from 'jotai'
@@ -158,7 +151,6 @@ test('the account menu offers the update, with a dot on the avatar', async () =>
 })
 
 test('a skills offer alone is in the menu but puts no dot on the avatar', async () => {
-  // The test above put the offer off with Not now.
   window.localStorage.clear()
   const user = userEvent.setup()
   const store = setup()

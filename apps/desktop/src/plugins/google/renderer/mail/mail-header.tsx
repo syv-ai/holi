@@ -23,15 +23,11 @@ import { MailMarkerStatus } from '../mail-marker-icon'
 import { isNoReply } from './data'
 import { replyTarget, type MailState } from './use-mail'
 
-// ── App Header ──
-
 export interface ThreadCommands {
   reply: (all: boolean) => void
   forward: () => void
   continueDraft: () => void
-  /** Present only while a plugin provides an agent. */
   summarize: (() => void) | null
-  /** Present only in a vault that runs tasks. */
   linkToTask: (() => void) | null
 }
 
@@ -43,11 +39,6 @@ interface AppHeaderProps {
   hasStandaloneComposer?: boolean
 }
 
-/**
- * The reader's bar: step through the list, the open thread's subject, and
- * what can be done to it. Permanent delete is not here because Holi has no
- * scope for it; Trash is Gmail's, recoverable for 30 days.
- */
 export function AppHeader({
   mail,
   commands,
@@ -142,7 +133,7 @@ export function AppHeader({
         />
       )}
 
-      {/* Actions, once a thread is open */}
+      {}
       {openId !== null && (
         <div
           role="toolbar"
@@ -285,7 +276,7 @@ export function AppHeader({
               <DropdownMenuSeparator />
 
               <DropdownMenuGroup>
-                {/* Advertised by the sender; opened, never requested. */}
+                {}
                 {row?.unsubscribeUrl != null && (
                   <DropdownMenuItem onSelect={() => openExternal(row.unsubscribeUrl!)}>
                     Open the sender’s unsubscribe page

@@ -1,10 +1,3 @@
-/**
- * `- []` as a task, the way `- [ ]` is. GFM's task list wants the space, and
- * people type the brackets without it, so the line read as a bullet holding
- * `[]`. This is GFM's own `TaskList` rule with a two-character marker: the
- * same `Task` and `TaskMarker` nodes, so the checkbox widget draws it as is.
- * A tick writes `[x]`; unticking writes the canonical `[ ]`.
- */
 import type { BlockContext, LeafBlock, LeafBlockParser, MarkdownConfig } from '@lezer/markdown'
 
 class EmptyTaskParser implements LeafBlockParser {

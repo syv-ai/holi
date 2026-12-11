@@ -1,11 +1,3 @@
-/**
- * The sync engine's lines in the activity log (docs/features/vaults-sync.md,
- * Activity log): every commit, merge, push and conflict, and sync-state
- * changes, but not the quiet ticks.
- *
- * Real git, as `active-vault.test.ts`: a bare remote, our clone and a
- * teammate's.
- */
 import { execFile } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -228,7 +220,7 @@ describe('activity log — sync engine', () => {
 
   it('logs a merged pull, and a quiet pull not at all', async () => {
     const { active, teammate, lines } = await rig()
-    await active.syncNow() // nothing to pull or push
+    await active.syncNow()
     expect(lines().filter((l) => l.startsWith('git:'))).toEqual([])
     await theyPublish(teammate, 'theirs.md', 'theirs\n')
     await active.syncNow()

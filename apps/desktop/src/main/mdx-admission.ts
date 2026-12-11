@@ -1,6 +1,5 @@
 import { withMdxConsentQuit, type MdxConsentStore } from './mdx-consent'
 
-/** Tracks MDX admission across quit attempts, retaining pauses after uncertain teardown. */
 export function createMdxAdmission() {
   let paused = false
 

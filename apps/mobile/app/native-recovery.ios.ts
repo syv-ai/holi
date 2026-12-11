@@ -7,7 +7,6 @@ import {
 import type { NativeCommitPublication } from './working-copy'
 import { parseWorkingCopyCommitResult } from './working-copy'
 
-/** Probe and replay every native transaction before portable storage recovery. */
 export function gitRecoveryPending(root: string): boolean {
   const client = HoliNativeGit.alloc().init()
   const integration = nativeIntegrationRecoveryPending(root)
@@ -23,9 +22,6 @@ export function recoverGit(root: string, checkpoint?: (phase: string, path: stri
   )
   if (integrationPending && commitPending)
     throw new Error('Competing native Git transactions need recovery')
-  // Replay the pending owner first: native integration refuses any commit
-  // evidence. Its own finalized records are not pending for readers, but
-  // writers must still reclaim them, including on a cold reopen.
   if (commitPending) {
     const recovered = checkedNativeGit((error) =>
       HoliNativeGit.alloc()

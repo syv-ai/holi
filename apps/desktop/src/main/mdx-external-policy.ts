@@ -31,7 +31,6 @@ export function mdxMediaMime(path: string): string | undefined {
   ]).get(posix.extname(path).slice(1).toLowerCase())
 }
 
-/** Consent keys are exact canonical HTTPS origins: lowercase DNS name, no port or slash. */
 export function isMdxExternalOrigin(value: unknown): value is string {
   if (typeof value !== 'string' || !value.startsWith('https://')) return false
   const host = value.slice('https://'.length)
@@ -50,18 +49,12 @@ export function isMdxExternalOrigin(value: unknown): value is string {
   }
 }
 
-/** Validate a raw import or redirect before authorization or canonical graph deduplication.
- * A relative destination requires the already vetted URL of the enclosing module or hop.
- */
 export type MdxExternalResourceKind = 'module' | 'css' | 'asset' | 'image' | 'media'
 
 export type ResolvedMdxExternalResource =
   | { url: URL; kind: 'module'; format: 'js' | 'jsx' }
   | { url: URL; kind: 'css' | 'asset' | 'image' | 'media' }
 
-/** Resolve only explicitly supported resource kinds. Relative URLs are checked against
- * the already-vetted final URL of their parent response.
- */
 export function resolveMdxExternalResource(
   raw: string,
   kind: MdxExternalResourceKind,
@@ -87,7 +80,6 @@ export function resolveMdxExternalResource(
   return allowed ? { url, kind } : { error: 'unsupported-format' }
 }
 
-/** Existing module callers retain their narrow result contract. */
 export function resolveMdxExternalModule(
   raw: string,
   base?: URL,
@@ -109,7 +101,6 @@ function decodedPath(pathname: string): string | null {
 }
 
 function parseDestination(raw: string, base?: URL, rejectFragment = false): URL | null {
-  // WHATWG URL silently repairs backslashes, missing slashes and control characters.
   if (!raw || raw.length > MAX_MDX_SPECIFIER_LENGTH || /[\s\\\u0000-\u001f\u007f]/u.test(raw))
     return null
   const input = base && raw.startsWith('//') ? `https:${raw}` : raw
@@ -134,14 +125,11 @@ function parseDestination(raw: string, base?: URL, rejectFragment = false): URL 
 }
 
 function moduleFormat(pathname: string): 'js' | 'jsx' | null {
-  // Decode suffixes without repairing encoded separators or repeated encoding.
   const path = decodedPath(pathname)
   if (!path) return null
   const file = posix.basename(path)
   if (/\.jsx$/i.test(file)) return 'jsx'
   if (/\.m?js$/i.test(file)) return 'js'
-  // Extensionless routes and numeric semver pins (e.g. /pkg@1.2.3) are CDN
-  // module entry points. Other dotted suffixes are not module formats.
   if (!file.includes('.') || /^[a-z\d_-]+@\d+\.\d+\.\d+$/i.test(file)) return 'js'
   return null
 }

@@ -12,12 +12,6 @@ import {
   type Slot,
 } from '@/state/shortcuts'
 
-/**
- * Register `handlers` while the caller is mounted. An `undefined` entry is a
- * shortcut that does not apply now (Mail with no account), so it is neither
- * run nor listed. Handlers may close over fresh state on every render: the
- * registration follows the set of ids, and each slot reads the latest one.
- */
 export function useShortcutHandlers(
   handlers: Readonly<Record<string, ShortcutHandler | undefined>>,
 ): void {
@@ -55,11 +49,6 @@ export function useShortcutHandlers(
   }, [ids, setHandlers])
 }
 
-/**
- * The `keydown` listeners over the table, one per phase, and the menu's ids.
- * Installed once; they read the handlers through the store, so registering
- * one never re-subscribes them.
- */
 export function useShortcutDispatcher(): void {
   const store = useStore()
 
@@ -68,8 +57,6 @@ export function useShortcutDispatcher(): void {
       const slots = store.get(handlersAtom).get(id)
       slots?.[slots.length - 1]?.current(index, key)
     }
-    // Two phases: a `capture` row runs before the focused widget sees the
-    // key, and is kept from it; every other row lets the widget go first.
     const listener =
       (capture: boolean) =>
       (e: KeyboardEvent): void => {
@@ -94,7 +81,6 @@ export function useShortcutDispatcher(): void {
     const onCapturedKey = listener(true)
     window.addEventListener('keydown', onKey)
     window.addEventListener('keydown', onCapturedKey, true)
-    // Absent in a test or a page without the preload bridge.
     const offMenu = window.holi?.menu?.onCommand((id) => run(id, 0))
     return () => {
       window.removeEventListener('keydown', onKey)

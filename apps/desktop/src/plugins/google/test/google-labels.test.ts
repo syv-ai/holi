@@ -1,15 +1,7 @@
-/**
- * Gmail label names.
- *
- * A message carries `Label_12`, which is not a thing to show anyone. The tests
- * here pin the lookup, that Gmail's own labels are excluded from it, and that
- * losing the lookup costs the chips rather than the inbox.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { GoogleApi } from '../main/api'
 import { fetchLabelNames } from '../main/labels'
 
-/** A fake Gmail that answers by URL. */
 function gmail(routes: Record<string, unknown>) {
   const seen: string[] = []
   const fetchImpl = vi.fn(async (url: string) => {
@@ -55,13 +47,10 @@ describe('fetchLabelNames', () => {
       },
     })
 
-    // Gmail's own labels are not filing the user did, and rendering them as
-    // chips would put "INBOX" on every row in the inbox.
     expect([...(await fetchLabelNames(api)).keys()]).toEqual(['Label_12'])
   })
 
   it('returns an empty map rather than throwing', async () => {
-    // Labels are decoration. Losing them must not lose the inbox they decorate.
     const { api } = gmail({})
 
     expect((await fetchLabelNames(api)).size).toBe(0)

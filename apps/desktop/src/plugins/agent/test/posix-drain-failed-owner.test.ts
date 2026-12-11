@@ -46,7 +46,6 @@ it.each(families)(
       expect(await bounded(a.exited.promise, 'failed A root exit')).toBe(7)
       const noPhysicalReceipt = pending(a.proven.promise)
       a.drain.reject(cause)
-      // Leave rejection unattended for a task (Vitest fails on unhandled rejections).
       await f.cli(f.B, 'agent', 'sessions')
       expect(a.close.hit).toBe(false)
       a.aliveAfterExit()
@@ -120,7 +119,6 @@ it.each(families)(
       const shutdownFailure = await f.host.stopAll().catch((error: unknown) => error)
       expect(shutdownFailure).toBeInstanceOf(AggregateError)
       expect((shutdownFailure as AggregateError).errors).toEqual([failure])
-      // Fixture-only authority can clean the living group, never repair the consumer receipt.
       await physical(a.nativeDrain!(), 'retained authority after physical rejection')
       a.absent()
       expect(inspectPosixOwnership(a.ownershipPath)).toEqual({
@@ -196,8 +194,6 @@ it('joins admitted job recovery when agent activation fails during hook setup', 
     const { jobs, sweep, entering } = await f.failActivation(f.A, cause)
     const notEntered = pending(entering)
     await bounded(sweep.entered, 'admitted A recovery sweep')
-    // A cannot report failure yet: the work already admitted by its
-    // activation is still pending and B owns a separate live job.
     notEntered()
     expect((await f.cli(f.B, 'agent', 'sessions')).text).toContain(b.name)
     b.live()
@@ -300,8 +296,6 @@ it.each(['pty', 'fenced'] as const)(
       await bounded(a.drain.entered, 'natural root triggers physical drain')
       expect(await bounded(a.exited.promise, 'raw root exit')).toBe(7)
       await bounded(a.close.entered, 'public output held by the adapter')
-      // Finish real kernel work before faking time; the runtime hasn't seen
-      // proof yet and cannot start the public timeout until the gate opens.
       await physical(a.nativeDrain!(), 'native lease settled but proof held')
       a.absent()
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -366,7 +360,6 @@ it.each(
       const link = await readFile(join(record, 'link'), 'utf8')
       const cause = new Error(`retired ${kind} ${phase} failed`)
       f.failRetirementAfterRename(record, phase, cause)
-      // Keep owned proof pending until Stop has joined, to check error identity.
       run.drain.hold()
       run.exit()
       await bounded(run.drain.entered, 'physical retirement begins')
@@ -384,8 +377,6 @@ it.each(
       await missing(record)
       expect(await readFile(join(retired, 'link'), 'utf8')).toBe(link)
       expect(await readFile(join(retired, 'failed'), 'utf8')).toContain(String(cause))
-      // Fenced caller scratch was settled before retirement; a surviving entry
-      // must never be swept by a new activation seeing the failed receipt.
       const scratch = kind === 'fenced' ? join(run.cwd, 'retained') : undefined
       if (scratch) {
         await mkdir(run.cwd, { recursive: true, mode: 0o700 })

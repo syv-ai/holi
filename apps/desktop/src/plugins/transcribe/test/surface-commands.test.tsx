@@ -1,8 +1,3 @@
-/**
- * The command menu's way to Meetings: Go to lists it always and opens its app,
- * the sidebar's, never starting a recording; Start meeting is the action that
- * records.
- */
 import { atom, createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { meetingMenuEntriesAtom, runMeetingMenuEntryAtom } from '../renderer/commands'

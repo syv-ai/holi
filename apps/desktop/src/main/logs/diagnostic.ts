@@ -1,4 +1,3 @@
-/** Safe bounded text shared by captured logs and native recovery diagnostics. */
 import { format, types } from 'node:util'
 import { scrubSecrets } from '../activity/log'
 
@@ -49,7 +48,6 @@ function scalar(value: unknown): string | undefined {
 function errorName(error: Error): string {
   const ownName = ownData(error, 'name')
   if (typeof ownName === 'string' && ownName) return ownName
-  // Native Error names are inherited data properties on their prototypes.
   let prototype: object | null
   try {
     prototype = Object.getPrototypeOf(error)
@@ -136,10 +134,6 @@ function safeValue(value: unknown, depth = 0, seen = new Set<object>()): string 
 function boundedFormat(args: unknown[], limit = MAX_TEXT): string {
   const selected = args.slice(0, MAX_ARGS)
   if (selected.length === 0) return ''
-  // Only complete bounded strings reach Node's formatter: even %j cannot
-  // traverse objects or invoke their hooks. Never clip a substitution before
-  // context-aware scrubbing: a missing quote can expose a credential's tail.
-  // Oversized strings are omitted wholesale instead of partially serialized.
   if (typeof selected[0] === 'string' && selected[0].length > MAX_FORMAT_STRING) {
     const scope = /^\[[\w:./@-]{1,48}\]/.exec(selected[0])?.[0] ?? ''
     return scrubCap(`${scope} [format truncated]`, limit)
@@ -155,16 +149,6 @@ function boundedFormat(args: unknown[], limit = MAX_TEXT): string {
   return scrubCap(format(...values) + suffix, limit)
 }
 
-/**
- * Format bounded data rather than handing original objects to Node's formatter.
- * Descriptors avoid custom inspection, JSON hooks and ordinary field accessors.
- * Native stack formatting is guarded but may invoke Error.prepareStackTrace or
- * error metadata accessors; proxy reflection is not sandboxed. Error
- * traversal is breadth-first (12 total records, 8 levels), with 180-character
- * error fields, 160-character primitive causes and 32 arguments. Format inputs
- * over 16000 characters are omitted whole; the final line is at most 8000.
- * Summaries precede stacks, and shortened output is marked.
- */
 export function formatAppLogDiagnostic(...args: unknown[]): string {
   const roots = args.slice(0, MAX_ARGS).filter(isError)
   const context = boundedFormat(args, roots.length ? 1200 : MAX_TEXT)

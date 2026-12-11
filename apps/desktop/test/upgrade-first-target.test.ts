@@ -31,9 +31,6 @@ type Scenario =
   | 'fakepath-provider-diagnostics'
   | 'failure-frame-unavailable'
 
-// Callback protocol fixtures do not exercise native signing, AX label matching,
-// secure-field exclusion, snapshot completeness, deadlines, or real capture.
-// They also do not prove the native AXManualAccessibility request exposes a tree.
 async function fixture(scenario: Scenario) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'holi-565-native-')))
   const profile = join(root, 'Holi')

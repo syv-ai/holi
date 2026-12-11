@@ -4,11 +4,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/cn"
 import { fileTypeIconSources, type FileTypeIcon } from "./file-type-icons"
 
-/* -------------------------------------------------------------------------- */
-/*                                    Types                                   */
-/* -------------------------------------------------------------------------- */
 
-/** The family a type belongs to. It picks the glyph and the default color. */
 type FileTypeCategory =
   | "archive"
   | "audio"
@@ -27,32 +23,17 @@ type FileTypeCategory =
 
 type FileTypeExtension = {
   category: FileTypeCategory
-  /** The format's text color class. */
   color: string
-  /** A short label for a key too long for the band, as DOCK for Dockerfile. */
   label?: string
-  /** Holi: the `icon` variant's icon, the one VS Code's Material Icon Theme
-   * draws for this extension; unset, the family's. */
   icon?: FileTypeIcon
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                 Type table                                 */
-/* -------------------------------------------------------------------------- */
 
-/**
- * The color of a format with no brand or family color of its own. A solid page
- * in it read as a dark slab beside the colored ones, so it fills lighter, and
- * its glyph turns dark gray, where white would fade on the pale page.
- */
 const NEUTRAL =
   "text-zinc-500 [--file-type-fill:color-mix(in_oklab,currentColor_45%,white)] [--file-type-glyph:color-mix(in_oklab,currentColor_80%,black)]"
-/** Yellow takes dark text, as the JavaScript logo does: white on it stays
- * under 3:1 until the 700 step. */
 const YELLOW =
   "text-yellow-500 [--file-type-foreground:var(--color-yellow-950)]"
 
-/** The family colors, which a format without a brand color of its own takes. */
 const CATEGORY_COLORS: Record<FileTypeCategory, string> = {
   archive: NEUTRAL,
   audio: "text-pink-600",
@@ -70,8 +51,6 @@ const CATEGORY_COLORS: Record<FileTypeCategory, string> = {
   video: "text-blue-600",
 }
 
-/** Holi: the `icon` variant's icon for a family, and for a format the set has
- * no icon of its own for. */
 const CATEGORY_ICONS: Record<FileTypeCategory, FileTypeIcon> = {
   archive: "zip",
   audio: "audio",
@@ -106,21 +85,7 @@ const CATEGORY_NAMES: Record<FileTypeCategory, string> = {
   video: "Video",
 }
 
-/**
- * Known extensions. A format takes its brand's color (Word blue, Excel green,
- * the GitHub language colors for code), else its family's, and a format with
- * neither (archives, plain text, data, config, fonts, installers) is neutral.
- * Every color is the 600 step, so the set reads as one palette with white
- * label text at 3:1 or better.
- *
- * At a tree row's 16px the label cannot be read, so the hue is what tells
- * types apart: formats a vault holds side by side take hues far apart, within
- * a family and across the common ones (PDF red, slides amber, a deck fuchsia,
- * Word blue, a sheet green and its CSV teal, an SVG pink beside a PNG's
- * yellow), never two neighbours such as red and orange.
- */
 const FILE_TYPE_EXTENSIONS = {
-  // Documents
   pdf: { category: "document", color: "text-red-600", icon: "pdf" },
   doc: { category: "document", color: "text-blue-600", icon: "word" },
   docx: { category: "document", color: "text-blue-600", icon: "word" },
@@ -135,7 +100,6 @@ const FILE_TYPE_EXTENSIONS = {
   eml: { category: "document", color: NEUTRAL, icon: "email" },
   srt: { category: "document", color: NEUTRAL, icon: "subtitles" },
   vtt: { category: "document", color: NEUTRAL, icon: "subtitles" },
-  // Spreadsheets
   xls: { category: "spreadsheet", color: "text-green-600", icon: "table" },
   xlsx: { category: "spreadsheet", color: "text-green-600", icon: "table" },
   xlsm: { category: "spreadsheet", color: "text-green-600", icon: "table" },
@@ -146,13 +110,11 @@ const FILE_TYPE_EXTENSIONS = {
   parquet: { category: "spreadsheet", color: NEUTRAL, label: "PARQ", icon: "database" },
   sqlite: { category: "spreadsheet", color: "text-sky-600", icon: "database" },
   db: { category: "spreadsheet", color: NEUTRAL, icon: "database" },
-  // Presentations
   ppt: { category: "presentation", color: "text-amber-600", icon: "powerpoint" },
   pptx: { category: "presentation", color: "text-amber-600", icon: "powerpoint" },
   odp: { category: "presentation", color: "text-amber-600", icon: "powerpoint" },
   key: { category: "presentation", color: "text-blue-600", icon: "key" },
   deck: { category: "presentation", color: "text-fuchsia-600", icon: "powerpoint" },
-  // Images
   png: { category: "image", color: YELLOW, icon: "image" },
   jpg: { category: "image", color: "text-violet-600", icon: "image" },
   jpeg: { category: "image", color: "text-violet-600", icon: "image" },
@@ -167,7 +129,6 @@ const FILE_TYPE_EXTENSIONS = {
   raw: { category: "image", color: NEUTRAL, icon: "image" },
   svg: { category: "image", color: "text-pink-600", icon: "svg" },
   jxl: { category: "image", color: "text-violet-600", icon: "image" },
-  // Video
   mp4: { category: "video", color: "text-blue-600", icon: "video" },
   mov: { category: "video", color: "text-blue-600", icon: "video" },
   avi: { category: "video", color: "text-blue-600", icon: "video" },
@@ -177,7 +138,6 @@ const FILE_TYPE_EXTENSIONS = {
   mpg: { category: "video", color: "text-blue-600", icon: "video" },
   wmv: { category: "video", color: "text-blue-600", icon: "video" },
   m3u8: { category: "video", color: "text-blue-600", icon: "audio" },
-  // Audio
   mp3: { category: "audio", color: "text-pink-600", icon: "audio" },
   wav: { category: "audio", color: "text-pink-600", icon: "audio" },
   aac: { category: "audio", color: "text-pink-600", icon: "audio" },
@@ -186,7 +146,6 @@ const FILE_TYPE_EXTENSIONS = {
   m4a: { category: "audio", color: "text-pink-600", icon: "audio" },
   aiff: { category: "audio", color: "text-pink-600", icon: "audio" },
   opus: { category: "audio", color: "text-pink-600", icon: "audio" },
-  // Code and data
   js: { category: "code", color: YELLOW, icon: "javascript" },
   jsx: { category: "code", color: YELLOW, icon: "react" },
   mjs: { category: "code", color: YELLOW, icon: "javascript" },
@@ -241,7 +200,6 @@ const FILE_TYPE_EXTENSIONS = {
   zsh: { category: "code", color: "text-green-600", icon: "console" },
   gradle: { category: "code", color: "text-cyan-600", icon: "gradle" },
   ipynb: { category: "code", color: "text-orange-600", icon: "jupyter" },
-  // Config and infrastructure
   env: { category: "code", color: NEUTRAL, icon: "tune" },
   toml: { category: "code", color: NEUTRAL, icon: "toml" },
   ini: { category: "code", color: NEUTRAL, icon: "settings" },
@@ -262,7 +220,6 @@ const FILE_TYPE_EXTENSIONS = {
   patch: { category: "code", color: NEUTRAL, icon: "git" },
   pem: { category: "code", color: NEUTRAL, icon: "key" },
   crt: { category: "code", color: NEUTRAL, icon: "certificate" },
-  // Archives
   zip: { category: "archive", color: NEUTRAL, icon: "zip" },
   rar: { category: "archive", color: NEUTRAL, icon: "zip" },
   "7z": { category: "archive", color: NEUTRAL, icon: "zip" },
@@ -274,12 +231,10 @@ const FILE_TYPE_EXTENSIONS = {
   zst: { category: "archive", color: NEUTRAL, icon: "zip" },
   jar: { category: "archive", color: "text-orange-600", icon: "jar" },
   whl: { category: "archive", color: "text-blue-600", icon: "python-misc" },
-  // Model weights, packed like an archive
   safetensors: { category: "archive", color: NEUTRAL, label: "SAFE" },
   gguf: { category: "archive", color: NEUTRAL },
   onnx: { category: "archive", color: NEUTRAL, icon: "onnx" },
   pt: { category: "archive", color: "text-red-600", icon: "pytorch" },
-  // Design
   fig: { category: "design", color: "text-purple-600", icon: "figma" },
   sketch: { category: "design", color: "text-amber-600", icon: "sketch" },
   psd: { category: "design", color: "text-sky-600", icon: "adobe-photoshop" },
@@ -288,7 +243,6 @@ const FILE_TYPE_EXTENSIONS = {
   indd: { category: "design", color: "text-pink-600" },
   aep: { category: "design", color: "text-violet-600" },
   xd: { category: "design", color: "text-fuchsia-600" },
-  // Applications
   exe: { category: "executable", color: NEUTRAL, icon: "exe" },
   msi: { category: "executable", color: NEUTRAL, icon: "exe" },
   dmg: { category: "executable", color: NEUTRAL, icon: "disc" },
@@ -300,14 +254,12 @@ const FILE_TYPE_EXTENSIONS = {
   ipa: { category: "executable", color: NEUTRAL, icon: "applescript" },
   aab: { category: "executable", color: "text-green-600" },
   rpm: { category: "executable", color: "text-red-600", icon: "zip" },
-  // Fonts
   ttf: { category: "font", color: NEUTRAL, icon: "font" },
   otf: { category: "font", color: NEUTRAL, icon: "font" },
   woff: { category: "font", color: NEUTRAL, icon: "font" },
   woff2: { category: "font", color: NEUTRAL, icon: "font" },
 } satisfies Record<string, FileTypeExtension>
 
-/** The families that can be passed as a `type` on their own, glyph only. */
 const FILE_TYPE_CATEGORIES = [
   "archive",
   "audio",
@@ -326,7 +278,6 @@ const FILE_TYPE_CATEGORIES = [
 
 type FileTypeExtensionName = keyof typeof FILE_TYPE_EXTENSIONS
 
-/** Every type the table knows. Any other string renders as a neutral file. */
 type FileTypeName =
   | FileTypeExtensionName
   | (typeof FILE_TYPE_CATEGORIES)[number]
@@ -335,23 +286,17 @@ const FILE_TYPE_EXTENSION_NAMES = Object.keys(
   FILE_TYPE_EXTENSIONS
 ) as FileTypeExtensionName[]
 
-/* -------------------------------------------------------------------------- */
-/*                                 Resolution                                 */
-/* -------------------------------------------------------------------------- */
 
 type ResolvedFileType = {
   type: string
   category: FileTypeCategory
-  /** The extension label, or undefined for a family or an empty file. */
   label?: string
   color: string
-  /** The `icon` variant's icon; unset, the family's. */
   icon?: FileTypeIcon
 }
 
 const extensions: Record<string, FileTypeExtension> = FILE_TYPE_EXTENSIONS
 
-/** `Object.hasOwn` would fail to typecheck in an app below the ES2022 lib. */
 function has(record: object, key: string) {
   return Object.prototype.hasOwnProperty.call(record, key)
 }
@@ -390,10 +335,6 @@ function resolveFileType(type?: string): ResolvedFileType {
   }
 }
 
-/**
- * MIME types whose subtype does not name the extension. Anything else under
- * image/, video/, audio/ or font/ falls back to its family.
- */
 const MIME_TYPES: Record<string, FileTypeName> = {
   "application/pdf": "pdf",
   "application/msword": "doc",
@@ -493,10 +434,6 @@ const MIME_TYPES: Record<string, FileTypeName> = {
   "text/x-makefile": "makefile",
 }
 
-/**
- * Names that carry their type with no extension of their own, or with one
- * that names something else ("go.mod" is not a tracker module).
- */
 const FILE_NAMES: Record<string, FileTypeName> = {
   containerfile: "dockerfile",
   gnumakefile: "makefile",
@@ -552,7 +489,6 @@ const FILE_NAMES: Record<string, FileTypeName> = {
   ".terraform-version": "txt",
 }
 
-/** Other extensions of a known type. */
 const EXTENSION_ALIASES: Record<string, FileTypeName> = {
   cer: "crt",
   mak: "makefile",
@@ -560,11 +496,6 @@ const EXTENSION_ALIASES: Record<string, FileTypeName> = {
   sqlite3: "sqlite",
 }
 
-/**
- * Name families, read only when the name does not end in a known extension:
- * ".env.local" is an env file and "Dockerfile.dev" a Dockerfile, while
- * "Dockerfile.md" is Markdown.
- */
 const NAME_PATTERNS: [RegExp, FileTypeName][] = [
   [/^\.env\./, "env"],
   [/^(docker|container)file\./, "dockerfile"],
@@ -582,25 +513,11 @@ const MIME_FAMILIES: Record<string, FileTypeName> = {
 const MIME_PATTERN =
   /^(application|audio|font|image|message|model|multipart|text|video)\/[\w.+-]+$/
 const URL_ORIGIN = /^[a-z][\w+.-]*:\/\/[^/]*/
-/**
- * A value ending in an extension or a slash carries no query or hash. An
- * extension has a letter, so "?v=1.2" is still a query.
- */
 const NAME_END = /(\.\d*[a-z][a-z\d]*|[\\/])$/
 
-/**
- * Resolves a file name, path, URL, bare extension or MIME type to a `type`.
- * A path ending in a slash is a folder; a well-known name resolves to its
- * type (Dockerfile, .env.local, go.mod, LICENSE); any other name without an
- * extension is an empty file; an unknown extension is returned as is and
- * renders neutral.
- */
 function getFileType(value: string): FileTypeName | (string & {}) {
   let input = value.trim().toLowerCase()
 
-  // A URL is read by its path, so a bare host is not a ".com" file. A "?" or
-  // "#" can be part of a plain name ("invoice #12.pdf"), so outside a URL it
-  // starts a query only when the value does not already end like a name.
   if (URL_ORIGIN.test(input)) {
     input = input.split(/[?#]/)[0]!.replace(URL_ORIGIN, "")
     if (input === "/") return "empty"
@@ -614,10 +531,8 @@ function getFileType(value: string): FileTypeName | (string & {}) {
   if (MIME_PATTERN.test(mime)) {
     if (has(MIME_TYPES, mime)) return MIME_TYPES[mime]!
     const [family = "", subtype = ""] = mime.split("/")
-    // A known extension after a dot makes it a storage key ("image/a.png").
     const tail = subtype.slice(subtype.lastIndexOf(".") + 1)
     if (subtype.includes(".") && has(extensions, tail)) return tail
-    // A media subtype counts only inside its own family: audio/webm is audio.
     if (
       has(extensions, subtype) &&
       (family === "application" ||
@@ -638,8 +553,6 @@ function getFileType(value: string): FileTypeName | (string & {}) {
     const match = NAME_PATTERNS.find(([pattern]) => pattern.test(name))
     if (match) return match[1]
   }
-  // No dot, or only a leading one: a bare extension or family ("pdf",
-  // ".pdf", "image") resolves, anything else ("notes", ".hidden") has no type.
   if (dot <= 0) {
     return resolveFileType(extension).category === "file" ? "empty" : extension
   }
@@ -647,22 +560,11 @@ function getFileType(value: string): FileTypeName | (string & {}) {
   return extension || "empty"
 }
 
-/** The family of any `type`, for grouping or filtering a file list. */
 function getFileTypeCategory(type?: string): FileTypeCategory {
   return resolveFileType(type).category
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                   Glyphs                                   */
-/* -------------------------------------------------------------------------- */
 
-/*
- * Every glyph is drawn in the 24-unit page grid inside one box, x 7 to 17 and
- * y 10 to 20, so it sits under the fold at the same optical weight, and is
- * shown at 75% of it (full size up to 20px, where every pixel counts).
- * Parallel strokes are at least 3 units apart: the stroke stays 1px at every
- * size, and closer lines merge at `mini` (18px, where a unit is 0.75px).
- */
 const STROKE = { vectorEffect: "non-scaling-stroke" } as const
 
 const GLYPHS: Partial<Record<FileTypeCategory, ReactNode>> = {
@@ -725,63 +627,19 @@ const GLYPHS: Partial<Record<FileTypeCategory, ReactNode>> = {
   ),
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                  Variants                                  */
-/* -------------------------------------------------------------------------- */
 
-/** The page: 16 by 20 units with 2-unit corners and a rounded 6-unit fold. */
 const PAGE_PATH =
   "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7.586a2 2 0 0 1 1.414.586l4.414 4.414A2 2 0 0 1 20 8.414V20a2 2 0 0 1-2 2Z"
 const FOLD_PATH = "M14 2v5a1 1 0 0 0 1 1h5"
-/** The folded corner, traced along the page edge so it never leaves the page. */
 const FLAP_PATH =
   "M13.586 2a2 2 0 0 1 1.414.586l4.414 4.414A2 2 0 0 1 20 8.414V8h-5a1 1 0 0 1-1-1V2Z"
 
-/**
- * Lyra and Sera square every radius, so the page, its fold and the flap square
- * too: both shapes render, and a per-style variable shows one. Outside a style
- * the var() fallback keeps the rounded page.
- */
 const PAGE_PATH_SQUARE = "M4 22V2h10l6 6v14Z"
 const FOLD_PATH_SQUARE = "M14 2v6h6"
 const FLAP_PATH_SQUARE = "M14 2l6 6h-6Z"
 const ROUND = "[display:var(--file-type-round,inline)]"
 const SQUARE = "[display:var(--file-type-square,none)]"
 
-/**
- * CSS variable architecture, all read from the root:
- *
- *   --file-type-size        box width and height, set by `size`
- *   --file-type-stroke      line width; unset, 1px up to 40px, then proportional
- *   --file-type-border      page outline in outline, light and mono; unset, 40%
- *                           muted-foreground, 65% up to 20px
- *   --file-type-fill        solid page; unset, the type color
- *   --file-type-glyph       glyph, custom icon and label in solid; unset, the
- *                           foreground
- *   --file-type-foreground  label text, and the glyph in solid
- *   --file-type-radius      label corners; unset, the style's own (below)
- *
- * The root is an inline-size container and everything inside is measured in
- * `cqw` against it, so a plain Tailwind size class (`size-20`, `size-full`)
- * resizes the label and stroke with the box, not just the box. The label band
- * is the same shape on every type at every size (the Figma's 40px geometry in
- * percent); its text is 24% of the width (9.6px at 40px), so the capitals
- * fill half the band, and shrinks only when its characters would run past
- * the band. `--file-type-chars` carries the length for that fit; 0.72em is a
- * wide uppercase character, measured on WOFF2 and MPEG. Up to 20px the band
- * grows, the text turns semibold at a third of the box (5.8px at the 18px
- * mini), and the outline darkens,
- * or a row icon reads as a smudge.
- *
- * Browsers draw text on a whole-pixel baseline, which left capitals up to
- * half a pixel off center. The band's margin moves it onto that baseline
- * instead (`round()` against the label's own `1cap`), so a consumer's `top-*`
- * still places it; a browser without `round()` or `cap` keeps the plain
- * position.
- *
- * The type color is the root's text color, so one `text-*` class recolors a
- * type.
- */
 const fileTypeVariants = cva(
   [
     "@container relative inline-block shrink-0 align-middle leading-none select-none",
@@ -805,18 +663,9 @@ const fileTypeVariants = cva(
   }
 )
 
-/**
- * Holi: `icon`, the default, draws the type's VS Code icon (Material Icon
- * Theme's, from `file-type-icons.ts`) in place of ReUI's page, as the editor a
- * vault's developers know draws it. The page variants below stay ReUI's.
- */
 type FileTypeVariant = "icon" | "outline" | "solid" | "light" | "mono"
 type PageVariant = Exclude<FileTypeVariant, "icon">
 
-/**
- * Every type in `mono`: the theme's muted gray in place of its own color, with
- * the label text in the page color so it reads in both themes.
- */
 const MONO = "text-muted-foreground [--file-type-foreground:var(--background)]"
 
 const PAGE_CLASS: Record<PageVariant, string> = {
@@ -834,12 +683,6 @@ const FOLD_CLASS: Record<PageVariant, string> = {
   mono: "stroke-(color:--file-type-outline)",
 }
 
-/**
- * Solid paints the glyph in the foreground and mono in its gray, already light
- * on a dark page. The others use the type color, lifted toward white in dark
- * mode: a 1px line in a 600 shade is near 3:1 on a near-black page, while the
- * label keeps the shade its white text needs.
- */
 const GLYPH_CLASS: Record<PageVariant, string> = {
   outline: "dark:text-[color-mix(in_oklab,currentColor_70%,white)]",
   light: "dark:text-[color-mix(in_oklab,currentColor_70%,white)]",
@@ -847,29 +690,6 @@ const GLYPH_CLASS: Record<PageVariant, string> = {
   mono: "",
 }
 
-/**
- * The label overhangs the page's left edge, so it is a band in front of the
- * sheet. Solid has no band: the text sits on the filled page in the glyph's
- * color, across the page's width (x 4 to 20). Every label up to 4 characters
- * takes one size (20.5cqw, 8.2px at 40px), so a row of mixed types reads
- * even; a longer one shrinks at 0.8em a character (0.9em in semibold up to
- * 20px, where each label fits on its own). Measured, WMV runs 0.875em and
- * WEBM 0.79em: at 20.5cqw WEBM spends most of the side padding, and 21cqw
- * would put it on the page edge, so this is the ceiling.
- * The band's radius is bespoke chrome in the ReUI Badge's proportions per
- * style: 10cqw (4px at 40px) where the badge is `rounded-sm` on 20px, a pill
- * in the round styles, square in lyra and sera. The pill pads 30% of its
- * height a side (20% elsewhere) so the round ends clear the text, and the text
- * fit reads the same padding. A label wider than the fit expects (WEBM: W and M
- * run past 0.72em) spends that extra padding, centered, before it truncates,
- * and never grows past the band's own 95% cap, so a smaller `px-*` from
- * `labelClassName` still ends in a whole ellipsis. The no-style fallbacks
- * live in the `var()`s, not in bare rungs: the registry flattens each ladder
- * to one bare rung per style, and a second one would win or lose on class
- * order. The capitals are trimmed to their own height (`text-box`), so they
- * center in the band whatever the font's ascent; the padding keeps a
- * descender from clipping.
- */
 const LABEL_TEXT_CLASS: Record<PageVariant, string> = {
   outline: "text-(color:--file-type-foreground)",
   light: "text-(color:--file-type-foreground)",
@@ -886,45 +706,15 @@ const LABEL_CLASS: Record<PageVariant, string> = {
   mono: "bg-current",
 }
 
-/* -------------------------------------------------------------------------- */
-/*                                  Component                                 */
-/* -------------------------------------------------------------------------- */
 
 type FileTypeProps = Omit<ComponentProps<"span">, "children"> & {
-  /**
-   * An extension (`"pdf"`, `".docx"`), a family (`"image"`, `"folder"`) or
-   * `"empty"`. Unknown extensions render as a neutral file with their label.
-   * Use `getFileType` to resolve a file name or MIME type.
-   */
   type?: FileTypeName | (string & {})
-  /**
-   * `icon` (the default) draws the type's VS Code icon; the page variants draw
-   * ReUI's page, and `mono` draws every type in the theme's gray instead of its
-   * own color. `label`, `glyph`, `icon` and `labelClassName` dress the page
-   * only.
-   */
   variant?: FileTypeVariant
-  /** Holi: a folder drawn open, as a tree draws an expanded one (`icon` only). */
   open?: boolean
-  /** A preset box size. A Tailwind `size-*` class in `className` overrides it. */
   size?: VariantProps<typeof fileTypeVariants>["size"]
-  /** Replaces the extension label, for a version tag or a document code. */
   label?: ReactNode
-  /**
-   * Shows the family glyph instead of the label. A family `type` (`"image"`)
-   * or a type with no label shows its glyph without it.
-   */
   glyph?: boolean
-  /**
-   * A custom icon drawn on the page in place of the glyph and the label, in
-   * the glyph's color: a lock on a protected file, a link on a shortcut.
-   */
   icon?: ReactNode
-  /**
-   * Classes for the label badge, merged last, so its background, radius,
-   * padding, font and position can all be replaced. The text is a child of
-   * the badge: recolor it with `*:text-*`.
-   */
   labelClassName?: string
 }
 
@@ -941,15 +731,12 @@ function FileType({
   ...props
 }: FileTypeProps) {
   const resolved = resolveFileType(type)
-  // `null` hides the label like "", where `??` would fall back to it.
   const text = label !== undefined ? label : resolved.label
   const hasText = text !== undefined && text !== null && text !== ""
-  // The name spells out a key its label shortens (DOCKERFILE, not DOCK).
   const spelled = resolved.label ? resolved.type.toUpperCase() : undefined
   const typeName = spelled
     ? `${spelled} file`
     : CATEGORY_NAMES[resolved.category]
-  // A custom string label is part of what the icon says ("V3, DOCX file").
   const custom = typeof label === "string" ? label.toUpperCase() : ""
   const name =
     custom && custom !== resolved.label && custom !== spelled
@@ -974,8 +761,8 @@ function FileType({
         className={cn(fileTypeVariants({ size }), className)}
         {...props}
       >
-        {/* The set draws a few icons again for a light theme, where the
-            original fades; the theme picks which one shows. */}
+        {
+}
         <img
           data-slot="file-type-icon"
           src={light ?? dark}

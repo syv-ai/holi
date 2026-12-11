@@ -1,7 +1,3 @@
-/**
- * `holi plugin <id> <verb>` as main reads it: what it lists, what it refuses
- * before anything runs, and what it hands the script to run.
- */
 import { describe, expect, test } from 'vitest'
 import { CapabilityError } from '../../../main/plugin-api'
 import { resolveVerb, type RunningPlugin } from '../main/verbs'
@@ -86,7 +82,6 @@ describe('resolveVerb', () => {
       code: 'NOT_FOUND',
       message: 'modelokale has no verb cancel',
     })
-    // An inherited name is not a verb.
     expect(refusal(['modelokale', 'constructor'])).toMatchObject({ code: 'NOT_FOUND' })
   })
 

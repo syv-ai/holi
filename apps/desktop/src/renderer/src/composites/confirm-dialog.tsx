@@ -11,16 +11,6 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Spinner } from '@/components/ui/spinner'
 
-/**
- * The one "are you sure?" in the app: delete, leave a vault, sign out, discard.
- * A stock AlertDialog with a title, an optional line of consequence, Cancel and
- * one confirming action. `destructive` paints the action as a destructive
- * Button. Controlled: the caller owns `open`.
- *
- * `onConfirm` may return a Promise. While it is pending the action shows a
- * spinner and both buttons are disabled; if it rejects the dialog stays open
- * and shows the error under the description; on success it closes.
- */
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -39,15 +29,12 @@ export function ConfirmDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
   title: ReactNode
-  /** What happens if they confirm, in one sentence. */
   description?: ReactNode
   confirmLabel: string
   cancelLabel?: string
   destructive?: boolean
   confirmVariant?: 'default' | 'secondary' | 'outline' | 'destructive'
-  /** Under the sentence: a choice that goes with the answer, a warning. */
   children?: ReactNode
-  /** Where focus goes when it closes, for a caller whose trigger has gone. */
   onCloseAutoFocus?: (event: Event) => void
   onOpenAutoFocus?: (event: Event) => void
   onCancel?: () => void
@@ -65,7 +52,6 @@ export function ConfirmDialog({
   const confirm = (event: React.MouseEvent): void => {
     const result = onConfirm()
     if (!(result instanceof Promise)) return
-    // Hold the dialog open until the work settles.
     event.preventDefault()
     setPending(true)
     setError(null)

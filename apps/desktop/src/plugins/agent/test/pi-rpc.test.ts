@@ -183,9 +183,6 @@ describe('PiRpcRun', () => {
   })
 
   it('replays a constructed attributed RPC transcript across fragmented JSONL chunks', async () => {
-    // Constructed consumer fixture from Pi docs/rpc.md and src/modes/rpc/rpc-types.ts
-    // at upstream revision b4899f59ef0fba6507c2e619fd804dcde51920ba; not captured
-    // from that release and not evidence of producer emission.
     const process = fake()
     const run = new PiRpcRun({
       bin: 'pi',
@@ -664,7 +661,7 @@ describe('PiRpcRun', () => {
       const settle = vi.fn()
       void run.drained.then(settle, settle)
       await vi.advanceTimersByTimeAsync(10_000)
-      expect(settle).not.toHaveBeenCalled() // Native still owns its physical deadline.
+      expect(settle).not.toHaveBeenCalled()
       const physicalFailure = new Error('no physical proof')
       rejectPhysical(physicalFailure)
       await expect(run.physicalDrain).rejects.toBe(physicalFailure)
@@ -877,7 +874,6 @@ describe('PiRpcRun', () => {
       kill: vi.fn(() => true),
     }
     const run = new PiRpcRun({ bin: 'pi', cwd: '/v', spawn: () => child })
-    // Missing proof has already rejected, even before any lifecycle event.
     const state = vi.fn()
     void run.drained.then(state, state)
     await Promise.resolve()

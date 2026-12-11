@@ -1,8 +1,3 @@
-/**
- * The Holis' rows in the ⌘K command menu (`RendererPlugin.commandMenu`,
- * docs/features/command-palette.md): making one, how they work, and each Holi
- * by name once something is typed, which opens its page as its row does.
- */
 import { atom } from 'jotai'
 import { Astroid, CircleHelp, Plus } from 'lucide-react'
 import type { CommandMenuEntry } from '@/plugin-api'

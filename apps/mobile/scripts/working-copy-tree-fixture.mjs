@@ -69,7 +69,6 @@ async function snapshot(root, prefix = '') {
       Object.assign(result, await snapshot(root, path))
     } else {
       assert.ok(stat.isFile(), `Unsupported fixture entry ${path}`)
-      // All paths are owned synthetic fixture files. Restore unreadable permissions after inspection.
       if (!(mode & 0o400)) await chmod(full, mode | 0o400)
       try {
         const bytes = await readFile(full)
@@ -105,7 +104,6 @@ async function entries(root, tree) {
   return output
 }
 
-/** Separate repositories and independent object databases; no status fixture is mutated. */
 export async function createWorkingCopyTreeFixture(parent, runId, libraryRoot) {
   await mkdir(parent, { recursive: true })
   const cases = []
@@ -219,7 +217,6 @@ export async function createWorkingCopyTreeFixture(parent, runId, libraryRoot) {
         await git(root, 'commit', '-m', 'main')
         await assert.rejects(git(root, 'merge', '--no-commit', 'side'))
         assert.ok((await text(root, 'ls-files', '-u')).length)
-        // Prove index conflict refusal independently of the MERGE state marker.
         await rm(join(root, '.git/MERGE_HEAD'))
       }
       if (name === 'identity')
@@ -309,7 +306,6 @@ export async function createWorkingCopyTreeFixture(parent, runId, libraryRoot) {
       }
     }),
   )
-  // Drain every independent builder before the caller can clean up the parent.
   for (const result of built) {
     if (result.status === 'rejected') throw result.reason
     cases.push(result.value)
@@ -317,7 +313,6 @@ export async function createWorkingCopyTreeFixture(parent, runId, libraryRoot) {
   return { runId, cases }
 }
 
-/** Validate complete results and permit only new, valid immutable loose objects. */
 export async function verifyWorkingCopyTreeResults(results, manifest) {
   assert.ok(Array.isArray(results))
   assert.equal(results.length, manifest.cases.length)

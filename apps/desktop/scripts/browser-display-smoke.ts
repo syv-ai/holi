@@ -160,8 +160,6 @@ async function run(): Promise<void> {
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const nativeRequests: { webContentsId: number; processId: number; routingId: number }[] = []
-  // This is Electron 43's native provenance seam: protocol Request itself
-  // does not expose a webContentsId, while webRequest details do.
   const defaultSession = (await import('electron')).session.defaultSession
   defaultSession.webRequest.onBeforeRequest((details, callback) => {
     if (details.url.startsWith('http://127.0.0.1:')) {
@@ -324,7 +322,6 @@ async function run(): Promise<void> {
       alt: false,
       shift: false,
     }
-    // Existing display-isolation assertion exercises the callback on detached views.
     view.webContents.emit('before-input-event', { preventDefault() {} }, input)
   }
   const nativePress = async (
@@ -420,8 +417,6 @@ async function run(): Promise<void> {
     name: string,
     colorScheme?: 'light' | 'dark',
   ) => {
-    // CDP requests a rendered frame even when the native test window is occluded.
-    // No debugger port, visibility override or substitute renderer is involved.
     if (view.debugger.isAttached()) {
       const { nativeTheme } = await import('electron')
       const previous = nativeTheme.themeSource
@@ -505,7 +500,6 @@ async function run(): Promise<void> {
     await waitFor(() => {
       const event = sent.findLast((entry) => entry.remote === 'A' && entry.name === 'vim-mode')
       const current = event?.payload as typeof vimSnapshot | undefined
-      // Main maps request revisions to its own monotonic document revision.
       return current?.nonce === snapshot.nonce &&
         current.attachment === snapshot.attachment &&
         current.revision > previous.revision
@@ -561,8 +555,6 @@ async function run(): Promise<void> {
     }, 'fresh insert-mode report after native child-frame focus')
     assert.equal((childInsertMode.payload as { mode: string }).mode, 'insert')
     const childPress = async (key: string) => {
-      // Electron sendInputEvent targets the root widget. CDP's native keyboard
-      // dispatch follows the browser's focused widget, including an OOPIF.
       assert(a.webContents.debugger.isAttached(), 'child readiness owns the debugger')
       const printable = key.length === 1
       const code = printable ? `Key${key.toUpperCase()}` : key
@@ -1090,8 +1082,6 @@ async function run(): Promise<void> {
   await nativePress(a, 'k')
   assert.equal(await caret('#rows'), 16, 'k restores preferred column')
   mark('native-j-k-vertical-column')
-  // The page's unsupported fields and foreign roots must receive native text
-  // unchanged; only eligible top-document text fields enter insert/normal.
   for (const [selector, key, expected] of [
     ['#password', 'a', 'a'],
     ['#number', '1', '1'],
@@ -1209,10 +1199,6 @@ async function run(): Promise<void> {
       a,
       `(() => { const s=getSelection(); const n=s.anchorNode; return { node:n?.nodeName, parent:n?.parentElement?.tagName, offset:s.anchorOffset, text:n?.textContent, collapsed:s.isCollapsed } })()`,
     )
-  // Establish Blink's actual affinity at an anchor's first text offset without
-  // enabling Holi Vim. The enabled path must preserve this exact selection and
-  // the same markup/undo behavior, rather than assume the insertion belongs in
-  // the link based on a guessed Range affinity.
   await setLinkStart()
   const nativeBefore = await richSelection()
   await nativePress(a, 'X')
@@ -1723,8 +1709,6 @@ async function run(): Promise<void> {
   host.setDisplayed(null)
   assert.equal(win.contentView.children.length, 0)
   mark('departure-to-null-removes-replacement')
-  // Reconcile can hold disposal behind plugin activation. Display departure must
-  // detach the native child before that activation is released, for both stop APIs.
   for (const [index, [stop, target, check]] of [
     [() => host.stop('A'), 'B', 'pending-reconcile-stop-detaches-to-b'],
     [() => host.stop('A'), null, 'pending-reconcile-stop-detaches-to-null'],
@@ -1774,7 +1758,6 @@ async function run(): Promise<void> {
     await Promise.all([reconciling, stopping])
     mark(check)
   }
-  // The toolbar acceptance runner inserts its isolated renderer phase before teardown.
   assert.equal(listeners.size, 0)
   checks.push(...(await runAppFrameSmoke(root, evidence)))
   win.destroy()

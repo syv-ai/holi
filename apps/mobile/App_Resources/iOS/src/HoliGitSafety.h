@@ -5,9 +5,6 @@
 #import <limits.h>
 #import <string.h>
 
-// Journal root/artifact identifiers are canonical decimal strings so crossing
-// JSON/JavaScript never rounds an inode. Live stat witnesses use integer
-// NSNumbers. Accept neither booleans, floating point, signs nor partial parses.
 static inline BOOL HNGParseUnsigned(id value, unsigned long long maximum, unsigned long long *result) {
   unsigned long long parsed = 0;
   if ([value isKindOfClass:NSString.class]) {
@@ -39,7 +36,6 @@ static inline BOOL HNGUnsignedMatches(id value, unsigned long long expected) {
   return HNGParseUnsigned(value, ULLONG_MAX, &parsed) && parsed == expected;
 }
 
-// Internal native working-copy implementation seam; never exposed through IPC.
 void HNGError(NSError **error, int code);
 NSError *HNGPathError(int code, NSString *message);
 BOOL HNGPathParts(NSString *path, NSArray<NSString *> **parts);

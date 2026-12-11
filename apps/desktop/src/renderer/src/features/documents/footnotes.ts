@@ -65,8 +65,6 @@ function navigateFootnote(view: EditorView, event: Event) {
   return true
 }
 
-/** Derived view state only: numbering and navigation never alter Markdown or
- * create autosave/history transactions. Every editor owns its target IDs. */
 function indexFootnotes(doc: ProseMirrorNode, scope: string): NavigationIndex {
   const definitions: DefinitionTarget[] = []
   const firstDefinition = new Map<string, DefinitionTarget>()
@@ -141,8 +139,6 @@ function indexFootnotes(doc: ProseMirrorNode, scope: string): NavigationIndex {
   return { decorations: DecorationSet.create(doc, decorations), references, targets }
 }
 
-/** One definition's source and body; continuation indentation belongs to the
- * definition, not to the nested Markdown blocks it contains. */
 function readDefinition(source: string) {
   const first = DEFINITION.exec(source)
   if (!first) return null
@@ -169,8 +165,6 @@ function readDefinition(source: string) {
   return { raw, body, label: first[1]! }
 }
 
-/** Install the same grammar in the source/provenance lexer and each editor's
- * actual Markdown manager, after ordinary reference-definition tokenizers. */
 export function installFootnoteMarkdown(instance: Marked) {
   instance.use({
     extensions: [

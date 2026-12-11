@@ -1,15 +1,3 @@
-/**
- * Calling the router from an IPC message, and turning the result into something
- * that survives `structuredClone`.
- *
- * **Why an envelope rather than letting the promise reject.** An Error thrown
- * across Electron's IPC boundary arrives at the renderer as a string with every
- * property gone, so a `NOT_FOUND` and a genuine crash become indistinguishable.
- * Encoding the failure as data keeps the code, and `ipcLink` on the other side
- * turns it back into a `TRPCClientError`.
- *
- * Deliberately free of Electron imports: this is the half worth testing.
- */
 import type { AnyRouter } from '@trpc/server'
 
 export interface TrpcOp {
@@ -23,13 +11,6 @@ export type TrpcEnvelope =
 
 type Caller = Record<string, unknown>
 
-/**
- * Resolve a dotted path (`vaults.open`) against the router's caller and invoke it.
- *
- * Subscriptions are refused rather than attempted: `ipcMain.handle` is
- * request/response, so a subscription would resolve once and silently never
- * emit again. Push goes over its own channels.
- */
 export async function callProcedure(router: AnyRouter, op: TrpcOp): Promise<unknown> {
   if (op.type === 'subscription') {
     throw new Error(`subscriptions do not cross the IPC seam: ${op.path}`)
@@ -48,8 +29,6 @@ export async function toEnvelope(work: Promise<unknown>): Promise<TrpcEnvelope> 
   try {
     return { ok: true, data: await work }
   } catch (err) {
-    // tRPC hangs its code on the error; anything else is an ordinary crash and
-    // is reported as one rather than being given a code it does not have.
     const code = (err as { code?: unknown }).code
     return {
       ok: false,

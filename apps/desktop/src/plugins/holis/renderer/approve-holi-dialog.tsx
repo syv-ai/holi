@@ -1,10 +1,3 @@
-/**
- * Approving a Holi on this machine, before its first send and after any
- * change to what it does (docs/features/holis.md): the dialog shows exactly
- * what the approval covers, its soul, model, the documents it takes and what
- * it may do without asking, and confirming approves that text (and sends, when
- * a send asked). Nobody approves text behind a link.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useState } from 'react'
 import { approvePendingAtom, pendingApprovalAtom } from './state'

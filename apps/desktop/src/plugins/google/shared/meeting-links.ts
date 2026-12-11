@@ -1,12 +1,9 @@
-// Mail and Calendar use the same recognizers for untrusted prose. Explicit
-// links can pass the HTTPS check without qualifying as a conference or event.
 function parsedHttps(value: unknown): URL | null {
   if (typeof value !== 'string') return null
   const text = value.trim()
   const parts = /^https:\/\/([^/?#]+)([^?#]*)/i.exec(text)
   if (!parts) return null
   const [, authority = '', path = ''] = parts
-  // Do not normalize a disguised host or dot-segment path into a trusted one.
   if (
     /[@%]/.test(authority) ||
     /[\s\p{Cc}\\]/u.test(text) ||
@@ -29,7 +26,6 @@ function recognizedHttps(value: unknown): URL | null {
   const url = parsedHttps(value)
   if (!url || typeof value !== 'string') return null
   const raw = /^https:\/\/([^/?#]+)([^?#]*)/i.exec(value.trim())
-  // Treat escaped separators as unrecognized, not part of an ID.
   if (!raw || raw[2] !== url.pathname || /%(?:2f|5c|25)/i.test(url.pathname)) return null
   return url
 }
@@ -51,7 +47,6 @@ export function providerConferenceUrl(value: unknown): string | null {
   return recognized ? url.href : null
 }
 
-/** Scans plain text or an HTML description without treating either as markup. */
 export function conferenceUrlIn(text: string | null | undefined): string | null {
   for (const [, candidate] of text?.matchAll(/(?:^|[\s"'<>=([{])(https:\/\/[^\s"'<>]+)/gi) ?? []) {
     const link = providerConferenceUrl(

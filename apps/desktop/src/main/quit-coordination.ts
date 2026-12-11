@@ -1,4 +1,3 @@
-/** Coordinates a single-use shutdown authorization shared by quit and updates. */
 export function createQuitCoordinator(options: {
   confirm(): Promise<boolean>
   teardown(): Promise<boolean>
@@ -26,9 +25,7 @@ export function createQuitCoordinator(options: {
         } catch (error) {
           try {
             await options.recover(error)
-          } catch {
-            // Recovery UI is best-effort; shutdown remains fail-closed.
-          }
+          } catch {}
           return false
         }
       })()

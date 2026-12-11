@@ -20,7 +20,6 @@ const LABELS: Record<MailMarker, string> = {
 
 type LoadState = 'loading' | 'ready' | 'error'
 
-/** Per-account, machine-local personal marker preferences for Google Mail. */
 export function MailMarkersSettings({
   vault,
   accountSub,
@@ -68,7 +67,6 @@ export function MailMarkersSettings({
     return () => {
       generation.current += 1
     }
-    // The component is keyed by vault and account by its owner.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault, accountSub])
 

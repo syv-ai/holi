@@ -329,7 +329,6 @@ async function run() {
   )
   await click(row('Claude sign-in session'))
   await assertCanonical(signin.sessionId)
-  // Native prompts stay in the visible terminal. This runner never answers consent.
   await wait(
     'native sign-in SessionStart identity (attend any native consent in the visible terminal)',
     () =>
@@ -403,7 +402,6 @@ async function run() {
   checks.push('native-claude-inbox-pointer-route')
   const countBefore = newAgentCount()
   assert.equal(countBefore, 2)
-  // Close the rendered production tab control, not a fixture state mutator.
   await click(
     'document.querySelector("[role=tab][aria-selected=true]").closest("[data-entry-id]").querySelector(' +
       JSON.stringify('button[aria-label^="Close"]') +
@@ -420,7 +418,6 @@ async function run() {
   assert.equal(newAgentCount(), countBefore)
   assert.equal(ctx.ptySessions.terminalOf(signin.sessionId), signin.terminalId)
   checks.push('native-claude-live-reopen')
-  // A complete benign turn is submitted only after native SessionStart and visible composer.
   const marker = 'HOLI_942_OWNED_INPUT'
   const promptCount = ctx.identities.filter(
     (identity) => identity.event === 'UserPromptSubmit',

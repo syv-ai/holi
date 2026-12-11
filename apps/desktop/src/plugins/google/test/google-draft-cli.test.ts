@@ -1,7 +1,3 @@
-/**
- * The Google draft CLI as the agent reaches it: argv parsing, the registered
- * capability, and the Gmail HTTP request, all over a disposable fake account.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

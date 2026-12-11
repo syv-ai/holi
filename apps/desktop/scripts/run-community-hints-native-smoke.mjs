@@ -195,7 +195,6 @@ try {
     await click(rect.x, rect.y)
     await wait('document.activeElement===document.querySelector("iframe")', 'guest frame focus')
     await wait('document.hasFocus()', 'native guest keyboard focus', true)
-    // Flush layout/focus work from the preceding presentation change before input.
     const rendered =
       'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))'
     await evaluate(rendered)
@@ -260,8 +259,6 @@ try {
       `${description} exposed rejected replay labels`,
     )
   }
-  // These messages are posted from the actual fixture guest frame, preserving its
-  // origin and WindowProxy source while independently varying protocol credentials.
   await replayFromGuest({
     ...replayBaseline,
     nonce: `${replayBaseline.nonce}forged`,
@@ -281,8 +278,6 @@ try {
     revision: acceptedReplayRevision,
     targets: replayTargets,
   })
-  // The protocol snapshot is cached by the adapter; a matching start asks the
-  // real host discovery path to render that controlled revision for inspection.
   await replayFromGuest({
     type: 'holi-hints:start',
     nonce: replayBaseline.nonce,

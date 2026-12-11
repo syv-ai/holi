@@ -1,20 +1,3 @@
-/**
- * A vault's own hooks: its `.pre-commit-config.yaml`, run by the `pre-commit`
- * tool after Holi's transforms, as the last transform of every commit.
- *
- * **Code a teammate committed, so each person allows it.** Holi's transforms
- * ship in the binary; this config names commands, and a pull can change them.
- * The allowance is kept here in main, per vault, of a hash of the config and
- * of every vault file a `local` hook's `entry` names, so a changed config or
- * script lapses it and the person is asked again. Running `pre-commit install`
- * in a clone is the same per-person step; Holi asks in its settings instead.
- *
- * **Advisory, like every transform.** A hook that fails or rewrites files does
- * not stop the save: what it rewrote is restaged into the same commit, what it
- * complained about goes to the run log and the settings tab. Only the tool
- * breaking (not found mid-run, a timeout) throws, which the runner's breaker
- * counts.
- */
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
@@ -34,34 +17,21 @@ import type { StagedChanges } from './staged'
 
 const exec = promisify(execFile)
 
-/** The transform's name in the run log. Not a settings key: whether it runs is
- *  the person's allowance, not a committed flag. */
 export const PRE_COMMIT_TRANSFORM = 'pre-commit'
 
-/**
- * The whole run, environments included, has to finish inside the commit
- * hook's `curl --max-time 10`, with Holi's own transforms before it. A run
- * that does not is killed and the save goes on without it.
- */
 const RUN_TIMEOUT_MS = 7_000
 
-/** Setting up a hook's environment (a Python venv, an npm install) takes
- *  minutes the first time, so it is done ahead, never inside a commit. */
 const SETUP_TIMEOUT_MS = 10 * 60 * 1000
 
 type Allowances = Record<string, { hash: string }>
 
 export interface VaultPreCommit {
   status(remote: string, root: string): Promise<PreCommitStatus>
-  /** Allow the config `hash` names. False, and nothing kept, when the config
-   *  has changed since the person was shown it. */
   allow(remote: string, root: string, hash: string): Promise<boolean>
   disallow(remote: string): Promise<void>
-  /** The last transform of every commit in the vault `remote`. */
   transform(remote: string): Transform
 }
 
-/** What the vault's config says, read now. */
 async function readConfig(
   root: string,
 ): Promise<{ text: string; hooks: PreCommitHook[] } | { error: string } | null> {
@@ -71,11 +41,6 @@ async function readConfig(
   return parsed.ok ? { text, hooks: parsed.hooks } : { error: parsed.error }
 }
 
-/**
- * What an allowance is of: the config, and each vault file a `local` hook runs
- * (the first word of its `entry`, when that is a file in the vault). A remote
- * repo's hooks are pinned by the config's `rev`, so the config covers them.
- */
 async function configHash(root: string, text: string, hooks: PreCommitHook[]): Promise<string> {
   const hash = createHash('sha256').update(JSON.stringify(['config', text]))
   const scripts = new Set(
@@ -99,8 +64,6 @@ async function configHash(root: string, text: string, hooks: PreCommitHook[]): P
   return hash.digest('hex')
 }
 
-/** One line per hook pre-commit reported, as it printed them; when it
- *  reported none (the tool refused the config), its first lines. */
 function summarise(output: string): string {
   const lines = output.split('\n').map((line) => line.trimEnd())
   const hooks = lines.filter(
@@ -110,7 +73,6 @@ function summarise(output: string): string {
 }
 
 export function createVaultPreCommit(opts: {
-  /** The allowances file in userData. */
   file: string
   env?: NodeJS.ProcessEnv
 }): VaultPreCommit {
@@ -119,14 +81,11 @@ export function createVaultPreCommit(opts: {
     raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Allowances) : {},
   )
   const lastRuns = new Map<string, NonNullable<PreCommitStatus['lastRun']>>()
-  /** Each vault's environment setup this session, by root. */
   const setups = new Map<string, Promise<void>>()
   const runEnv = () => withPath({ ...env }, toolPath(env))
 
   const tool = () => resolveBin('pre-commit', env)
 
-  /** `pre-commit --version`, asked once per install path: the settings tab
-   *  reads the status every time it shows. */
   const versions = new Map<string, Promise<string | null>>()
   const toolVersion = (): Promise<string | null> => {
     const bin = tool()
@@ -142,8 +101,6 @@ export function createVaultPreCommit(opts: {
     return version
   }
 
-  /** `pre-commit install-hooks`, once per vault per session and again after an
-   *  allowance, in the background. */
   const setUp = (root: string, again = false): Promise<void> => {
     const bin = tool()
     if (bin === null) return Promise.resolve()
@@ -231,8 +188,6 @@ export function createVaultPreCommit(opts: {
         ])
         if (paths.length === 0) return { changed: [], notes: [] }
 
-        // Wait for the environments only as long as a commit can; an unready
-        // run is skipped, not started, since it would set them up itself.
         const ready = await Promise.race([
           setUp(root).then(() => true),
           new Promise<boolean>((r) => setTimeout(() => r(false), 2_000)),
@@ -244,8 +199,6 @@ export function createVaultPreCommit(opts: {
           }
         }
 
-        // Rewrites are told apart from edits the save left unstaged: only a
-        // path that was clean before the run and dirty after is restaged.
         const dirtyBefore = new Set(await unstaged(root, paths))
         let output: string
         let ok: boolean
@@ -260,18 +213,12 @@ export function createVaultPreCommit(opts: {
           ok = true
         } catch (error) {
           const failed = error as { code?: unknown; killed?: boolean; stdout?: string }
-          // Exit 1 is a hook failing or fixing something; anything else is
-          // the tool itself.
           if (failed.code !== 1 || failed.killed === true) throw error
           output = failed.stdout ?? ''
           ok = false
         }
         const rewritten = (await unstaged(root, paths)).filter((p) => !dirtyBefore.has(p))
         const summary = summarise(output)
-        // pre-commit calls a hook that only fixed files "Failed", for a person
-        // to look and commit again. Here the fix is restaged into this commit,
-        // so a run whose only complaint was its own fixes went well. A hook
-        // that exited non-zero prints its exit code.
         const fine = ok || (rewritten.length > 0 && !/^- exit code:/m.test(output))
         lastRuns.set(root, { at: new Date().toISOString(), ok: fine, summary })
         const outcome = ok
@@ -291,8 +238,6 @@ export function createVaultPreCommit(opts: {
   }
 }
 
-/** The paths that are still files: a staged rename's old side, or a file the
- *  save deleted after staging, is not something to hand a hook. */
 async function existing(root: string, paths: string[]): Promise<string[]> {
   const kept: string[] = []
   for (const path of [...new Set(paths)]) {
@@ -302,7 +247,6 @@ async function existing(root: string, paths: string[]): Promise<string[]> {
   return kept
 }
 
-/** Which of `paths` differ between the work tree and the index. */
 async function unstaged(root: string, paths: string[]): Promise<string[]> {
   const { stdout } = await exec('git', ['diff', '--name-only', '-z', '--', ...paths], {
     cwd: root,

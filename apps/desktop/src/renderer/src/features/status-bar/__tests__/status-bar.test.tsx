@@ -1,9 +1,3 @@
-/**
- * The status bar, the bottom panel and its Output
- * (docs/features/status-bar.md): what the bar's items say and do, the keys
- * that toggle the panel, and the Output's grid, its search and filters, and
- * the lines that open under their rows.
- */
 import { Provider, createStore } from 'jotai'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -74,7 +68,6 @@ vi.mock('@/lib/trpc', () => {
   }
 })
 
-// xterm needs a canvas jsdom does not have; the panel's terminal stands in.
 vi.mock('../../bottom-panel/panel-terminal', () => ({
   PanelTerminal: ({ id }: { id: string }) => <div data-testid={`term-${id}`} />,
 }))
@@ -88,8 +81,6 @@ const entry = (id: number, over: Partial<ActivityEntry> = {}): ActivityEntry => 
   ...over,
 })
 
-// jsdom lays nothing out, so a real virtualizer measures a zero-height
-// viewport and the Output's grid draws no rows. This one draws every row.
 vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tanstack/react-virtual')>()),
   useVirtualizer: (opts: { count: number; getItemKey?: (index: number) => string | number }) => {
@@ -114,7 +105,6 @@ vi.mock('@tanstack/react-virtual', async (importOriginal) => ({
 }))
 
 beforeEach(() => {
-  // The grid's scroll area reads running animations, which jsdom lacks.
   Element.prototype.getAnimations ??= () => []
   calls.length = 0
   syncInfo = null
@@ -183,10 +173,8 @@ describe('pure rules', () => {
     const ids = (shown: readonly ActivityEntry[]) => shown.map((e) => e.id)
     expect(ids(shownEntries(lines, channelQuery('sync'), ''))).toEqual([2, 3])
     expect(ids(shownEntries(lines, channelQuery('sync'), 'push'))).toEqual([2])
-    // The search reads the vault and the channel's name too.
     expect(ids(shownEntries(lines, createFilterQuery(), 'o/notes'))).toEqual([3])
     expect(ids(shownEntries(lines, createFilterQuery(), 'git'))).toEqual([1])
-    // A rule with no value yet constrains nothing.
     const unfinished = createFilterQuery([
       createFilterRule({ id: 'r', path: ['level'], operator: 'is' }),
     ])
@@ -418,7 +406,6 @@ describe('output', () => {
     expect(screen.getByText('Nothing has happened in the background yet')).toBeInTheDocument()
   })
 
-  /** The rows' messages, top to bottom. */
   const messages = () =>
     screen
       .queryAllByRole('button', { name: /^(Show|Hide) details: / })
@@ -463,7 +450,6 @@ describe('output', () => {
     store.set(activityEntriesAtom, [entry(1)])
     output(store)
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
-    // jsdom computes no layout, so the popover counts as hidden to queries.
     const open = { hidden: true } as const
     const builder = await screen.findByRole('dialog', {
       name: 'Filters',
@@ -479,8 +465,6 @@ describe('output', () => {
       name: /Channel/,
       ...open,
     })
-    // The picker is a Base UI portal outside the Radix popover: the press
-    // that picks must not read as a click outside the builder.
     fireEvent.pointerDown(channel)
     fireEvent.click(channel)
     await waitFor(() => expect(store.get(activityQueryAtom).rules).toHaveLength(1))
@@ -518,7 +502,6 @@ describe('output', () => {
     )
     expect(screen.getByText('fatal: could not resolve host')).toBeInTheDocument()
     expect(screen.getByText('Raw')).toBeInTheDocument()
-    // Clicking the row itself closes it again.
     fireEvent.click(screen.getByText('Push failed'))
     expect(screen.queryByText('fatal: could not resolve host')).toBeNull()
   })
@@ -531,20 +514,17 @@ describe('output', () => {
       entry(2, { channel: 'agent', message: 'Session started: x' }),
     ])
     output(store)
-    // A plain click on the channel is the row's: it opens the line.
     fireEvent.click(screen.getByText('Agent'))
     expect(store.get(activityQueryAtom).rules).toEqual([])
     expect(
       screen.getByRole('button', { name: 'Hide details: Session started: x' }),
     ).toBeInTheDocument()
 
-    // The row's cell, not the opened panel's Channel field below it.
     fireEvent.contextMenu(screen.getAllByText('Agent')[0]!)
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Only Agent' }))
     expect(store.get(activityQueryAtom)).toEqual(channelQuery('agent'))
     expect(messages()).toEqual(['Session started: x'])
 
-    // A second channel replaces the rule rather than ANDing the two.
     act(() => store.set(activityQueryAtom, (q) => withChannelRule(q, 'git', 'hide')))
     const rules = store.get(activityQueryAtom).rules
     expect(rules).toHaveLength(1)
@@ -587,7 +567,6 @@ describe('logs', () => {
     expect(messages()).toEqual(['[activity] load failed', 'rescan failed'])
     expect(screen.getByText('Window')).toBeInTheDocument()
     expect(screen.getByText('router')).toBeInTheDocument()
-    // A new line streams in at the top.
     act(() =>
       store.set(appLogEntriesAtom, (held) => mergeAppLog(held, [line(3, { message: 'hello' })])),
     )
@@ -620,7 +599,6 @@ describe('logs', () => {
     ])
     logs(store)
     fireEvent.click(screen.getByRole('button', { name: 'Show details: Error: boom' }))
-    // In the Detail block, and again inside the raw JSON.
     expect(screen.getAllByText('at sync (git.ts:9)', { exact: false }).length).toBeGreaterThan(0)
   })
 

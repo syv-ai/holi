@@ -2,10 +2,8 @@ import { Extension, isTextSelection, resolveFocusPosition } from '@tiptap/react'
 
 import { editorActivity } from '@/hooks/use-editor-activity'
 
-/** Tiptap's focus command queues a frame. A parked, connected editor is not a target. */
 export const RichTextActivity = Extension.create({
   name: 'richTextActivity',
-  // Commands from this extension replace the core focus command, not its callers.
   priority: 0,
   addCommands() {
     return {

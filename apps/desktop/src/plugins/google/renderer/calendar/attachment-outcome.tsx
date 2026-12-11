@@ -43,8 +43,6 @@ export function AttachmentOutcome({
   const refused = submission?.result.attachmentStatus === 'failed'
   const noWrite = active !== null && active === submission && refused
   const driveIds = calendar?.driveIds
-  // A verified access response can disprove presence before the list refresh
-  // returns; only the fresh list can promote presence or re-enable submission.
   const missingFromCalendar = driveIds && files.some(({ id }) => !driveIds.has(id))
   const stillAttached = !!calendar?.live && !missingFromCalendar
   const observed = new Set(result?.attachments.map(({ fileId }) => fileId))
@@ -71,7 +69,6 @@ export function AttachmentOutcome({
       .filter((row) => !guests && relevant(row))
       .map((row) => ({ row, label: 'Prior result: ' })),
   ]
-  // A fresh Calendar list can confirm which files are attached, not who can open them.
   const confirmed =
     !earlierOnly && calendar?.live
       ? rows.filter(({ fileId, status }) => observed.has(fileId) && accessible(status)).length
@@ -245,8 +242,6 @@ export function AttachmentOutcome({
   )
 }
 
-/** On a control whose last attempt failed, until it next succeeds; the reason
- *  went up as a toast (docs/ui-system.md, States). */
 export function FailedMark() {
   return <CircleAlertIcon aria-hidden="true" className="text-destructive" />
 }

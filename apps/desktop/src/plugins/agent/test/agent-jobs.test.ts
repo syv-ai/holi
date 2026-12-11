@@ -1,9 +1,3 @@
-/**
- * Jobs (`host/jobs.ts`) and `agent.job`: a prompt run unwatched by a provider
- * without a supervisor, in a scratch folder, with only what it wrote inside
- * its scope copied back. Codex is not on the test machine, so its process is
- * a small node script that prints the JSONL `codex exec --json` does.
- */
 import {
   access,
   chmod,
@@ -41,7 +35,6 @@ import type { SessionSummary } from '../main/claude/listing'
 import type { AgentProvider, JobRun, JobsProvider } from '../main/provider'
 import { trackedJobProcesses } from './fixtures/tracked-job-processes'
 
-// Hold a queued publication without holding compensating links from `previous`.
 let queuePublication: ((publish: () => Promise<void>) => Promise<void>) | undefined
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
@@ -78,8 +71,6 @@ const exists = (path: string) =>
     () => false,
   )
 
-/** The person's own Codex folder: signed in, a model chosen, and an MCP
- *  server a run must not get. */
 const PERSON_CONFIG = [
   'model = "gpt-5.5"',
   '',
@@ -99,8 +90,6 @@ async function personHome(): Promise<string> {
 
 const event = (o: unknown) => `console.log(${JSON.stringify(JSON.stringify(o))})`
 
-/** What a successful run does: reads the note it was given, writes an app
- *  beside it, and some things it may not. */
 const SUCCESS = [
   "const fs = require('node:fs')",
   event({ type: 'thread.started', thread_id: '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51' }),
@@ -109,12 +98,9 @@ const SUCCESS = [
   "fs.mkdirSync('notes/Plan.app', { recursive: true })",
   "fs.writeFileSync('notes/Plan.app/index.html', '<h1>' + note.trim() + '</h1>')",
   "fs.writeFileSync('notes/Plan.app/app.yaml', 'description: The plan\\n')",
-  // Outside the scope: neither may reach the vault.
   "fs.writeFileSync('notes/Plan.md', 'rewritten')",
   "fs.writeFileSync('stray.txt', 'no')",
-  // A link could point anywhere: never followed back.
   "fs.symlinkSync('/etc/hosts', 'notes/Plan.app/hosts')",
-  // In scope, but not the vault's shared content: never copied back.
   "fs.writeFileSync('notes/Plan.app/.hidden', 'no')",
   "fs.writeFileSync('notes/Plan.app/me.local.md', 'no')",
   "fs.writeFileSync('notes/Plan.app/.env', 'TOKEN=no')",
@@ -137,7 +123,6 @@ const HANG = [event({ type: 'turn.started' }), 'setInterval(() => {}, 1000)'].jo
 
 const SCOPE: JobScope = { read: ['notes/Plan.md'], write: ['notes/Plan.app/**'] }
 
-/** A successful run that writes `count` files of `size` bytes in scope. */
 const WRITES = (count: number, size: number) =>
   [
     "const fs = require('node:fs')",
@@ -148,7 +133,6 @@ const WRITES = (count: number, size: number) =>
     event({ type: 'turn.completed' }),
   ].join('\n')
 
-/** A provider whose job is `node <script>`, read as Codex's events. */
 function scripted(script: string): JobsProvider {
   return {
     id: 'codex',
@@ -248,7 +232,6 @@ describe('a job', () => {
       expect(await exists(join(root, 'notes/Plan.app', name))).toBe(false)
       expect(row.message).toContain(`notes/Plan.app/${name}`)
     }
-    // Scratch and provider state are gone; the settled receipt follows the row.
     const scratch = join(userData, 'agent-jobs')
     const retained = await readdir(scratch)
     expect(retained).not.toContain(id)
@@ -335,7 +318,6 @@ describe('a job', () => {
     const { userData, jobs, provider, ended } = await rig(`${entered}\n${HANG}`)
     const a = await jobs.start({ provider, name: 'a', prompt: 'go', scope: SCOPE })
     const aId = (a as { sessionId: string }).sessionId
-    // Stop immediately after publication, without yielding to startup polling.
     expect(await jobs.stop(aId)).toEqual({ ok: true })
     expect(await ended(aId)).toMatchObject({ outcome: 'failed', error: 'Stopped.' })
     if (process.platform !== 'win32') {
@@ -396,7 +378,6 @@ describe('a job', () => {
     const row = await r.ended(id)
     expect(await stopped).toEqual({ ok: true })
     expect(row).toMatchObject({ outcome: 'failed', error: 'Stopped.' })
-    // One file landed before the Stop; the finished marker never did.
     const written = (await readdir(join(r.root, 'notes/Plan.app'))).sort()
     expect(written).toHaveLength(1)
     expect(await exists(join(r.root, 'notes/Plan.app/app.yaml'))).toBe(false)
@@ -404,7 +385,6 @@ describe('a job', () => {
 
   it('never writes over a file that lands between its check and its write', async () => {
     let root = ''
-    // The pages are written; then, before the manifest, sync brings one.
     const r = await rig(WRITES(1, 1), {
       afterWrite: async (rel) => {
         if (rel === 'notes/Plan.app/f0.txt') {
@@ -425,7 +405,6 @@ describe('a job', () => {
     expect(await readFile(join(root, 'notes/Plan.app/app.yaml'), 'utf8')).toBe(
       'description: Theirs\n',
     )
-    // Nothing of the write is left beside it.
     expect((await readdir(join(root, 'notes/Plan.app'))).sort()).toEqual(['app.yaml', 'f0.txt'])
   })
 
@@ -444,7 +423,6 @@ describe('a job', () => {
       ['setTimeout(() => {', WRITES(1, 1), '}, 300)'].join('\n'),
     )
     const started = await jobs.start({ provider, name: 'x', prompt: 'go', scope: SCOPE })
-    // Sync brings the same app in meanwhile.
     await mkdir(join(root, 'notes/Plan.app'), { recursive: true })
     await writeFile(join(root, 'notes/Plan.app/app.yaml'), 'description: Theirs\n')
     const row = await ended((started as { sessionId: string }).sessionId)
@@ -497,7 +475,6 @@ describe('a job', () => {
 
   it('runs Codex as `codex exec`, sandboxed in the scratch folder', async () => {
     const { root, userData, jobs, ended } = await rig(SUCCESS)
-    // A stand-in `codex` that checks its arguments, then runs the script.
     const argv = join(userData, 'argv.json')
     const check = join(userData, 'check.js')
     await writeFile(
@@ -505,7 +482,6 @@ describe('a job', () => {
       [
         "const fs = require('node:fs')",
         `fs.writeFileSync(${JSON.stringify(argv)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), home: process.env.CODEX_HOME, config: fs.readFileSync(process.env.CODEX_HOME + '/config.toml', 'utf8') }))`,
-        // Codex refreshes its sign-in in the folder it was given.
         `fs.writeFileSync(process.env.CODEX_HOME + '/auth.json', ${JSON.stringify(JSON.stringify({ tokens: { access_token: 'new', refresh_token: 'r' } }))})`,
         `require(${JSON.stringify(join(userData, 'fake-codex.js'))})`,
       ].join('\n'),
@@ -535,12 +511,9 @@ describe('a job', () => {
     const scratch = seen.args[seen.args.indexOf('-C') + 1]!
     expect(seen.args).toEqual(jobArgs({ cwd: scratch, prompt: 'Make it' }))
     expect(scratch.startsWith(join(userData, 'agent-jobs'))).toBe(true)
-    // Codex ran on a folder of the job's own, outside what it may write,
-    // with none of the person's MCP servers.
     expect(seen.home).toBe(`${scratch}.agent/codex-home`)
     expect(seen.config).toContain('model = "gpt-5.5"')
     expect(seen.config).not.toContain('mcp_servers')
-    // The sign-in it refreshed went back to the person's.
     expect(JSON.parse(await readFile(join(person, 'auth.json'), 'utf8'))).toMatchObject({
       tokens: { access_token: 'new' },
     })
@@ -589,7 +562,6 @@ describe('the Codex job command', () => {
     expect(fenceArgs('/s')).toContain('sandbox_workspace_write.network_access=false')
     expect(cmd?.args.slice(4)).toEqual([...fenceArgs('/s'), '--', '--help'])
     expect(codex.capabilities.fenced).toBe('sandbox')
-    // Its own Codex folder: signed in, without the person's MCP server.
     expect(cmd?.env.CODEX_HOME).toBe(join(state, 'codex-home'))
     const config = await readFile(join(state, 'codex-home/config.toml'), 'utf8')
     expect(config).toContain('model = "gpt-5.5"')
@@ -622,17 +594,13 @@ describe('the Codex job command', () => {
     expect(cmd?.env.CODEX_HOME).toBe(join(state, 'codex-home'))
     const config = await readFile(join(state, 'codex-home/config.toml'), 'utf8')
     expect(config).not.toContain('mcp_servers')
-    // No project's own config.toml either: where it runs, and the vault.
     for (const folder of ['/scratch/j1', '/scratch', '/vault']) {
       expect(config).toContain(`[projects."${folder}"]\ntrust_level = "untrusted"`)
     }
-    // The person's folder is untouched.
     expect(await readFile(join(person, 'config.toml'), 'utf8')).toBe(PERSON_CONFIG)
   })
 
   it('reads upstream Codex JSONL job events and tolerates additive fields', () => {
-    // Upstream event schema: https://github.com/openai/codex/blob/d32063f96c2dff1dc96af839b3952abb6acfeda4/codex-rs/exec/src/exec_events.rs (rust-v0.169.0)
-    // Added fields here are synthetic; current fields mirror the public event envelope.
     expect(
       readJobEvent(
         '{"type":"thread.started","thread_id":"0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51","future_field":true}',
@@ -828,7 +796,7 @@ describe('job settlement without Stop', () => {
         resumeCopy()
         await queued
         expect(await bytes()).toBe(atStop)
-        expect(atStop).toBe('agent output') // The commit preceded the deadline.
+        expect(atStop).toBe('agent output')
         await expect(jobs.stop(id)).rejects.toBe(timeout)
         await expect(jobs.leave()).rejects.toMatchObject({ errors: [timeout] })
         expect(await readdir(root)).toEqual(['note.md'])
@@ -1005,7 +973,6 @@ describe('job settlement without Stop', () => {
     const vault = { remote: 'fixture/vault', root }
     const ownership = activationOwnership(userData, vault, new AbortController().signal)
     const stdout = new PassThrough()
-    // Explicit proof only: this child has no PID or native launch authority.
     const proofError = new Error('physical receipt rejected')
     let rejectProof!: (error: Error) => void
     const proof = new Promise<void>((_, reject) => (rejectProof = reject))
@@ -1103,7 +1070,6 @@ describe('job settlement without Stop', () => {
       if (mode === 'stdout error before rejected proof') {
         expect(log).toHaveBeenCalledWith(expect.stringContaining(proofError.message))
       }
-      // A late callback or close cannot replace the outcome or retire the owner.
       resume()
       child.emit('close', 0, null)
       if (mode === 'missing end') stdout.end()
@@ -1126,7 +1092,6 @@ describe('job settlement without Stop', () => {
       resume()
       stdout.destroy()
       child.emit('close', 0, null)
-      // All work is fake; settle leftovers without giving them a real timer.
       const leaving = jobs.leave()
       void leaving.catch(() => {})
       await vi.advanceTimersByTimeAsync(20_000)
@@ -1138,8 +1103,6 @@ describe('job settlement without Stop', () => {
 })
 
 describe('a job in the vault', () => {
-  /** A provider whose turns are `node <script>`, the first and each
-   *  follow-up its own, with what each was asked kept. */
   function turns(first: string, next: string) {
     const runs: JobRun[] = []
     const provider: JobsProvider = {
@@ -1166,7 +1129,6 @@ describe('a job in the vault', () => {
     event({ type: 'thread.started', thread_id: '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a59' }),
     event({ type: 'turn.started' }),
     "fs.writeFileSync('Q4.md', 'proposal')",
-    // A turn long enough for a follow-up to arrive while it runs.
     'setTimeout(() => {',
     event({
       type: 'turn.completed',
@@ -1207,7 +1169,6 @@ describe('a job in the vault', () => {
   it.each(['success', 'proof failure', 'missing close', 'provider hang'] as const)(
     'uses the job stop deadline only after leased proof: %s',
     async (mode) => {
-      // A ChildProcess-shaped emitter only: no native spawn, pid, or signal.
       const root = await temp('holi-job-vault-')
       const scratchRoot = await temp('holi-job-data-')
       const cause = new Error('original job proof failure')
@@ -1278,8 +1239,6 @@ describe('a job in the vault', () => {
         child.emit('close', 0, null)
         release()
         vi.useRealTimers()
-        // Leave owns final scratch deletion only on success; the fixture
-        // never had a real child and afterEach removes the exact temp paths.
       }
     },
   )
@@ -1509,14 +1468,12 @@ describe('a job in the vault', () => {
     )
     expect(edges).toEqual([`begin:${id}`])
 
-    // A follow-up while the turn runs waits for it, then resumes the thread.
     jobs.message(id, 'Make it shorter.')
     await vi.waitFor(() => expect(runs).toHaveLength(2), { timeout: 5_000 })
     expect(runs[1]).toMatchObject({
       resume: '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a59',
       prompt: 'Make it shorter.',
     })
-    // The follow-up runs on the same state folder, where its thread is.
     expect(runs[1]!.state).toBe(runs[0]!.state)
     const row = await vi.waitFor(
       () => {
@@ -1637,7 +1594,6 @@ describe('a job in the vault', () => {
     expect(vaultSandbox(['Edit(**)']).ok).toBe(false)
     expect(vaultSandbox(['Edit(a/*.md)']).ok).toBe(false)
     expect(vaultSandbox(['Edit(../out/**)']).ok).toBe(false)
-    // A Holi's memory and report rules are its run's, left out; no other.
     expect(vaultSandbox(['Edit(a/**)', 'Bash(holi holis remember:*)'])).toEqual({
       ok: true,
       write: ['a'],
@@ -2037,7 +1993,6 @@ describe('a fenced session', () => {
     expect(await exists(join(root, 'notes/Plan.app/.env'))).toBe(false)
     expect(await readFile(join(root, 'notes/Plan.md'), 'utf8')).toBe('Ship it\n')
 
-    // Exit copies the last change; only the caller retires the scratch and state.
     await writeFile(join(fence.dir, 'notes/Plan.app/index.html'), '<h1>Shipped</h1>')
     await fence.exited()
     expect(await readFile(join(root, 'notes/Plan.app/index.html'), 'utf8')).toBe('<h1>Shipped</h1>')
@@ -2070,7 +2025,6 @@ describe('a fenced session', () => {
     await writeFile(join(fence.dir, 'notes/Plan.app/index.html'), '<h1>One</h1>')
     await writeFile(join(fence.dir, 'notes/Plan.app/app.yaml'), 'description: One\n')
     await fence.turnEnded()
-    // Someone edits the manifest between turns; the agent leaves it alone.
     await writeFile(join(root, 'notes/Plan.app/app.yaml'), 'description: Theirs\n')
     await writeFile(join(fence.dir, 'notes/Plan.app/index.html'), '<h1>Two</h1>')
     await fence.turnEnded()
@@ -2079,7 +2033,6 @@ describe('a fenced session', () => {
       'description: Theirs\n',
     )
 
-    // Now the agent changes what was edited: nothing of the turn is written.
     await writeFile(join(fence.dir, 'notes/Plan.app/index.html'), '<h1>Three</h1>')
     await writeFile(join(fence.dir, 'notes/Plan.app/app.yaml'), 'description: Mine\n')
     await expect(fence.turnEnded()).rejects.toThrow('notes/Plan.app/app.yaml changed')
@@ -2139,11 +2092,9 @@ describe('a fenced session', () => {
       read: ['notes/Plan.md'],
       write: ['notes/Plan.md'],
     })
-    // Edited in the vault during the first turn, which leaves its copy alone.
     await writeFile(join(root, 'notes/Plan.md'), 'Theirs\n')
     await fence.turnEnded()
     expect(await readFile(join(root, 'notes/Plan.md'), 'utf8')).toBe('Theirs\n')
-    // The next turn changes its copy: still not written over theirs.
     await writeFile(join(fence.dir, 'notes/Plan.md'), 'Mine\n')
     await expect(fence.turnEnded()).rejects.toThrow('notes/Plan.md changed')
     expect(await readFile(join(root, 'notes/Plan.md'), 'utf8')).toBe('Theirs\n')
@@ -2227,7 +2178,6 @@ describe('a fenced session', () => {
       () => true,
     )
     expect(res).toEqual({ ok: false, message: 'Codex is not installed.' })
-    // The non-launch discarded only its own folders; the first caller still owns its fence.
     await fence.exited()
     expect((await readdir(scratchRoot)).sort()).toEqual(originalEntries)
     await fence.retire?.()

@@ -3,8 +3,6 @@ import type { PtyProcess } from '../../main/host/pty'
 
 const DESTROY_OUTPUT_MS = 200
 
-/** node-pty 1.1.0 UnixTerminal's own fields and both paths through its native
- * exit callback, using the real stdout pipe in place of the tty socket. */
 export function leasedPty(
   child: ChildProcess,
   dispatch: (fire: () => void) => void = (fire) => fire(),

@@ -10,9 +10,6 @@ import {
   type JobResult,
   type Made,
 } from './jobs'
-/** Windows jobs own prelaunch admission, an authenticated native receipt and
- * every host finalizer. POSIX jobs instead retain native launch/caller journals
- * in jobs.ts. Both adapters share the job contract and pure file-scope rules. */
 import { createHash, randomBytes } from 'node:crypto'
 import { constants } from 'node:fs'
 import { link, lstat, mkdir, mkdtemp, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
@@ -32,25 +29,19 @@ import type { JobRun, JobsProvider } from '../provider'
 import { bounded } from './bounded'
 import { createWindowsJobRecovery } from './windows-job-recovery'
 
-/**
- * Holi's id for a job: never a background job id or a PTY session's.
- * @public exported for its test
- */
+/** @public */
 
-/** How a job's process starts. Tests run small scripts through it. */
 type SpawnJob = (
   bin: string,
   args: string[],
   opts: { cwd: string; env: Record<string, string> },
 ) => ManagedOwnedChild
 
-/** An owned Job Object on Windows, a detached process group on POSIX. */
 const defaultSpawnJob: SpawnJob = (bin, args, { cwd, env }) =>
   spawnOwnedProgram(bin, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
 
 const hashOf = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
 
-/** Where a vault job runs and what it may write, absolute. */
 interface VaultPlace {
   cwd: string
   writable: string[]
@@ -63,34 +54,23 @@ interface Job {
   name: string
   startedAt: number
   model?: string
-  /** The scratch folder, or null for a job in the vault. */
   dir: string | null
   place: VaultPlace | null
-  /** The agent's own state, outside what it may write. */
   state: string
-  /** What a scratch job was given and wrote (`Made`). */
   made: Made
   child: ManagedOwnedChild | null
-  /** A turn is under way: running, or its writes being copied back. */
   busy: boolean
-  /** Admission is revoked before asynchronous retirement begins. */
   retiring?: boolean
   copyController?: AbortController
   finalizing?: boolean
   outcome?: 'completed' | 'failed'
-  /** Why it failed, or what a completed turn left out. */
   message?: string
-  /** Why it was stopped from outside, which is then its message. */
   stopped?: string
-  /** The agent's thread, once it has said. */
   thread?: string
-  /** Follow-ups waiting for the running turn to end. */
   queue: string[]
   tokens: number
-  /** One observed settlement for admission, process ownership and finalization. */
   turnSettled: Promise<void>
   bracketBegin?: Promise<unknown>
-  /** End the host's wait without authorizing finalization of an unproven launch. */
   abandonNativeWait?: (failure: unknown) => void
   windowsStopOperation?: Promise<void>
   marker?: string
@@ -100,20 +80,13 @@ interface Job {
   retirement?: Promise<void>
 }
 
-/** A write scope entry matches a path exactly, or as `folder/**` anything
- *  under the folder.
- * @public exported for its test
- */
+/** @public */
 const MAX_COPY_FILES = 200
 const MAX_COPY_BYTES = 20 * 1024 * 1024
-/** How many left-out paths a job's message names. */
 
-/** The new folders a write scope names (`folder/**`). */
 const newFolders = (write: readonly string[]): string[] =>
   write.filter((p) => p.endsWith('/**')).map((p) => p.slice(0, -3))
 
-/** Every entry under `dir` that is not a folder (a link is not followed),
- *  vault-relative under `prefix`. */
 async function entriesUnder(dir: string, prefix: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
   const out: string[] = []
@@ -125,29 +98,18 @@ async function entriesUnder(dir: string, prefix: string): Promise<string[]> {
   return out
 }
 
-/**
- * The first new folder of `write` already in the vault at `root`, or null.
- * Case-blind where the disk is: on macOS `plan.app` is `Plan.app`.
- * @public exported for its test
- */
+/** @public */
 const collision = (rel: string): string =>
   `Holi did not copy back ${rel}: something else put it in the vault while the agent worked, and Holi never writes over it.`
 
-/** Expected cancellation, propagated only after publication cleanup/rollback succeeds. */
 class CopyBackCancelled extends Error {
   constructor() {
     super('Copy-back was cancelled.')
   }
 }
 
-/** A copy still owns preserved files or temporary state after failed cleanup. */
 class CopyBackFinalizationError extends Error {}
 
-/**
- * Write `data` at `abs` only if nothing is there: a file beside it, linked
- * into place, which fails when the name is taken (on a case-blind disk too)
- * however late that name came, then unlinked. False when it was taken.
- */
 async function createExclusive(
   abs: string,
   data: Buffer,
@@ -172,12 +134,9 @@ async function createExclusive(
   }
 }
 
-/** Why a run did not start: where it would make something is taken. */
 const MANIFEST = 'app.yaml'
 const isManifest = (rel: string): boolean => rel === MANIFEST || rel.endsWith(`/${MANIFEST}`)
 
-/** Every regular file under `dir`, vault-relative. A symlink is never
- *  followed: the job could point one anywhere. */
 async function filesUnder(dir: string, prefix = ''): Promise<string[]> {
   const entries = await readdir(join(dir, prefix), { withFileTypes: true }).catch(() => [])
   const out: string[] = []
@@ -189,8 +148,6 @@ async function filesUnder(dir: string, prefix = ''): Promise<string[]> {
   return out
 }
 
-/** A file's bytes, read only when it is still a regular file: a link is
- *  never followed. Null otherwise. */
 async function readRegular(path: string): Promise<Buffer | null> {
   const stat = await lstat(path).catch(() => null)
   if (stat === null || !stat.isFile()) return null
@@ -203,14 +160,11 @@ async function readRegular(path: string): Promise<Buffer | null> {
   }
 }
 
-/** The last line of what the process said on stderr, for a failure with no
- *  event to explain it. */
 function lastLine(text: string): string {
   const lines = text.trim().split('\n')
   return lines[lines.length - 1]?.trim().slice(0, 300) ?? ''
 }
 
-/** The longest follow-up queue a job keeps. */
 const MAX_QUEUE = 20
 
 export function createWindowsJobs(deps: JobsDeps): Jobs {
@@ -263,19 +217,12 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     deps.onChange(next)
   }
 
-  /**
-   * Signal the job's process, choosing the target from what the pid is now
-   * (`pty.ts`, `signal()`, says why): the group only while it still leads
-   * it, the child alone when it does not, nothing once it is gone.
-   */
   async function kill(job: Job, why: string): Promise<void> {
     if (!job.busy) {
       if (job.finalizationError !== undefined) throw job.finalizationError
       return
     }
     if (job.windowsStopOperation !== undefined) return job.windowsStopOperation
-    // Revoke admission and copy-back synchronously. Windows shares a single
-    // stop deadline; a POSIX retry waits anew on the same turn settlement.
     job.stopped ??= why
     job.queue = []
     const settlement = job.turnSettled
@@ -299,18 +246,9 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     if (child === null) return
     try {
       child.kill(sig)
-    } catch {
-      /* the native join classifies cleanup */
-    }
+    } catch {}
   }
 
-  /** Kill whatever the job's process left running in its group, so nothing
-   *  changes the folder while it is copied back or the vault after its turn. */
-
-  /** Move the current file aside atomically, then publish the replacement
-   * only if the name remains free. The moved file is checked before publishing:
-   * a sync write arriving after the caller's hash check is never replaced.
-   * A competing file arriving while the name is free wins as well. */
   async function replaceKnown(
     abs: string,
     rel: VaultRelPath,
@@ -328,8 +266,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       const old = await readRegular(previous)
       if (old === null || hashOf(old) !== before) throw new Error(collision(rel))
       await deps.beforePublish?.(rel)
-      // Check an open descriptor's write before publishing the replacement.
-      // A write after this check is the residual race the vault accepts.
       const after = await readRegular(previous)
       if (after === null || hashOf(after) !== before) throw new Error(collision(rel))
       if (stopped()) throw new CopyBackCancelled()
@@ -337,8 +273,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     } catch (err) {
       if (moved) {
         try {
-          // Restore independently of reads: even an unreadable original must
-          // survive. A newly arrived file owns the name and is never replaced.
           await link(previous, abs)
         } catch (restore) {
           if ((restore as NodeJS.ErrnoException).code !== 'EEXIST') {
@@ -347,8 +281,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
               `${String(err)} Restoration failed: ${String(restore)}. The previous file is preserved at ${relative(deps.vault.root, previous)}.`,
             )
           }
-          // Until comparison succeeds, both versions remain owned. A read or
-          // close failure must not let finally delete the preserved original.
           keep = true
           try {
             const old = await readRegular(previous)
@@ -377,12 +309,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     }
   }
 
-  /**
-   * Copy back what the job wrote inside its scope, `app.yaml` last, stopping
-   * where a Stop came in. Returns what it wrote and what it left out (not
-   * the vault's shared content, or no longer a regular file). Throws with a
-   * sentence when a path cannot be written or the job wrote too much.
-   */
   async function copyBack(
     job: Pick<Job, 'stopped'> & { signal?: AbortSignal },
     dir: string,
@@ -418,8 +344,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         `The job wrote more than Holi copies back (${MAX_COPY_FILES} files, ${MAX_COPY_BYTES / 1024 / 1024} MB), so nothing was written.`,
       )
     }
-    // A new folder holds only what this run wrote there, or nothing of it
-    // is written: whatever else is in it came from somewhere else meanwhile.
     for (const folder of newFolders(write)) {
       if (!allowed.some(({ rel }) => rel.startsWith(`${folder}/`))) continue
       const theirs = (await entriesUnder(join(deps.vault.root, folder), folder)).filter(
@@ -429,8 +353,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         throw new Error(collision(folder))
       }
     }
-    // What it was given or wrote before is written again only while the
-    // vault still holds that, and only when the run changed it since.
     const pending: { path: string; rel: VaultRelPath; data: Buffer; hash: string }[] = []
     for (const { path, rel } of allowed) {
       const data = await readRegular(join(dir, path))
@@ -463,13 +385,9 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       if (stopped()) break
       const before = made.get(rel)
       if (before === undefined) {
-        // A new file: written only where nothing is, even something that
-        // arrived after the checks above (a sync bringing the same app).
         if (stopped()) break
         if (!(await createExclusive(abs, data, stopped))) throw new Error(collision(rel))
       } else {
-        // What this run was given or wrote before: written over only while
-        // the vault still holds exactly that, read again just before.
         const now = await readRegular(abs)
         if (now === null || hashOf(now) !== before) {
           throw new Error(
@@ -489,9 +407,7 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
 
   const pidFile = (id: string): string => join(deps.scratchRoot, `${id}.pid`)
 
-  /** The job leaves the list, and its agent's state goes with it. */
   async function retire(job: Job): Promise<void> {
-    // Revoke admission before the first asynchronous filesystem operation.
     job.retiring = true
     job.queue = []
     clearTimeout(job.dropTimer)
@@ -506,8 +422,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         push()
       })()
       job.retirement = retirement
-      // Only a settled failure permits another attempt. A timed-out deletion
-      // still owns the namespace and every retry joins that same operation.
       void retirement.catch(() => {
         if (job.retirement === retirement) job.retirement = undefined
       })
@@ -519,8 +433,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     return bounded(retire(job), `Cleanup of job ${job.id}`)
   }
 
-  /** The job's turn ended: its outcome stands until a follow-up starts
-   *  another, and it leaves the list a while after the last. */
   async function finish(
     job: Job,
     outcome: 'completed' | 'failed',
@@ -539,8 +451,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
               await rm(pidFile(job.id), { force: true })
             })(),
           ]),
-      // A failed provider release still owns this state. Retain both folders
-      // with the captured job rather than destroying what could not be drained.
       ...(job.dir === null || job.finalizationError !== undefined
         ? []
         : [
@@ -564,8 +474,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     push()
   }
 
-  /** One turn owns everything from pre-spawn admission through finalization.
-   * Start waits for admission; Stop also joins the work behind it. */
   function runTurn(
     job: Job,
     run: JobRun,
@@ -586,8 +494,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       job.stopped !== undefined
     const gone = 'The vault was left before the job started.'
     const refused = async (message: string) => {
-      // Command preparation may already own provider state, even with no child.
-      // The first POSIX refusal retains its existing cleanup semantics.
       job.finalizing = true
       if (platform === 'win32' || run.resume !== undefined) {
         try {
@@ -627,21 +533,18 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
           return refused(`Could not publish Windows job recovery marker: ${String(err)}`)
         }
       }
-      // No await (or call out to observers) between the final check and spawn.
       if (revoked()) return refused(job.stopped ?? gone)
       let child: ManagedOwnedChild
       try {
         child = spawnJob(command.bin, command.args, { cwd: run.cwd, env: command.env })
       } catch (err) {
         if (platform === 'win32') {
-          // Definitive no-helper failures use the adapter's not-started result.
           throw err instanceof UnconfirmedOwnedProgramError
             ? err
             : new UnconfirmedOwnedProgramError(err)
         }
         return refused(`${provider.label} did not start: ${(err as Error).message}`)
       }
-      // Subscribe before any branch: even the local no-helper child emits error.
       const joined = joinOwnedProgram(child, platform)
       job.child = child
       if (platform !== 'win32' && child.pid !== undefined) {
@@ -666,7 +569,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       let error: string | null = null
       let stderr = ''
       const lines = child.stdout === null ? undefined : createInterface({ input: child.stdout })
-      // Readline forwards stdin errors; the shared join records the raw error.
       lines?.on('error', () => {})
       lines?.on('line', (line) => {
         const event = provider.capabilities.jobs.event(line)
@@ -753,14 +655,10 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
           } catch (err) {
             outcome = 'failed'
             why = (err as Error).message
-            // A rejected publication is settled after successful restoration.
-            // Failed restoration or cleanup still owns preserved state and
-            // must prevent a successful stop or vault drain.
             if (err instanceof CopyBackFinalizationError) {
               job.finalizationError = err instanceof Error ? err : new Error(String(err))
             }
           }
-          // Stop wins over safe cancellation, not an unconfirmed restoration.
           if (job.stopped !== undefined && job.finalizationError === undefined) {
             outcome = 'failed'
             why = job.stopped
@@ -786,8 +684,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         log(`${id}: failed: ${why}`)
       }
       job.finalizing = true
-      // Persist the turn before making its outcome visible. Stop joins
-      // persistence, owned cleanup and marker removal as part of this turn.
       if (job.place !== null) {
         try {
           await bracket(id, 'end')
@@ -810,13 +706,9 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       push()
       followUp(job)
     }
-    // Install the settlement before running command preparation or notifying
-    // observers; either may synchronously revoke admission.
     job.turnSettled = Promise.resolve()
       .then(turn)
       .catch((err: unknown) => {
-        // Preserve the shared join's exact failure and its launch-specific lease.
-        // A late close cannot turn this rejection into permission to clean up.
         const failure = err instanceof Error ? err : new Error(String(err))
         job.finalizationError = failure
         job.outcome = 'failed'
@@ -843,7 +735,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     job.dropTimer.unref?.()
   }
 
-  /** Send what is queued as one turn on the job's thread. */
   function followUp(job: Job): void {
     const place = job.place
     if (
@@ -875,8 +766,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     )
   }
 
-  /** The vault folders a job may write, made where missing, each checked to
-   *  have no symlink on the way. */
   async function placeIn(write: readonly string[]): Promise<VaultPlace | string> {
     const abs: string[] = []
     for (const rel of write) {
@@ -891,10 +780,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       : { cwd: first, writable: rest, readOnly: false }
   }
 
-  // Scratch folders a crash left behind. A job that outlived it is killed
-  // first, when its pid still leads a group whose command names the folder
-  // it ran in (a pid is reused); then the folders go. A job starts once
-  // they are gone.
   const sweeping = windowsRecovery!.verifyScratch()
   const swept = bounded(sweeping, 'Agent job state sweep')
   void swept.catch(() => {})
@@ -904,15 +789,12 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
   const revokedAdmission = new Promise<void>((resolve) => {
     cancelAdmission = resolve
   })
-  // Starts queued at recovery have no workspace ownership yet. Wake them on
-  // revocation without waiting for recovery (or any running job) to finish.
   const ready = Promise.race([swept, revokedAdmission])
   void ready.catch(() => {})
   function closeAdmission(): void {
     closing = true
     cancelAdmission()
   }
-  /** FS work admitted before the first turn takes ownership. */
   const starting = new Set<Promise<JobResult>>()
   deps.activationSignal?.addEventListener(
     'abort',
@@ -929,8 +811,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     { once: true },
   )
 
-  /** A job's start, up to its first turn's spawn. Between its awaits the
-   *  vault may be left; it then stops there, before anything runs. */
   async function begin(spec: Parameters<Jobs['start']>[0], onTurn: () => void): Promise<JobResult> {
     const { provider, name, prompt, system, model } = spec
     const id = `j${randomBytes(6).toString('hex')}`
@@ -969,7 +849,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         const place = await placeIn(sandbox.write)
         if (typeof place === 'string') return { ok: false, message: place }
         job.place = place
-        // Every path a vault job is given is relative to this vault.
         const where = `The vault is ${deps.vault.root}. Every vault path named here is relative to it.`
         run = {
           ...base,
@@ -997,7 +876,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         write = scope.write
       }
       if (closing) return gone
-      // No await between preparation and the turn taking ownership.
       jobs.set(id, job)
       transferred = true
       onTurn()
@@ -1005,7 +883,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       return started.ok ? { ok: true, sessionId: id } : started
     } finally {
       if (!transferred) {
-        // These paths never reached a turn, so no provider or child owns them.
         await Promise.allSettled(
           [job.state, ...(job.dir === null ? [] : [job.dir])].map((path) =>
             rm(path, { recursive: true, force: true }),
@@ -1034,8 +911,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
           await kill(job, 'Stopped.')
         } catch (failure) {
           stopFailures?.record(failure)
-          // A timed-out Windows launch may still be alive. The native join
-          // keeps observing it; late proof cannot start new host finalizers.
           job.abandonNativeWait?.(failure)
           throw failure
         }
@@ -1058,7 +933,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
     const failures = stops.flatMap((result) =>
       result.status === 'rejected' ? [result.reason] : [],
     )
-    // A failed Stop is not a barrier: all host work above must settle first.
     stopFailures?.throwFirst()
     if (failures.length > 0)
       throw new AggregateError(failures, 'One or more agent jobs did not drain.')
@@ -1124,7 +998,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
           'A job in a scratch folder takes no follow-up: it ends with its one turn.',
         )
       }
-      // Its process is being stopped: a message now would start it again.
       if (job.busy && job.stopped !== undefined) {
         throw new CapabilityError('UNAVAILABLE', 'That job is being stopped.')
       }
@@ -1132,7 +1005,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         throw new CapabilityError('UNAVAILABLE', 'That job has too many messages waiting.')
       }
       job.queue.push(text)
-      // A turn running sends it when it ends; an idle thread takes it now.
       if (job.busy) return
       if (job.thread === undefined) {
         job.queue = []
@@ -1145,10 +1017,8 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       const job = jobs.get(id)
       if (job === undefined) return { ok: false, message: 'That job has ended.' }
       if (job.busy) await kill(job, 'Stopped.')
-      // A finished one leaves the list.
       else {
         if (job.finalizationError !== undefined) throw job.finalizationError
-        // Leave owns cleanup now; don't start another retirement behind its join.
         if (platform !== 'win32' || !closing || job.retirement !== undefined) await drop(job)
         push()
       }
@@ -1159,7 +1029,6 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       if (drained) return
       if (leaving === undefined) {
         closeAdmission()
-        // Publish the join before stopping turns: abort handlers can reenter leave.
         let resolve!: () => void
         let reject!: (reason: unknown) => void
         leaving = new Promise<void>((res, rej) => {

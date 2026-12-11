@@ -1,9 +1,3 @@
-/**
- * Community plugins' renderer side (docs/features/community-plugins.md): a
- * file a running plugin opens shows in its tab, the settings tab installs and
- * switches them, and a vault that uses one this machine cannot run yet says
- * so under the file tree.
- */
 import { atom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -53,20 +47,13 @@ import {
   type ServerState,
 } from './state'
 
-/** The surface a plugin's folder documents open in, one tab per folder. */
 const SURFACE = 'plugin-document'
 
-/** A folder document's name: without its suffix, as an app's is without
- *  `.app` and a note's without `.md`. */
 const documentName = (path: string, suffix: string) =>
   path.slice(path.lastIndexOf('/') + 1).slice(0, -suffix.length)
 
-/** The store, held while a vault is open, for row menu items, which are not
- *  given one. */
 let openStore: PluginStore | null = null
 
-/** One claim over every running plugin's files, and one per plugin that opens
- *  folders, which makes each such folder one document in the tree. */
 const COMMUNITY_ICONS = {
   plug: Plug,
   rss: Rss,
@@ -108,7 +95,6 @@ const claimsAtom = atom((get): readonly PathClaim[] => {
       },
       rowMenu: [
         {
-          // The live document is the default; its source is one click away.
           label: `Open ${folder.entry} as Text`,
           run: ({ path }) => openStore?.set(openPathAtom, `${path}/${folder.entry}`, 'pinned'),
         },
@@ -118,7 +104,6 @@ const claimsAtom = atom((get): readonly PathClaim[] => {
   return claims
 })
 
-/** A folder document's tab: the plugin's server for it. */
 const sidebarViews = new Map<string, Pick<SidebarApp, 'render' | 'visible'>>()
 const sidebarAppsAtom = atom((get): readonly SidebarApp[] => {
   const read = get(rowsAtom)
@@ -170,8 +155,6 @@ const DOCUMENT_SURFACE: Surface = {
   unlisted: true,
 }
 
-/** Plugins the vault turns on that cannot run here yet, less those whose
- *  notice this machine dismissed for the vault. */
 const waitingAtom = atom((get): readonly PluginRow[] => {
   const read = get(rowsAtom)
   if (read === null) return []
@@ -179,12 +162,10 @@ const waitingAtom = atom((get): readonly PluginRow[] => {
   return read.rows.filter((r) => r.on && r.status !== 'ready' && !dismissed.includes(r.id))
 })
 
-/** Plugins the vault runs here whose readiness check fails. */
 const notWorkingAtom = atom((get): readonly PluginRow[] =>
   (get(rowsAtom)?.rows ?? []).filter((r) => r.running && r.check?.ok === false),
 )
 
-/** Plugins the vault runs here that have a newer release, with it. */
 const updatableAtom = atom((get): readonly { row: PluginRow; version: string }[] => {
   const updates = get(updatesAtom)
   return (get(rowsAtom)?.rows ?? []).flatMap((row) =>
@@ -194,15 +175,6 @@ const updatableAtom = atom((get): readonly { row: PluginRow; version: string }[]
   )
 })
 
-/**
- * The notice a vault's plugins raise under the file tree, one line per plugin
- * and its next step: one this machine cannot run yet, one whose readiness
- * check fails, with the plugin's hint, and one with a newer release. It stays
- * until acted on, as Holi's own update offer does, since a passing toast could
- * be missed. Never an install by itself; the dialog asks. The first kind can
- * be dismissed for this vault on this machine: the person may not want the
- * plugin here, and Settings still installs it.
- */
 function BusyLabel({ busy, children }: { busy: boolean; children: React.ReactNode }) {
   return (
     <span className="relative">
@@ -229,8 +201,6 @@ function WaitingNotice(): React.JSX.Element | null {
   const [checking, setChecking] = useState<string | null>(null)
   const [acting, setActing] = useState<string | null>(null)
   const actionLock = useRef(false)
-  // A plugin ready in the vault owes no dismissal: drop it, so a later pin
-  // this machine cannot run yet raises its line again.
   useEffect(() => {
     if (read === null) return
     const ready = (id: string) => read.rows.some((r) => r.id === id && r.status === 'ready')
@@ -263,8 +233,6 @@ function WaitingNotice(): React.JSX.Element | null {
       )
     else askToRun(flow, row)
   }
-  // Under the rows' vault, the key `waitingAtom` reads: the active remote can
-  // run ahead of them for a moment after a vault switch.
   const dismiss = (row: PluginRow) => {
     if (read === null) return
     setDismissed((all) => ({ ...all, [read.remote]: [...(all[read.remote] ?? []), row.id] }))
@@ -411,16 +379,13 @@ export const communityRenderer: RendererPlugin = {
       const { id, line } = payload as { id: string; line: string | null }
       store.set(setupLogsAtom, (all) => ({
         ...all,
-        // A null line is setup beginning: its output starts over.
         [id]: line === null ? [] : [...(all[id] ?? []), line].slice(-500),
       }))
     },
-    // Main linked the agent's commands again: the rows say what it refused.
     commands: ({ remote }, store) => {
       if (remote !== store.get(activeRemoteAtom)) return
       void refreshRows(remote, store)
     },
-    // Main asked plugins' readiness checks: the rows carry the answers.
     check: ({ remote }, store) => {
       if (remote !== store.get(activeRemoteAtom)) return
       void refreshRows(remote, store)

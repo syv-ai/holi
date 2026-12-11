@@ -109,7 +109,6 @@ it
       }
     } finally {
       kill.mockRestore()
-      // These identities are entirely synthetic; no native process was started.
       await rm(data, { recursive: true, force: true })
     }
   },
@@ -157,7 +156,7 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
       const registry = activationOwnership(data, vault, old.signal)!
       registry.recover('jobs', { root: scratchRoot, consumerId: () => undefined })
       const idleVault = registry.allocate('jobs', vaultId, 'explicit')
-      idleVault.nonLaunch() // No provider was invoked for this synthetic idle vault job.
+      idleVault.nonLaunch()
       const record = registry.allocate('jobs', id)
       recordPath = record.ownershipRecordPath!
       await mkdir(scoped, { recursive: true, mode: 0o700 })

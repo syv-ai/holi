@@ -1,7 +1,3 @@
-/**
- * The agent service follows the plugin that provides it: with that plugin
- * off in the vault there is none, so every "Ask" is hidden.
- */
 import { VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { atom, createStore } from 'jotai'
 import { expect, test } from 'vitest'

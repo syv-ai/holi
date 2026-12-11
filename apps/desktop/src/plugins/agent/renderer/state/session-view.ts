@@ -1,9 +1,3 @@
-/**
- * Sessions as the Agents view shows them: in a terminal of the view's own, so
- * a session's window there never fights a Documents tab for the same xterm.
- * A new session starts here, in the default agent unless one is picked, and
- * lands in the view.
- */
 import { atom } from 'jotai'
 import { fileKind, type AgentProviderId } from '@holi/shared'
 import {
@@ -20,13 +14,7 @@ import { agentGeometryAtom, agentHistoryAtom } from './sessions'
 import { respawnSessionAtom, type AgentResult } from './send'
 import { toast } from 'sonner'
 
-/** What an ask opens with for each thing it is about. An app is named by its
- *  folder, which the agent reads itself, in the clone, with its own
- *  permissions; a passage is quoted, as context for the conversation rather
- *  than something to change; files are listed by path, with the ones the
- *  agent has to extract named, and the ask that it find out what to do.
- * @public exported for its test
- */
+/** @public */
 export function contextLine(item: ConversationContext): string {
   if (item.kind === 'files') return filesContext(item.files)
   if (item.kind === 'passage') {
@@ -43,16 +31,11 @@ export function contextLine(item: ConversationContext): string {
 
 type ContextFile = Extract<ConversationContext, { kind: 'files' }>['files'][number]
 
-/** Files Holi does not read as text (PDFs, images, office documents): the
- *  agent opens them with its own tools, which read a PDF natively. */
 function isBinary(path: string): boolean {
   const kind = fileKind(path)
   return kind === 'pdf' || kind === 'image' || kind === 'doc'
 }
 
-/** Files and folders a session starts with: their paths, a folder marked to
- *  look inside, which of them are binary, and the ask. Holi converts nothing;
- *  the agent reads each in the clone, with its own permissions. */
 function filesContext(files: readonly ContextFile[]): string {
   const named = (file: ContextFile) =>
     file.folder ? `${file.path}/ (a folder: look inside)` : file.path
@@ -76,10 +59,7 @@ function filesContext(files: readonly ContextFile[]): string {
   ].join('\n\n')
 }
 
-/**
- * The first message: a line per context item, then the ask.
- * @public exported for its test
- */
+/** @public */
 export function withContext(
   text: string,
   context: readonly ConversationContext[] | undefined,
@@ -89,15 +69,8 @@ export function withContext(
   return text.trim() === '' ? lines : `${lines}\n\n${text}`
 }
 
-/** A session started, or why not. */
 export type StartedResult = { ok: true; sessionId: string } | { ok: false; message: string }
 
-/**
- * A new session in the view, of `provider` (the machine's default when
- * omitted): with a `prompt` that is its first turn, with `resume` it picks up
- * a conversation of that agent's. Its terminal opens in the view, and a
- * failure says so in a toast as well as in the answer.
- */
 export const startViewSessionAtom = atom(
   null,
   async (
@@ -127,13 +100,6 @@ export const startViewSessionAtom = atom(
   },
 )
 
-/**
- * The Agents slot's `start` (the command menu's Ask the agent, an app card's
- * Ask about this app, a file's Start session with this context): a new
- * session in the default agent whose first turn is the text, its context
- * named ahead of it. With only context, the context goes in unsent, for the
- * person to finish the ask, unless it is files, which carry their own ask.
- */
 export const startConversationViewAtom = atom(
   null,
   async (get, set, start: ConversationStart): Promise<AgentResult> => {
@@ -156,9 +122,6 @@ export const startConversationViewAtom = atom(
   },
 )
 
-/** Show a session in the Agents view (a plugin's run, through the agent
- *  service): live, as it is; finished, brought back with `claude respawn`
- *  first, its conversation intact. */
 export const showSessionAtom = atom(
   null,
   async (get, set, args: { session: string; live: boolean }): Promise<AgentResult> => {

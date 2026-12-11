@@ -31,22 +31,15 @@ import {
 
 describe('PDF_DISABLED_CATEGORIES', () => {
   it('removes every viewer command whose shortcut Holi or the OS already owns', () => {
-    // ⌘O opens a file picker, ⌘P is the palette, ⌘W is the menu accelerator,
-    // ⌘⇧S is the screenshot the mail view's save would collide with.
     expect(PDF_DISABLED_CATEGORIES).toEqual(
       expect.arrayContaining(['document-open', 'document-print', 'document-close', 'capture']),
     )
   })
 
   it("hides the Insert tab's stamp, image and attachment, and keeps its signatures", () => {
-    // The viewer's real category names, read from its commands: `insert-*`.
-    // A bare `signature` matched nothing, which is how the whole Insert tab
-    // leaked in; signatures are now a feature, the rest are not.
     expect(PDF_DISABLED_CATEGORIES).toEqual(
       expect.arrayContaining(['insert-rubber-stamp', 'insert-image', 'insert-attachment']),
     )
-    // Signatures sit on the top bar, so the Insert tab, which would only
-    // repeat them, is gone too.
     expect(PDF_DISABLED_CATEGORIES).toContain('mode-insert')
     for (const kept of ['insert', 'insert-signature', 'signature']) {
       expect(PDF_DISABLED_CATEGORIES).not.toContain(kept)
@@ -79,8 +72,6 @@ describe('pdfViewerTheme', () => {
   })
 
   it('paints its toolbars from the pane background, so they sit flush with Holi', () => {
-    // `surface` is every toolbar and sidebar, `surfaceAlt` the Annotate and
-    // Shapes secondary toolbar: both measured, both were grey bands.
     const { background } = pdfViewerTheme('dark').dark
     expect(background.app).toBe('var(--background)')
     expect(background.surface).toBe('var(--background)')
@@ -88,8 +79,6 @@ describe('pdfViewerTheme', () => {
   })
 
   it("paints tooltips and scrollbars the way Holi's own are painted", () => {
-    // Left out, these fell back to embedpdf's palette: a light #f9fafb tooltip
-    // in dark mode and a grey-blue scrollbar track.
     const theme = pdfViewerTheme('dark').dark
     expect(theme.tooltip).toEqual({
       background: 'var(--popover)',
@@ -106,16 +95,12 @@ describe('pdfViewerTheme', () => {
   it('carries the mode as the preference and the same map for both modes', () => {
     expect(pdfViewerTheme('light').preference).toBe('light')
     expect(pdfViewerTheme('dark').preference).toBe('dark')
-    // The variables already flip with the mode; the map does not have to.
     expect(pdfViewerTheme('dark').light).toEqual(pdfViewerTheme('dark').dark)
   })
 })
 
 describe('PDF_PAGE_PLACEHOLDER_CSS', () => {
   it("overrides the viewer's hard-coded white page with a Holi token", () => {
-    // embedpdf paints every page wrapper `#fff` inline until PDFium's bitmap
-    // lands; on a dark PDF that is the white flash. The bitmap brings its own
-    // paper, so the wrapper is only ever a placeholder.
     expect(PDF_PAGE_PLACEHOLDER_CSS).toContain('[style*="background-color: rgb(255, 255, 255)"]')
     const values = [
       ...PDF_PAGE_PLACEHOLDER_CSS.matchAll(/\{\s*background-color:\s*([^;!]+?)\s*!important/g),
@@ -129,8 +114,6 @@ describe('PDF_PAGE_PLACEHOLDER_CSS', () => {
 
 describe('PDF_VIEWPORT_CSS', () => {
   it("reserves the scroller's scrollbar gutter, so fit-width is right the first time", () => {
-    // Without it the scrollbar appears once pages lay out, the viewport
-    // narrows by its width, and fit-width is recomputed mid-fade.
     expect(PDF_VIEWPORT_CSS).toMatch(
       /^\.bg-bg-app\[style\*="overflow: auto"\] \{ scrollbar-gutter: stable; \}$/,
     )
@@ -139,10 +122,6 @@ describe('PDF_VIEWPORT_CSS', () => {
 
 describe('PDF_BORDERLESS_CSS', () => {
   it('clears every separator and container edge, and nothing else', () => {
-    // Region edges and section rules (toolbars, sidebars, menus, the page
-    // pill) are `border-border-default`/`-subtle`; the toolbar dividers are
-    // 1px boxes painted `bg-border-default`. Form controls sit on
-    // `bg-bg-input` and keep their outline.
     expect(PDF_BORDERLESS_CSS).toContain(
       ':is(.border-border-default, .border-border-subtle):not(.bg-bg-input) { border-color: transparent; }',
     )
@@ -150,8 +129,6 @@ describe('PDF_BORDERLESS_CSS', () => {
       ':is(.w-px, .h-px).bg-border-default { background-color: transparent; }',
     )
     expect(PDF_BORDERLESS_CSS).toContain('.ring-border-default { --tw-ring-color: transparent; }')
-    // A form control keeps its edge, dimmed to the divider tone, and brightens
-    // to its accent when focused (the rule stands aside under :focus).
     expect(PDF_BORDERLESS_CSS).toContain(
       '.bg-bg-input.border-border-default:not(:focus) { border-color: var(--divider); }',
     )
@@ -160,28 +137,20 @@ describe('PDF_BORDERLESS_CSS', () => {
 
 describe('PDF_BORDERLESS_CSS, buttons and sidebars', () => {
   it('shows a toolbar button as selected or hovered by its background alone', () => {
-    // The selected tool and every hovered button drew a 1px `--tw-ring`, a
-    // box-shadow; the narrow-width mode select drew an outline.
     expect(PDF_BORDERLESS_CSS).toContain(
       'button:is(.ring-accent, .hover\\:ring-accent:hover) { --tw-ring-color: transparent; }',
     )
     expect(PDF_BORDERLESS_CSS).toContain('.outline-border-default { outline-color: transparent; }')
-    // The selected tool also carried a drop shadow; background alone means none.
     expect(PDF_BORDERLESS_CSS).toContain('button.ring-accent { box-shadow: none; }')
-    // Its icon kept the accent colour of the ring, blue on the blue selection;
-    // the background is the state, the icon stays the foreground.
     expect(PDF_BORDERLESS_CSS).toContain(
       'button.bg-interactive-selected.text-accent { color: var(--foreground); }',
     )
-    // The zoom group (select and its two buttons) was painted the hover colour
-    // at rest; it is the only <div> that wears that class statically.
     expect(PDF_BORDERLESS_CSS).toContain(
       'div.bg-interactive-hover { background-color: transparent; }',
     )
   })
 
   it('lays a sidebar flat on the pane, with no border inside it', () => {
-    // Like Holi's own file tree: `--background`, nothing between it and the pane.
     expect(PDF_BORDERLESS_CSS).toContain(
       '[data-sidebar-id], [data-sidebar-id] .bg-bg-surface { background-color: var(--background); }',
     )
@@ -203,16 +172,12 @@ describe('PDF_BORDERLESS_CSS, buttons and sidebars', () => {
   })
 
   it('draws no ring or shadow in a sidebar, so a comment is selected by colour', () => {
-    // The selected comment drew `ring-2` in the focus-ring blue, the comment
-    // field `focus:ring-2`, the edit field `focus:ring-1`; cards a shadow. A
-    // menu that floats over the panel (`bg-bg-elevated`) keeps its shadow.
     expect(PDF_BORDERLESS_CSS).toContain(
       '[data-sidebar-id] :not(.bg-bg-elevated) { box-shadow: none !important; }',
     )
     expect(PDF_BORDERLESS_CSS).toContain(
       '[data-sidebar-id] .ring-interactive-focus-ring { background-color: var(--accent); }',
     )
-    // A field keeps its dimmed edge, focused or not, never the accent.
     expect(PDF_BORDERLESS_CSS).toContain(
       '[data-sidebar-id] :is(input, textarea) { border-color: var(--divider) !important; }',
     )
@@ -228,7 +193,6 @@ describe('PDF_SCROLLBAR_CSS', () => {
     expect(PDF_SCROLLBAR_CSS).toMatch(
       /:host \*:hover::-webkit-scrollbar-thumb \{ background: var\(--scrollbar-thumb\);/,
     )
-    // Motion from the motion tokens, never a number.
     expect(PDF_SCROLLBAR_CSS).toContain('var(--motion-respond) var(--ease-settle)')
     expect(PDF_SCROLLBAR_CSS).not.toMatch(/\d+m?s\b/)
   })
@@ -239,13 +203,9 @@ describe('PDF_SIGNATURE_DIALOG_CSS', () => {
     expect(PDF_SIGNATURE_DIALOG_CSS).toContain(
       '.bg-bg-overlay > .bg-bg-surface { background-color: var(--popover); }',
     )
-    // Signatures are black ink: on a dark pad the drawn, typed or uploaded mark
-    // was invisible. White paper in dark mode, --muted on the white light-mode
-    // dialog, chosen by the colour-scheme the viewer inherits.
     expect(PDF_SIGNATURE_DIALOG_CSS).toContain(
       '.bg-bg-overlay :is(canvas.border-border-default, .border-dashed.border-border-default, .border-border-default:has(> input[type="text"])) { background-color: light-dark(var(--muted), white); }',
     )
-    // The drop zone's drag highlight was its border; it is now a colour.
     expect(PDF_SIGNATURE_DIALOG_CSS).toContain(
       '.bg-bg-overlay .border-dashed.border-border-default.border-accent { background-color: var(--selection); }',
     )
@@ -262,16 +222,13 @@ describe('PDF_SIGNATURE_DIALOG_CSS, the panel header', () => {
     const button = PDF_SIGNATURE_DIALOG_CSS.split('\n').find((r) =>
       r.startsWith(`${header} > button {`),
     )
-    // The top bar's icon buttons: 32px, rounded-md, no fill at rest.
     expect(button).toMatch(/width: 32px; height: 32px;/)
     expect(button).toMatch(/border-radius: 6px;/)
     expect(button).toMatch(/background-color: transparent;/)
     expect(PDF_SIGNATURE_DIALOG_CSS).toContain(
       `${header} > button:hover { background-color: var(--accent); }`,
     )
-    // The label stays in the DOM as its accessible name, at no size.
     expect(button).toMatch(/font-size: 0;/)
-    // The plus is drawn in a token, never a literal or a fetched image.
     expect(button).toMatch(/linear-gradient\(var\(--foreground\), var\(--foreground\)\)/)
     expect(button).not.toMatch(/url\(/)
   })
@@ -282,7 +239,7 @@ describe('PDF_SIGNATURE_NOTE', () => {
     expect(PDF_SIGNATURE_NOTE).toMatch(/saved into this PDF/)
     expect(PDF_SIGNATURE_NOTE).toMatch(/copy it/)
     expect(PDF_SIGNATURE_NOTE).toMatch(/history/)
-    expect(PDF_SIGNATURE_NOTE).not.toMatch(/\u2014/) // no em dashes in UI copy
+    expect(PDF_SIGNATURE_NOTE).not.toMatch(/\u2014/)
   })
 
   it('is styled from Holi tokens inside the shadow root', () => {
@@ -311,8 +268,6 @@ describe('PDF_SHADOW_CSS', () => {
 
 describe('PDF_FONTS', () => {
   it("fetches nothing: every font is Holi's or bundled with the app", () => {
-    // Left to itself the viewer adds Google Fonts stylesheets to the page, Open
-    // Sans on every open and four script faces for typed signatures.
     expect(PDF_FONTS.ui).toEqual({ family: 'var(--font-sans)', stylesheetUrl: null })
     expect(PDF_FONTS.signature).toEqual({ stylesheetUrl: null })
     expect(JSON.stringify(PDF_FONTS)).not.toMatch(/https?:/)
@@ -329,7 +284,6 @@ describe('PDF_FONTS', () => {
 })
 
 describe('withHoliButtons', () => {
-  // The shape of the live main toolbar, trimmed to what matters here.
   const items = [
     { type: 'group', id: 'left-group', items: [{ type: 'command-button', id: 'x' }] },
     { type: 'spacer', id: 'spacer-2' },
@@ -398,9 +352,6 @@ describe('withHoliButtons', () => {
 
 describe('PDF_TOOLBAR_CSS', () => {
   it('takes a hidden Holi button out of the row, so its twin does not move', () => {
-    // A command that is not visible renders its item's wrapper empty, and an
-    // empty wrapper is still a flex item: one more 8px gap on one side of the
-    // lock, which swapped sides with the read-only state.
     expect(PDF_TOOLBAR_CSS).toContain(
       ':is([data-epdf-i="signature-button"], [data-epdf-i="add-comment-button"], [data-epdf-i="make-read-only-button"], [data-epdf-i="make-editable-button"], [data-epdf-i="ask-agent-thread-button"], [data-epdf-i="ask-agent-pdf-button"]):empty { display: none; }',
     )
@@ -409,8 +360,6 @@ describe('PDF_TOOLBAR_CSS', () => {
 
 describe('PDF_SIDEBAR_MOTION_CSS', () => {
   it('slides a sidebar its whole width in from the edge it docks on, and out again', () => {
-    // Left-docked panels (`border-r`) by their start margin, right-docked
-    // (`border-l`) by their end margin, so the pages move over with them.
     expect(PDF_SIDEBAR_MOTION_CSS).toContain(
       '@keyframes holi-sidebar-in-left { from { margin-inline-start: calc(-1 * var(--holi-sidebar-width)); } }',
     )
@@ -423,7 +372,6 @@ describe('PDF_SIDEBAR_MOTION_CSS', () => {
     expect(PDF_SIDEBAR_MOTION_CSS).toContain(
       '[data-sidebar-id].border-l.holi-sidebar-leaving { animation: holi-sidebar-out-right var(--motion-slide) var(--ease-slide) forwards; }',
     )
-    // Smooth both ways: one slide token in and out, not the quicker leave.
     expect(PDF_SIDEBAR_MOTION_CSS).not.toMatch(/--motion-(arrive|leave)|--ease-settle/)
     expect(PDF_SIDEBAR_MOTION_CSS).not.toMatch(/\d+m?s\b/)
   })
@@ -482,8 +430,6 @@ describe('singleLine', () => {
 })
 
 describe('themedToolDefaults', () => {
-  // The shape of the viewer's tools, trimmed: its red on the markup, pen,
-  // shape and text tools, its yellow on the highlighters.
   const tools = [
     { id: 'highlight', defaults: { type: 9, strokeColor: '#FFCD45', color: '#FFCD45' } },
     { id: 'underline', defaults: { type: 10, strokeColor: '#E44234', color: '#E44234' } },
@@ -522,7 +468,6 @@ describe('hexOfRgb', () => {
 })
 
 describe('withoutMovedTools', () => {
-  // The Annotate bar, trimmed: the comment tool sits among the markup tools.
   const items = [
     { type: 'spacer', id: 'spacer-3' },
     {
@@ -565,7 +510,6 @@ describe('commentToolActive', () => {
 
 describe('PDF_ICONS', () => {
   it("carries Holi's glyphs as path data only", () => {
-    // lucide's lock, lock-open and sparkles, the set the rest of Holi draws from.
     expect(Object.keys(PDF_ICONS).sort()).toEqual(['holi-lock', 'holi-lock-open', 'holi-sparkles'])
     for (const icon of Object.values(PDF_ICONS)) {
       for (const path of icon.paths) expect(path.d).toMatch(/^M[\d\s.,a-zA-Z-]+$/)

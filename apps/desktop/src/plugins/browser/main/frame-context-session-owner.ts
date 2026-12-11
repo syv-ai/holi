@@ -3,7 +3,6 @@ import { createFrameContextCancellation } from './frame-context-cancellation'
 
 type ProtocolEvent = (method: string, params: any, sessionId?: string) => void
 
-/** Private owner of one WebContents debugger attachment and its flattened sessions. */
 export function createFrameContextSessionOwner(
   contents: WebContents,
   onProtocolEvent: ProtocolEvent,
@@ -62,9 +61,6 @@ export function createFrameContextSessionOwner(
       throw new Error('frame input owner is no longer available')
     if (sessionId && !attached.has(sessionId))
       throw new Error('frame input session is no longer available')
-    // Input acknowledgements can fail after Chromium has delivered the event. Keep
-    // this narrow path from terminalizing the debugger owner so the caller can
-    // drain a possibly pressed button through this same attachment.
     return sessionId === undefined
       ? client.sendCommand(method, params)
       : client.sendCommand(method, params, sessionId)
@@ -85,9 +81,7 @@ export function createFrameContextSessionOwner(
     if (release) {
       try {
         client.detach()
-      } catch {
-        // Ownership is already invalidated; a failed detach cannot restore it.
-      }
+      } catch {}
     }
   }
   function invalidate() {
@@ -171,7 +165,6 @@ export function createFrameContextSessionOwner(
     onProtocolEvent(method, params, session)
   }
   const onDetach = () => {
-    // Clear ownership before callbacks can attach a replacement client.
     owns = false
     fail('debugger detached')
   }

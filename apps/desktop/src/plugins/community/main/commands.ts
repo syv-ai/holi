@@ -1,25 +1,3 @@
-/**
- * The commands community plugins give the vault's agent
- * (docs/features/community-plugins.md): each running plugin's `bin` entries,
- * linked into the vault's `PLUGIN_COMMANDS_DIR`, which comes last on the
- * agent's `PATH`. Rebuilt whole whenever what runs in the vault may have
- * changed, so a plugin switched off, removed or updated leaves no stale link.
- * The folder is the same path for the vault's whole life, so a session already
- * running sees the change without a restart.
- *
- * A command is refused, not shadowed, when its name is taken: by a command the
- * machine already has on the agent's `PATH` (the folder comes last, so it
- * would never be reached), or by another running plugin (the first by id
- * keeps it). Refusals come back, for the settings tab to say. So does a
- * plugin whose folder can't be read: one broken plugin never keeps the
- * others' commands from linking.
- *
- * Rebuilds of one vault run one at a time, each reading what runs once its
- * turn comes: two at once would share the staging folder, and the slower
- * could link what ran before the faster one's change.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { constants } from 'node:fs'
 import { access, mkdir, realpath, rename, rm, stat, symlink } from 'node:fs/promises'
 import { delimiter, join, relative, sep } from 'node:path'
@@ -28,7 +6,6 @@ import { PLUGIN_COMMANDS_DIR } from '@holi/shared'
 export interface PluginCommands {
   id: string
   bin: Record<string, string>
-  /** The plugin's code on this machine. */
   codeDir: string
 }
 
@@ -39,10 +16,8 @@ interface RefusedCommand {
 }
 
 export interface LinkedCommands {
-  /** Command names now on the agent's `PATH`. */
   linked: string[]
   refused: RefusedCommand[]
-  /** Why the folder could not be rebuilt at all; what was linked stays. */
   error?: string
 }
 
@@ -51,7 +26,6 @@ const inside = (root: string, path: string) => {
   return rel !== '' && !rel.startsWith('..') && !rel.startsWith(sep) && rel !== path
 }
 
-/** Where `name` already runs from on `searchPath`, leaving out `except`. */
 async function onPath(name: string, searchPath: string, except: string): Promise<string | null> {
   for (const dir of searchPath.split(delimiter)) {
     if (dir === '' || dir === except) continue
@@ -65,7 +39,6 @@ async function onPath(name: string, searchPath: string, except: string): Promise
   return null
 }
 
-/** Why the plugin's `file` can't be a command, or its resolved path. */
 async function targetOf(
   codeDir: string,
   file: string,
@@ -81,23 +54,14 @@ async function targetOf(
   return { ok: true, path }
 }
 
-/** Each vault's rebuild under way, by root. */
 const rebuilding = new Map<string, Promise<unknown>>()
 
-/** Each vault's last rebuild, by root, for the settings tab's rows. */
 const lastLinked = new Map<string, LinkedCommands>()
 
-/** What the vault at `root` linked last, or null before its first rebuild. */
 export function linkedIn(root: string): LinkedCommands | null {
   return lastLinked.get(root) ?? null
 }
 
-/**
- * Link `plugins`' commands into the vault at `root`, replacing whatever was
- * linked before, after any rebuild of it under way. `plugins` is read when
- * this rebuild's turn comes. `searchPath` is the `PATH` the agent inherits,
- * before Holi's folders.
- */
 export function linkCommands(
   root: string,
   plugins: readonly PluginCommands[] | (() => Promise<readonly PluginCommands[]>),
@@ -170,7 +134,6 @@ async function rebuild(
   return { linked: [...owner.keys()].sort(), refused }
 }
 
-/** Take every command away: the community plugin itself is off in the vault. */
 export function unlinkCommands(root: string): Promise<LinkedCommands> {
   return linkCommands(root, [], '')
 }

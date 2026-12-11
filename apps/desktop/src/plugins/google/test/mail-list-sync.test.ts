@@ -42,9 +42,6 @@ function rawThread(id: string, labels: string[][] = [INBOX]) {
   }
 }
 
-/** Wire-level adapter: list pages contain IDs only, metadata has message labels,
- * history is mailbox-wide, expired cursors and missing metadata are HTTP 404s.
- * Unexpected requests fail rather than quietly returning an empty mailbox. */
 function gmail(query = '') {
   const calls: URL[] = []
   const pages = new Map<string, { ids: string[]; next?: string }>()
@@ -54,7 +51,6 @@ function gmail(query = '') {
     changed: [] as string[],
     expired: false,
     failure: null as string | null,
-    // Model a change that lands after profile capture but during threads.list.
     onList: undefined as (() => void) | undefined,
   }
   const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -84,8 +80,6 @@ function gmail(query = '') {
     if (endpoint === 'threads') {
       const q = url.searchParams.get('q')!
       if (/^has:attachment filename:ics after:\d+ before:\d+$/.test(q)) {
-        // Fixtures are plain text with no attachments. This bounded badge
-        // lookup is distinct from scanning the active mailbox for membership.
         return json({ threads: [] })
       }
       expect(q).toBe(query)
@@ -135,7 +129,6 @@ function sync(
   })
 }
 
-/** Apply only the public response protocol: absence from a refresh is not removal. */
 function apply(loaded: Map<string, MailThreadSummary>, page: MailPage) {
   for (const id of page.uiList!.removedIds) loaded.delete(id)
   for (const thread of page.threads) loaded.set(thread.id, thread)
@@ -181,8 +174,6 @@ describe('loaded mail list synchronization with SQLite', () => {
     server.threads.set('archived', rawThread('archived', [['UNREAD', 'CATEGORY_PERSONAL']]))
     server.threads.set('read', rawThread('read', [['INBOX', 'CATEGORY_PERSONAL']]))
     server.threads.set('moved', rawThread('moved', [['INBOX', 'UNREAD', 'CATEGORY_UPDATES']]))
-    // Unioning summary flags would incorrectly admit this conversation: no
-    // single live message matches the conjunction, and trash cannot lend UNREAD.
     server.threads.set(
       'split',
       rawThread('split', [

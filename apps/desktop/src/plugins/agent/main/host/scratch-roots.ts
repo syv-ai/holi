@@ -3,7 +3,6 @@ import { mkdir, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { VaultRef } from '../provider'
 
-/** Private scratch roots owned by one canonical vault context. */
 export async function agentScratchRoots(
   userData: string,
   vault: VaultRef,

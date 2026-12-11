@@ -1,20 +1,11 @@
-# Repository structure, enforced where an agent can read the finding while it edits.
-# ESLint owns what is inside a file (layers, native elements, motion, colour);
-# this file owns where files live and what they are called.
-#
-# Every message says what is wrong, the fix, and why. Registry of all rules and
-# how to add one: .agents/skills/holi-rules/SKILL.md. Run: `pnpm rulecast`.
-# Agent hooks: `pnpm rulecast:install` (writes .claude/settings.json, see the skill).
 exclude: '(^|/)(node_modules|out|dist|release)/'
 repos:
   - repo: local
     rules:
-      # --- names ---------------------------------------------------------------
       - id: renderer/kebab-case-names
         name: Renderer files and folders are kebab-case
         description: Every file and folder under the renderer and a plugin's renderer is kebab-case, as shadcn and ReUI name theirs.
         files: '^apps/desktop/src/(renderer/src|plugins/[^/]+/renderer)/.*([A-Z]|(?<!_)_(?!_))'
-        # App.tsx is the one composition root with a conventional name.
         exclude: '^apps/desktop/src/renderer/src/App\.tsx$'
         detect:
           path: {}
@@ -33,7 +24,6 @@ repos:
               code: |
                 // x
 
-      # --- retired folders -----------------------------------------------------
       - id: renderer/retired-folders
         name: primitives/, components/blocks/ and components/reui/ no longer exist
         files: '^apps/desktop/src/(renderer/src/(primitives|components/blocks|components/reui)|components/reui)/'
@@ -55,7 +45,6 @@ repos:
               code: |
                 // x
 
-      # --- one definition per helper ---------------------------------------------
       - id: renderer/open-external-through-helper
         name: Leaving the app goes through openExternal
         description: The renderer opens a URL in the system's app only through `openExternal` (lib/open-external.ts, `@/plugin-api` for plugins).
@@ -77,7 +66,6 @@ repos:
               code: |
                 onClick={() => openExternal(url)}
 
-      # --- where components may be defined --------------------------------------
       - id: renderer/components-only-in-component-folders
         name: Components are defined in components/, composites/, features/ or a plugin renderer
         description: A PascalCase exported component in editor/, state/, lib/, hooks/ or plugin-api/ is misplaced.
@@ -131,7 +119,6 @@ repos:
               code: |
                 // x
 
-      # --- where tests live ----------------------------------------------------
       - id: tests/renderer-colocated
         name: Renderer tests live in __tests__/ beside the code
         files: '^apps/desktop/src/renderer/src/(?!.*/__tests__/).*\.test\.tsx?$'
@@ -204,7 +191,6 @@ repos:
                 import { panesAtom } from '@/state/panes'
               expect: { lines: [1] }
 
-      # --- guidance when a file is first touched ---------------------------------
       - id: docs/renderer-conventions
         name: Renderer conventions when editing the renderer
         files: '^apps/desktop/src/(renderer/src|plugins/[^/]+/renderer)/'

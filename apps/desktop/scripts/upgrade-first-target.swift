@@ -167,10 +167,6 @@ func isDialog(_ node: ObservedNode) -> Bool {
     || (node.role == kAXGroupRole && node.subrole == "AXApplicationDialog")
 }
 
-// One bounded AX traversal per observation iteration. Attribute values are cached only for this
-// snapshot; after a press the next iteration must observe a fresh tree. Every cold
-// role/subrole/label read shares the traversal deadline and can invalidate the tree;
-// completeness is rechecked before any press or connected-panel assertion.
 final class ObservedNode {
   let element: AXUIElement
   let parent: Int?
@@ -221,10 +217,6 @@ final class WindowSnapshot {
       stats.childrenReadAttempted = true
     }
     guard Date() < deadline else { valid = false; return nil }
-    // AXError.h defines these as unsupported attribute / supported but no value.
-    // AXChildren is required only for elements containing subelements
-    // (AXAttributeConstants.h): these two statuses, or a successful empty array,
-    // are legitimate leaves. Messaging/owner errors and malformed success are not.
     if optional && (status == .attributeUnsupported || status == .noValue) { return nil }
     guard status == .success, let value else {
       valid = false
@@ -268,9 +260,6 @@ func nodes(_ root: AXUIElement, pid: pid_t, deadline: Date, stats: NavigationSta
   return snapshot
 }
 
-// Evidence only: exact shipped static labels, independent of AX role and of the
-// first nonempty accessible name. Never retain or emit the strings themselves.
-// All reads use the existing per-node cache and the snapshot's shared deadline.
 struct ScreenLabels {
   var webAreaSeen = false
   var signinLabelsSeen = false
@@ -344,9 +333,6 @@ func connectedPanel(_ snapshot: WindowSnapshot, email: String, deadline: Date, s
   let heading = content.contains(where: { Date() < deadline && $0.role == "AXHeading" && $0.name == "Connections" })
   if heading { stats?.connectionsHeadingSeen = true }
   guard heading else { return false }
-  // Accumulate descendant facts bottom-up instead of re-reading every group's
-  // subtree through AX (quadratic work for nested groups). Each scope still
-  // requires Google + the exact fixture email + Disconnect and forbids Reconnect.
   var facts = [Int](repeating: 0, count: content.count)
   var connected = false
   for index in content.indices.reversed() {
@@ -456,9 +442,6 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
   let app = AXUIElementCreateApplication(r.pid)
   AXUIElementSetMessagingTimeout(app, 0.3)
   let stats = NavigationStats()
-  // Electron 43 documents this app-specific AT request to expose Chromium's AX
-  // tree. It is not a TCC grant. Use the already trusted, verified owned target,
-  // never a global AX element, permission prompt, or undocumented getter readback.
   guard identity(r, bundle: bundle)?.start == id.start else { reject("ownership-refused", "process-changed") }
   if Date() < deadline {
     stats.manualAccessibilityRequested = true
@@ -474,7 +457,6 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
       "googleConnectionsPanelAsserted": false, "permissions": permissions,
       "navigationStats": stats.json])
   }
-  // Setter success alone is not renderer-tree or connected-panel evidence.
   stats.activationSucceeded = NSRunningApplication(processIdentifier: r.pid)?.activate(options: []) ?? false
   var selectedWindow: AXUIElement?
   var selectedBounds: CGRect?
@@ -511,9 +493,6 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
       }
       let screenLabels = ScreenLabels(snapshot)
       defer {
-        // Publish one entire complete epoch, never OR observations across trees.
-        // Later failed/incomplete epochs cannot establish absence or replace this
-        // last complete snapshot. With none available, all label bits are unknown.
         stats.snapshotDeadlineReached = stats.snapshotDeadlineReached || Date() >= deadline
         stats.snapshotReadFailed = stats.snapshotReadFailed || (!snapshot.valid && Date() < deadline)
         if snapshot.complete, let screenLabels { stats.lastCompleteScreenLabels = screenLabels }
@@ -621,8 +600,6 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
       unlink(output)
       reject("ownership-refused", "process-changed")
     }
-    // Continue from the same owned window and observe each public provider surface in
-    // its own complete AX epoch. Never infer either state from backend/storage.
     let providerDeadline = deadline
     var githubAsserted = false
     var githubHeadingSeen = false
@@ -707,9 +684,6 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
         }
         githubHeadingSeen = !headings.isEmpty
 
-        // The account page can expose @login as adjacent static-text siblings.
-        // Prove that exact adjacency in this complete snapshot; don't concatenate
-        // arbitrary labels or accept a substring from the display name.
         var children = [[Int]](repeating: [], count: account.content.count)
         for index in account.content.indices {
           if let parent = account.content[index].parent { children[parent].append(index) }
@@ -761,8 +735,6 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
             githubClosestGroupFragmentMatch = facts[group] & 14 == 14
           }
           if let accountScope {
-            // Count the exact evidence in the selected heading ancestor so duplicate
-            // identities or controls cannot be combined into a passing account.
             var identityCount = 0
             var profileCount = 0
             var signoutCount = 0
@@ -782,8 +754,6 @@ func observe(_ r: Request, root: String, bundle: String, id: Identity) async -> 
             githubScopedMatch = identityCount == 1 && profileCount == 1 && signoutCount == 1
           }
         }
-        // Lazy AX reads and the deadline can invalidate the snapshot while facts are
-        // being assembled. Only these still-current complete facts may assert success.
         let currentComplete = account.complete
         let currentNoDialog = !githubBlockingDialogSeen
         githubAsserted = currentComplete && currentNoDialog && githubScopedMatch

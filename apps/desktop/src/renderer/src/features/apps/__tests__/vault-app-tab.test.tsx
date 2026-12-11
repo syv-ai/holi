@@ -1,8 +1,3 @@
-/**
- * A vault app's tab draws the registry's `app` surface under a header: its
- * name, its folder, the surface's own controls and Edit source. A plugin's
- * open (the agent's `holi apps open`) lands in the shell's tabs.
- */
 import { atom, createStore, Provider } from 'jotai'
 import { expect, test } from 'vitest'
 import userEvent from '@testing-library/user-event'

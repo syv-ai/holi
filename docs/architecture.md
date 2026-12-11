@@ -166,8 +166,10 @@ because it bound the session UI to one agent's protocol.
   and plain markdown CodeMirror (`editor/`).
 
 Across the seam a document is named by its vault-relative path, validated with
-`vaultRelPath`, never by an absolute path or a generated id. A binary the renderer draws
-itself (a PDF) crosses as bytes; `holi-vault://` serves `<img>` only, and `holi-page://`
+`vaultRelPath`, never by an absolute path or a generated id. Shared path grammar
+and main-process canonicalization are described in the
+[canonical path authority decision](adr/0017-canonical-path-authority.md). A binary
+the renderer draws itself (a PDF) crosses as bytes; `holi-vault://` serves `<img>` only, and `holi-page://`
 an html file's page to its sandboxed frame. Vault-scoped stores (the tree, the task set)
 mount in the app shell for the life of the active vault: a store loaded by whichever
 view reads it first cannot tell "not loaded" from "empty", and the failure looks like
@@ -295,7 +297,13 @@ scheme and sends a link out of it to the browser. A plugin's own code sits in `m
 community plugins ([community plugins](features/community-plugins.md)), which hosts
 plugins from other repositories as processes it runs, never as code it loads. A renderer
 plugin may give its claims and sidebar apps as atoms, for contributions that follow what main
-tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`). A community
+tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`).
+In-place HTTP(S) exits from a registered community origin use the UI capability door
+to open an enabled native Browser tab, with system-browser fallback when unavailable.
+The source document, origin lease, window and displayed vault are rechecked before
+invocation; no frame credential or generic capability bridge is introduced. Native
+community dialogs scope the existing Vim hints to their own controls. See
+[ADR 0009](adr/0009-community-frame-browser-navigation.md). A community
 manifest can contribute a sidebar server without claiming a file. Its backend may delegate
 owned runs through the configured agent only after separate vault/install/provider-bound approval.
 A private route lease on the existing bridge supplies a serve-generation credential, never a
@@ -376,6 +384,8 @@ The file tree is a walk plus a watcher. Folders are real directories. A file wit
 `.local.` marker is machine-local: it shows under _show hidden files_ and never syncs. A
 file changing under an open editor (the agent, a pull, another window) is one event: a
 clean buffer reloads, a dirty one takes a 3-way merge, and an overlap goes to reconcile.
+The [lossless editor sync decision](adr/0018-lossless-editor-sync.md) explains the
+flush and merge boundary.
 
 See [vaults-sync](features/vaults-sync.md), [history](features/history.md),
 [file-tree](features/file-tree.md), [settings](features/settings.md) and
@@ -549,13 +559,14 @@ See [agent-sessions](features/agent-sessions.md),
 
 `pnpm dev` runs the app and `pnpm --filter @holi/desktop build` builds it with
 electron-vite. `pnpm --filter @holi/desktop package:mac` packages it with
-electron-builder (`apps/desktop/electron-builder.yml`); CI publishes a signed, notarized
-build as a GitHub release whenever the version changes, and the installed app updates
-itself from there ([updates](features/updates.md)). There is no Docker, database or
+electron-builder (`apps/desktop/electron-builder.yml`); `.github/workflows/release.yml`
+publishes stable and dev releases and offers a manual artifact-only preview. CI also
+contains the path-gated mobile iOS compatibility jobs. The installed app updates itself
+from published feeds ([updates](features/updates.md)). There is no Docker, database or
 compose file.
 
-Every structural rule is a tool, and `.github/workflows/ci.yml` runs them all on each
-push and pull request: `pnpm typecheck`, `pnpm lint` (layers, styling, motion, the
-plugin seam), `pnpm knip`, `pnpm rulecast` (names and folders), `pnpm test` and the
-commit-message check. A rule that is not in CI does not exist;
-[renderer](renderer.md#rules) lists who owns which.
+The repository has four workflow files: CI, Release, Pages deployment and pull-request
+author assignment. CI runs structural rules and tests on pull requests and main pushes;
+[renderer](renderer.md#rules) lists who owns each rule. The rationale for isolation,
+sequential watcher tests and explicit tooling entries is
+[ADR 0015](adr/0015-hermetic-verification.md).

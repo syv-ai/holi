@@ -1,17 +1,13 @@
 /**
  * Ported from MonoCode's `features/sessions/model/speechBubble.test.ts`
- * (https://github.com/hardbeat920/monocode), MIT License, Copyright (c) 2026
- * Nick; see license in this folder.
+ * (https://github.com/hardbeat920/monocode), MIT License, Copyright (c) 2026 Nick;
+ * see license in this folder.
  */
 import { describe, expect, it } from 'vitest'
 import { drawSpeechBubble } from '../speech-bubble'
 
 type Point = [number, number]
 
-/**
- * A recording stand-in for the 2D context, so we can assert on the geometry
- * the bubble actually traces without needing a real canvas.
- */
 function recorder() {
   const paths: Point[][] = []
   let current: Point[] = []
@@ -51,7 +47,6 @@ const BOUNDS = { width: 700, height: 200 }
 const THEME = { fg: '#fff', bg: '#000' }
 const HEAD = 6
 
-/** The shadow is traced first, so the bubble itself is the second path. */
 function bubblePath(headX: number, headY: number, text = 'FILED!') {
   const { ctx, paths } = recorder()
   drawSpeechBubble(ctx, text, headX, headY, HEAD, BOUNDS, 1, THEME)
@@ -71,7 +66,6 @@ describe('speech bubble', () => {
   it("points its tail at the speaker's head", () => {
     const headX = 300
     const path = bubblePath(headX, 90)
-    // The tail's tip is the lowest point, and its leading edge sits on the head.
     const bottom = Math.max(...path.map((p) => p[1]))
     const tip = path.filter((p) => p[1] === bottom)
     expect(Math.min(...tip.map((p) => p[0]))).toBe(headX)

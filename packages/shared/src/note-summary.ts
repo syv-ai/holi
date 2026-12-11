@@ -1,34 +1,15 @@
-/**
- * What a note looks like from the outside, for a view that lists notes rather
- * than opening them (the finder's cards and table): a one-line description,
- * its tags, how long it is, and its first lines as a preview.
- *
- * **Read from the file, never stored.** The description is the frontmatter's
- * `description` when the note has one, because that is the author saying what
- * the note is; otherwise the body's first paragraph. Nothing here is written
- * back, so a summary can never drift from the note.
- *
- * Pure and browser-safe: main runs it over files it reads, and a test runs it
- * over strings.
- */
 import { parse as parseYaml } from 'yaml'
 import { splitFrontmatter } from './frontmatter'
 
 export interface NoteSummary {
-  /** The frontmatter's `description`, else the first paragraph, as plain text. */
   description: string
-  /** The frontmatter's `tags`, as written; empty when there are none. */
   tags: string[]
-  /** Words in the body, frontmatter excluded. */
   words: number
-  /** The body's first lines, markdown kept, for a thumbnail of the page. */
   preview: string
 }
 
-/** How much of the body a preview carries: enough to fill a card. */
 const PREVIEW_LINES = 12
 const PREVIEW_CHARS = 600
-/** A description longer than this is cut at a word, with an ellipsis. */
 const DESCRIPTION_CHARS = 200
 
 export function summarizeNote(text: string): NoteSummary {
@@ -36,9 +17,7 @@ export function summarizeNote(text: string): NoteSummary {
   let body = text
   try {
     ;({ yaml, body } = splitFrontmatter(text))
-  } catch {
-    // An unclosed fence: the whole file is the body, as the editor shows it.
-  }
+  } catch {}
   const meta = readMeta(yaml)
   const description = clip(meta.description ?? firstParagraph(body), DESCRIPTION_CHARS)
   return {
@@ -75,8 +54,6 @@ function readMeta(yaml: string | null): { description?: string; tags: string[] }
   }
 }
 
-/** The first paragraph that is prose: not a heading, a list, a quote marker,
- *  a fence or a table, with its inline markdown reduced to text. */
 function firstParagraph(body: string): string {
   for (const block of body.split(/\n\s*\n/)) {
     const line = block.trim()
@@ -86,7 +63,6 @@ function firstParagraph(body: string): string {
   return ''
 }
 
-/** Inline markdown to the text it reads as. */
 function plain(text: string): string {
   return text
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')

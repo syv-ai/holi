@@ -49,10 +49,6 @@ import { SEED_CONTRIBUTIONS, seedVault as ensureSeeded } from './helpers/seed'
 
 const exec = promisify(execFile)
 
-/**
- * A version of the vault-apps skill an older Holi shipped: today's with its
- * first line swapped, added to the shipped history for this file's tests.
- */
 const OLDER_SHIPPED = vi.hoisted(() => ({ rel: '.claude/skills/vault-apps/SKILL.md', text: '' }))
 vi.mock('../src/main/vault/seed/shipped-history.json', async (importOriginal) => {
   const { createHash } = await import('node:crypto')
@@ -67,7 +63,6 @@ vi.mock('../src/main/vault/seed/shipped-history.json', async (importOriginal) =>
   return { default: { ...real, [OLDER_SHIPPED.rel]: [...real[OLDER_SHIPPED.rel]!, sha] } }
 })
 
-// no __dirname under vitest's ESM transform
 const HOOKS_DIR = fileURLToPath(
   new URL('../src/plugins/agent/main/claude/vault/shipped/.claude/hooks/', import.meta.url),
 )
@@ -75,7 +70,6 @@ const HOOKS_DIR = fileURLToPath(
 const updateShipped = (root: string) => updateWith(root, SEED_CONTRIBUTIONS)
 const pendingShipped = (root: string) => pendingWith(root, SEED_CONTRIBUTIONS)
 
-/** Every contribution's text tables, by vault path. */
 const SHIPPED_FILES: Record<string, string> = Object.assign(
   {},
   ...SEED_CONTRIBUTIONS.map((c) => c.shipped),
@@ -91,8 +85,6 @@ const ONCE_FILES: Record<string, string> = Object.fromEntries(
 const BINARIES: Record<string, Uint8Array> = Object.fromEntries(
   Object.entries(ONCE_ALL).filter((e): e is [string, Uint8Array] => !isText(e[1])),
 )
-/** The agent's settings merge over every contribution's fragments, with the
- *  hook scripts the vault has named by script (`turn-signal`). */
 const SETTINGS_FRAGMENTS = SEED_CONTRIBUTIONS.flatMap(
   (c) => c.fragments?.['.claude/settings.json'] ?? [],
 ) as SettingsFragment[]
@@ -110,7 +102,6 @@ const gateOf = (pre: { matcher?: string; hooks?: unknown[] }[]) =>
       entry.matcher === 'Bash' && JSON.stringify(entry.hooks ?? []).includes('google-send-gate'),
   ) as any
 
-/** The merged `.claude/settings.json` a vault gets when it has none. */
 const SETTINGS_SEED = mergedSettings(null)!
 const SEED_FILES: Record<string, string> = {
   ...ONCE_FILES,
@@ -135,7 +126,6 @@ interface HookRun {
   code: number | null
 }
 
-/** Bare `node` is broken in this environment — spawn the running interpreter. */
 function runCommand(command: string, stdin: string): Promise<HookRun> {
   return new Promise((resolve, reject) => {
     const child = spawn('bash', ['-c', command], { env: { PATH: process.env.PATH ?? '' } })
@@ -262,13 +252,11 @@ describe('the seed tables', () => {
   })
 
   it('seeds Holi’s whole theme in theme.css and an empty theme.local.css', () => {
-    // Parsed by the reader that reads it for real, not by a second opinion.
     const shared = resolveTheme(SEED_FILES['.holi/settings/theme.css']!, null)
     expect(shared.warnings).toEqual([])
     for (const mode of ['light', 'dark'] as const) {
       expect(Object.keys(shared[mode]).sort(), mode).toEqual([...THEME_TOKENS].sort())
     }
-    // The local file overrides nothing, but names every token it could.
     const local = SEED_FILES['.holi/settings/theme.local.css']!
     expect(resolveTheme(local, null)).toEqual({ dark: {}, light: {}, warnings: [] })
     for (const slug of THEME_TOKENS) expect(local, slug).toContain(`/* --${slug}: ; */`)
@@ -278,35 +266,23 @@ describe('the seed tables', () => {
     const skill = SEED_FILES['.claude/skills/gmail-calendar/SKILL.md']!
     expect(skill).toContain('name: gmail-calendar')
     expect(skill).toContain('holi google')
-    // The two things the agent gets wrong without being told: that a link is a
-    // body markdown link (not frontmatter, not a wiki-link), and that a Gmail
-    // URL must not be hand-assembled.
     expect(skill).toContain('markdown link')
     expect(skill).toContain('rfc822msgid')
-    // The agent's boundary, stated as what is true rather than what used to be.
-    // This has now been wrong twice, in opposite directions, which is why it is
-    // pinned at all: it asserted 'read-only' until the scope became
-    // gmail.modify, and asserted 'no subcommand that writes' until sending added
-    // nine of them. A false invariant in a prompt the agent reasons from is
-    // worse than none, because it reasons *from* it.
     expect(skill).not.toContain('scopes are read-only')
     expect(skill).not.toContain('no subcommand that writes')
     expect(skill).not.toContain('You have no write commands')
 
-    // What is true now: the line is reversibility, drafting is preferred over
-    // sending, and sending prompts the user every time.
     expect(skill).toContain('undo')
     expect(skill).toContain('draft')
     expect(skill).toMatch(/asks? the user every time|every time/)
-    // And the structural bound the agent cannot talk its way around.
     expect(skill).toContain('attendees')
   })
 
   it('seeds the theme skill documenting the colour/chrome vocabulary', () => {
     const skill = SEED_FILES['.claude/skills/theme/SKILL.md']!
     expect(skill).toContain('name: theme')
-    expect(skill).toContain('.holi/settings/theme.css') // the file it authors
-    expect(skill).toContain('primary') // a token from the whitelist
+    expect(skill).toContain('.holi/settings/theme.css')
+    expect(skill).toContain('primary')
   })
 
   it('seeds a pdf-comments skill naming the command and its flag', () => {
@@ -316,9 +292,6 @@ describe('the seed tables', () => {
   })
 
   it('.holi/vault is the durable vault marker, and not a document', () => {
-    // Its EXISTENCE is the signal — `isVaultClone` asks only whether it reads —
-    // so the JSON it used to hold was a shape nothing ever parsed. One line, the
-    // format version, so a future migration has something to branch on.
     expect(SEED_FILES[VAULT_MARKER_FILE]).toBe('1\n')
     expect(VAULT_MARKER_FILE).toBe('.holi/vault')
     expect(VAULT_MARKER_FILE.includes('.json')).toBe(false)
@@ -334,8 +307,6 @@ describe('the seed tables', () => {
       '.claude/hooks/user-prompt-submit.mjs',
       '.claude/hooks/vault-app-check.mjs',
     )
-    // UserPromptSubmit + Stop bracket a turn for git coexistence (hook-server
-    // signal); PreToolUse is the send gate and is unrelated to the bracket.
     expect(Object.keys(settings.hooks).sort()).toEqual([
       'PostToolUse',
       'PreToolUse',
@@ -357,15 +328,6 @@ describe('the seed tables', () => {
     ])
   })
 
-  /**
-   * The gate is the only thing between the agent and a sent email, so its
-   * wiring is pinned rather than assumed.
-   *
-   * `matcher: 'Bash'` with **no `if` condition** is deliberate. An `if` keyed on
-   * one spelling of the command would miss the other two the agent can produce,
-   * and a gate that misses fails OPEN while still reading like protection —
-   * which is exactly what the originally planned `Bash(holi google send:*)` rule did.
-   */
   it('wires the send gate to every Bash call, deciding in the hook rather than in a matcher', () => {
     const settings = JSON.parse(SETTINGS_SEED)
     const gate = gateOf(settings.hooks.PreToolUse)
@@ -376,8 +338,6 @@ describe('the seed tables', () => {
   })
 
   it('the send gate returns ask rather than deny, so the user still decides', () => {
-    // `deny` would take the choice away; `ask` overrides permissions.allow and
-    // a prior "don't ask again", which is the property the wall needs.
     const gate = SEED_FILES['.claude/hooks/google-send-gate.mjs']!
 
     expect(gate).toContain("'ask'")
@@ -405,8 +365,6 @@ describe('ensureSeeded', () => {
   it('seeds every managed file into a fresh working dir', async () => {
     const root = await tempDir()
     const { written } = await ensureSeeded(root)
-    // The .gitignore is written too: it is merged line-wise rather than
-    // created-if-missing.
     expect(written.sort()).toEqual(
       [GITIGNORE, ...Object.keys(SEED_FILES), ...Object.keys(BINARIES)].sort(),
     )
@@ -420,7 +378,6 @@ describe('ensureSeeded', () => {
     const root = await tempDir()
     await ensureSeeded(root)
 
-    // Text: brand.typ + the two branded templates land as their source.
     const brand = await readFile(join(root, '.holi/document-templates/_brand/brand.typ'), 'utf8')
     expect(brand).toContain('with-brand')
     expect(brand).toContain('Raleway')
@@ -428,7 +385,6 @@ describe('ensureSeeded', () => {
       await readFile(join(root, '.holi/document-templates/proposal/template.typ'), 'utf8'),
     ).toContain('render-body')
 
-    // Binaries: the bytes of the source file, and a font is a real TrueType file.
     const font = await readFile(
       join(root, '.holi/document-templates/_brand/fonts/Raleway-regular.ttf'),
     )
@@ -441,9 +397,9 @@ describe('ensureSeeded', () => {
       ),
     )
     expect(font.equals(source)).toBe(true)
-    expect(font.length).toBeGreaterThan(50_000) // a real font, not a stub
+    expect(font.length).toBeGreaterThan(50_000)
     const logo = await readFile(join(root, '.holi/document-templates/_brand/logo.png'))
-    expect(logo.subarray(1, 4).toString('latin1')).toBe('PNG') // PNG magic
+    expect(logo.subarray(1, 4).toString('latin1')).toBe('PNG')
   })
 
   it('adds the scratchpad to an existing vault without replacing an occupied path', async () => {
@@ -483,7 +439,7 @@ describe('ensureSeeded', () => {
     expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toBe('# my rules\n')
 
     const { written: second } = await ensureSeeded(root)
-    expect(second).toEqual([]) // everything is on disk now
+    expect(second).toEqual([])
   })
 
   it('does not seed USER.local.md — it is machine-local', async () => {
@@ -512,10 +468,6 @@ describe('ensureSeeded — the .gitignore', () => {
   })
 
   it('APPENDS to a .gitignore that already exists, keeping what was there', async () => {
-    // The reason .gitignore is not create-if-missing
-    // like the rest. An adopted repo usually already has one, so ours would
-    // never be written — and `commitAll` runs `git add -A`, which means a
-    // `*.local.*` file reaches the shared history on the very first commit.
     const root = await tempDir()
     await writeFile(join(root, '.gitignore'), 'node_modules\ndist\n')
 
@@ -548,7 +500,6 @@ describe('ensureSeeded — the .gitignore', () => {
   })
 
   it('does not join onto a file with no trailing newline', async () => {
-    // `node_modules*.local.*` ignores nothing and looks like it ignores something.
     const root = await tempDir()
     await writeFile(join(root, '.gitignore'), 'node_modules')
 
@@ -559,7 +510,6 @@ describe('ensureSeeded — the .gitignore', () => {
   })
 
   it('keeps a machine-local file out of a commit — the leak this exists to stop', async () => {
-    // The assertion the whole task is for. Everything else here is mechanism.
     const root = await tempDir()
     await exec('git', ['init', '-b', 'main', root])
     await exec('git', ['-C', root, 'config', 'user.email', 'test@holi.invalid'])
@@ -571,9 +521,6 @@ describe('ensureSeeded — the .gitignore', () => {
     await mkdir(join(root, '.holi/settings'), { recursive: true })
     await writeFile(join(root, '.holi/settings/app.local.yaml'), '{"machine":"local"}\n')
     await writeFile(join(root, 'shared.md'), 'this one should travel\n')
-    // A bare USER.md is ordinary content now — the name has no `.local.`, so it
-    // is NOT ignored and MUST travel. This is the honesty guarantee: locality is
-    // legible from the name, never a special case.
     await writeFile(join(root, 'USER.md'), 'a synced-looking name is synced\n')
 
     await exec('git', ['-C', root, 'add', '-A'])
@@ -583,11 +530,11 @@ describe('ensureSeeded — the .gitignore', () => {
 
     expect(committed).toContain('shared.md')
     expect(committed).toContain('AGENTS.md')
-    expect(committed).toContain('USER.md') // no longer special-cased — it travels
-    expect(committed).toContain('.holi/settings/theme.css') // seeded + committed (shared theme)
+    expect(committed).toContain('USER.md')
+    expect(committed).toContain('.holi/settings/theme.css')
     expect(committed).not.toContain('USER.local.md')
     expect(committed).not.toContain('.holi/settings/app.local.yaml')
-    expect(committed).not.toContain('.holi/settings/theme.local.css') // seeded but gitignored
+    expect(committed).not.toContain('.holi/settings/theme.local.css')
   })
 })
 
@@ -614,11 +561,9 @@ describe('hook scripts', () => {
       env: { CLAUDE_PROJECT_DIR: root },
     })
     expect(run.code).toBe(0)
-    // The one piece of state the agent cannot discover itself (features/agent-config.md);
-    // everything else it finds natively, so nothing else is injected.
     expect(run.stdout).toBe('Focused note: `notes/plan.md` (use `Read` to view its contents)')
-    expect(run.stdout).not.toContain('## Memory') // no fill indicators
-    expect(run.stdout).not.toContain('# Related') // no tasks/backrefs
+    expect(run.stdout).not.toContain('## Memory')
+    expect(run.stdout).not.toContain('# Related')
   })
 
   it('user-prompt-submit names the selected lines, never their text', async () => {
@@ -663,7 +608,6 @@ describe('hook scripts', () => {
   it('user-prompt-submit prints nothing when nothing is focused', async () => {
     const root = await tempDir()
     await writeFile(join(root, 'MEMORY.md'), 'Vault uses British English.')
-    // no .holi/state/context.local.json → nothing focused → nothing to inject
 
     const run = await runHook('user-prompt-submit', {
       cwd: root,
@@ -691,7 +635,6 @@ describe('hook scripts', () => {
     await writeFile(join(root, 'mine.md'), 'agent wrote this')
     await writeFile(join(root, 'edited.md'), 'v1')
     const end = await commitAll('turn')
-    // The user's autosaved edit, then work not committed yet.
     await writeFile(join(root, 'edited.md'), 'v2')
     await commitAll('autosave')
     await writeFile(join(root, 'mine.md'), 'user changed it after')
@@ -721,8 +664,6 @@ describe('hook scripts', () => {
       'Changed since your last turn, not by you: `edited.md`, `mine.md`, `new.md`, "odd`name.md" ' +
         `(\`git diff ${end.slice(0, 12)}\` shows how)`,
     )
-    // A turn that ended while another session's was running ends at a tree of
-    // the working tree, uncommitted edits and all: those are its own.
     const index = join(root, '.git/scratch-index')
     await git('read-tree', '--index-output', index, 'HEAD')
     const scratch = { cwd: root, env: { ...process.env, GIT_INDEX_FILE: index } }
@@ -730,8 +671,6 @@ describe('hook scripts', () => {
     const tree = (await promisify(execFile)('git', ['write-tree'], scratch)).stdout.trim()
     await recordEnd(tree)
     expect((await run({ CLAUDE_JOB_DIR: '/jobs/job1' })).stdout).toBe('')
-    // A session with no turn of its own recorded, and one that is not a
-    // background session at all, get nothing.
     expect((await run({ CLAUDE_JOB_DIR: '/jobs/job2' })).stdout).toBe('')
     expect((await run({})).stdout).toBe('')
   })
@@ -753,8 +692,6 @@ describe('hook scripts', () => {
     await git('add', '-A')
     await git('commit', '-qm', 'turn')
     const stale = (await git('rev-parse', 'HEAD')).stdout.trim()
-    // After a resume Holi wrote no newer record, so its last one is stale:
-    // what changed after it would be named again at every turn.
     await writeFile(
       join(root, '.holi/state/turns.local.json'),
       JSON.stringify([{ base: stale, end: stale, at: '2026-09-09T01:00:00Z', sessionId: 'job1' }]),
@@ -766,8 +703,6 @@ describe('hook scripts', () => {
     const prompt = async () =>
       (await runHook('user-prompt-submit', { cwd: root, env, stdin: input })).stdout
 
-    // The agent's own edit, then the turn ends; then another writer's. Holi is
-    // closed (no bridge file), so the Stop saves the tree it took itself.
     await writeFile(join(root, 'mine.md'), 'the agent wrote this')
     expect((await stop()).code).toBe(0)
     await writeFile(join(root, 'shared.md'), 'v2, by a teammate')
@@ -777,21 +712,15 @@ describe('hook scripts', () => {
     expect(line).toBe(
       `Changed since your last turn, not by you: \`shared.md\` (\`git diff ${id}\` shows how)`,
     )
-    // The hint is something git diff takes.
     expect((await git('diff', '--name-only', id!)).stdout).toContain('shared.md')
 
-    // Named once: the next turn ends with it in the tree.
     await writeFile(join(root, 'mine.md'), 'the agent wrote more')
     await stop()
     expect(await prompt()).toBe('')
 
-    // A turn that never reached a Stop (an interrupt fires none) left no tree:
-    // counting from the one before would name that turn's own edits.
     await writeFile(join(root, 'mine.md'), 'written by the interrupted turn')
     expect(await prompt()).toBe('')
 
-    // A Stop that could not take the tree leaves nothing to count from, not
-    // an older tree that would name the agent's own edits.
     await writeFile(join(root, '.holi/state/turn-trees/conv-1.local.json'), '{}\n')
     await writeFile(join(root, 'shared.md'), 'v3')
     expect(await prompt()).toBe('')
@@ -825,7 +754,6 @@ describe('hook scripts', () => {
 
     expect(await prompt()).toContain('`teammate.md`')
 
-    // That turn edits a note and is interrupted, so no Stop fires.
     await writeFile(join(root, 'note.md'), 'written by the interrupted turn')
     expect(await prompt()).toBe('')
   })
@@ -859,8 +787,6 @@ describe('hook scripts', () => {
         join(root, '.holi/state/turns.local.json'),
         JSON.stringify([{ base: end, end, at: '2026-09-09T01:00:00Z', sessionId: 'job1' }]),
       )
-      // Rounded up, this index time reaches the next second, and git trusts the
-      // cached stat of a file edited in the second before it.
       await writeFile(note, 'v2')
       await utimes(note, second + 0.99985, second + 0.99985)
       await utimes(join(root, '.git/index'), second + 0.99975, second + 0.99975)
@@ -901,9 +827,6 @@ describe('hook scripts', () => {
     const stop = () => runHook('turn-signal', { cwd: root, env, stdin: input, args: ['end'] })
     const prompt = async () =>
       (await runHook('user-prompt-submit', { cwd: root, env, stdin: input })).stdout
-    // Holi, open on the vault: at `/turn/end` it takes the settle commit,
-    // whose pre-commit transforms rewrite what the agent wrote (as normalising
-    // markdown would) and regenerate an index, and answers with its tree.
     let settles = true
     const server = createBridgeServer({ log: () => {} })
     registerAgentRoutes(server, {
@@ -927,7 +850,6 @@ describe('hook scripts', () => {
 
       await writeFile(join(root, 'note.md'), 'v2')
       await stop()
-      // Then a pull brings a teammate's change.
       await writeFile(join(root, 'shared.md'), 'v2, by a teammate')
       await git('commit', '-qam', 'pulled')
 
@@ -937,8 +859,6 @@ describe('hook scripts', () => {
         `Changed since your last turn, not by you: \`shared.md\` (\`git diff ${id}\` shows how)`,
       )
 
-      // No settle commit for the turn (another session still working, or
-      // nothing to commit): the Stop's own tree stands.
       settles = false
       await writeFile(join(root, 'note.md'), 'v3')
       await stop()
@@ -964,7 +884,6 @@ describe('hook scripts', () => {
     await git('add', '-A')
     await git('commit', '-qm', 'start')
     const tree = (await git('rev-parse', 'HEAD^{tree}')).stdout.trim()
-    // Where `../x` would land, holding a tree a prompt would take and empty.
     const planted = join(root, '.holi/state/x.local.json')
     await writeFile(planted, JSON.stringify({ tree }))
     const files = async () => (await readdir(root, { recursive: true })).sort()
@@ -1008,11 +927,9 @@ describe('hook scripts', () => {
         })
       ).stdout
 
-    // Outside Holi nothing lists what it holds back, so nothing is left out.
     expect(await run()).toContain('`video.bin`')
     await writeFile(join(root, HELD_BACK_FILE), '{not json')
     expect(await run()).toContain('`video.bin`')
-    // What Holi lists as held back would look changed at every turn.
     await writeHeldBackFile(root, partitionBySize(['video.bin'], () => 2, 1).heldBack)
     expect(await run()).toBe(
       'Changed since your last turn, not by you: `note.md` ' +
@@ -1021,20 +938,6 @@ describe('hook scripts', () => {
   })
 })
 
-/**
- * `.claude/settings.json` is **merged, not skipped** — the gate depends on it.
- *
- * The seed loop is write-if-absent, and every established vault already has a
- * `settings.json`. So the send gate's `PreToolUse` hook would have been written as a
- * *file* and never wired: the hook script present, nothing invoking it, and
- * `send` reaching a real mailbox with no confirmation at all. That is the same
- * shape as the stale Gmail grant — a capability widened in code while the stored
- * artifact still reflects the old one.
- *
- * `.gitignore` already had this problem and already solved it line-wise. This is
- * the same contract, key-wise: add what Holi requires, keep everything the user
- * put there, and return `null` when there is nothing to do.
- */
 describe('mergedSettings', () => {
   const parse = (s: string | null) => JSON.parse(s!) as Record<string, any>
 
@@ -1129,7 +1032,6 @@ describe('mergedSettings', () => {
 
     const after = parse(mergedSettings(before))
 
-    // Untouched
     expect(after.hooks.PostToolUse[0].hooks[0].command).toBe('format')
     expect(after.hooks.UserPromptSubmit[0].hooks[0].command).toBe('mine')
     expect(after.permissions.allow).toEqual([
@@ -1148,7 +1050,6 @@ describe('mergedSettings', () => {
     expect(after.permissions.deny[0]).toBe('Bash(sudo:*)')
     expect(after.skillOverrides.init).toBe('on')
     expect(after.model).toBe('opus')
-    // Added, not replaced
     expect(after.permissions.ask).toContain('Bash(rm:*)')
     expect(after.permissions.ask).toContain('Bash(holi google send:*)')
   })
@@ -1185,9 +1086,6 @@ describe('mergedSettings', () => {
     const twice = mergedSettings(once)
 
     expect(twice).toBeNull()
-    // The memory index guard, then two gate matchers, not two copies: `Bash`
-    // for the CLI and `mcp__…Gmail…` for the claude.ai connector, which a Bash
-    // matcher cannot see. Seeding again adds none of them.
     expect(parse(once).hooks.PreToolUse.map((e: { matcher: string }) => e.matcher)).toEqual([
       'Write|Edit|MultiEdit',
       'Bash',
@@ -1196,16 +1094,11 @@ describe('mergedSettings', () => {
   })
 
   it('opts the vault out of claude.ai cloud connectors', () => {
-    // The agent reached for a claude.ai Gmail connector in preference to
-    // `holi google`, routing around main-as-sole-token-authority, the send gate
-    // and the cache. `true` in any scope wins, so this checked-in file settles it.
     const seeded = mergedSettings(JSON.stringify({ hooks: {}, permissions: {} }))
 
     expect(parse(seeded).disableClaudeAiConnectors).toBe(true)
   })
 
-  // Their file, and unparseable JSON is not something to "fix" by overwriting.
-  // The cost is an ungated vault, which the caller reports rather than hides.
   it('leaves a malformed settings.json alone rather than destroying it', () => {
     expect(mergedSettings('{ not json')).toBeNull()
   })
@@ -1267,7 +1160,6 @@ describe('ensureSeeded — settings.json', () => {
   it('wires the gate into an existing settings.json on an established vault', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-seed-settings-'))
     await mkdir(join(root, '.claude'), { recursive: true })
-    // Exactly what a vault seeded before the send gate looks like.
     await writeFile(
       join(root, '.claude/settings.json'),
       JSON.stringify({
@@ -1282,9 +1174,7 @@ describe('ensureSeeded — settings.json', () => {
     const settings = parseYaml(await readFile(join(root, '.claude/settings.json'), 'utf8'))
     expect(gateOf(settings.hooks.PreToolUse).hooks[0].command).toContain('google-send-gate.mjs')
     expect(written).toContain('.claude/settings.json')
-    // A fragment from a contribution that does not own the file reaches it.
     expect(settings.permissions.allow).toContain('Bash(holi pdf comments:*)')
-    // And the hook it invokes actually landed, or the wiring points at nothing.
     expect(await readFile(join(root, '.claude/hooks/google-send-gate.mjs'), 'utf8')).toBe(
       SEED_FILES['.claude/hooks/google-send-gate.mjs'],
     )
@@ -1293,9 +1183,6 @@ describe('ensureSeeded — settings.json', () => {
 })
 
 describe('the connector opt-out reaches vaults that already exist', () => {
-  // The send gate's own lesson, applied to itself: a seed that only runs at creation is a
-  // migration that never happens. Every vault that exists today already has a
-  // settings.json, so the creation path reaches none of them.
   it('adds the opt-out to an established vault on the merge path', () => {
     const before = JSON.stringify({
       hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [hookEntry('google-send-gate')] }] },
@@ -1308,8 +1195,6 @@ describe('the connector opt-out reaches vaults that already exist', () => {
   })
 
   it('does not argue with a user who deliberately set it false', () => {
-    // Re-asserting it every vault open would be Holi overruling a stated choice
-    // once a session. The vault is theirs.
     const before = JSON.stringify({
       hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [hookEntry('google-send-gate')] }] },
       permissions: {
@@ -1326,8 +1211,6 @@ describe('the connector opt-out reaches vaults that already exist', () => {
       disableClaudeAiConnectors: false,
     })
 
-    // It still merges the vault-app validator in, which this fixture predates —
-    // so assert the stated choice survives rather than that nothing changed.
     const after = JSON.parse(mergedSettings(before)!)
     expect(after.disableClaudeAiConnectors).toBe(false)
     expect(JSON.stringify(after.hooks.PostToolUse)).toContain('vault-app-check')
@@ -1350,7 +1233,6 @@ describe('mergedSettings — the memory index guard', () => {
     const pre = JSON.parse(mergedSettings(before)!).hooks.PreToolUse
     const text = JSON.stringify(pre)
     expect(text).toContain('memory-index-guard')
-    // The gate is not added twice.
     expect(text.match(/google-send-gate/g)).toHaveLength(2)
   })
 
@@ -1362,27 +1244,16 @@ describe('mergedSettings — the memory index guard', () => {
 
 describe('ensureSeeded — the vault-apps skill', () => {
   it('writes the authoring contract into a vault that never had it', async () => {
-    // This is what makes a new skill reach EXISTING vaults with no migration:
-    // ensureSeeded runs on vault open, and create-if-missing means a
-    // brand-new seed file is the only thing it writes on that pass.
     const root = await tempDir()
     const { written } = await ensureSeeded(root)
     expect(written).toContain('.claude/skills/vault-apps/SKILL.md')
     const skill = await readFile(join(root, '.claude/skills/vault-apps/SKILL.md'), 'utf8')
-    // The three facts an app author cannot discover by reading the app's own
-    // code: where it goes, what the bridge offers, and that nothing persists.
     expect(skill).toContain('.app/')
     expect(skill).toContain('holi.docs.list()')
     expect(skill).toContain('holi.docs.read(')
     expect(skill).toContain('holi.tasks.list()')
     expect(skill).toContain('holi.open(')
     expect(skill).toMatch(/localStorage/)
-    // The facts an agent gets WRONG rather than misses, each learned by
-    // reading the skill back as a reader who knows nothing about Holi:
-    // the status union (it guesses `done: true`), and that an open tab does not
-    // pick up an edit.
-    // Matched against whitespace-normalized text: the file is hand-wrapped at
-    // 80 columns, so any phrase long enough to be worth asserting is wrapped.
     const prose = skill.replace(/\s+/g, ' ')
     expect(prose).toContain("'todo' | 'doing' | 'done'")
     expect(prose).toMatch(/reload/i)
@@ -1408,9 +1279,6 @@ describe('the shipped / once split', () => {
   })
 
   it("leaves the files that become the user's in the once class", () => {
-    // `.holi/memory/index.md` is regenerated by the memory-index transform on every
-    // commit that touches a memory, so an update merging a stub into it would
-    // fight that transform.
     for (const rel of ['AGENTS.md', '.holi/memory/index.md', '.holi/settings/theme.css']) {
       expect(ONCE_FILES[rel]).toBeDefined()
       expect(SHIPPED_FILES[rel]).toBeUndefined()
@@ -1451,8 +1319,6 @@ describe('ensureSeeded: skills and hooks only at creation', () => {
   })
 
   it('wires a hook only where its script is', async () => {
-    // A hook a later release adds reaches the vault with `holi skills update`,
-    // and must not be wired on an open before that: it would fail every prompt.
     const root = await tempDir()
     await ensureSeeded(root)
     await rm(join(root, GATE))
@@ -1478,7 +1344,6 @@ describe('updateShipped: what `holi skills update` does', () => {
   const SKILL = '.claude/skills/vault-apps/SKILL.md'
   const shipped = () => SHIPPED_FILES[SKILL]!
 
-  /** A vault seeded with an older version of SKILL: `old` on disk and recorded. */
   async function seededWith(old: string): Promise<string> {
     const root = await tempDir()
     await ensureSeeded(root)
@@ -1487,7 +1352,6 @@ describe('updateShipped: what `holi skills update` does', () => {
     return root
   }
 
-  /** The shipped skill with its first line swapped, and that first line. */
   const olderHead = () => {
     const [, ...rest] = shipped().split('\n')
     return ['# an older first line', ...rest].join('\n')
@@ -1502,7 +1366,6 @@ describe('updateShipped: what `holi skills update` does', () => {
 
   it("merges when both changed it in different places, keeping the vault's", async () => {
     const root = await seededWith(olderHead())
-    // The vault's own section, at the other end of the file from Holi's change.
     await writeFile(join(root, SKILL), `${olderHead()}\n## Ours\n`)
 
     const report = await updateShipped(root)
@@ -1529,7 +1392,6 @@ describe('updateShipped: what `holi skills update` does', () => {
     await writeFile(join(root, SKILL), ['# our first line', ...rest].join('\n'))
     await updateShipped(root)
 
-    // Run again with nothing resolved: still the agent's, never merged away.
     expect((await updateShipped(root)).conflicts).toEqual([SKILL])
   })
 
@@ -1539,7 +1401,6 @@ describe('updateShipped: what `holi skills update` does', () => {
     await writeFile(join(root, SKILL), ['# our first line', ...rest].join('\n'))
     await updateShipped(root)
 
-    // The agent keeps the vault's line, then deletes the staged files.
     const resolved = ['# our first line', ...rest].join('\n')
     await writeFile(join(root, SKILL), resolved)
     await rm(join(root, stagedPath(SKILL, 'shipped')))
@@ -1575,8 +1436,6 @@ describe('updateShipped: what `holi skills update` does', () => {
   })
 
   describe('with no record, the base is the newest shipped version git has', () => {
-    /** A vault whose history holds the older shipped skill, then `commits`
-     *  on top, with no seed record on this machine. */
     async function cloned(...commits: string[]): Promise<string> {
       const root = await tempDir()
       const git = (...args: string[]) =>
@@ -1584,7 +1443,6 @@ describe('updateShipped: what `holi skills update` does', () => {
           cwd: root,
         })
       await git('init', '-q')
-      // Fixture commits must join their maintenance before teardown removes .git.
       await git('config', 'maintenance.autoDetach', 'false')
       await git('config', 'gc.autoDetach', 'false')
       await ensureSeeded(root)
@@ -1625,7 +1483,7 @@ describe('updateShipped: what `holi skills update` does', () => {
     const THEME = '.claude/skills/theme/SKILL.md'
     await rm(join(root, THEME))
     const state = JSON.parse(await readFile(join(root, SEED_STATE_FILE), 'utf8'))
-    delete state.files[THEME] // never seeded here: new in this release
+    delete state.files[THEME]
     await writeFile(join(root, SEED_STATE_FILE), JSON.stringify(state))
 
     const report = await updateShipped(root)
@@ -1638,7 +1496,6 @@ describe('updateShipped: what `holi skills update` does', () => {
     const root = await tempDir()
     await ensureSeededWith(root, SEED_CONTRIBUTIONS, [], '1.0.0')
     expect((await readSeedState(root)).release).toBe('1.0.0')
-    // An open writes no shipped file, nor does an update with nothing to bring.
     await ensureSeededWith(root, SEED_CONTRIBUTIONS, [], '1.1.0')
     await updateWith(root, SEED_CONTRIBUTIONS, { release: '1.1.0' })
     expect((await readSeedState(root)).release).toBe('1.0.0')
@@ -1793,8 +1650,6 @@ describe('updateOnOpen: the update a vault asks for on open', () => {
       ...over,
     })
 
-  /** A vault with one file Holi has a newer version of, and one that differs
-   *  with no base on this machine. */
   async function vault(): Promise<string> {
     const root = await tempDir()
     await ensureSeeded(root)
@@ -1833,7 +1688,6 @@ describe('updateOnOpen: the update a vault asks for on open', () => {
     const root = await vault()
     let pulled!: (ok: boolean) => void
     const running = run(root, { caughtUp: () => new Promise((r) => (pulled = r)) })
-    // The pull brings a teammate's update of this release.
     await writeFile(join(root, SKILL), SHIPPED_FILES[SKILL]!)
     pulled(true)
     expect(await running).toBeNull()
@@ -1842,8 +1696,6 @@ describe('updateOnOpen: the update a vault asks for on open', () => {
 
 describe('the vault-apps skill teaches the loop that now exists', () => {
   const SKILL = SEED_FILES['.claude/skills/vault-apps/SKILL.md']!
-  /** The file is hand-wrapped at 80 columns, so every assertion about a
-   *  sentence has to ignore where the wrap happens to fall. */
   const flat = SKILL.replace(/\s+/g, ' ')
 
   it('names the manifest as required, and as the last file to write', () => {
@@ -1860,45 +1712,27 @@ describe('the vault-apps skill teaches the loop that now exists', () => {
   })
 
   it('no longer claims the agent cannot open the app', () => {
-    // False as of the holi CLI, and a skill that is wrong in the direction of
-    // learned helplessness is worse than one that is merely incomplete.
     expect(flat).not.toMatch(/no way for you to open the app yourself/i)
     expect(flat).not.toMatch(/You cannot open it yourself/i)
     expect(flat).not.toMatch(/Ask the user to open it/i)
   })
 
   it('still teaches the boundaries the validator enforces', () => {
-    // The hook reports these; the skill is where the reason lives. If one drifts
-    // the agent gets a rule with no argument behind it.
     for (const rule of ['localStorage', 'holi.store', 'opaque origin']) {
       expect(flat).toContain(rule)
     }
   })
 })
 
-/**
- * Vault memory — one memory surface, seeded and migrated.
- *
- * The two settings keys are the whole of what item 13 was reaching for, in place
- * of surfacing Claude Code's own memory directory (which lives outside the
- * vault, needs a second tree source and a read/write path outside path-safety
- * containment, and would have left the vault with TWO memory surfaces — the
- * problem item 13 names).
- */
 describe('vault memory', () => {
   const settings = () => JSON.parse(SETTINGS_SEED)
   const parse = (s: string | null) => JSON.parse(s!) as Record<string, any>
 
   it('switches Claude Code’s own auto-memory off, so there is one surface', () => {
-    // Verified live against 2.1.267, not read out of the binary: with this key
-    // in a project .claude/settings.json a session reports no memory directory;
-    // with `{}` it reports `~/.claude/projects/<sanitized-cwd>/memory/`.
     expect(settings().autoMemoryEnabled).toBe(false)
   })
 
   it('wires the session overview to SessionStart', () => {
-    // Not UserPromptSubmit: memory is session state, and 3k characters injected
-    // into every turn is a cost paid over and over.
     expect(settings().hooks.SessionStart[0].hooks[0].command).toContain(
       '.claude/hooks/memory-overview.mjs',
     )
@@ -1907,39 +1741,25 @@ describe('vault memory', () => {
   it('seeds the memory directory in its empty-state form', () => {
     const index = SEED_FILES['.holi/memory/index.md']!
     expect(index).toBe(MEMORY_INDEX_EMPTY)
-    // The header is what stops someone hand-editing a file the next commit will
-    // silently discard their edit from.
     expect(index).toContain('Generated by Holi')
   })
 
   it('no longer seeds MEMORY.md, and does not move one that exists', () => {
-    // Content the user wrote. Relocating it automatically is exactly the
-    // unattended shared-layer edit `not-built.md` rules against.
     expect(SEED_FILES['MEMORY.md']).toBeUndefined()
   })
 
   it('ships a memory skill, because AGENTS.md cannot be corrected', () => {
-    // The reason this is a skill and not more `AGENTS.md` prose: `AGENTS.md` is
-    // a ONCE_FILE, so a vault seeded before the `.local.` convention still tells the agent that
-    // `USER.md` is machine-local — a claim Holi made and then invalidated — and
-    // nothing has ever been able to reach it. A skill can be updated.
     const skill = SEED_FILES['.claude/skills/memory/SKILL.md']!
     expect(SHIPPED_FILES['.claude/skills/memory/SKILL.md']).toBeDefined()
 
     const prose = skill.replace(/\s+/g, ' ')
     expect(prose).toContain('one fact in one file')
-    // The filename is the only thing that decides privacy.
     expect(prose).toMatch(/\.local\.md.*gitignored|gitignored.*\.local\.md/)
-    // The index is generated; an edit to it is discarded silently.
     expect(prose).toMatch(/Do not edit .\.holi\/memory\/index\.md./)
-    // Never migrate someone's MEMORY.md unprompted — that is a shared-layer
-    // auto-edit, which `not-built.md` rules against.
     expect(prose).toMatch(/only when the user asks/)
   })
 
   it('reaches a vault that already exists, both keys and the hook', () => {
-    // The same lesson restated: a seed that only runs at creation is a migration
-    // that never happens, and every vault that exists today has a settings.json.
     const before = JSON.stringify({ hooks: {}, permissions: { ask: [] } })
     const after = parse(mergedSettings(before))
 
@@ -1948,7 +1768,6 @@ describe('vault memory', () => {
   })
 
   it('does not argue with a user who turned auto-memory back on', () => {
-    // Only ever set when absent. `true` here is somebody saying something.
     const before = JSON.stringify({
       hooks: { SessionStart: [{ hooks: [hookEntry('memory-overview')] }] },
       permissions: { ask: [] },
@@ -1956,7 +1775,6 @@ describe('vault memory', () => {
     })
     const after = mergedSettings(before)
 
-    // Something else may still be merged in, so assert the key rather than null.
     expect(parse(after ?? before).autoMemoryEnabled).toBe(true)
   })
 
@@ -1996,7 +1814,6 @@ describe('mergedSettings — background sessions', () => {
   it("reaches every vault at once, and keeps a vault's own", () => {
     const holis = JSON.parse(SETTINGS_SEED).statusLine
     expect(holis.type).toBe('command')
-    // No script to wait for: an existing vault gets it on its next open.
     expect(JSON.parse(mergedSettings('{}', () => false)!).statusLine).toEqual(holis)
     const mine = { type: 'command', command: 'mine.sh' }
     const kept = mergedSettings(JSON.stringify({ statusLine: mine }))

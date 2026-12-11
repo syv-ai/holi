@@ -55,7 +55,8 @@ Routine implementation details do not need an ADR. Keep architecture and feature
 current alongside changes, linking to relevant ADRs rather than duplicating their
 rationale. Those pages describe the current system; ADRs preserve decision history.
 
-Never add comments in code. Put design rationale in ADRs, not code comments.
+Do not add explanatory code comments. Retain functional tooling directives and required
+legal notices. Put design rationale in ADRs, not code comments.
 
 GitHub issues are backlog/history and are non-authoritative unless current code
 and the docs support them.

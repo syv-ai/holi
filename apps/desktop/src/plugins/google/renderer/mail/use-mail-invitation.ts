@@ -15,8 +15,6 @@ export function invitationResponse({ invitation, responseFresh }: InvitationCard
   if (!responseFresh) return { current: null, calendarOnly: null, differingSent: null }
   const { recordedResponseStatus: recorded, responseStatus, sentResponseStatus: sent } = invitation
   const calendarAnswer = recorded !== 'needsAction' && recorded !== 'delegated' ? recorded : null
-  // A verified Calendar answer is evidence about that copy only. It cannot
-  // settle an outstanding write or turn the local receipt into a confirmation.
   const differingSent = calendarAnswer && sent !== calendarAnswer ? sent : null
   return {
     current: invitation.responsePending ? null : differingSent ? calendarAnswer : responseStatus,
@@ -30,7 +28,6 @@ export function invitationResponse({ invitation, responseFresh }: InvitationCard
 type ResponseResult = Awaited<ReturnType<typeof googleCap.respondToMailInvitation>>
 type Receipt = Pick<ResponseResult, 'outcome' | 'answer'>
 
-// A new parent, binding, or material revision cannot inherit a local receipt.
 function cardKey({ bindingRevision, kind, scope, identity }: Invitation): string {
   const { messageId, uid, sequence, recurrenceId, dtstamp, materialKey } = identity
   return JSON.stringify([
@@ -51,7 +48,6 @@ export interface InvitationCardState {
   invitation: Invitation
   error: string | null
   receipt: Receipt | null
-  /** The displayed card has a fresh provider readback, even if its RSVP is pending. */
   responseFresh: boolean
   refreshPending: boolean
 }
@@ -65,8 +61,6 @@ interface InvitationState {
   recoveryReason: string | null
 }
 
-/** One keyed reader opening owns these results. Check the live store as well as
- * its mounted lifetime: React may not yet have committed a vault/account change. */
 export function useMailInvitation({
   remote,
   remoteRevision,
@@ -99,7 +93,6 @@ export function useMailInvitation({
     }
   }, [])
 
-  // Do not readmit an action until its result and disabled state have committed.
   useLayoutEffect(() => {
     currentCards.current = state.cards
     if (state.busy === null) flight.current = null
@@ -119,7 +112,6 @@ export function useMailInvitation({
     (operation: Operation) => {
       const lifetime = owner.current
       if (!ownsReader()) return null
-      // A response can supersede a pending link check, but not another read or write.
       if (flight.current && !(operation === 'responding' && flight.current.operation === 'opening'))
         return null
       const epoch = { operation }
@@ -138,8 +130,6 @@ export function useMailInvitation({
         })
         if (!request()) return
         setState((previous) => {
-          // A read that could not reconstruct any cards is not evidence against
-          // a known receipt. Keep the displayed facts, with actions blocked.
           if (
             invitations.length === 0 &&
             recoveryReason !== null &&
@@ -205,8 +195,6 @@ export function useMailInvitation({
       return
     const request = begin('responding')
     if (request === null) return
-    // The single-card result cannot verify siblings of a series. Retire the
-    // old group now, including any link awaiting actor validation.
     const reconcileGroup = invitation.scope === 'series' && currentCards.current.length > 1
     const updateCard = (
       busy: InvitationState['busy'],
@@ -240,7 +228,6 @@ export function useMailInvitation({
       })
     } catch (error) {
       if (request()) {
-        // A refused response also needs a read before another RSVP for this card.
         updateCard(null, (current) => ({
           ...current,
           error: messageOf(

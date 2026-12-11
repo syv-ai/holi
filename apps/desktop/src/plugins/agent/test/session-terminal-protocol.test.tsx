@@ -46,8 +46,6 @@ vi.mock('@xterm/xterm', async (original) => {
     Terminal: class {
       constructor(options: ConstructorParameters<typeof NativeTerminal>[0]) {
         const term = new NativeTerminal(options)
-        // jsdom has no canvas layout. Only replace the DOM adapter; xterm's
-        // actual parser, options, buffer, writes and onData remain untouched.
         const textarea = document.createElement('textarea')
         Object.defineProperty(term, 'textarea', { get: () => textarea })
         term.open = (mount) => {
@@ -252,8 +250,6 @@ test('provider returns only links intersecting the queried row for xterm link pr
     expect(links.every((link) => link.range.start.y <= y && link.range.end.y >= y)).toBe(true)
     expect(xtermPrune(y, links)).toEqual(links)
   }
-  // xterm's overlap-pruner compares x coordinates on the requested row even
-  // for ranges on other rows; these two full-line ranges collide at row 3.
   expect(xtermPrune(3, [firstRow![1][0]!, secondRow![1][0]!])).toHaveLength(1)
   expect(firstRow![1][0]!.range.start.y).toBe(firstRow![0])
   expect(secondRow![1][0]!.range.start.y).toBe(secondRow![0])

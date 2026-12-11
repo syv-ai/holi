@@ -15,7 +15,6 @@ const redirectSource = new URL(redirectPath, redirectOrigin)
 const cdnPath = `/npm${redirectPath}/+esm`
 const cdnTarget = `${cdnOrigin}${cdnPath}`
 const redirectStatuses = new Set([301, 302, 303, 307, 308])
-// Large enough to span TLS records but below the production 256 KiB cap.
 const streamPath = '/npm/lodash@4.17.21/lodash.min.js'
 const labels = [...fixtureOrigins, 'unexpected', 'unattributed'] as const
 type Destination = (typeof labels)[number]
@@ -83,7 +82,6 @@ function sameIp(left: unknown, right: string | undefined) {
   }
 }
 
-/** Observe only this process's Node transport. The fixture SHA comes from the validated native runner. */
 export function observeMdxNativeNetwork(fixtureSha: string) {
   const fixtureDirectory = 'apps/desktop/scripts/fixtures/mdx-external'
   const fixturePath = `/syv-ai/holi/${fixtureSha}/${fixtureDirectory}`
@@ -125,9 +123,6 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
     [`${frozenRawBase}/cross-origin-leaf.css`, 'cross-origin-leaf-css'],
     [`${frozenRawBase}/tiny.png`, 'nested-image'],
   ])
-  // A CDN request needs a preceding, as-yet-unmatched redirect response from
-  // the exact fixture source. Only the exact expected target earns that credit.
-  // Count matching observations, not logical fetch IDs or raw Location values.
   let observedRedirects = 0
   function routeOf(request: ClientRequest, origin: Destination): Route {
     if (origin === 'unattributed' || origin === 'unexpected') return origin
@@ -184,7 +179,7 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
   }
   function record(kind: Event['kind'], origin: Destination) {
     const seq = ++network.sequence
-    if (seq > eventLimit) return false // Driver requires a complete receipt, never a truncated proof.
+    if (seq > eventLimit) return false
     network.events.push({ seq, origin, kind })
     return true
   }
@@ -193,11 +188,6 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
     return record(kind, origin)
   }
 
-  // Node 24.18's documented diagnostics channels expose HTTP requests/responses,
-  // but no DNS destination and no SNI on the socket-creation channel. Observe
-  // public resolver/TLS calls without replacing the actual transport or answers.
-  // The original aggregate async resource counts remain a tripwire: if an
-  // allocation cannot be tied to a call, it is *unattributed*, not zero.
   let resolving: Destination | undefined
   let connecting: Destination | undefined
   const socketsByAsyncId = new Map<number, Destination>()
@@ -205,15 +195,12 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
     init(id, type, trigger) {
       if (type === 'QUERYWRAP' || type === 'GETADDRINFOREQWRAP') {
         network.dns += 1
-        // The production path uses resolve4/resolve6, not the system lookup.
         const origin = type === 'QUERYWRAP' ? resolving : undefined
         contact('dnsResources', origin ?? 'unattributed')
       }
       const socket = type === 'TCPWRAP' || type === 'TCPCONNECTWRAP' || type === 'TLSWRAP'
       if (socket || type === 'TickObject') {
         const origin = connecting ?? socketsByAsyncId.get(trigger)
-        // Follow the transport's socket/next-tick trigger, not arbitrary promises
-        // that may run unrelated operations later in the same async context.
         if (origin) socketsByAsyncId.set(id, origin)
         if (socket) {
           network.socket += 1
@@ -249,11 +236,7 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
   const originalConnect = tls.connect
   const verifiedSockets = new WeakMap<TLSSocket, Destination>()
   tls.connect = function (this: typeof tls, ...args: unknown[]) {
-    // The HTTPS Agent uses the public options-first form of tls.connect.
-    // Any other form without an observable SNI is counted as unattributed.
     const options = args[0]
-    // Only read the plain options emitted by the Agent; don't invoke accessors
-    // a second time on behalf of the observer.
     const option = (key: string): unknown =>
       options && typeof options === 'object'
         ? Object.getOwnPropertyDescriptor(options, key)?.value
@@ -278,9 +261,6 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
     return socket
   }
 
-  // Separate from passive observation: arm one client-side stream stall for the
-  // revocation race. Pause without consuming the buffered chunk or changing DNS,
-  // the HTTP request, the TLS session, its peer or the production abort signal.
   const streams = new Map<
     Route,
     {
@@ -331,8 +311,6 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
           return
         const resume = socket.resume
         const resumeDescriptor = Object.getOwnPropertyDescriptor(socket, 'resume')
-        // IncomingMessage may try to resume reads as its consumer awaits the
-        // next chunk. Block those resumes on this socket only, until close.
         socket.resume = () => socket
         socket.pause()
         hold.paused = socket.isPaused()
@@ -351,8 +329,6 @@ export function observeMdxNativeNetwork(fixtureSha: string) {
     const origin = destination(request.getHeader('host'))
     let route = routeOf(request, origin)
     if (route !== 'unexpected' && route !== 'unattributed') {
-      // Host alone does not establish identity. Match it to the SNI of the
-      // authorized TLS connection at the actual chosen IP and port.
       const peer = verifiedSockets.get(request.socket as TLSSocket)
       if (!peer) route = 'unattributed'
       else if (peer !== origin) route = 'unexpected'

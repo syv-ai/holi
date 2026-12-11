@@ -18,7 +18,6 @@ function sanitize(text: string, roots: readonly string[]): string {
     .replace(credentialPattern, '[credential]')
 }
 
-/** Format a diagnostic report without exposing known fixture paths or credentials. */
 export function formatDiagnosticReport(
   message: string,
   details: readonly string[],

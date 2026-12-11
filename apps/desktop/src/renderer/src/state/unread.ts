@@ -66,7 +66,6 @@ export const markReadAtom = atom(null, async (get, set, path: string) => {
   }
 })
 
-/** Keeps the current vault's captured unread view fresh without overlapping requests. */
 export function subscribeToUnread(store: ReturnType<typeof createStore>): () => void {
   let requested = false
   let running = false

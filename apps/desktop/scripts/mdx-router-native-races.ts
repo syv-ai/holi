@@ -4,7 +4,6 @@ import { toEnvelope } from '../src/main/trpc-call'
 
 type Routes = ReturnType<ReturnType<typeof createRouter>['createCaller']>
 
-/** Exercise the same router and native compiler used by the visible fixture. */
 export async function exerciseRouterNativeRaces(options: {
   routes: Routes
   remote: string

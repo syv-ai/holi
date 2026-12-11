@@ -1,4 +1,3 @@
-/** The open vault's skills card on the Updates page. */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -14,11 +13,6 @@ import {
 import { SettingsGroup, SettingsFieldRow } from '../settings-kit'
 import { useVaultSettings } from '../use-vault-settings'
 
-/**
- * Where the open vault's skills and hooks stand against this release, what
- * the update on open did, and whether the vault takes them on open
- * (`autoUpdateSkills`, committed, so a team answers it once).
- */
 export function VaultSkillsCard() {
   const status = useAtomValue(openSkillsStatusAtom)
   const notice = useAtomValue(skillsNoticeAtom)

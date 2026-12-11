@@ -15,8 +15,6 @@ import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 
 import { tabSwitch, type TabSwitch, type TabSwitchEvent } from './tab-switch'
 
-/** How the switcher shows one strip entry: its mark and title as the strip
- *  draws them, and what a screen reader says for it. */
 export interface SwitcherRow {
   name: string
   content: ReactNode
@@ -24,8 +22,6 @@ export interface SwitcherRow {
 
 const SwitcherToggle = createContext<{ toggle: () => void; open: boolean } | null>(null)
 
-/** A button inside a `TabSwitcher` that opens its list by a click, pinned,
- *  and closes it again: the strip's tab count. */
 export function TabSwitcherButton({ onClick, ...props }: ComponentProps<typeof Button>) {
   const switcher = useContext(SwitcherToggle)
   return (
@@ -43,20 +39,6 @@ export function TabSwitcherButton({ onClick, ...props }: ComponentProps<typeof B
   )
 }
 
-/**
- * Hold Control and press Tab (docs/features/tabs-panes.md): the first press
- * opens a list of the strip's entries under the strip, most recently used
- * first, with the one used before this selected; each further Tab moves on
- * (Shift+Tab back), letting go of Control opens the selected entry (or
- * pressing a row opens that one), and Escape or a click outside cancels. The
- * mechanics are `tab-switch.ts`; this listens for the keys and draws the
- * list. Focus never leaves where it was, an editor or a terminal included:
- * ⌃Tab is a `capture` row, so the dispatcher takes it before they see it.
- *
- * The strip's tab count opens the same list by a click (`TabSwitcherButton`,
- * anywhere inside): pinned, it stays open when Control is let go,
- * until a row is pressed, Enter opens the one selected, or it is dismissed.
- */
 export function TabSwitcher({
   order,
   active,
@@ -64,21 +46,16 @@ export function TabSwitcher({
   row,
   children,
 }: {
-  /** The strip's entries, most recently used first. */
   order: readonly string[]
   active: string | null
-  /** Select an entry, as a click on its tab does. */
   onSelect: (id: string) => void
   row: (id: string) => SwitcherRow
-  /** The strip, which the list hangs under. */
   children: ReactNode
 }) {
   const [state, setState] = useState<TabSwitch>(null)
   const current = useRef<TabSwitch>(null)
   const select = useRef(onSelect)
   select.current = onSelect
-  /** The entries as they are now, which a release checks the selection
-   *  against. */
   const strip = useRef(order)
   strip.current = order
   const activeRef = useRef(active)
@@ -92,8 +69,6 @@ export function TabSwitcher({
     if (result.select !== undefined) select.current(result.select)
   }).current
 
-  // Control is held when a key ran it; from the shortcuts dialog there is
-  // no key, and the step lands at once.
   useShortcutHandlers({
     'tab.next': (_, key) =>
       send({ kind: 'step', step: 1, held: key?.ctrlKey === true, order, active }),
@@ -108,8 +83,6 @@ export function TabSwitcher({
       if (e.type === 'keyup' && !e.ctrlKey) {
         send({ kind: 'release', order: strip.current })
       } else if (pinned && e.type === 'keydown' && /^(Enter|ArrowDown|ArrowUp)$/.test(e.key)) {
-        // Opened by a click, the list takes the keys a list would: the
-        // arrows move the selection, Enter opens it.
         e.preventDefault()
         e.stopPropagation()
         if (e.key === 'Enter') send({ kind: 'commit', order: strip.current })
@@ -118,14 +91,11 @@ export function TabSwitcher({
           send({ kind: 'step', step, held: true, order: strip.current, active: activeRef.current })
         }
       } else if (e.type === 'keydown' && e.key === 'Escape') {
-        // Never the focused widget's Escape too: a terminal would interrupt
-        // its agent.
         e.preventDefault()
         e.stopPropagation()
         send({ kind: 'cancel' })
       }
     }
-    // A Control let go in another window never comes back as a keyup.
     const onBlur = (): void => send({ kind: 'cancel' })
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('keyup', onKey, true)
@@ -137,7 +107,6 @@ export function TabSwitcher({
     }
   }, [send])
 
-  // A long list keeps the selected row in sight, once cmdk has marked it.
   useEffect(() => {
     if (state === null) return
     const frame = requestAnimationFrame(() =>
@@ -148,7 +117,6 @@ export function TabSwitcher({
     return () => cancelAnimationFrame(frame)
   }, [state])
 
-  /** A `TabSwitcherButton`'s click: open the list pinned, or close it. */
   const toggle = (): void => {
     if (current.current !== null) send({ kind: 'cancel' })
     else send({ kind: 'open', order: strip.current, active: activeRef.current })
@@ -171,15 +139,10 @@ export function TabSwitcher({
         align="center"
         variant="flush"
         size="lg"
-        // A group, not Radix's dialog: it takes no focus, and the shortcut
-        // dispatcher holds every key while a dialog is open, the next Tab
-        // included.
         role="group"
         aria-label="Switch tab"
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
-        // The count that opened it toggles it: a press there is its own,
-        // not a click outside that closes the list for the click to reopen.
         onInteractOutside={(event) => {
           const target = event.target
           if (target instanceof Element && target.closest('[data-tab-switcher-toggle]')) {
@@ -187,8 +150,7 @@ export function TabSwitcher({
           }
         }}
       >
-        {/* The pointer does not move the selection: what is marked is what
-            letting go opens. */}
+        {}
         <Command
           shouldFilter={false}
           disablePointerSelection
@@ -201,8 +163,6 @@ export function TabSwitcher({
                 key={entry.id}
                 value={String(index)}
                 aria-label={entry.name}
-                // On pointerdown, not click: Control is still held, and on a
-                // Mac a Control-click is a secondary click that never clicks.
                 onPointerDown={(event) => {
                   if (event.button !== 0) return
                   event.preventDefault()
@@ -216,7 +176,7 @@ export function TabSwitcher({
           </CommandList>
         </Command>
       </PopoverContent>
-      {/* Mounted always, so the first selection is a change it announces. */}
+      {}
       <span aria-live="polite" className="sr-only">
         {selected?.name ?? ''}
       </span>

@@ -143,7 +143,6 @@ describe('rendered media inspection through the document editor', () => {
       draw.mockImplementationOnce(() => new Promise((_done, fail) => (reject = fail)))
       const e = mount(diagram, false)
       await waitFor(() => expect(draw).toHaveBeenCalledOnce())
-      // Finish editor initialization before measuring the inspection interaction.
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0))
       })
@@ -220,7 +219,6 @@ describe('rendered media inspection through the document editor', () => {
     await waitFor(() => expect(document.querySelector('[data-mermaid-diagram] svg')).toBeTruthy())
     await user.click(screen.getByRole('button', { name: 'Open Mermaid diagram' }))
     const dialog = await screen.findByRole('dialog')
-    // The body's: the header holds the close button's glyph.
     const drawing = dialog.querySelector('[data-slot="dialog-body"] svg')!
     expect(drawing).toBeTruthy()
     expect(drawing.hasAttribute('onload')).toBe(false)
@@ -338,7 +336,6 @@ describe('rendered media inspection through the document editor', () => {
     fireEvent.error(dialog.querySelector('img')!)
     expect(within(dialog).getByRole('status').textContent).toContain("Couldn't load image")
     await user.click(within(dialog).getByRole('button', { name: 'Retry' }))
-    // Reload the failed inline request too, not just the enlarged image.
     expect(screen.getByRole('img', { name: 'Map' })).not.toBe(inline)
     fireEvent.load(dialog.querySelector('img')!)
     expect(within(dialog).queryByLabelText('Loading image')).toBeNull()

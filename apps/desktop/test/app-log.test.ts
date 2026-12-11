@@ -1,8 +1,3 @@
-/**
- * The application log (docs/features/status-bar.md): everything Holi prints,
- * kept raw in a bounded ring for the bottom panel's Logs tab, scrubbed of
- * credentials as it is written.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { captureConsole, createAppLog, rendererLevel } from '../src/main/logs/app-log'
 import { formatAppLogDiagnostic } from '../src/main/logs/diagnostic'
@@ -401,7 +396,6 @@ describe('console capture', () => {
 
   it('does not log what the log itself prints while writing', () => {
     const target = fakeConsole()
-    // A push that prints, as a failing send would: one line, not a loop.
     const log = createAppLog({ onEntry: () => target.warn('push failed') })
     captureConsole(log, target)
     target.info('hello')

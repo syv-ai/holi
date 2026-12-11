@@ -21,8 +21,6 @@ const MODULE_MEDIA_TYPES = new Set([
   'text/ecmascript',
   'application/ecmascript',
 ])
-// Match the whole field, not just its essence: malformed parameters and coalesced
-// Content-Type values must not turn an ambiguous response into module text.
 const MEDIA_TOKEN = String.raw`[!#$%&'*+.^_\x60|~\da-z-]+`
 const MEDIA_QUOTED = String.raw`"(?:[\t\x20-\x21\x23-\x5b\x5d-\x7e\x80-\xff]|\\[\t\x20-\x7e\x80-\xff])*"`
 const CONTENT_TYPE = new RegExp(
@@ -56,13 +54,6 @@ export class MdxExternalDataError extends Error {
   }
 }
 
-/**
- * Fetch UTF-8 module text as inert data. The final response must declare a supported media type.
- * `assertAccess` must check both current ownership and consent for the canonical origin every
- * time it is called. Return false for missing consent (reported with the origin); throw if the
- * caller is no longer current or cannot check access.
- * The deadline covers authorization, DNS, TLS and response streaming across all redirects.
- */
 export async function fetchMdxExternalData(options: {
   url: string
   signal: AbortSignal
@@ -118,7 +109,6 @@ export async function fetchMdxExternalResourceData(options: {
           : resolveMdxExternalResource(result.location, options.kind, target)
     }
   } catch (error) {
-    // Do not propagate URL parse errors, DNS/TLS errors, callback exceptions or abort reasons.
     if (options.signal.aborted) throw new MdxExternalDataError('aborted')
     if (deadline.signal.aborted) throw new MdxExternalDataError('timeout')
     if (error instanceof MdxExternalDataError) throw error
@@ -140,7 +130,6 @@ async function assertAccess(
     allowed = await new Promise<boolean>((resolve, reject) => {
       onAbort = () => reject(signal.reason)
       signal.addEventListener('abort', onAbort, { once: true })
-      // Absorb a late completion if authorization is still in flight at cancellation.
       resolve(check())
     })
   } catch {
@@ -152,15 +141,13 @@ async function assertAccess(
   if (allowed !== true) throw new MdxExternalDataError('consent-needed', origin)
 }
 
-// Reject special-purpose space even where parts of it are designated globally reachable.
-// IPv6 is limited to current global unicast space (IANA special-purpose subnet exceptions below).
 const nonPublic = new BlockList()
 for (const [network, prefix] of [
   ['0.0.0.0', 8],
   ['10.0.0.0', 8],
   ['100.64.0.0', 10],
   ['127.0.0.0', 8],
-  ['168.63.129.16', 32], // Azure platform virtual IP
+  ['168.63.129.16', 32],
   ['169.254.0.0', 16],
   ['172.16.0.0', 12],
   ['192.0.0.0', 24],
@@ -226,9 +213,6 @@ async function resolvePublicAddresses(
 }
 
 function rejectLocalAddresses(answers: string[]): void {
-  // Refresh after DNS and authorization on every hop, immediately before TLS can dial.
-  // A globally routable address can still terminate here. Check every answer by IP bytes,
-  // not interface subnet or text spelling (including mapped IPv4 and IPv6 zone suffixes).
   const local = new BlockList()
   for (const addresses of Object.values(os.networkInterfaces())) {
     for (const { address } of addresses ?? []) {
@@ -248,17 +232,15 @@ async function fetchHop(
   kind: MdxExternalResourceKind,
 ): Promise<{ bytes: Uint8Array } | { location: string }> {
   signal.throwIfAborted()
-  // Exact address matching by bytes, including IPv6 spellings and IPv4-mapped IPv6.
   const pinned = new BlockList()
   pinned.addAddress(address, isIP(address) === 6 ? 'ipv6' : 'ipv4')
-  // Never use the global Agent (which can inherit proxy settings), pool, or resume TLS sessions.
   const agent = new Agent({ keepAlive: false, maxCachedSessions: 0 })
   try {
     const response = await new Promise<IncomingMessage>((resolve, reject) => {
       const req = request({
         agent,
-        hostname: address, // Numeric vetted destination: no second DNS lookup or address fallback.
-        servername: target.hostname, // SNI and standard certificate hostname verification.
+        hostname: address,
+        servername: target.hostname,
         rejectUnauthorized: true,
         port: 443,
         method: 'GET',
@@ -275,13 +257,11 @@ async function fetchHop(
       req.once('error', reject)
       req.once('close', () => reject(new MdxExternalDataError('network')))
       req.once('response', (res) => {
-        // The response may be destroyed by abort while we await access below.
         res.on('error', reject)
         resolve(res)
       })
       req.once('socket', (socket) => {
         socket.once('secureConnect', () => {
-          // No HTTP bytes have been sent yet. Verify the connected peer and current grant.
           const peer = socket.remoteAddress
           const family = peer && isIP(peer)
           if (
@@ -345,7 +325,6 @@ async function fetchHop(
     if (!response.complete) throw new MdxExternalDataError('response')
     return { bytes: Uint8Array.from(Buffer.concat(chunks, size)) }
   } finally {
-    // Do not drain unwanted redirect/error bodies or allow a later hop to reuse this socket.
     agent.destroy()
   }
 }

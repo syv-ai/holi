@@ -9,8 +9,6 @@ export function receiptPid(text: string): number {
 }
 
 export function environmentFrame(options: SpawnOptions, childProcess: boolean): Buffer {
-  // Match Node's inherited enumerable keys. Provider env never runs the
-  // helper and does not appear on disk or in argv.
   const env = options.env ?? process.env
   const vars: string[] = []
   for (const key in env) {
@@ -56,8 +54,6 @@ export function invalidReceipt(line: string): Error {
   return new Error(`Invalid POSIX launch protocol receipt: ${JSON.stringify(line)}`)
 }
 
-/** Bounded report framing and exec receipt decoding, independent of which
- * identities or transitions the lease is allowed to accept. */
 export function leaseReceipts(
   transport: Pick<ReturnType<typeof openLeaseTransport>, 'readReport' | 'readExec' | 'closeExec'>,
 ) {

@@ -1,8 +1,5 @@
-/** A WAV file from float samples: 16-bit PCM, channels interleaved. No DOM. */
-
 const HEADER_BYTES = 44
 
-/** Encodes equally long channels (-1..1, clipped outside) as a 16-bit PCM WAV. */
 export function encodeWav(channels: readonly Float32Array[], sampleRate: number): ArrayBuffer {
   const count = channels.length
   if (count === 0) throw new Error('a WAV needs at least one channel')
@@ -19,13 +16,13 @@ export function encodeWav(channels: readonly Float32Array[], sampleRate: number)
   view.setUint32(4, HEADER_BYTES - 8 + dataBytes, true)
   ascii(8, 'WAVE')
   ascii(12, 'fmt ')
-  view.setUint32(16, 16, true) // fmt chunk size
-  view.setUint16(20, 1, true) // PCM
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
   view.setUint16(22, count, true)
   view.setUint32(24, sampleRate, true)
-  view.setUint32(28, sampleRate * blockAlign, true) // byte rate
+  view.setUint32(28, sampleRate * blockAlign, true)
   view.setUint16(32, blockAlign, true)
-  view.setUint16(34, 16, true) // bits per sample
+  view.setUint16(34, 16, true)
   ascii(36, 'data')
   view.setUint32(40, dataBytes, true)
   const pcm = new Int16Array(buffer, HEADER_BYTES)

@@ -14,14 +14,12 @@ import { Separator } from '@/components/ui/separator'
 import { Toggle } from '@/components/ui/toggle'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
-// Every control carries this, so arrow keys can walk the bar in DOM order.
 const TOOLBAR_ITEM = '[data-toolbar-item]'
 
 function isEnabled(item: HTMLElement) {
   return !item.hasAttribute('disabled') && !item.hasAttribute('data-disabled')
 }
 
-/** Arrows wrap at the ends, as the toolbar pattern expects. */
 function stepFrom(key: string, current: number, last: number) {
   switch (key) {
     case 'ArrowRight':
@@ -37,7 +35,6 @@ function stepFrom(key: string, current: number, last: number) {
   }
 }
 
-/** One tab stop for the whole bar; arrows, Home and End move inside it. */
 export function RichTextToolbar({ className, children, ...props }: ComponentProps<'div'>) {
   const ref = useRef<HTMLDivElement>(null)
   const activeRef = useRef<HTMLElement | null>(null)
@@ -56,8 +53,6 @@ export function RichTextToolbar({ className, children, ...props }: ComponentProp
     }
   }
 
-  // Controls enable and disable with the caret, so the tab stop re-settles
-  // after every render instead of pointing at a disabled button.
   useLayoutEffect(() => {
     rove(activeRef.current)
   })
@@ -114,8 +109,6 @@ export function RichTextToolbarSeparator() {
   return <Separator orientation="vertical" className="h-4 shrink-0 data-vertical:self-center" />
 }
 
-// A pointer press must not pull focus out of the text, or the caret blinks
-// away and the selection the command needs is painted as lost.
 export function keepEditorFocus(event: { preventDefault: () => void }) {
   event.preventDefault()
 }
@@ -125,7 +118,6 @@ interface RichTextToggleProps {
   shortcut?: readonly string[]
   pressed: boolean
   disabled?: boolean
-  /** Commands toggle themselves, so the next pressed state is not needed. */
   onToggle: () => void
   children: ReactNode
 }
@@ -138,7 +130,6 @@ export function RichTextToggle({
   onToggle,
   children,
 }: RichTextToggleProps) {
-  // An icon has no label to pad, so the toggle stays square (size="icon").
   return (
     <Tooltip>
       <TooltipTrigger asChild>

@@ -1,33 +1,14 @@
-/**
- * Recents per vault, kept on this machine.
- *
- * `localStorage` rather than `.holi/settings/app.local.yaml`: that file is a
- * settings document the user or the agent authors, its validator refuses keys
- * Holi has not declared, and every write regenerates the whole file. A list
- * that changes on every tab switch is UI state.
- *
- * Recording is `touchRecentAtom`, which nothing in the shell calls yet.
- */
 import { atom, type Getter } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
 import { prune, touch, type RecentEntry } from '@/lib/recents'
 import { surfacesAtom } from './plugins'
 import { activeRemoteAtom, snapshotAtom } from './vaults'
 
-/** @public exported for its test */
+/** @public */
 export const recentsByVaultAtom = atomWithStorage<Record<string, RecentEntry[]>>('holi:recents', {})
 
 const NONE: RecentEntry[] = []
 
-/**
- * Whether an entry still names something. A tab of a surface that lists its
- * tabs (`Surface.tabs`, an agent's terminals) is live only while it is
- * listed: terminals do not survive a restart. Paths, and the
- * instances of a surface that lists them (a vault app), are judged only once
- * the vault has been scanned: an empty snapshot is a vault that has not
- * loaded yet, not a vault with nothing in it, and pruning against it would
- * wipe every path.
- */
 function isLive(get: Getter): (entry: RecentEntry) => boolean {
   const snapshot = get(snapshotAtom)
   const scanned = snapshot.docs.length + snapshot.files.length > 0
@@ -57,22 +38,16 @@ function isLive(get: Getter): (entry: RecentEntry) => boolean {
   }
 }
 
-/** The active vault's list, most recent first. Empty with no vault. */
 export const recentsAtom = atom<RecentEntry[]>((get) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return NONE
   return get(recentsByVaultAtom)[remote] ?? NONE
 })
 
-/** Record `entry` as the active vault's most recent. Nothing calls it yet:
- *  its one caller went with the old command table (`docs/refactor/findings.md`).
- * @public exported for its test
- */
+/** @public */
 export const touchRecentAtom = atom(null, (get, set, entry: RecentEntry): void => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return
-  // Pruned on every write, so the cap counts what still exists rather than
-  // every session that ever ran and every path since renamed.
   const live = isLive(get)
   set(recentsByVaultAtom, (all) => ({
     ...all,
@@ -80,11 +55,6 @@ export const touchRecentAtom = atom(null, (get, set, entry: RecentEntry): void =
   }))
 })
 
-/**
- * A surface's ids most recently opened first, then the rest in the order
- * given: what a surface's `instances` is, so the app you just used is the one
- * you want again.
- */
 export function byRecency(
   recents: readonly RecentEntry[],
   surface: string,
@@ -97,6 +67,5 @@ export function byRecency(
     }
   })
   const rank = (id: string) => order.get(id) ?? Infinity
-  // The sort is stable, so the unused keep the order given.
   return [...ids].sort((a, b) => rank(a) - rank(b))
 }

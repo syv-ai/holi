@@ -1,8 +1,3 @@
-/**
- * The agenda: Google Calendar, flattened into the shape the panel renders, plus
- * the agent's attendee-free calendar writes at the bottom, and answering an
- * invitation, the one that tells somebody.
- */
 import { fenceUntrusted } from '@holi/shared'
 import type { GoogleApi } from './api'
 import { fetchEventColors } from './event-colors'
@@ -10,71 +5,30 @@ import { conferenceUrlIn } from '../shared/meeting-links'
 
 export const BASE = 'https://www.googleapis.com/calendar/v3'
 
-/** The user's own answer to an invitation. */
 export type RsvpStatus = 'needsAction' | 'tentative' | 'accepted' | 'declined'
 
-/**
- * What kind of block this is.
- *
- * `workingLocation` is deliberately absent: Google writes one of those per
- * working day and they are a setting rather than an event, so they are filtered
- * out entirely.
- */
 type EventKind = 'default' | 'outOfOffice' | 'focusTime' | 'birthday' | 'fromGmail'
 
 export interface CalendarEvent {
   id: string
   title: string
-  /**
-   * ISO 8601. A timed event carries a full instant; an **all-day** event
-   * carries `YYYY-MM-DD` and no timezone, which is why `allDay` exists rather
-   * than being inferred from the string's shape at every call site.
-   */
   start: string
   end: string
   allDay: boolean
   location?: string
-  /**
-   * Google's own permalink for the event: **the link Holi writes into a task
-   * or note**. Taken from the API rather than assembled from the id,
-   * which is not enough to build a working URL.
-   */
   htmlLink: string
-  /** Which calendar it came from; an agenda merges several. */
   calendarId: string
   calendarName: string
-  /**
-   * From a calendar the user owns, rather than one they are subscribed to.
-   *
-   * "I am in this meeting" versus "Jane is busy then". The agent needs the same
-   * distinction, so it travels on the event rather than being recomputed.
-   */
   mine: boolean
-  /** Google's own hex colour for the source calendar, or `null`. */
   color: string | null
-  /** Meet's `hangoutLink`, when the event has one. */
   meetLink?: string
-  /**
-   * The user's own RSVP, or `null` when they are not an attendee at all.
-   *
-   * `needsAction` is the one entry on an agenda that is a *task* rather than a
-   * fact.
-   */
   myResponse: RsvpStatus | null
   kind: EventKind
-  /** `false` when Google says `transparency: 'transparent'`: it is on the
-   *  calendar but does not claim the time. */
   busy: boolean
   description: string | null
-  /** People, not rooms: a booked room is an `attendee` to Google. */
   attendeeCount: number
-  /** The organizer's display name, or their address when Google has none. */
   organizer: string | null
-  /** The organizer's address, or `null`. */
   organizerEmail: string | null
-  /** Meet, Zoom or Teams. `conferenceData`'s video entry point, then
-   *  `hangoutLink` (Meet-only), then a join link recognised in the invite's own
-   *  body. See `conferenceUrlOf` for why the third is needed. */
   conferenceUrl: string | null
   recurring: boolean
   calendarTimeZone?: string
@@ -97,14 +51,9 @@ export interface RawEvent {
   location?: string
   hangoutLink?: string
   description?: string
-  /** `default` | `outOfOffice` | `focusTime` | `birthday` | `fromGmail` |
-   *  `workingLocation`. */
   eventType?: string
-  /** `opaque` (blocks time, the default) | `transparent`. */
   transparency?: string
-  /** An index into the palette `event-colors` fetches, not a colour. */
   colorId?: string
-  /** Present on an instance of a recurring series; it is the series' id. */
   recurringEventId?: string
   organizer?: { displayName?: string; email?: string; self?: boolean }
   iCalUID?: string
@@ -123,8 +72,6 @@ export interface RawEvent {
     responseStatus?: string
     email?: string
     displayName?: string
-    /** A meeting room or piece of equipment. Google lists it as an attendee;
-     *  a human count must not. */
     resource?: boolean
   }[]
 }
@@ -133,41 +80,28 @@ export interface CalendarListEntry {
   kind?: string
   id: string
   summary: string
-  /** The name *the user* gave this calendar. Google Calendar displays it in
-   *  place of `summary`, and people rename a colleague's calendar precisely so
-   *  it stops reading as that colleague's name. */
   summaryOverride?: string
   primary?: boolean
   selected?: boolean
   hidden?: boolean
   deleted?: boolean
-  /** `owner` | `writer` | `reader` | `freeBusyReader`. What separates a calendar
-   *  that is *yours* from one you merely watch. */
   accessRole?: string
-  /** Google's own hex colour for the calendar, e.g. `#039be5`. */
   backgroundColor?: string
   timeZone?: string
   defaultReminders?: CalendarReminder[]
 }
 
-/** A calendar as the picker shows it, and as the agenda decides by. */
 export interface CalendarChoice {
   id: string
   name: string
-  /** Yours, rather than one you are subscribed to. Drives both the default and
-   *  the attribution on every event it produces. */
   mine: boolean
-  /** Google's hex colour, or `null` when the entry carries none. */
   color: string | null
   enabled: boolean
-  /** Google's declared primary calendar, used to resolve the documented `primary` alias. */
   primary: boolean
   timeZone?: string
   defaultReminders?: CalendarReminder[]
 }
 
-/** Per-calendar on/off, as the user has explicitly set it. Absent = the default
- *  rule applies. See `resolveCalendars`. */
 export type CalendarOverrides = Record<string, boolean>
 
 async function listCalendars(api: GoogleApi): Promise<CalendarListEntry[]> {
@@ -181,15 +115,10 @@ async function listCalendars(api: GoogleApi): Promise<CalendarListEntry[]> {
   return items.filter((c) => c.deleted !== true)
 }
 
-/** Yours to answer for, rather than a colleague's you happen to watch. Google
- *  gives write access to shared team calendars too, but `owner` is the line
- *  that matches "my day": a calendar you can edit is not necessarily one whose
- *  events are yours. */
 function isMine(calendar: CalendarListEntry): boolean {
   return calendar.primary === true || calendar.accessRole === 'owner'
 }
 
-/** Mail publications/exports require provider visibility even if enabled in Holi. */
 export function calendarIsEnabledForLegacyMail(
   calendar: CalendarListEntry,
   overrides: CalendarOverrides,
@@ -205,7 +134,6 @@ export function agendaCalendarEnabled(
   calendar: CalendarListEntry,
   overrides: CalendarOverrides,
 ): boolean {
-  // Overrides bind to the declared ID, never the `primary` resource alias.
   return (
     calendar.deleted !== true &&
     calendar.accessRole !== 'freeBusyReader' &&
@@ -213,18 +141,6 @@ export function agendaCalendarEnabled(
   )
 }
 
-/**
- * Every calendar the user could draw from, each with whether it is on.
- *
- * **The default is "calendars you own, and nothing else."** A Workspace account
- * accumulates subscriptions (colleagues, rooms, birthdays) that sit in their own
- * columns in Google Calendar; flattened into one agenda they are noise, so Holi
- * starts from your own and lets you switch a colleague on deliberately.
- *
- * Overrides are stored **per calendar rather than as "the enabled set"**, so a
- * calendar created next month follows the rule instead of arriving silently
- * switched off.
- */
 export async function resolveCalendars(
   api: GoogleApi,
   overrides: CalendarOverrides,
@@ -245,31 +161,17 @@ export async function resolveCalendars(
 }
 
 export interface AgendaWindow {
-  /** ISO instants. The caller owns "today": main never computes it, because
-   *  the machine's local date is the renderer's fact (the daily-notes rule). */
   timeMin: string
   timeMax: string
 }
 
-/**
- * Every event in the window, across the user's selected calendars, in start
- * order.
- *
- * **`singleEvents=true` is load-bearing.** Without it a weekly stand-up comes
- * back once, as a recurrence *rule* with the series' original start date. With
- * it, Google expands the rule into the instances that fall in the window.
- */
 export async function listAgenda(
   api: GoogleApi,
   window: AgendaWindow,
   options: { overrides?: CalendarOverrides } = {},
 ): Promise<CalendarEvent[]> {
-  // Filtered BEFORE fetching, not after: a calendar that is off costs no
-  // request.
   const calendars = (await resolveCalendars(api, options.overrides ?? {})).filter((c) => c.enabled)
 
-  // The palette runs *concurrently with* the events: it cannot fail the agenda
-  // (it returns `{}` instead), and awaiting it first would add its latency.
   const [palette, perCalendar] = await Promise.all([
     fetchEventColors(api),
     Promise.all(
@@ -292,22 +194,14 @@ export async function listAgenda(
     ),
   ])
 
-  // Merged across calendars, so per-calendar ordering is not enough.
   return perCalendar
     .flatMap(({ calendar, raw }) => raw.map((event) => toCalendarEvent(event, calendar, palette)))
     .sort(byStart)
 }
 
-/** Cancelled instances of a recurring series still come back (that is how a
- *  client learns they were cancelled), and an event the user declined is one
- *  they have already said they are not attending. */
 export function isAgendaEventVisible(event: RawEvent): boolean {
   if (event.status === 'cancelled') return false
-  // Google writes a `workingLocation` entry for every working day. It is a
-  // setting rendered as an event, and on a week's agenda it is half the rows.
   if (event.eventType === 'workingLocation') return false
-  // `needsAction` is deliberately kept: an unanswered invitation is what the
-  // agenda wants to surface.
   return event.attendees?.some((a) => a.self === true && a.responseStatus === 'declined') !== true
 }
 
@@ -320,8 +214,6 @@ const EVENT_KINDS: readonly EventKind[] = [
   'fromGmail',
 ]
 
-/** Google's own value, or the safe default, never a string the UI has to
- *  switch on blindly. An unknown `eventType` reads as an ordinary event. */
 function asKind(eventType: string | undefined): EventKind {
   return EVENT_KINDS.find((k) => k === eventType) ?? 'default'
 }
@@ -355,8 +247,6 @@ function toCalendarEvent(
   const organizer = event.organizer?.displayName ?? event.organizer?.email ?? null
   return {
     id: event.id ?? '',
-    // An untitled event is a real thing Google returns; the calendar UI shows
-    // it the same way rather than an empty row.
     title: event.summary?.trim() || '(no title)',
     start: event.start?.dateTime ?? event.start?.date ?? '',
     end: event.end?.dateTime ?? event.end?.date ?? '',
@@ -366,15 +256,12 @@ function toCalendarEvent(
     calendarId: calendar.id,
     calendarName: calendar.name,
     mine: calendar.mine,
-    // A per-event colour is how people mark the one thing that matters in a day
-    // of identical blocks; it wins over the calendar's own.
     color: (event.colorId !== undefined ? palette[event.colorId] : undefined) ?? calendar.color,
     meetLink: event.hangoutLink,
     myResponse: asRsvp(attendees.find((a) => a.self === true)?.responseStatus),
     kind: asKind(event.eventType),
     busy: event.transparency !== 'transparent',
     description: event.description ?? null,
-    // Rooms and equipment are attendees to Google.
     attendeeCount: attendees.filter((a) => a.resource !== true).length,
     organizer,
     organizerEmail: event.organizer?.email ?? null,
@@ -389,14 +276,6 @@ function toCalendarEvent(
   }
 }
 
-/**
- * All-day events sort before timed ones on the same date.
- *
- * An all-day `start` is `YYYY-MM-DD`, which compares *less than* any
- * `YYYY-MM-DDTHH:MM` for the same day under plain string comparison, so the
- * desired order falls out of comparing the raw strings, but only because the
- * dates share a prefix. Anything else needs a real instant.
- */
 function byStart(a: CalendarEvent, b: CalendarEvent): number {
   if (a.allDay !== b.allDay) {
     const sameDay = a.start.slice(0, 10) === b.start.slice(0, 10)
@@ -407,34 +286,12 @@ function byStart(a: CalendarEvent, b: CalendarEvent): number {
   return ta - tb || a.title.localeCompare(b.title)
 }
 
-/**
- * Calendar writes: the agent's time-blocking surface.
- *
- * **Every function here is bounded by one rule: it must not email anyone.**
- * An event carrying attendees sends invitations on create and cancellations on
- * delete, which makes it the calendar's version of `send`. `respondToEvent`,
- * last, is the one exception, and the send gate asks before it runs.
- *
- * The bound is enforced here rather than in `SKILL.md` on purpose: the agent is
- * the thing being bounded, so a rule it can read and reason about is not a
- * bound. `NewEvent` has no `attendees` field at all, which handles creation;
- * `updateEvent` and `deleteEvent` read the event first.
- *
- * Writes target `primary` only. A subscribed calendar is someone else's.
- */
 export const PRIMARY_EVENTS = `${BASE}/calendars/primary/events`
 
-/**
- * `sendUpdates=none` on every write, belt-and-braces with the attendee refusal.
- *
- * The refusal is the real wall; this is the second one, for the case where an
- * event acquires attendees between the read and the write.
- */
 const NO_MAIL = 'sendUpdates=none'
 
 export interface NewEvent {
   title: string
-  /** ISO instant, or `YYYY-MM-DD` when `allDay`. */
   start: string
   end: string
   allDay?: boolean
@@ -447,53 +304,30 @@ export interface EventPatch {
   start?: string
   end?: string
   allDay?: boolean
-  /** Present (including empty) only when the caller intends to change it. */
   description?: string
 }
 
-/**
- * An all-day event uses `date`; a timed one uses `dateTime` **and** a
- * `timeZone`.
- *
- * Sending `dateTime` for an all-day event does not fail. It creates a
- * midnight-to-midnight timed block, which reads correctly in an agenda list and
- * is visibly wrong in a day view.
- */
 function endpoint(value: string, allDay: boolean): Record<string, string> {
   if (allDay) return { date: value }
   return {
     dateTime: value,
-    // The machine's zone. Google requires one alongside `dateTime`, and the
-    // instant is already absolute, so this only decides how it is displayed.
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }
 }
 
-/** The event as Google holds it, for the one field this module asks about. */
 interface RawAttendees {
   attendees?: unknown[]
   summary?: string
 }
 
-/** An event as a refusal names it. The title is the organizer's words, so it
- *  is fenced like everything else `holi google` prints. */
 const eventName = (id: string, summary: string | undefined): string =>
   summary === undefined || summary === ''
     ? `Event ${id}`
     : `Event ${id} (${fenceUntrusted(summary, 'calendar')})`
 
-/**
- * Refuse anything that would put mail in someone's inbox.
- *
- * An empty `attendees` array is *not* attendees: Google returns one on some
- * solo events, and refusing those would leave the agent unable to move its own
- * blocks.
- */
 async function assertNobodyIsInvited(api: GoogleApi, eventId: string): Promise<void> {
   const event = await api.get<RawAttendees>(`${PRIMARY_EVENTS}/${encodeURIComponent(eventId)}`)
   if (Array.isArray(event.attendees) && event.attendees.length > 0) {
-    // Read by the agent, so it says what to do instead rather than only what
-    // went wrong.
     throw new Error(
       `${eventName(eventId, event.summary)} has attendees, so changing it would email them. ` +
         'Holi does not let me do that: ask the user to make this change in Google Calendar.',
@@ -501,8 +335,6 @@ async function assertNobodyIsInvited(api: GoogleApi, eventId: string): Promise<v
   }
 }
 
-/** Create a solo event. `NewEvent` has no `attendees` field: the type is the
- *  first wall, and there is no way to express an invitation here. */
 export async function createEvent(api: GoogleApi, event: NewEvent): Promise<{ id: string | null }> {
   const created = await api.postJson<{ id?: string }>(`${PRIMARY_EVENTS}?${NO_MAIL}`, {
     summary: event.title,
@@ -514,12 +346,6 @@ export async function createEvent(api: GoogleApi, event: NewEvent): Promise<{ id
   return { id: created?.id ?? null }
 }
 
-/**
- * Move or retitle an event. Refuses if anyone is invited.
- *
- * A `PATCH`, so fields the caller did not mention keep their values: an
- * `update` would blank the description of every event the agent moved.
- */
 export async function updateEvent(api: GoogleApi, id: string, patch: EventPatch): Promise<void> {
   await assertNobodyIsInvited(api, id)
   await api.patch(`${PRIMARY_EVENTS}/${encodeURIComponent(id)}?${NO_MAIL}`, {
@@ -530,36 +356,19 @@ export async function updateEvent(api: GoogleApi, id: string, patch: EventPatch)
   })
 }
 
-/** Delete an event. Refuses if anyone is invited: a delete would email them a
- *  cancellation, which is not something the agent may do on its own. */
 export async function deleteEvent(api: GoogleApi, id: string): Promise<void> {
   await assertNobodyIsInvited(api, id)
   await api.del(`${PRIMARY_EVENTS}/${encodeURIComponent(id)}?${NO_MAIL}`)
 }
 
-/** What `holi google respond` answers an invitation with. */
 export type InviteAnswer = 'accepted' | 'declined' | 'tentative'
 
-/** The event as Google holds it, for answering it. */
 interface RawInvite {
   summary?: string
   organizer?: { self?: boolean }
   attendees?: Record<string, unknown>[]
 }
 
-/**
- * Answer an invitation: the one calendar write here that reaches another
- * person, since Google tells the organizer (`sendUpdates=all`). The agent's
- * send gate asks the person before the command runs.
- *
- * Only the person's own attendee entry is sent, with `attendeesOmitted`, which
- * is how Calendar takes "update just my answer": a `PATCH` replaces the whole
- * `attendees` array, and sending everyone else's entries back would rewrite
- * them with whatever this read saw. The entry is copied, so a field Holi does
- * not know about (`additionalGuests`, an old comment kept when no new one is
- * given) survives. Refused when the person is not invited, and when they
- * organise it: an organizer's change to the attendee list mails every guest.
- */
 export async function respondToEvent(
   api: GoogleApi,
   id: string,

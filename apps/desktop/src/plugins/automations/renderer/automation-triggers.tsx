@@ -1,7 +1,3 @@
-/**
- * The automation editor's schedule triggers: each a sentence ("Every weekday
- * at [11:00]"), the time zone and the next run.
- */
 import { Clock, X } from 'lucide-react'
 import {
   CronError,
@@ -22,7 +18,6 @@ import {
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
-/** Every half hour of the day, as MonoCode offers them. */
 const TIMES = Array.from(
   { length: 48 },
   (_, i) => `${pad(Math.floor(i / 2))}:${i % 2 ? '30' : '00'}`,
@@ -32,7 +27,6 @@ const MINUTES = [0, 15, 30, 45]
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-/** `GMT+2`: this machine's offset, which every trigger reads. */
 function gmtLabel(): string {
   const minutes = -new Date().getTimezoneOffset()
   const sign = minutes >= 0 ? '+' : '−'
@@ -49,7 +43,6 @@ const nextFormat = new Intl.DateTimeFormat(undefined, {
   minute: '2-digit',
 })
 
-/** The trigger's cron, or why it does not read. */
 export function cronFor(t: ScheduleTrigger): { cron: string; error?: string } {
   const cron = cronOfTrigger(t)
   try {
@@ -69,7 +62,6 @@ function nextOf(t: ScheduleTrigger): string | null {
   }
 }
 
-/** A small select in a sentence, after MonoCode's pill selects. */
 export function Pill({
   label,
   value,
@@ -105,7 +97,6 @@ export const KINDS: { value: ScheduleTrigger['kind']; label: string }[] = [
   { value: 'custom', label: 'On a cron' },
 ]
 
-/** A trigger of another kind, keeping its time where it has one. */
 export function retype(t: ScheduleTrigger, kind: ScheduleTrigger['kind']): ScheduleTrigger {
   const time = 'time' in t ? t.time : '09:00'
   if (kind === 'hourly') return { kind, minute: 0 }

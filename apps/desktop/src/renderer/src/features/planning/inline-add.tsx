@@ -1,8 +1,3 @@
-/*
- * "Add task" at the foot of a column or a group: a quiet button that becomes
- * a one-line title field. Enter adds and stays open for the next one, the way
- * a list is typed in; Escape, or leaving it empty, closes it.
- */
 import { useRef, useState } from 'react'
 import { PlusIcon } from 'lucide-react'
 
@@ -22,10 +17,8 @@ export function InlineAdd({
   state,
   onStateChange,
 }: {
-  /** What the button and field are called: "Add task to To do". */
   label: string
   onAdd: (title: string) => Promise<void>
-  /** An empty column's add: kanban-board-4's dashed drop-sized button. */
   dashed?: boolean
   focused?: boolean
   state?: InlineAddState
@@ -97,7 +90,6 @@ export function InlineAdd({
       await onAdd(text)
       update({ title: '' })
     } catch {
-      // Keep the draft so the person can retry after a failed add.
     } finally {
       update({ busy: false })
     }

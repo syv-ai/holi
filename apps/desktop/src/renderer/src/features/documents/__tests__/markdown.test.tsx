@@ -62,8 +62,6 @@ describe('markdown round trip', () => {
     })
   }
 
-  // The divider is padded to the column width: a one-time normalisation,
-  // and still the same table.
   it('table', () => {
     expect(roundTrip('| Name | Role |\n| --- | --- |\n| Ada | Lead |').trim()).toBe(
       '| Name | Role |\n| ---- | ---- |\n| Ada  | Lead |',
@@ -114,7 +112,6 @@ describe('markdown round trip', () => {
       let saved = source
       for (let cycle = 0; cycle < 3; cycle++) {
         saved = roundTrip(saved)
-        // Native containers normalize whitespace on otherwise blank lines.
         expect(saved.replace(/^ +$/gm, '')).toContain(definition)
         expect(editor?.state.doc.firstChild?.type.name).toBe('image')
         expect(editor?.state.doc.firstChild?.attrs.src).toBe('../photo.png')

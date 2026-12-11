@@ -4,14 +4,12 @@ import { DropdownMenu } from '@/components/ui/dropdown-menu'
 import { Popover } from '@/components/ui/popover'
 import { PeopleStack } from '@/composites/person-avatar'
 
-/** Whether the retained Planning tab is currently displayed in the workspace. */
 export const PlanningVisibilityContext = createContext(true)
 
 export function usePlanningVisible(): boolean {
   return useContext(PlanningVisibilityContext)
 }
 
-/** Closes a portaled menu while its retained owner is parked. */
 export function PlanningDropdownMenu({
   children,
   onOpenChange,
@@ -36,7 +34,6 @@ export function PlanningDropdownMenu({
   )
 }
 
-/** Closes a portaled picker while preserving its owner's draft state. */
 export function PlanningPopover({
   children,
   open: controlledOpen,
@@ -66,7 +63,6 @@ export function PlanningPopover({
   )
 }
 
-/** People overflow popovers close with their retained Planning owner. */
 export function PlanningPeopleStack(props: ComponentProps<typeof PeopleStack>) {
   const visible = usePlanningVisible()
   return <PeopleStack {...props} visible={visible} />

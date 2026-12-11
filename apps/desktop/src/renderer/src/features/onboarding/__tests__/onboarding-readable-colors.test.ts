@@ -45,7 +45,6 @@ test('readable text has no faded parent in the settled active act', () => {
   expect(rule('.onboarding-ritual .obrit-act-inner')).not.toMatch(/opacity\s*:/)
   expect(rule('.onboarding-ritual .obrit-path')).not.toMatch(/opacity\s*:/)
   expect(rule('.onboarding-ritual .obrit-settings-where')).not.toMatch(/opacity\s*:/)
-  // Progress and transitioning acts intentionally retain their hidden/exiting opacity states.
   expect(rule('.onboarding-ritual .obrit-progress:not([data-shown])')).toMatch(/opacity:\s*0;/)
   expect(rule(".onboarding-ritual .obrit-act[data-state='exiting']")).toMatch(/opacity:\s*0;/)
 })

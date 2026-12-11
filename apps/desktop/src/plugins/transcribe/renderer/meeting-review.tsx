@@ -1,16 +1,3 @@
-/**
- * A meeting that has stopped: where Stop lands, and what a past meeting
- * opens on. Its title (renamed in place, or the meeting deleted, from its
- * menu), date and length with Copy transcript, Export minutes and Open in
- * vault; then the minutes as its topics, each still editable and
- * sendable, with the decisions and open questions above them
- * (`group-sections.tsx`); its Tasks (each sent with its run as it stands, or
- * made and not sent yet, and Custom range); and the whole transcript, under
- * its topics' headings, a speaker's run of lines under their name once,
- * searchable, with misheard words replaced in one go (`transcript-find.tsx`),
- * editable and copied from its own header.
- * The transcript is copied only here, once the meeting is over.
- */
 import type { PickableHoli } from '@holi/shared'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Copy, FileText } from 'lucide-react'
@@ -37,7 +24,6 @@ import { transcriptText } from './transcript-text'
 
 const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-/** How long the meeting ran, from its segments when it has no end. */
 function lengthOf(meeting: MeetingState): string | null {
   const end = meeting.endedAt
   if (end !== undefined) return clock((end - meeting.startedAt) / 1000)
@@ -60,7 +46,6 @@ function Section({
   )
 }
 
-/** The transcript to the clipboard, one `[m:ss] Speaker: text` line each. */
 function CopyTranscript({
   meeting,
   variant = 'secondary',
@@ -101,7 +86,6 @@ function Transcript({ meeting }: { meeting: MeetingState }): React.JSX.Element {
   if (meeting.segments.length === 0) {
     return <p className="type-label">Nothing was transcribed in this meeting.</p>
   }
-  /** One list of lines, a speaker's run under their name once. */
   const list = (label: string, shown: readonly Segment[], split: boolean) => (
     <ol aria-label={label} className="flex flex-col">
       {shown.map((s, k) => (
@@ -129,7 +113,6 @@ function Transcript({ meeting }: { meeting: MeetingState }): React.JSX.Element {
       {lines.length === 0 ? (
         <p className="type-label">No line says “{query.trim()}”.</p>
       ) : q === '' && meeting.topics.length > 0 ? (
-        // Unsearched, the transcript reads under its topics.
         <div className="flex flex-col gap-4">
           {meeting.topics.map((t) => (
             <div key={t.id} className="flex flex-col gap-1">

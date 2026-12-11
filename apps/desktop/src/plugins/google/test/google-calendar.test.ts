@@ -1,11 +1,3 @@
-/**
- * The agenda, over a faked Google.
- *
- * The tests worth having here guard the things that are silently wrong rather
- * than loudly broken: a recurring meeting showing on the day its series began,
- * a declined event on your agenda, and events from calendars the user
- * deliberately unchecked in Google's own UI.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { GoogleApi } from '../main/api'
 import {
@@ -17,10 +9,6 @@ import {
   updateEvent,
 } from '../main/calendar'
 
-/**
- * A fake Google that answers by URL. Each entry may be a single page or a list
- * of pages, so pagination is exercised without a second mechanism.
- */
 function googleApi(routes: Record<string, unknown | unknown[]>) {
   const seen: string[] = []
   const pageCounts: Record<string, number> = {}
@@ -62,14 +50,6 @@ function timed(id: string, summary: string, start: string, extra: Record<string,
   }
 }
 
-/**
- * Which calendars an agenda draws from, and which are someone else's.
- *
- * The problem being solved: a Workspace account is subscribed to colleagues'
- * calendars, rooms and birthdays, and Holi showed every one of them as though
- * they were the user's own day. "What am I doing today" is not answerable from
- * a list that also contains what four other people are doing.
- */
 describe('resolveCalendars', () => {
   const MIXED = {
     [CAL_LIST]: {
@@ -119,8 +99,6 @@ describe('resolveCalendars', () => {
 
     const calendars = await resolveCalendars(api, {})
 
-    // Google's colour, not one Holi invents — the point of colour coding is
-    // that a calendar looks the same here as it does in Google Calendar.
     expect(calendars.find((c) => c.id === 'jane')?.color).toBe('#d50000')
     expect(calendars.find((c) => c.id === 'room3')?.color).toBeNull()
   })
@@ -135,9 +113,6 @@ describe('resolveCalendars', () => {
   })
 
   it('leaves a calendar added later to the default rule, not to a stale list', async () => {
-    // Overrides are stored per calendar rather than as "the enabled set", so a
-    // calendar that appears after the user last touched this still follows the
-    // rule instead of silently arriving switched off.
     const { api } = googleApi(MIXED)
 
     const calendars = await resolveCalendars(api, { jane: true })
@@ -159,8 +134,6 @@ describe('resolveCalendars', () => {
       },
     })
 
-    // Google Calendar shows the override. Showing the owner's name for a
-    // calendar the user deliberately renamed is a small, constant papercut.
     expect((await resolveCalendars(api, {}))[0]!.name).toBe('Jane (design)')
   })
 
@@ -171,7 +144,6 @@ describe('resolveCalendars', () => {
       },
     })
 
-    // It remains selectable in Holi, but being owned does not enable it by default.
     expect(await resolveCalendars(api, {})).toMatchObject([{ id: 'archive', enabled: false }])
   })
 })
@@ -228,8 +200,6 @@ describe('listAgenda', () => {
 
     await listAgenda(api, WINDOW)
 
-    // Without singleEvents the response is the rule, and a weekly stand-up
-    // renders on the day the series began instead of today.
     const eventsCall = seen.find((u) => u.includes('/events'))!
     expect(new URL(eventsCall).searchParams.get('singleEvents')).toBe('true')
     expect(new URL(eventsCall).searchParams.get('orderBy')).toBe('startTime')
@@ -283,7 +253,6 @@ describe('listAgenda', () => {
     const events = await listAgenda(api, WINDOW)
 
     expect(events.map((e) => e.id)).toEqual(['mine'])
-    // Not merely filtered afterwards — her calendar is never fetched at all.
     expect(seen.some((u) => u.includes(encodeURIComponent('jane')))).toBe(false)
   })
 
@@ -318,7 +287,6 @@ describe('listAgenda', () => {
       [eventsUrl('jane')]: { items: [timed('hers', 'Hers', '2026-08-04T10:00:00Z')] },
     })
 
-    // Jane switched on explicitly — the case where telling them apart matters.
     const events = await listAgenda(api, WINDOW, { overrides: { jane: true } })
 
     expect(events.map((e) => [e.title, e.mine, e.calendarName, e.color])).toEqual([
@@ -400,12 +368,6 @@ describe('listAgenda', () => {
     expect((await listAgenda(api, WINDOW))[0]!.title).toBe('(no title)')
   })
 
-  /**
-   * Triage — the fields that separate "a thing I must answer" from "a thing
-   * that is merely on the calendar". Google sends all of them and the agenda
-   * used to throw every one away.
-   */
-
   it('surfaces an invitation the user has not answered', async () => {
     const { api } = googleApi({
       [CAL_LIST]: { items: [{ id: 'primary', summary: 'Me', accessRole: 'owner' }] },
@@ -421,8 +383,6 @@ describe('listAgenda', () => {
       },
     })
 
-    // The single most valuable field here: an unanswered invitation is the one
-    // agenda row that is a task rather than a fact.
     expect((await listAgenda(api, WINDOW))[0]!.myResponse).toBe('needsAction')
   })
 
@@ -432,7 +392,6 @@ describe('listAgenda', () => {
       [eventsUrl('primary')]: { items: [timed('solo', 'Write plan', '2026-08-04T09:00:00Z')] },
     })
 
-    // A solo block is not an unanswered invitation, and must not be badged as one.
     const [event] = await listAgenda(api, WINDOW)
     expect(event!.myResponse).toBeNull()
     expect(event!.attendeeCount).toBe(0)
@@ -449,8 +408,6 @@ describe('listAgenda', () => {
       },
     })
 
-    // Google writes one of these per working day. They are a setting, not an
-    // event, and they double the length of a week's agenda.
     expect((await listAgenda(api, WINDOW)).map((e) => e.id)).toEqual(['real'])
   })
 
@@ -504,8 +461,6 @@ describe('listAgenda', () => {
       },
     })
 
-    // `hangoutLink` is Meet-only; half of a consultancy's calls are not Meet.
-    // The video entry point is the one a "Join" button can use.
     expect((await listAgenda(api, WINDOW))[0]!.conferenceUrl).toBe('https://syv.zoom.us/j/123')
   })
 
@@ -524,17 +479,6 @@ describe('listAgenda', () => {
     expect((await listAgenda(api, WINDOW))[0]!.conferenceUrl).toBe('https://meet.google.com/abc')
   })
 
-  /**
-   * The case that made this fallback necessary: a Teams meeting organised in
-   * Outlook and synced into Google Calendar.
-   *
-   * Google populates `conferenceData` for conferences *it* created (Meet, or an
-   * add-on that writes the field). A Teams invite that arrives over the wire
-   * from Exchange has neither `conferenceData` nor `hangoutLink` — the join link
-   * is in the invite's own body — so the agenda's Join button, which asks only
-   * for `conferenceUrl`, was silently absent from exactly the meetings a Teams
-   * shop has all day.
-   */
   it('finds the join link in the body of a Teams invite Google did not create', async () => {
     const description = [
       '<div>________________________________________________________________________________</div>',
@@ -556,9 +500,6 @@ describe('listAgenda', () => {
       },
     })
 
-    // The meetup-join link, and none of the three other Microsoft URLs in the
-    // same body — which is why this matches on the shape of a join link rather
-    // than taking the first `https://` it finds.
     expect((await listAgenda(api, WINDOW))[0]!.conferenceUrl).toBe(
       'https://teams.microsoft.com/l/meetup-join/19%3ameeting_YjQ%40thread.v2/0' +
         '?context=%7b%22Tid%22%3a%22aaa%22%2c%22Oid%22%3a%22bbb%22%7d',
@@ -590,8 +531,6 @@ describe('listAgenda', () => {
             conferenceData: {
               entryPoints: [{ entryPointType: 'video', uri: 'https://syv.zoom.us/j/999' }],
             },
-            // A stale link left in the body of a rescheduled invite. Google's
-            // own field is the one that gets rewritten; the prose does not.
             description: 'Old room: https://teams.microsoft.com/l/meetup-join/19%3aold/0',
           }),
         ],
@@ -615,8 +554,6 @@ describe('listAgenda', () => {
       },
     })
 
-    // Colour-coding an individual event is how people mark the one that matters
-    // in a day of identical blue blocks; ignoring colorId erases that.
     expect((await listAgenda(api, WINDOW)).map((e) => e.color)).toEqual(['#fbd75b', '#039be5'])
   })
 
@@ -658,8 +595,6 @@ describe('listAgenda', () => {
       },
     })
 
-    // "2 people" for a one-person meeting in a booked room is a lie the count
-    // tells constantly on a Workspace account.
     expect((await listAgenda(api, WINDOW))[0]!.attendeeCount).toBe(1)
   })
 
@@ -689,8 +624,6 @@ describe('listAgenda', () => {
       },
     })
 
-    // Where the dial-in and the agenda live. It is also what makes a task made
-    // from an event useful rather than a bare title.
     expect((await listAgenda(api, WINDOW))[0]!.description).toBe(
       'Dial-in 555-0100, agenda in the deck',
     )
@@ -743,18 +676,7 @@ describe('refusals are classified, not passed through raw', () => {
   })
 })
 
-/**
- * Calendar writes — and the refusal that keeps them inside the undoable
- * tier.
- *
- * An event carrying attendees emails them on create, and emails cancellations
- * on delete. That is `send` wearing a different hat, so it must not arrive on
- * the agent's side of the line by accident. The tests that matter here assert
- * **Holi refused** — the request never reached the fake — rather than that
- * Google returned an error, because Google would happily have done it.
- */
 describe('calendar writes', () => {
-  /** Records every write and answers reads from `event`. */
   function writable(event?: Record<string, unknown>) {
     const writes: { url: string; method: string; body: unknown }[] = []
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
@@ -813,8 +735,6 @@ describe('calendar writes', () => {
   })
 
   it('creates an all-day event with date, not dateTime', async () => {
-    // Sending dateTime for an all-day event silently produces a
-    // midnight-to-midnight timed block: correct in a list, wrong in a day view.
     const { writes, api } = writable()
 
     await createEvent(api, {
@@ -850,7 +770,6 @@ describe('calendar writes', () => {
 
     await expect(deleteEvent(api, 'ev-2')).rejects.toThrow(/attendee/i)
 
-    // The refusal is ours. Google would have sent the cancellations.
     expect(writes).toHaveLength(0)
   })
 
@@ -881,7 +800,6 @@ describe('calendar writes', () => {
 
     expect(writes[0]!.method).toBe('PATCH')
     const body = writes[0]!.body as Record<string, unknown>
-    // A patch that also sent `summary: undefined` would blank the title.
     expect(body.summary).toBeUndefined()
     expect(body).not.toHaveProperty('description')
     expect((body.start as Record<string, string>).dateTime).toBe('2026-08-06T10:00:00Z')
@@ -905,8 +823,6 @@ describe('calendar writes', () => {
   )
 
   it('treats an empty attendees array as no attendees', async () => {
-    // Google returns `attendees: []` on some solo events. Refusing those would
-    // make the agent unable to touch its own blocks.
     const { writes, api } = writable({ id: 'ev-1', summary: 'Deep work', attendees: [] })
 
     await deleteEvent(api, 'ev-1')

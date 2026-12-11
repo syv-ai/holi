@@ -1,9 +1,3 @@
-/**
- * The meeting's Tasks: what people sent from it, or made and have not sent
- * yet, as rows (`task-row.tsx`), oldest first. The scribe's suggestions live in
- * their topics until someone sends one. Custom range makes a task from a
- * stretch of the meeting that is not one topic (`custom-range-dialog.tsx`).
- */
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -13,7 +7,6 @@ import { CustomRangeDialog } from './custom-range-dialog'
 import { TASKS_NAME } from './names'
 import { TaskRow } from './task-row'
 
-/** Custom range, and the dialog it opens. */
 function CustomRangeButton({ meeting }: { meeting: MeetingState }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   return (
@@ -32,7 +25,6 @@ function CustomRangeButton({ meeting }: { meeting: MeetingState }): React.JSX.El
   )
 }
 
-/** The tasks the rail lists: sent, or made and kept, not dismissed. */
 const tasksOf = (meeting: MeetingState): Card[] =>
   meeting.cards
     .filter((c) => c.status === 'building' || c.status === 'accepted')

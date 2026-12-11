@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-/**
- * PR demo videos (AGENTS.md, Demo videos). Run from the repository root:
- *
- *   pnpm demo record [--dir <specs dir>] [--no-build]
- *   pnpm demo frames <video> [--at 1,3,5]
- *   pnpm demo attach <pr> <video> [--caption "…"]
- *
- * `record` builds Holi and records every `*.demo.ts` in the specs folder
- * (default <tmp>/holi-demos) into <dir>/output/<test>/video.webm. `frames`
- * pulls full-size PNGs out of a video, to look at before anyone else does.
- * `attach` posts a video as a comment on one pull request, re-encoded first
- * when it is over GitHub's 10 MB limit.
- *
- * Recording installs Playwright's ffmpeg if needed. Frame extraction and
- * re-encoding require system ffmpeg; attach also needs gh 2.99 or newer.
- */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -24,9 +8,7 @@ import { parseArgs } from 'node:util'
 
 const DESKTOP = resolve(import.meta.dirname, '..', '..')
 const ROOT = resolve(DESKTOP, '..', '..')
-/** GitHub's attachment limit on the Free plan. */
 const ATTACH_LIMIT = 10 * 1024 * 1024
-/** pnpm runs a root script from the root; paths are typed where the person is. */
 const here = (path) => resolve(process.env['INIT_CWD'] ?? process.cwd(), path)
 
 const USAGE = `usage:
@@ -104,7 +86,6 @@ function frames(argv) {
   const video = here(positionals[0])
   if (!existsSync(video)) fail(`No video at ${video}`)
   const length = duration(video)
-  // Without --at, five evenly spaced moments, the ends left out.
   const times = values.at
     ? values.at.split(',').map(Number)
     : [1, 2, 3, 4, 5].map((i) => Number(((length * i) / 6).toFixed(1)))
@@ -149,7 +130,6 @@ function attach(argv) {
     if (!Number.isFinite(seconds) || seconds <= 0) {
       fail(`Could not determine a finite positive duration for ${video}`)
     }
-    // Leave room beneath GitHub's 10 MB limit for container overhead.
     const bitrate = Math.floor((ATTACH_LIMIT * 0.9 * 8) / seconds)
     const status = run('ffmpeg', [
       '-v',

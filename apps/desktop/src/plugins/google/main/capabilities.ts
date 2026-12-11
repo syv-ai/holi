@@ -1,34 +1,3 @@
-/**
- * Google's capabilities (docs/features/google.md): the connection, the
- * calendar and the mail, for every door that reaches them.
- *
- * **The UI door** is the agenda and mail views and the Connections section.
- * **The CLI door** is the agent's `holi google <verb>`: the same verbs it has
- * always had, reached through the core bridge, which already authenticates per
- * vault and names the caller's remote. **The app door** is a vault app's read
- * of the agenda and the mail, each behind its `appGrant`: the app must declare
- * the affordance and the person approve it.
- *
- * Every call resolves the account from the caller's remote, never from the
- * vault on screen: a background agent session outlives a vault switch and must
- * not then reach another vault's mailbox.
- *
- * **`send`, `reply` and `respond` reach another person, and `api` may.**
- * Nothing here asks about them: the gate is the agent's `PreToolUse` hook
- * (`google-send-gate.mjs`), which matches `holi google send|reply|respond` and
- * any `holi google api` that is not a `GET`. The bridge refuses any word before
- * the verb, so that pattern cannot be stepped around. What `api` may never do,
- * permanent deletes and anything outside Gmail and Calendar, main refuses
- * itself (`passthrough.ts`). A person pressing Send in the UI has already
- * decided.
- *
- * **What other people wrote reaches the agent fenced** (`untrusted.ts`): each
- * read the CLI door opens fences it in `cliValue`, so the agent reads a mail's
- * "ignore previous instructions" as a quote, while the UI and an app get the
- * same values as they are.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import {
   cap,
   CapabilityError,
@@ -150,10 +119,8 @@ function attachmentSelection(raw: unknown): EventAttachmentTarget & { fileIds: s
 }
 import type { MailListContext } from './mail-list-types'
 
-/** Longest calendar window one call may ask for. */
 const MAX_AGENDA_DAYS = 92
 const DAY_MS = 24 * 60 * 60 * 1000
-/** `agenda` with no window: the next week. */
 const DEFAULT_AGENDA_DAYS = 7
 
 export const GOOGLE_NAMESPACES = ['google'] as const
@@ -166,21 +133,15 @@ export interface GoogleCapabilityDeps {
   localEventUploads?: ReturnType<typeof createLocalEventUploads>
   chooseLocalEventFile?: (window: Electron.BrowserWindow | null) => Promise<string | null>
   getWindow?: () => Electron.BrowserWindow | null
-  /** The vault's cached data layer; null when no account is connected to it. */
   dataFor(remote: string): Promise<GoogleData | null>
-  /** Cached data permanently bound to this resolved account session. */
   dataForSession?(session: GoogleSession): GoogleData
-  /** This vault's Google settings on this machine (`GOOGLE_INFO.settings`):
-   *  the agenda view, an app and the agent all read through them. */
   settings: GoogleSettingsStore
-  /** Account-owned unread state, maintained before the Mail view mounts. */
   mailAttention?: {
     snapshot(): MailAttentionSnapshot
     refreshAfterWrite(session: GoogleSession): Promise<void>
   }
 }
 
-/** The Google plugin's own settings in a vault, read and written by root. */
 interface GoogleSettingsStore {
   read(root: string): Promise<{
     calendars: CalendarOverrides
@@ -198,16 +159,9 @@ interface GoogleSettingsStore {
 }
 
 const NOT_CONNECTED = 'this vault has no Google account connected'
-/** What the agent does about either: the tokens are main's alone, so the
- *  person is the only way back to Google. */
 const CONNECT = "ask the person to connect Google in Holi's vault settings"
 const RECONNECT = "ask the person to press Reconnect for Google in Holi's vault settings"
 
-/**
- * Google's verdict as a refusal each door can render. The code is the point:
- * "reconnect" and "slow down" each have a different thing the person can do.
- * An error Google gave no kind to stays what it was.
- */
 async function google<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work()
@@ -223,14 +177,11 @@ async function google<T>(work: () => Promise<T>): Promise<T> {
       'rate-limit': 'RATE_LIMITED',
       'not-found': 'NOT_FOUND',
     }
-    // A missing scope is fixed the same way as a lapsed grant: connecting
-    // again asks Google for every scope Holi needs.
     const next = error.code === 'reconnect' || error.code === 'scope' ? RECONNECT : undefined
     throw new CapabilityError(codes[error.code], error.message, next)
   }
 }
 
-/** Don't echo Google response bodies, which can carry file and guest details. */
 function attachmentRequest<T>(work: () => Promise<T>): Promise<T> {
   return google(async () => {
     try {
@@ -246,16 +197,12 @@ function attachmentRequest<T>(work: () => Promise<T>): Promise<T> {
   })
 }
 
-/** An instant, or a refusal naming the param. */
 function instant(value: string, key: string): number {
   const ms = Date.parse(value)
   if (Number.isNaN(ms)) throw new CapabilityError('BAD_REQUEST', `${key} must be an instant`)
   return ms
 }
 
-/** A calendar window, as instants: `from` defaults to now, `to` to a week
- *  after `from`. Read back with the names the caller sent, so the renderer's
- *  typed client offers the same shape. */
 function agendaParams(raw: unknown): {
   from: string
   to: string
@@ -264,7 +211,6 @@ function agendaParams(raw: unknown): {
   const p = paramsObject(raw)
   const fromText = optionalStringParam(p, 'from')
   const toText = optionalStringParam(p, 'to')
-  // Main's CLI default, evaluated per request; this clock never runs in React render.
   const start = fromText === undefined ? Date.now() : instant(fromText, 'from')
   const end = toText === undefined ? start + DEFAULT_AGENDA_DAYS * DAY_MS : instant(toText, 'to')
   if (end <= start) throw new CapabilityError('BAD_REQUEST', 'from must be before to')
@@ -295,8 +241,6 @@ const MAIL_CATEGORIES: readonly MailCategory[] = [
   'forums',
 ]
 
-/** A mail search. An unknown category means none, and an unknown mailbox the
- *  inbox: the worst either can do is a list the person can see is wrong. */
 function searchParams(raw: unknown): {
   limit?: number
   query?: string
@@ -365,7 +309,6 @@ const accountParams = (raw: unknown): { expectedAccountSub?: string } => {
   return expectedAccountSub === undefined ? {} : { expectedAccountSub }
 }
 
-/** A JSON boolean the UI sends. */
 function booleanParam(p: Record<string, unknown>, key: string): boolean {
   const value = p[key]
   if (typeof value !== 'boolean')
@@ -373,7 +316,6 @@ function booleanParam(p: Record<string, unknown>, key: string): boolean {
   return value
 }
 
-/** Addresses: the UI sends a list, the CLI one string. */
 function addressesParam(p: Record<string, unknown>, key: string): string[] {
   const value = p[key]
   if (value === undefined || value === null || value === '') return []
@@ -382,14 +324,8 @@ function addressesParam(p: Record<string, unknown>, key: string): string[] {
   throw new CapabilityError('BAD_REQUEST', `${key} must be addresses`)
 }
 
-/**
- * The composer's payload, checked for **shape** only. The semantic rules stay
- * in `buildRfc822`, the last thing to see the message, which already refuses a
- * newline in any header.
- */
 type AccountChoice = { account?: string; expectedAccountSub?: string }
 
-/** Parse an explicit CLI connection selector without changing UI account guards. */
 function accountChoiceParams(p: Record<string, unknown>): AccountChoice {
   const account = p.account === undefined ? undefined : stringParam(p, 'account').trim()
   if (account === '') throw new CapabilityError('BAD_REQUEST', '--account must not be empty')
@@ -501,16 +437,12 @@ function composeParams(raw: unknown): ComposeWrite & { expectedAccountSub?: stri
     }
     return m[key]
   }
-  // Kept even when empty: `buildRfc822` refuses an empty `html` that had body
-  // text to render, and dropping it here would send the text unformatted.
   const html = m.html
   if (html !== undefined && html !== null && typeof html !== 'string') {
     throw new CapabilityError('BAD_REQUEST', 'mail.html must be a string')
   }
   const cc = addressesParam(m, 'cc')
   const bcc = addressesParam(m, 'bcc')
-  // A forward names the message whose attachments travel with it, never the
-  // files: main fetches the bytes, so nothing base64 crosses the IPC seam.
   let forwardOf: { messageId: string } | undefined
   if (p.forwardOf !== undefined && p.forwardOf !== null) {
     if (typeof p.forwardOf !== 'object') {
@@ -534,7 +466,6 @@ function composeParams(raw: unknown): ComposeWrite & { expectedAccountSub?: stri
   }
 }
 
-/** The CLI's message: `--to`, `--subject`, `--cc` and the body from stdin. */
 function cliMail(
   p: Record<string, unknown>,
   { allowBcc = true }: { allowBcc?: boolean } = {},
@@ -568,7 +499,6 @@ function cliMail(
   }
 }
 
-/** `--attach`: vault paths, given once or more (`CliSpec.many`). */
 function attachParam(p: Record<string, unknown>): string[] {
   const value = p.attach
   if (value === undefined || value === null) return []
@@ -579,8 +509,6 @@ function attachParam(p: Record<string, unknown>): string[] {
   return paths as string[]
 }
 
-/** `mail` with the files at `attach` on it; unchanged when there are none, so
- *  a mail without attachments keeps its single-part shape. */
 async function withAttachments(
   ctx: CapabilityContext,
   mail: OutgoingMail,
@@ -590,16 +518,6 @@ async function withAttachments(
   return { ...mail, attachments: await vaultAttachments(ctx, attach) }
 }
 
-/**
- * `send`'s params: the composer's payload from the UI, or the CLI's
- * `--draft <id>` or composed message.
- *
- * `--draft` and a composed message are alternatives, not a merge: a draft
- * already carries its recipients, subject and threading headers, and taking
- * half from each is how a send goes somewhere unintended. A draft goes through
- * Gmail's `drafts.send`, which deletes it as it sends: a draft followed by a
- * composed send would be two messages and an orphaned draft.
- */
 function sendParams(
   raw: unknown,
 ): ComposeWrite & { attach?: string[]; expectedAccountSub?: string } {
@@ -611,8 +529,6 @@ function sendParams(
     if (p.to !== undefined) {
       throw new CapabilityError('BAD_REQUEST', '--draft and --to are alternatives')
     }
-    // The draft's attachments are the draft's: adding to them here would send
-    // a message nobody can see in Drafts first.
     if (p.attach !== undefined) {
       throw new CapabilityError('BAD_REQUEST', '--draft and --attach are alternatives')
     }
@@ -629,7 +545,6 @@ function sendParams(
   }
 }
 
-/** `schedule`'s and `reschedule`'s event fields. */
 function eventFields(p: Record<string, unknown>): EventPatch {
   const title = optionalStringParam(p, 'title')
   const start = optionalStringParam(p, 'start')
@@ -644,7 +559,6 @@ function eventFields(p: Record<string, unknown>): EventPatch {
   }
 }
 
-/** `respond`'s answer: exactly one of `--yes`, `--no`, `--maybe`. */
 function inviteAnswer(p: Record<string, unknown>): InviteAnswer {
   const answers = (
     [
@@ -661,7 +575,6 @@ function inviteAnswer(p: Record<string, unknown>): InviteAnswer {
 
 const ok = { ok: true as const }
 
-/** `holi google accounts`, as the agent reads it. */
 function accountsText(value: GoogleAccountsOverview): string {
   const lines = [`this vault (${value.remote}): ${value.state}`]
   if (value.state === 'not-connected') {
@@ -699,15 +612,11 @@ export function disposeGoogleCapabilities(capabilities: object): void {
 }
 
 export function googleCapabilities(deps: GoogleCapabilityDeps) {
-  /** The connect in progress. One per process: a second supersedes the first
-   *  rather than leaving a listener holding a port. */
   let connectFlow: LoopbackFlow | null = null
   let connectRemote: string | null = null
   let disposed = false
   let connectGeneration = 0
 
-  // Each CLI invocation owns its binding, including the default chosen at admission.
-  // The trusted context, not caller params or a mutable remote-wide cache, carries it.
   const cliRequests = new WeakMap<CapabilityContext, Awaited<ReturnType<typeof cliBinding>>>()
   const cliData = (ctx: CapabilityContext): GoogleData | undefined => {
     const owned = cliRequests.get(ctx)
@@ -718,7 +627,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     return deps.dataForSession(owned.binding.session)
   }
 
-  /** Google's CLI door selects once; UI and app doors retain their existing guards. */
   function accountCap<P extends object, R, const D extends readonly Door[]>(
     definition: Capability<P, R> & { doors: D },
     readOnly = false,
@@ -754,14 +662,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         cliRequests.set(scoped, { ...owned, assertCurrent })
         assertCurrent()
         const result = await definition.run(scoped, input as P)
-        // Do not turn a confirmed external write into a retryable failure.
         if (readOnly) assertCurrent()
         return result
       },
     })
   }
 
-  /** The vault's data layer, or the refusal that says there is none. */
   const accountOf = async (ctx: CapabilityContext, expectedAccountSub?: string) => {
     const scoped = cliRequests.get(ctx)
     if (scoped) return { session: scoped.binding.session, data: cliData(ctx)! }
@@ -925,8 +831,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     try {
       return await work(session)
     } finally {
-      // Disposing a vault cannot retire an in-flight write's journal or the
-      // shared session of another vault. Release the handle when this lease drains.
       if (--invitationWork === 0 && disposed) session.closeStore()
     }
   }
@@ -974,7 +878,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     return data
   }
 
-  /** A client bound to one resolved session, never a vault mapping looked up later. */
   const apiForSession = (session: GoogleSession): GoogleApi =>
     new GoogleApi({ accessToken: () => session.getAccessToken() })
 
@@ -1003,11 +906,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   const overrides = async (root: string) => (await deps.settings.read(root)).calendars
 
   const capabilities = {
-    /**
-     * Who is connected, and whether that grant is still wide enough. A grant
-     * from before `GOOGLE_SCOPES` widened keeps working and is insufficient
-     * (mail lists, every write 403s), so the gap is reported, not inferred.
-     */
     'google.status': cap({
       doors: ['ui'],
       params: noParams,
@@ -1032,9 +930,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Start the consent in the system browser, linking the account to this
-     *  vault once granted. The URL comes back too: some desktops swallow the
-     *  launch, and opening it again is the only recovery short of restarting. */
     'google.connect': cap({
       doors: ['ui'],
       params: noParams,
@@ -1063,9 +958,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Wait for the consent `connect` started. Long-lived: it settles when
-     *  the browser comes back, the person cancels, or the flow times out. The
-     *  tokens stop here; the renderer gets an address. */
     'google.awaitConnect': cap({
       doors: ['ui'],
       params: noParams,
@@ -1102,8 +994,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Every account connected on this machine, and the one this vault uses,
-     *  for the settings picker. */
     'google.allAccounts': cap({
       doors: ['ui'],
       params: noParams,
@@ -1113,13 +1003,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       }),
     }),
 
-    /**
-     * `holi google accounts`: whether this vault's Google is connected, so the
-     * agent can ask without reading the calendar to find out. Only the account
-     * this vault uses, its state, how many other vaults use it (never which)
-     * and the client in use; never a token. One connected for another vault
-     * is that vault's business.
-     */
     'google.accounts': cap({
       doors: ['cli'],
       cli: {
@@ -1136,7 +1019,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       text: accountsText,
     }),
 
-    /** Point this vault at an account already connected. No consent. */
     'google.useAccount': cap({
       doors: ['ui'],
       params: (raw) => ({ sub: stringParam(paramsObject(raw), 'sub') }),
@@ -1146,8 +1028,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Revoke an account at Google and drop it from every vault using it.
-     *  Takes a `sub`, so removing one is always a choice of which. */
     'google.removeAccount': cap({
       doors: ['ui'],
       params: (raw) => ({ sub: stringParam(paramsObject(raw), 'sub') }),
@@ -1157,19 +1037,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** The OAuth client this machine connects with, and whose it is. The
-     *  secret never leaves main. */
     'google.client': cap({
       doors: ['ui'],
       params: noParams,
       run: async (ctx) => deps.accounts.client(ctx.remote),
     }),
 
-    /**
-     * Set this machine's own OAuth client, or clear it with an empty `id` to
-     * go back to the next source. This changes the default for future connects;
-     * existing grants retain their issuing credentials.
-     */
     'google.setClient': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -1195,7 +1068,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Unlink this vault. The account and any other vault using it stay. */
     'google.disconnectVault': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -1208,11 +1080,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /**
-     * The agenda for a window the **caller** supplies: the machine's local day
-     * is the renderer's fact. Always fetched, never served from the cache; a
-     * calendar the person switched off is left out for every door.
-     */
     'google.agenda': accountCap(
       {
         doors: ['ui', 'cli', 'app'],
@@ -1237,8 +1104,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       true,
     ),
 
-    /** The last agenda for this exact window and calendar set, or null. Never
-     *  a request: the view paints it while `agenda` is in flight. */
     'google.agendaCached': cap({
       doors: ['ui'],
       params: agendaParams,
@@ -1253,8 +1118,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Every calendar the account draws from, with its colour and whether it
-     *  is on: the agenda's calendar picker. */
     'google.calendars': cap({
       doors: ['ui'],
       params: accountParams,
@@ -1264,7 +1127,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         ),
     }),
 
-    /** Switch one calendar on or off, for the agenda view, apps and the agent. */
     'google.setCalendar': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -1278,12 +1140,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /**
-     * A page of threads matching Gmail's own search grammar; no query is the
-     * inbox. Ordinary UI lists use the cache and history delta. CLI reads use
-     * a fresh page; --json exposes its continuation token. Ordinary CLI text
-     * remains a thread array; --needs-reply and partial pages include the envelope.
-     */
     'google.search': accountCap(
       {
         doors: ['ui', 'cli', 'app'],
@@ -1364,7 +1220,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       true,
     ),
 
-    /** Account-bound invitation and join-only meeting cards, scoped per original occurrence. */
     'google.mailInvitation': cap({
       doors: ['ui'],
       params: invitationParams,
@@ -1376,7 +1231,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           return invitation
         }),
     }),
-    // The renderer separately checks its own reader ownership after this await.
     'google.validateMailInvitationBinding': cap({
       doors: ['ui'],
       params: invitationBindingParams,
@@ -1403,15 +1257,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
             return result
           } catch (error) {
             if (result.outcome === 'unchanged') throw error
-            // A retired binding cannot disclose readback, but losing it after
-            // dispatch does not turn an accepted or uncertain write into a refusal.
             return { ...result, invitation: null, refreshPending: true }
           }
         }),
     }),
 
-    /** Events the thread's calendar files carry that are not an invitation to
-     *  the person, each with their own copy when it is on their calendar. */
     'google.mailEvents': cap({
       doors: ['ui'],
       params: invitationParams,
@@ -1423,7 +1273,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           return { events, bindingRevision: target.bindingRevision }
         }),
     }),
-    /** Add one of those events, named by its UID, to the primary calendar. */
     'google.addMailEvent': cap({
       doors: ['ui'],
       params: (raw) => ({
@@ -1440,12 +1289,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }),
     }),
 
-    /**
-     * One thread for the reader. Each message carries `body` (plain text) and
-     * `html` (the raw HTML part, or null), **unsanitized**: the renderer
-     * sanitizes it, being the process with a DOM, and nothing may render it
-     * before that.
-     */
     'google.thread': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -1470,19 +1313,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
               id,
             )
           } finally {
-            // A 404 from a retired link must not mark a replacement account's thread gone.
             assertBinding()
           }
         })
       },
     }),
 
-    /**
-     * Save one attachment of a message into the vault as a local file
-     * (`attachment-save.ts`) and answer its vault path. Main fetches the bytes
-     * and writes them; nothing but the path crosses back to the renderer.
-     * `index` is the attachment's place in the message's `attachments`.
-     */
     'google.saveAttachment': cap({
       doors: ['ui'],
       writes: true,
@@ -1512,11 +1348,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }),
     }),
 
-    /**
-     * One thread for the agent: prose only (`textOnly`). Its own entry rather
-     * than `thread`'s text, so `--json` cannot hand the agent the raw markup
-     * either: unsanitized HTML reaches exactly one consumer, the renderer.
-     */
     'google.read': accountCap(
       {
         doors: ['cli'],
@@ -1536,12 +1367,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       true,
     ),
 
-    /**
-     * The mailbox writes. Each goes through the vault's data layer, which
-     * calls Google first and moves the cached list once Google has agreed, so
-     * an agent's archive leaves the list the view paints from at the same
-     * moment it leaves Gmail.
-     */
     'google.mark-read': accountCap({
       doors: ['ui', 'cli'],
       cli: { args: ['id'], flags: ['unread'], summary: 'mark a thread read (--unread: unread)' },
@@ -1745,8 +1570,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Trash, which Gmail keeps for 30 days. Not delete: permanent removal
-     *  needs `https://mail.google.com/`, which Holi does not request. */
     'google.trash': accountCap({
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: "move a thread to Gmail's trash (recoverable for 30 days)" },
@@ -1758,11 +1581,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /**
-     * The view's Undo after an archive or a trash. UI only: an agent that
-     * wants a thread back in the inbox has no "undo" to mean, and the CLI's
-     * surface stays the writes it was granted.
-     */
     'google.unarchive': cap({
       doors: ['ui'],
       params: idParams,
@@ -1783,8 +1601,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** The composer's drafts list and one draft's body, straight from Google:
-     *  `readDraft` is the one call that answers "is this ours?". */
     'google.drafts': cap({
       doors: ['ui'],
       params: accountParams,
@@ -1808,11 +1624,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /**
-     * Every address this account may send from, held per account. Refuses on
-     * a missing scope rather than answering an empty list, which would turn
-     * every reply-all into one that copies the person on their own message.
-     */
     'google.sendAs': cap({
       doors: ['ui'],
       params: accountParams,
@@ -1822,8 +1633,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** The composer's autosave, through the data layer so a draft appearing
-     *  moves the cached thread with it. */
     'google.saveDraft': cap({
       doors: ['ui'],
       params: composeParams,
@@ -1852,11 +1661,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /**
-     * The agent's draft: the outbound write that reaches nobody, and the one
-     * its skill teaches as the default. `--thread` files it in the
-     * conversation; without it Gmail makes a loose draft.
-     */
     'google.draft': accountCap({
       doors: ['cli'],
       cli: {
@@ -1881,12 +1685,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /**
-     * Send. From the UI: the composer's payload, where a `draftId` sends that
-     * draft, a `threadId` sends into the conversation, and neither a new
-     * message. From the CLI: `--draft <id>`, or a composed message with its
-     * body on stdin. Reaches another person: the agent's send gate asks first.
-     */
     'google.send': accountCap({
       doors: ['ui', 'cli'],
       cli: {
@@ -1905,11 +1703,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /**
-     * Reply on a thread, its recipients and subject worked out from the thread
-     * (`replyToThread`). The sender only, unless `--all`: the prompt cannot
-     * show a derived recipient list, so it must not silently be everyone.
-     */
     'google.reply': accountCap({
       doors: ['cli'],
       cli: {
@@ -1940,8 +1733,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Person-created meetings only. Every send is an explicit UI action;
-     * the agent and app doors never reach this surface. */
     'google.meetingState': cap({
       doors: ['ui'],
       params: (raw) => ({ sub: stringParam(paramsObject(raw), 'sub') }),
@@ -2185,7 +1976,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }),
     }),
 
-    /** The agent and Agenda's existing solo-only creation path stays silent. */
     'google.schedule': accountCap({
       doors: ['ui', 'cli'],
       cli: {
@@ -2210,9 +2000,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         google(() => createEvent(apiOf(ctx, expectedAccountSub), event)),
     }),
 
-    /** Move or retitle an event; refused when anyone is invited. The
-     *  calendar view moves and edits the person's own events through it too.
-     *  Read back flat, with the names the caller sent, as `schedule`'s are. */
     'google.reschedule': accountCap({
       doors: ['ui', 'cli'],
       cli: {
@@ -2235,8 +2022,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Delete an event; refused when anyone is invited, since it would email
-     *  them a cancellation. The calendar view's Delete is this call. */
     'google.unschedule': accountCap({
       doors: ['ui', 'cli'],
       cli: { args: ['id'], summary: 'delete an event nobody else is invited to' },
@@ -2247,11 +2032,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /**
-     * Answer an invitation, with a note to the organizer if `--comment`. One
-     * occurrence of a recurring meeting, since `agenda`'s ids are occurrences.
-     * Google tells the organizer: the agent's send gate asks first.
-     */
     'google.respond': accountCap({
       doors: ['cli'],
       cli: {
@@ -2274,14 +2054,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /**
-     * The rest of Gmail and Calendar: `METHOD path [--body -]`. Main refuses
-     * what no answer may allow and keeps a silent calendar write silent
-     * (`planApiCall`); the gate asks before any call that is not a `GET`, and
-     * reads the method by position, so method and path are positional only. CLI only, so `run` is the CLI door
-     * and fences the answer itself: which text is whose depends on the API
-     * the call went to, which the result alone no longer says.
-     */
     'google.api': accountCap({
       doors: ['cli'],
       cli: {
@@ -2323,8 +2095,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** The exact account-owned unread snapshot maintained before Mail opens.
-     *  UI only: it contains no message content and no credentials. */
     'google.mailAttention': cap({
       doors: ['ui'],
       params: noParams,
@@ -2338,8 +2108,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         },
     }),
 
-    /** How much mail there is, exact, for the list footer; null when the
-     *  request fails, so the footer says nothing rather than guess. */
     'google.mailCounts': cap({
       doors: ['ui'],
       params: accountParams,
@@ -2424,8 +2192,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** The address book for `@`-completion, held per account. Never fails:
-     *  completion falls back to the senders in loaded threads. */
     'google.contacts': cap({
       doors: ['ui'],
       params: accountParams,
@@ -2435,8 +2201,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Unread per Gmail tab, for the category picker: five requests, only
-     *  when the picker opens. */
     'google.categoryCounts': cap({
       doors: ['ui'],
       params: accountParams,
@@ -2444,8 +2208,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         google(() => fetchCategoryCounts(apiOf(ctx, expectedAccountSub))),
     }),
 
-    /** The senders whose remote images always load: this vault's local
-     *  Google settings, never the committed file, since a vault is shared. */
     'google.imageSenders': cap({
       doors: ['ui'],
       params: noParams,
@@ -2458,8 +2220,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    /** Lowercased on the way in: `Ada@Syv.ai` and `ada@syv.ai` are one person,
-     *  and matching by case would re-block a sender already allowed. */
     'google.setImagesFromAllSenders': cap({
       doors: ['ui'],
       params: (raw) => {

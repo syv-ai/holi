@@ -1,11 +1,3 @@
-/**
- * The browser's main side (docs/features/browser.md): its pages, laid over
- * their tabs in Holi's window, the capabilities behind the tab's controls
- * and `holi browser`, and the skill that teaches the agent to use them.
- *
- * Pages live while their vault is open: leaving it, or turning the plugin
- * off, closes them. The machine's logins outlive them (`pages.ts`).
- */
 import type { MainPlugin } from '../../../main/plugin-api'
 import { BROWSER_INFO } from '../info'
 import {
@@ -30,7 +22,6 @@ export const browserMain: MainPlugin = {
   info: BROWSER_INFO,
   seed: browserSeed,
   async activate(ctx) {
-    // A dynamic import keeps Electron out of what the tests load.
     const { createPages } = await import('./pages')
     const pages = createPages({
       window: () => ctx.window(),
@@ -62,8 +53,6 @@ export const browserMain: MainPlugin = {
       ...browserCapabilities(pages),
       ...browserHintCapabilities(pages),
     })
-    // Where each tab is drawn, as the renderer lays it out: every frame it
-    // moves, so a message rather than a capability call.
     const offPlace = ctx.on(
       'place',
       (_remote, payload) => {

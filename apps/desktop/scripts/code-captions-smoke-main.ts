@@ -81,8 +81,6 @@ const imageRequests: { url: string; bytes?: number; status: number }[] = []
 const denied: string[] = []
 const calls: { door: string; name: string }[] = []
 const roots = { app: root, profile: join(root, 'profile'), session: join(root, 'session'), vault }
-// Profile and session paths must be fixed synchronously, before Electron can
-// become ready during any fixture filesystem await.
 for (const dir of [roots.profile, roots.session, join(root, 'app-data')])
   mkdirSync(dir, { recursive: true })
 app.setName('Holi image captions QA 535')
@@ -201,7 +199,6 @@ function createEditorDriver(win: BrowserWindow, cli: string) {
     throw new Error(`Timed out: ${label}; ${await js('return document.body.innerText')}`)
   }
   async function capture(name: string) {
-    // Chromium suspends animation frames for an occluded fixture window.
     app.focus({ steal: true })
     win.show()
     win.focus()
@@ -412,10 +409,6 @@ function createEditorDriver(win: BrowserWindow, cli: string) {
     const destination = await js<{ x: number; y: number }>(
       `const r=document.querySelector('[data-pane="primary"] [role="textbox"] > p:last-of-type').getBoundingClientRect();return {x:r.right-4,y:r.bottom-1}`,
     )
-    // Observe the real DOM payload after ProseMirror's dragstart handler.
-    // Replaying Input.dragIntercepted through dispatchDragEvent crashes Electron
-    // 43's renderer intermittently on macOS. Native mouse events complete the
-    // actual production drag/drop/dragend lifecycle without that CDP replay.
     await js(`
       window.captionNativeDrag = { items: [], events: [] };
       window.captionDragObserver = (event) => {
@@ -600,8 +593,6 @@ function createEditorDriver(win: BrowserWindow, cli: string) {
   }
 }
 
-/** Stream compositor frames instead of issuing capturePage calls during native
- * gestures. An in-flight capture can otherwise hold CDP's drag mouse-up. */
 async function recordInteraction(win: BrowserWindow) {
   await mkdir(join(evidence, 'frames'), { recursive: true })
   let latest: Buffer | undefined
@@ -1544,8 +1535,6 @@ async function verifyImageTransfers(
   assert((await readFile(note, 'utf8')).includes('![[assets/smoke.png]]'))
   mark('native-wiki-image-chip-keeps-existing-node-and-source-through-unrelated-save')
 
-  // Edge cases use the same production views and the real OS clipboard.
-  // No clipboard writes occur between source Copy/Cut and destination Paste.
   const frame = (body: string, caption = imageCaption) =>
     `<!-- holi:figure -->\n\n${body}\n\n<!-- holi:caption -->\n\n${caption}\n\n<!-- /holi:figure -->`
   const collectImageAttrs = (state: { json: { content: Array<any> } }) => {
@@ -1791,8 +1780,6 @@ async function verifyImageTransfers(
     mark(`native-${transfer.name}-copy-paste-save-reopen-real-typst-pdf`)
   }
 
-  // Untrusted provenance must not abort the real native HTML paste. Keep the
-  // visible local asset valid so the check proves fallback, not just no throw.
   for (const source of ['bad%', 'bad%2', 'bad%GG', 'bad%C3%28']) {
     await js('await window.captionFixture.flush(); return true')
     await writeFile(join(vault, 'notes/Malformed-paste.md'), '')
@@ -1883,7 +1870,6 @@ async function run() {
     encryptString: (s) => Buffer.from(s),
     decryptString: (b) => b.toString(),
   })
-  // The identity provider is fixture input; comment creation/storage stay real.
   await tokenStore.write({
     token: 'native-caption-fixture-not-a-real-token',
     accountId: 705,
@@ -1989,9 +1975,7 @@ async function run() {
     try {
       const decoded = decodeURIComponent(imageUrl.pathname).replace(/^\//, '')
       if (imageUrl.hostname === 'vault' && fixtureImagePaths.has(decoded)) imagePath = decoded
-    } catch {
-      // Malformed URL escapes are not fixture assets.
-    }
+    } catch {}
     assert(
       imagePath && fixtureImageUrls.has(request.url),
       `unexpected fixture image: ${request.url}`,
@@ -2139,7 +2123,6 @@ async function run() {
       assert.deepEqual(await js('return window.captionFixture.errors'), [])
       assert.deepEqual(rendererErrors, [])
       ok = true
-      // Return through the same recording, receipt, window and bridge teardown.
       return
     }
     await js(`window.captionFixture.select('codeBlock'); return true`)
@@ -2768,8 +2751,6 @@ async function run() {
     mark('native-image-double-click-opens-loaded-lightbox')
     press('Escape')
     await wait(`!document.querySelector('[role="dialog"]')`, 'close image double-click lightbox')
-    // Page.captureScreenshot and a native macOS drag cannot overlap: the
-    // compositor can hold both CDP commands until the drag's mouse-up.
     await recording.pause()
     try {
       await dragImageDirect()

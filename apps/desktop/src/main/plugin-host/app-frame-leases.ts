@@ -4,7 +4,6 @@ import type { AppFrameLease, AppFrameLeases } from '../plugin-api'
 
 const MAX_LEASES = 256
 
-/** Main-process authority for one presented app document and its resources. */
 export function createAppFrameLeases(): AppFrameLeases {
   const entries = new Map<string, AppFrameLease>()
   const revocationListeners = new Set<(token: string) => void>()
@@ -55,9 +54,7 @@ export function createAppFrameLeases(): AppFrameLeases {
         if (nativeFrame === null || nativeFrameAlive === null) return true
         try {
           if (nativeFrameAlive()) return true
-        } catch {
-          // A disposed native handle is no longer authority.
-        }
+        } catch {}
         revoke(lease)
         return false
       }

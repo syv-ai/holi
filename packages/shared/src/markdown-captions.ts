@@ -1,12 +1,6 @@
-/**
- * Portable framing for an optional Markdown element caption. The reader only
- * owns the envelope: callers decide which body Markdown is a supported element
- * and which inline Markdown is an editable caption.
- */
 import { fencedBlocks } from './fences'
 
 export interface CaptionRange {
-  /** Exact JavaScript string offsets; end is exclusive. */
   from: number
   to: number
 }
@@ -17,7 +11,6 @@ export interface MarkdownCaptionEnvelope {
   caption: CaptionRange
 }
 
-/** A caption envelope whose body is exactly one supported fenced code block. */
 export interface MarkdownCodeCaption {
   envelope: CaptionRange
   body: CaptionRange
@@ -25,17 +18,10 @@ export interface MarkdownCodeCaption {
   language: string
 }
 
-/**
- * Select only envelopes that can be rendered as one code element and one inline
- * paragraph. Unsupported structures remain opaque source text for their caller.
- */
 export function readMarkdownCodeCaptions(text: string): MarkdownCodeCaption[] {
   return readMarkdownCaptionEnvelopes(text).flatMap((frame) => {
     const body = text.slice(frame.body.from, frame.body.to)
     const [block] = fencedBlocks(body)
-    // The element is exactly one fence, not an opening and closing fence
-    // surrounding arbitrary prose or additional blocks. `fencedBlocks` owns
-    // CommonMark's fence and indentation semantics.
     if (!block || block.from !== 0 || block.to !== body.length) return []
     const caption = text.slice(frame.caption.from, frame.caption.to)
     if (!isPortableInlineCaption(caption)) return []
@@ -43,19 +29,14 @@ export function readMarkdownCodeCaptions(text: string): MarkdownCodeCaption[] {
   })
 }
 
-/** Only accept one paragraph of portable inline Markdown, never raw HTML. */
 export function isPortableInlineCaption(caption: string): boolean {
   if (!caption.trim() || /[\r\n\u2028\u2029]/.test(caption)) return false
   if (/^[ \t]/.test(caption) && !/^(?:&#32;|&#9;)+/.test(caption)) return false
-  // Reference definitions and reference links depend on document-wide definitions;
-  // extracting them would change their meaning in the surrounding document.
   const plain = caption.replace(/(?<!`)(`+)(.*?)\1(?!`)/g, '').replace(/\\([\\[\\]<>!])/g, '')
   if (/!\s*\[/.test(plain)) return false
   if (/^ {0,3}\[[^\]]+\]:/.test(plain)) return false
   if (/\[[^\]]+\](?:\[[^\]]*\])?(?!\s*\()/.test(plain)) return false
-  // Reject angle brackets only when they are not protected by inline code.
   if (/[<>]/.test(plain)) return false
-  // CommonMark block openers, including empty headings and thematic breaks.
   if (
     /^ {0,3}(?:#{1,6}(?:\s|$)|>|(?:[-*_][ \t]*){3,}[ \t]*$|(?:[-*+]|\d+[.)])(?:[ \t]+|$)|(?:`{3,}|~{3,}))/i.test(
       caption.replace(/(?<!`)(`+)(.*?)\1(?!`)/g, 'inline'),
@@ -240,14 +221,6 @@ function tagLine(
   return { name, startsTag, complete: cursor < line.length, afterName: nameStart + name.length }
 }
 
-/**
- * Find unambiguous, standalone top-level envelopes. Invalid candidates are
- * skipped rather than claiming later text; scanning resumes at the next line.
- * Body/caption ranges exclude the required blank-line separators and marker
- * lines. Fences, frontmatter, raw HTML, indented code and list/quote lines are
- * opaque. This deliberately conservative lexical protection is not a Markdown
- * parser; unsupported nested constructs remain ordinary source.
- */
 export function readMarkdownCaptionEnvelopes(text: string): MarkdownCaptionEnvelope[] {
   const lines = linesOf(text)
   const ignored = protectedLines(lines)
@@ -323,7 +296,6 @@ export function readMarkdownCaptionEnvelopes(text: string): MarkdownCaptionEnvel
   return result
 }
 
-/** Serialize one opaque body and one inline caption using canonical framing. */
 export function writeMarkdownCaptionEnvelope(body: string, caption: string): string {
   if (/^(?: {4}| {0,3}\t)/.test(caption))
     throw new Error('caption must be one inline Markdown paragraph')
@@ -340,8 +312,6 @@ export function writeMarkdownCaptionEnvelope(body: string, caption: string): str
   ) {
     throw new Error('caption envelope content must not have framing or multiline whitespace')
   }
-  // Canonical output uses LF. CRLF input remains readable, but the writer does
-  // not normalize body text because its source range must preserve exact input.
   if (body.includes('\r') || portableCaption.includes('\r'))
     throw new Error('caption envelope content must use LF line endings')
   if (

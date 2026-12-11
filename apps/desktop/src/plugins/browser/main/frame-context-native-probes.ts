@@ -24,7 +24,6 @@ type PendingProbe = {
 
 const sessionKey = (sessionId?: string) => sessionId ?? ''
 
-/** Correlates host-random default-world probes with their exact native CDP pause. */
 export function createFrameContextNativeProbes(owner: ProbeOwner, metadata: ProbeMetadata) {
   const pending = new Map<string, PendingProbe>()
 

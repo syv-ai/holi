@@ -16,13 +16,10 @@ import { HighlighterIcon, CheckIcon, BanIcon } from 'lucide-react'
 interface HighlightColor {
   id: string
   label: string
-  /** The swatch in the picker. */
   swatch: string
-  /** The painted mark inside the document, as a prose descendant class. */
   mark: string
 }
 
-// Light and dark pairs per color, so a highlight stays legible in both themes.
 export const HIGHLIGHT_COLORS = [
   {
     id: 'yellow',
@@ -58,7 +55,6 @@ export const HIGHLIGHT_COLORS = [
 
 export type HighlightColorId = (typeof HIGHLIGHT_COLORS)[number]['id']
 
-/** Stores the color id, never inline CSS, so the prose classes theme it. */
 export const RichTextHighlight = Highlight.extend({
   addAttributes() {
     return {
@@ -94,7 +90,7 @@ export function RichTextHighlightPopover({ editor, state }: RichTextHighlightPop
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
-        {/* The span carries the tooltip, so the trigger keeps its own props. */}
+        {}
         <TooltipTrigger asChild>
           <span className="flex">
             <PopoverTrigger asChild>

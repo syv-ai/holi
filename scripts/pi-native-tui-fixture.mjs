@@ -54,7 +54,6 @@ export function isolatedEnvironment({ home, root, profile }) {
   }
 }
 
-/** A held first model response and complete recovery responses, all synthetic. */
 export function createLocalModelServer() {
   const requests = [],
     streams = []
@@ -164,14 +163,12 @@ function prepareArtifactDirectory(directory) {
   return artifacts
 }
 
-/** Replace output entries without following pre-existing destination symlinks. */
 export function publishFixtureArtifacts({ artifactDirectory, result, terminalOutput }) {
   const artifacts = prepareArtifactDirectory(artifactDirectory)
   const staging = mkdtempSync(join(artifacts, '.holi-660-artifacts-'))
   try {
     const files = []
     if (terminalOutput !== undefined) files.push(['terminal-output.bin', terminalOutput])
-    // The receipt commits the referenced output hash only after its bytes exist.
     files.push(['receipt.json', JSON.stringify(result, null, 2)])
     for (const [name, content] of files) {
       const path = join(staging, name)
@@ -183,7 +180,6 @@ export function publishFixtureArtifacts({ artifactDirectory, result, terminalOut
   }
 }
 
-/** Credential-free native proof. Renderer hint discovery is a later consumer. */
 export async function runPiNativeTuiFixture({
   bin,
   expectedVersion,
@@ -226,7 +222,6 @@ export async function runPiNativeTuiFixture({
     ),
   }
   try {
-    // No producer or setup subprocess runs on platforms without verified containment.
     if (process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec'))
       throw new FixtureError('Native TUI proof requires verified macOS Seatbelt containment')
     if (expectedVersion !== supportedVersion)
@@ -279,7 +274,6 @@ export async function runPiNativeTuiFixture({
         throw new FixtureError(`${label} failed: ${plain(handle.output).slice(-2000)}`)
       return plain(handle.output).trim()
     }
-    // This subprocess has the same network policy as the version probe and TUI.
     const probe = JSON.parse(
       await command(
         [
@@ -521,7 +515,6 @@ const external=await new Promise(resolve=>{const s=net.connect({host:'192.0.2.1'
       status: 'pass',
       submitted: fixture.requests.map(lastUser),
     })
-    // A consumer can inspect the live native PTY before its lifecycle proof resumes.
     const consumer = observeTerminal ? await observeTerminal(tui) : undefined
     const cycleStart = tui.output.length
     await send('ctrl-p-cycle', '\u0010')

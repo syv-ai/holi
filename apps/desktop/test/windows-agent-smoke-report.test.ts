@@ -48,7 +48,6 @@ async function finishSmoke(failureAt?: 'run' | 'cleanup') {
       },
       closeWindow: () => {
         closed = true
-        // Model Electron's implicit quit after the last window closes.
         quit = setImmediate(() => exit(0))
       },
       exit,

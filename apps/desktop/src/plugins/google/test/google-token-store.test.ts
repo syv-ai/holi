@@ -1,9 +1,3 @@
-/**
- * The Google keychain store — the two invariants it shares with the GitHub one.
- *
- * Both are the kind of property that stays true right up until a well-meaning
- * fallback is added, which is why they are pinned rather than assumed.
- */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -68,7 +62,6 @@ describe('it never writes plaintext', () => {
     })
 
     await expect(store.write({ 'sub-1': AUTH })).rejects.toBeInstanceOf(EncryptionUnavailableError)
-    // And leaves nothing behind to be read as corrupt later.
     await expect(readFile(file, 'utf8')).rejects.toThrow()
   })
 
@@ -139,7 +132,6 @@ describe('an unreadable file is unavailable, not disconnected', () => {
 
   it('drops only the malformed entry, keeping a readable one beside it', async () => {
     const store = new GoogleTokenStore(file, storage)
-    // Write a valid one, then hand-craft a file with a broken sibling.
     await store.write({
       'sub-1': AUTH,
       'sub-2': { sub: 'sub-2', email: 'x@y.z' } as never,
@@ -168,7 +160,6 @@ describe("the person's own client, kept the same way", () => {
 
     await expect(clients.write(CLIENT)).rejects.toBeInstanceOf(EncryptionUnavailableError)
     await expect(readFile(file, 'utf8')).rejects.toThrow()
-    // Going back to the default client needs no keychain.
     await expect(clients.write(null)).resolves.toBeUndefined()
   })
 

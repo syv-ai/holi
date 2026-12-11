@@ -6,7 +6,6 @@ const defaultWorkBudgetMs = 60 * 60_000
 const defaultFinalizationBudgetMs = 2 * 60_000
 const terminalReserveMs = 2_000
 
-/** Run native iOS work and its independently bounded resource finalization. */
 export async function runIOSLifecycle(options, work) {
   const startedAt = Date.now()
   const workBudgetMs = options.workBudgetMs ?? defaultWorkBudgetMs
@@ -263,7 +262,7 @@ export async function runIOSLifecycle(options, work) {
           }),
         ])
       } catch {
-        // The terminal receipt remains the authoritative outcome.
+        void 0
       } finally {
         clearTimeout(timer)
       }

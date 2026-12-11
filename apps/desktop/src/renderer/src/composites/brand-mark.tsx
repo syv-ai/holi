@@ -1,19 +1,12 @@
 import { BRAND_MONOGRAM, BRAND_WORDMARK } from '@/lib/brand-shapes'
 import { cn } from '@/lib/cn'
 
-/**
- * Holi's mark, drawn in `currentColor` so it follows the theme: the wordmark,
- * or the "h" alone. The paths are the files' in `apps/desktop/assets/`;
- * redraw them from those when the mark changes.
- */
 export function BrandMark({
   variant = 'wordmark',
   size = 'md',
   className,
 }: {
   variant?: 'wordmark' | 'monogram'
-  /** `md` heads a screen; `lg` stands alone, as on the loading screen; `xl`
-   *  is the New tab's. */
   size?: 'md' | 'lg' | 'xl'
   className?: string
 }): React.JSX.Element {

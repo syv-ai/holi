@@ -20,13 +20,11 @@ export type Revision = string
 export type StoredDocument = { path: VaultRelPath; bytes: Uint8Array; revision: Revision }
 
 function revision(bytes: Uint8Array): Revision {
-  // The token encodes the full content, so even a hash collision cannot admit stale bytes.
   let encoded = `${bytes.length}:`
   for (const byte of bytes) encoded += byte.toString(16).padStart(2, '0')
   return encoded
 }
 
-/** Byte-preserving vault note storage. Revisions are checked under a per-root lock. */
 export function createVaultStorage(
   adapter: NativeFiles,
   vault: { remote: string; root: string },

@@ -1,9 +1,3 @@
-/**
- * The agent's prompt on a page: Space on an empty line, the slash menu's Ask
- * AI and a vault app's command open it (`trigger`); sending it turns the line
- * into the marker the agent writes at. The prompt is the editor's to track
- * (`agentPromptKey`) and renders into the view's `promptBox` on that line.
- */
 import { useEffect, useRef, useState } from 'react'
 import { useEditorActivity } from '@/hooks/use-editor-activity'
 import { useAtomValue } from 'jotai'
@@ -28,7 +22,6 @@ import type { RewriteQueue } from './rewrite-queue'
 import { pluginSlashItem } from './plugin-slash'
 import type { RichTextSlashItem } from './rich-text/rich-text-slash-menu'
 
-/** The callbacks the editor's extensions hold, read through a ref. */
 export interface PromptHandlers {
   trigger: (pos: number, instruction?: string) => void
   pluginItems: () => readonly RichTextSlashItem[]
@@ -50,9 +43,7 @@ export function useDocumentAgentPrompt({
   freeze: (value: boolean) => void
 }) {
   const activity = useEditorActivity(editor)
-  /** Whether the agent prompt is open. */
   const [promptOpen, setPromptOpen] = useState(false)
-  /** What the ask prompt opens with: an app command's instruction. */
   const [promptInitial, setPromptInitial] = useState('')
   const [rewriteQueue, setRewriteQueue] = useState<RewriteQueue>([])
   const rewriteQueueRef = useRef(rewriteQueue)
@@ -72,8 +63,6 @@ export function useDocumentAgentPrompt({
 
   useEffect(() => {
     if (!batchAwaitingRun.current || !agent.run || isRunLive(agent.run)) return
-    // A stopped/finished run ends ownership of its pending start continuation.
-    // Invalidate it before unlocking so it cannot clear a retained or retried queue.
     batchAwaitingRun.current = false
     batchGeneration.current += 1
     batchInFlight.current = false
@@ -148,8 +137,6 @@ export function useDocumentAgentPrompt({
     const batch = rewriteQueueRef.current
     if (!batch.length || batch.some((item) => !item.valid)) return
 
-    // Lock synchronously before save yields, so inputs, removals, reselections,
-    // and duplicate submits cannot change the request being saved/launched.
     batchInFlight.current = true
     const submission = ++batchGeneration.current
     setBatchError(null)
@@ -193,8 +180,6 @@ export function useDocumentAgentPrompt({
       .join('\n\n')
     try {
       await save()
-      // A save can yield to disk reloads, editor changes, tab/vault switches,
-      // or disposal. Never launch if the captured target revision is stale.
       if (
         editor.isDestroyed ||
         !isCurrentVisit() ||
@@ -243,8 +228,6 @@ export function useDocumentAgentPrompt({
     setPromptOpen(true)
   }
 
-  // The running plugins' slash commands (a vault app's), offered where
-  // their plugin says they may run on this note.
   const pluginCommands = useAtomValue(pluginSlashCommandsAtom)
   handlers.current.pluginItems = () =>
     pluginCommands
@@ -266,7 +249,6 @@ export function useDocumentAgentPrompt({
   async function sendPrompt(request: string) {
     if (!activity.focused || !editor) return
     const current = activity.capture()
-    // The prompt's line becomes the marker the agent writes at.
     const { state } = editor
     const pos = agentPromptPos(state)
     const tr = state.tr.setMeta(agentPromptKey, { pos: null })
@@ -281,7 +263,6 @@ export function useDocumentAgentPrompt({
     await agent.start('write', request, undefined, current)
   }
 
-  /** A quick command or the person's own instruction, on a selected passage. */
   async function quickCommand(instruction: string, passage: string) {
     const current = activity.capture()
     await save()

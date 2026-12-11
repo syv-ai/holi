@@ -1,17 +1,3 @@
-/**
- * Vault files attached to the agent's mail (`--attach <path>` on `draft`,
- * `send` and `reply`).
- *
- * A file leaves the machine here, so every path passes the fences a read
- * does (`knownPath`: a real vault path in the snapshot, not machine state, not
- * the agent surface, not an app's records, not a secret) and one more: nothing
- * local to this machine (the `.local.` marker) goes out by mail, since a
- * person never meant it to leave even for their own teammates. Then the file
- * opened must be the file named (`exactPath`: no symlink on the way, the case
- * it has on disk) and a regular file.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { constants } from 'node:fs'
 import { open, lstat, realpath } from 'node:fs/promises'
 import { basename } from 'node:path'
@@ -25,16 +11,8 @@ import {
 } from '../../../main/plugin-api'
 import type { MailPart } from './mime'
 
-/**
- * Gmail's limit on what one message may carry. Counted on the files as they
- * are, before base64: the number a person knows their files by.
- */
-// Gmail's 25 MB is the whole message, encoded: base64 makes the files about
-// a third larger, so they may come to 18 MB.
 const MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024
 
-/** Types a mail client opens by its declared type. Anything else is
- *  `mimeFor`'s (images and PDF), then `application/octet-stream`. */
 const DOCUMENT_TYPES: Record<string, string> = {
   txt: 'text/plain',
   md: 'text/markdown',
@@ -61,11 +39,6 @@ function attachmentType(path: string): string {
 
 const megabytes = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 
-/**
- * The files at `paths`, ready for `buildRfc822`, or a refusal naming the path
- * that stopped them. Every path is checked, and the total size, before any
- * file is read.
- */
 export async function vaultAttachments(
   ctx: CapabilityContext,
   paths: readonly string[],
@@ -74,8 +47,6 @@ export async function vaultAttachments(
   let total = 0
   try {
     for (const path of paths) {
-      // The marker is in a name, so the path as given says it: normalising
-      // never renames a segment, and `knownPath` holds it to the case on disk.
       if (isLocalOnlyPath(path)) {
         throw new CapabilityError(
           'FORBIDDEN',
@@ -85,9 +56,6 @@ export async function vaultAttachments(
       const rel = await knownPath(ctx, path)
       const abs = await exactPath(ctx.root, rel)
       if (abs === null) throw new CapabilityError('FORBIDDEN', path)
-      // Open without following a last-component symlink, then use this retained
-      // descriptor for both validation and reading. Recheck ancestors around the
-      // open to reject directory replacement during path resolution.
       const before = await realpath(ctx.root)
       const expectedTarget = await lstat(abs).catch(() => null)
       if (expectedTarget === null || expectedTarget.isSymbolicLink() || !expectedTarget.isFile()) {
@@ -110,8 +78,6 @@ export async function vaultAttachments(
       if (!handle) throw new CapabilityError('NOT_FOUND', path)
       try {
         const info = await handle.stat()
-        // Verify the object reached by the kernel open against the identity
-        // captured before it, not only against the current pathname.
         if (!info.isFile()) {
           throw new CapabilityError(
             'BAD_REQUEST',
@@ -120,9 +86,6 @@ export async function vaultAttachments(
         }
         const afterRoot = await realpath(ctx.root)
         const currentLeaf = await lstat(abs).catch(() => null)
-        // Compare the descriptor identity after pathname rechecks as well: this
-        // catches an ancestor ABA swap whose outside leaf was opened, then the
-        // original directory restored before the current path is inspected.
         if (info.dev !== expectedTarget.dev || info.ino !== expectedTarget.ino)
           throw new CapabilityError('FORBIDDEN', path)
         const unchanged =
@@ -165,8 +128,6 @@ export async function vaultAttachments(
     await Promise.all(files.map(({ handle }) => handle.close()))
     throw error
   }
-  // The initial stat is only an early rejection; enforce the aggregate again
-  // against bytes actually read, since a file can grow after it is opened.
   total = 0
   try {
     return await Promise.all(

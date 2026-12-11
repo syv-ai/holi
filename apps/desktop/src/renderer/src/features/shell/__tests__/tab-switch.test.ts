@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest'
 
 import { tabSwitch, type TabSwitch } from '../tab-switch'
 
-// Most recently used first, as the shell hands it over: 'now' is in front.
 const order = ['now', 'before', 'older', 'oldest']
 const step = (s: 1 | -1, held = true, active: string | null = 'now') =>
   ({ kind: 'step', step: s, held, order, active }) as const

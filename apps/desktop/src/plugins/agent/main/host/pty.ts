@@ -1,14 +1,3 @@
-/**
- * One agent client in a node-pty PTY, its bytes forwarded to the renderer's
- * xterm. What runs in it (binary, arguments, environment) is the provider's
- * (`AgentProvider.terminal`).
- *
- * node-pty is an Electron-ABI native module, so it loads lazily inside the
- * real spawn path only; tests inject a fake PTY and never touch it.
- */
-
-// The PTY itself is core's (`main/terminal/pty.ts`), shared with the bottom
-// panel's shells: one place loads node-pty.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   defaultSpawnPty,
@@ -27,13 +16,10 @@ import type { FencedOwnership, LaunchOwnership } from './ownership'
 interface PtyOwnership {
   cwd: string
   allocate(proof: 'native' | 'explicit'): LaunchOwnership
-  /** A fence has already linked scratch even if terminal preflight refuses. */
   fence?: FencedOwnership
 }
 const ptyOwnership = new AsyncLocalStorage<PtyOwnership>()
 
-/** Carry activation ownership through the synchronous terminal-open interface.
- * A fenced start also carries its pre-linked scratch through provider setup. */
 export function withPtyOwnership<T>(scope: PtyOwnership, start: () => T): T {
   if (ptyOwnership.getStore()?.fence && ptyOwnership.getStore()?.cwd === scope.cwd) return start()
   return ptyOwnership.run(scope, start)
@@ -41,31 +27,17 @@ export function withPtyOwnership<T>(scope: PtyOwnership, start: () => T): T {
 
 export type { PtyProcess, SpawnPty }
 
-// What a pid is right now lives in core, with the community plugins' servers
-// as its other user (`main/process-group.ts`).
 import { defaultProbePid, type PidState } from '../../../../main/plugin-api'
-/** @public exported for its test */
+/** @public */
 export { defaultProbePid, type PidState }
-
-/**
- * There is deliberately **no login probe**. Claude Code asks for the login
- * itself, in the terminal; a copy of that state in Holi's chrome cannot be kept
- * in sync, because `/login` fires none of the events Holi sees.
- */
 
 export interface AgentRuntimeDeps {
   spawnPty?: SpawnPty
-  /** Probe for the Windows/unsupervised compatibility path only. */
   probePid?: (pid: number) => PidState
-  /** The OS to stop a child as; tests run both branches on any machine. */
   platform?: NodeJS.Platform
-  /** Windows: how a tree is stopped, so a test never runs the real one. */
   taskkill?: (pid: number) => void
-  /** SIGTERM → grace → SIGKILL. */
   killGraceMs?: number
-  /** Cap on waiting for public PTY exit, not on physical proof or callbacks. */
   killBackstopMs?: number
-  /** Test adapter for native process-group ownership; never inferred from a fake pid. */
   superviseGroup?: (pid: number) => ProcessGroupSupervision
   activationSignal?: AbortSignal
   launchWindowsPty?: typeof launchOwnedWindowsPty
@@ -83,21 +55,15 @@ export interface StartArgs {
 export interface AgentExit {
   exitCode: number
   signal?: number
-  /** Native startup was cancelled before GO; no provider ran. */
   nonAdmission?: true
 }
 
-/** A closed activation refused entry before invoking a PTY adapter. */
 class PtyAdmissionClosed extends Error {
   constructor() {
     super('The vault was left before the terminal opened.')
   }
 }
 
-/** node-pty 1.1.0's UnixTerminal sets this own field in the native exit
- * callback, before waiting for socket close (or its 200 ms backstop). Its public
- * onExit is the output edge, not the root edge. Observe the assignment on this
- * instance only; never infer process ownership or signal anything from it. */
 function observeUnixRootExit(pty: PtyProcess, notify: () => void, required: boolean): void {
   const field = Object.getOwnPropertyDescriptor(pty, '_boundClose')
   if (!field?.configurable || field.value !== false) {
@@ -116,7 +82,6 @@ function observeUnixRootExit(pty: PtyProcess, notify: () => void, required: bool
   })
 }
 
-/** A native adapter may already hold cleanup authority when it throws. */
 export function ptyLaunchCleanup(error: unknown): Promise<unknown> | undefined {
   if (typeof error !== 'object' || error === null || !('cleanupPromise' in error)) return
   const cleanup = error.cleanupPromise
@@ -179,13 +144,6 @@ export class AgentRuntime {
     return this.pty !== null || this.windowsLaunch !== undefined
   }
 
-  /**
-   * The child's pid while it runs, null otherwise.
-   *
-   * **The join key to Claude Code's own session listing**: a row there is
-   * keyed by pid, and this is how Holi says which of its sessions a row is
-   * about. It remains owned until physical drainage and its exit callbacks finish.
-   */
   get pid(): number | null {
     return this.pty?.pid ?? null
   }
@@ -194,12 +152,10 @@ export class AgentRuntime {
     this.dataCbs.push(cb)
   }
 
-  /** Stop admitting turn work now. Output and ownership can still be live. */
   onDraining(cb: (physical?: Promise<void>) => void): void {
     this.drainingCbs.push(cb)
   }
 
-  /** Native-start failure cleanup, independent of whether a PTY was returned. */
   get failedLaunchCleanup(): Promise<void> | undefined {
     return this.startupCleanup
   }
@@ -208,13 +164,10 @@ export class AgentRuntime {
     this.exitCbs.push(cb)
   }
 
-  /** The terminal owner's synchronous index update, only after full closure.
-   * Unlike onExit, this notification does no fallible work. */
   onClosed(cb: () => void): void {
     this.closedCb = cb
   }
 
-  /** Exit cannot complete, but the process is independently proved absent. */
   onExitAbandoned(cb: () => void): void {
     this.abandonedCb = cb
   }
@@ -227,8 +180,6 @@ export class AgentRuntime {
       return
     }
     if (this.startupCleanup) throw new Error('previous agent launch cleanup has not succeeded')
-    // Prepare synchronously so start() retains its public interface. Binding is
-    // observed immediately and joined by drain, including natural early exit.
     let prepared: PosixLaunch | undefined
     let invoked = false
     let preparingLease = false
@@ -338,8 +289,6 @@ export class AgentRuntime {
           throw this.rememberExitFailure(error)
         })
         if (this.supervision && this.platform !== 'win32') {
-          // This is only the callback phase. The shared owner joins it; it
-          // must not join the owner (which is also waiting for public exit).
           void this.callbackSettlement.catch(() => {})
         } else this.observeExit(this.callbackSettlement)
         this.notifyPublicExit?.()
@@ -349,26 +298,19 @@ export class AgentRuntime {
         void binding.catch(() => {})
       }
       this.pty = pty
-      // Invalidation can reenter a synchronous adapter before the terminal is
-      // indexed. Bind first, then revoke in this turn, before startup can GO.
       if (this.platform !== 'win32' && this.activationSignal?.aborted)
         void this.kill().catch(() => {})
     } catch (error) {
       const refusal = preparingLease ? posixLaunchNonAdmission(error) : undefined
       const cleanup = [refusal?.cleanup ?? ptyLaunchCleanup(error)]
-      // node-pty can throw after posix_spawn/forkpty, even before installing
-      // its native exit callback. The lease can find that root without an IPty.
       if (prepared) cleanup.push(prepared.cancel(invoked ? 'possibly-launched' : 'unlaunched'))
       else if (invoked && this.supervision)
         cleanup.push(Promise.resolve().then(this.supervision.drain))
-      // A prepared lease that never bound cannot write GO, even when the
-      // native invocation created a root before throwing. Join cleanup first.
       const noLaunch =
         (prepared !== undefined && binding === undefined) ||
         (!invoked && (!preparingLease || refusal !== undefined))
       const finish = () => {
         if (noLaunch) this.ownership?.nonLaunch()
-        // The fenced caller still has to remove its source and provider state.
         if (!ownership?.fence) this.ownership?.retire()
       }
       if (cleanup.some((work) => work !== undefined)) {
@@ -383,7 +325,6 @@ export class AgentRuntime {
         })
         this.observe(this.startupCleanup)
       } else if (!noLaunch && this.ownership) {
-        // No retained proof: a returned error is not a non-admission receipt.
         this.startupCleanup = Promise.reject(error)
         this.observe(this.startupCleanup)
       } else if (this.ownership) {
@@ -414,7 +355,6 @@ export class AgentRuntime {
     this.windowsInputBytes = 0
     this.windowsResize = undefined
     if (this.activationSignal?.aborted) throw new PtyAdmissionClosed()
-    // The native Job is the authority, not a POSIX on-disk group journal.
     if (ownership) this.ownership = ownership.allocate('explicit')
     let launch: ReturnType<typeof launchOwnedWindowsPty>
     try {
@@ -598,7 +538,6 @@ export class AgentRuntime {
       const notify = this.abandonedCb
       if (!notify || !this.physicalDrain) return
       this.abandonedCb = undefined
-      // Observation cannot replace the exit failure or infer proof from it.
       void this.physicalDrain
         .then(notify, () => {})
         .catch((error: unknown) => {
@@ -615,8 +554,6 @@ export class AgentRuntime {
     } catch (error) {
       this.rememberExitFailure(error)
     }
-    // Call into the lease now, even after a caller failure. Before GO this
-    // synchronously closes admission. A rejection cannot stand in for proof.
     if (this.supervision) {
       try {
         this.physicalDrain = this.supervision.drain().catch((error: unknown) => {
@@ -666,9 +603,6 @@ export class AgentRuntime {
     this.pty?.resize(next.cols, next.rows)
   }
 
-  /** Join native Job/group proof, terminal output and caller finalization.
-   * Only injected unsupervised compatibility PTYs use legacy signalling;
-   * a production Windows root exit never substitutes for native Job zero. */
   kill(): Promise<void> {
     if (this.startupCleanup) return this.startupCleanup
     if (this.windowsLaunch) {
@@ -700,8 +634,6 @@ export class AgentRuntime {
 
   private settleOwnedExit(pty: PtyProcess): Promise<void> {
     if (this.settlement !== null) return this.settlement
-    // Publish before notifying draining observers, which can reenter Stop.
-    // Start the lease synchronously, not in the wait's first microtask.
     const pending = Promise.resolve().then(() => this.waitForExit(pty))
     this.settlement = pending
     this.observeExit(pending)
@@ -710,16 +642,12 @@ export class AgentRuntime {
   }
 
   private async waitForExit(pty: PtyProcess): Promise<void> {
-    // The lease owns the physical deadline. A PTY output timer never runs
-    // while that proof is pending, even if the caller phase already failed.
     if (this.physicalDrain) await this.physicalDrain
     if (this.callbackSettlement) return this.callbackSettlement
 
     const exited = new Promise<void>((resolve, reject) => {
       this.notifyPublicExit = resolve
       this.exitBackstop = setTimeout(() => {
-        // A late output edge must not retire a failed POSIX owner. Legacy
-        // unsupervised terminals can still present their eventual exit.
         const error = new Error(
           `PTY ${pty.pid} did not report process exit before teardown timed out.`,
         )
@@ -745,8 +673,6 @@ export class AgentRuntime {
     return this.callbackSettlement
   }
 
-  /** Only for the compatibility path. Never infer native POSIX signal
-   * authority from a PTY object or a recycled numeric PID. */
   private signal(pty: PtyProcess, signal: 'SIGTERM' | 'SIGKILL'): void {
     if (this.pty !== pty || this.exitReported) return
 

@@ -22,18 +22,14 @@ const protectedHistory = new Map([
   ['.env', 'historical secret\n'],
   ['folder/.ENV', 'historical secret case variant\n'],
   ['private.local.md', 'historical local note\n'],
-  // Use an asset: a move scans Markdown for backlinks, independently of Git's folded policy.
   ['case.LOCAL.bin', 'historical case-folded local asset\n'],
 ])
 const managedRecordPath = '.git/holi-managed.json'
 
-/** Read or set up a disposable Git fixture without ambient Git configuration. */
 export async function workingCopyFixtureGit(root, ...args) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')),
   )
-  // A recovery probe may have no live HEAD. Its isolated Git directory can
-  // still read the fixture's live index and immutable object inventory.
   const { directory, index, objects } = typeof root === 'string' ? { directory: root } : root
   const { stdout } = await exec('git', ['-C', directory, ...args], {
     env: {
@@ -50,7 +46,6 @@ export async function workingCopyFixtureGit(root, ...args) {
   return stdout
 }
 
-/** Create an isolated real-Git working copy for the native host contract. */
 export async function createWorkingCopyCommitFixture(
   parent,
   runId,
@@ -114,7 +109,6 @@ export async function createWorkingCopyCommitFixture(
   return { root, base, remote, branch, hookMarker, full, protectedWorking }
 }
 
-/** Put an actual merge conflict or unsupported filesystem entry in a disposable checkout. */
 export async function prepareCommitFixtureRefusal({ root, base }, kind) {
   if (kind === 'unsafe symlink') {
     await symlink('note.md', join(root, 'unsafe.md'))
@@ -132,7 +126,6 @@ export async function prepareCommitFixtureRefusal({ root, base }, kind) {
   assert.equal((await git('ls-files', '-u')).toString().trim().split('\n').length, 3)
 }
 
-/** Independent Git view used by the host contract to inspect committed objects. */
 export async function inspectWorkingCopyCommit(root) {
   const git = async (...args) => (await workingCopyFixtureGit(root, ...args)).toString('utf8')
   const commitOID = (await git('rev-parse', 'HEAD')).trim()
@@ -142,7 +135,6 @@ export async function inspectWorkingCopyCommit(root) {
   return { commitOID, treeOID, details, entries }
 }
 
-/** Byte, mode and identity image; never follows links or captures fixture secrets. */
 export async function snapshotCommitFixture(root, exclude = () => false) {
   const entries = []
   async function visit(relative) {
@@ -151,8 +143,6 @@ export async function snapshotCommitFixture(root, exclude = () => false) {
     const info = await lstat(file, { bigint: true })
     const image = { path: relative, mode: Number(info.mode), inode: String(info.ino) }
     if (protectedHistory.has(relative)) {
-      // Protected fixtures are deliberately unreadable. Check identity and
-      // change metadata without opening their working-tree contents.
       image.protected = [info.size, info.atimeNs, info.mtimeNs, info.ctimeNs].map(String)
     } else if (info.isFile())
       image.sha256 = createHash('sha256')
@@ -168,7 +158,6 @@ export async function snapshotCommitFixture(root, exclude = () => false) {
   return entries
 }
 
-/** Git itself checks the entire committed image, not just the native result OIDs. */
 export async function assertCommitFixtureImage(
   fixture,
   metadata,
@@ -229,7 +218,6 @@ export async function assertCommitFixtureImage(
     (await git('ls-files', '--stage', '-z')).toString().split('\0').filter(Boolean),
     index,
   )
-  // While publication is interrupted, only use Git commands that cannot refresh the index.
   if (!pending) assert.equal(await text('write-tree'), treeOID)
   assert.deepEqual(
     (await snapshotCommitFixture(root)).filter(

@@ -50,8 +50,6 @@ import {
   CalendarIcon,
 } from "lucide-react"
 
-/** Configured nav button variant/size (viewConfig.navButtonVariant/Size)
- *  plus the shared classNames.navButton hook, merged on every nav button. */
 function useNavButtonProps(): {
   variant: "ghost" | "outline" | "secondary" | "default"
   size: "sm" | "default"
@@ -67,7 +65,6 @@ function useNavButtonProps(): {
   }
 }
 
-/** Resolved nav tooltip policy (viewConfig.navTooltips + classNames.navTooltip). */
 function useNavTooltipConfig(): {
   disabled: boolean
   side: "top" | "bottom" | "left" | "right"
@@ -81,9 +78,6 @@ function useNavTooltipConfig(): {
     viewConfig.navTooltips === false ? undefined : viewConfig.navTooltips
   return {
     disabled: viewConfig.navTooltips === false,
-    // the nav sits at the top of the calendar, so tooltips open upward by
-    // default (away from the grid); collision flipping still drops them below
-    // when there is no room above
     side: config?.side ?? "top",
     delay: config?.delay ?? 600,
     closeDelay: config?.closeDelay ?? 0,
@@ -97,23 +91,10 @@ type NavButtonProps = Omit<
   "children"
 > & {
   children?: ReactNode
-  /**
-   * Tooltip policy (the part that usually goes wrong on clickable elements):
-   * tooltips appear ONLY on hover or keyboard focus-visible - a pointer click
-   * never re-triggers them. Buttons that open overlays (the view switcher)
-   * use a hover-only tooltip that is force-closed while the overlay is up and
-   * ignores focus, so nothing flashes when focus returns after selection.
-   * Icon-only buttons default to their accessible label; Today defaults to
-   * the actual current date (info the label doesn't carry). Pass null to
-   * disable one, or any node to override; viewConfig.navTooltips=false turns
-   * them all off (its object form tunes side/delay/closeDelay/timeout).
-   */
   tooltip?: ReactNode | null
   asChild?: boolean
 }
 
-/** Hover/focus-visible tooltip wrapper; renders the bare button when disabled
- *  (per-button content=null or viewConfig.navTooltips=false). */
 function NavTooltip({
   content,
   children,
@@ -144,9 +125,6 @@ function EventCalendarNavToday({
   const { today, isToday } = useEventCalendarNavigation()
   const settings = useEventCalendarSettings()
   const nav = useNavButtonProps()
-  // display-zone "today", like every other today derivation in the calendar
-  // (a system-zone new Date() can name a different day than Today opens).
-  // Read in a selector: React Compiler caches a render-time clock read.
   const defaultTooltip = useEventCalendarSelector(() =>
     format(
       toZoned(new Date(), settings.timeZone),
@@ -268,8 +246,6 @@ interface EventCalendarViewSwitcherProps extends Omit<
   "children"
 > {
   children?: ReactNode
-  /** Hover/focus-visible hint; defaults to the "Select view" label. Pass
-   *  null to disable (overlay-opener policy). */
   tooltip?: ReactNode | null
   asChild?: boolean
 }
@@ -287,13 +263,9 @@ function EventCalendarViewSwitcher({
   const nav = useNavButtonProps()
   const tooltips = useNavTooltipConfig()
   const labels = settings.i18n.labels
-  // Controlled open: selecting a view swaps the whole content subtree in the
-  // same click, so closing must not depend on the menu's internal handler.
   const visible = useEventCalendarVisible()
   const [open, setOpen] = useState(false)
   useEffect(() => { if (!visible) setOpen(false) }, [visible])
-  // Hover-only tooltip: when the menu closes, Radix focuses the trigger
-  // again and a focus-opened tooltip would flash - ignore focus opens.
   const [tipOpen, setTipOpen] = useState(false)
 
   const selectView = (v: CalendarView, opts?: { dayCount?: number }) => {
@@ -314,15 +286,15 @@ function EventCalendarViewSwitcher({
         if (next) setTipOpen(false)
       }}
     >
-      {/* Tooltip on an overlay-opener: hover-only (focus opens ignored) and
-          force-closed while the menu is up, so it never lingers or flashes
-          when focus returns on close. Inherits the nav TooltipProvider's
-          delayDuration/skipDelayDuration. */}
+      {
+
+
+}
       <Tooltip open={tipOpen && !open} onOpenChange={setTipOpen}>
         <DropdownMenuTrigger asChild {...props}>
-          {/* opens are hover-only; the trigger-focus open that follows a
-              menu close is ignored (prevented before Radix opens), closes
-              always land */}
+          {
+
+}
           <TooltipTrigger asChild onFocus={(event) => event.preventDefault()}>
             <Button
               variant={nav.variant}
@@ -354,7 +326,7 @@ function EventCalendarViewSwitcher({
         align="start"
         className={cn("min-w-44", viewConfig.classNames?.viewSwitcherContent)}
       >
-        {/* Keep the label inside the group so it stays associated with its items */}
+        { }
         <DropdownMenuGroup>
           <DropdownMenuLabel
             className={cn(
@@ -375,7 +347,7 @@ function EventCalendarViewSwitcher({
                   onClick={() => selectView("days", { dayCount: count })}
                 >
                   {settings.i18n.viewNames.days(count)}
-                  {/* hint derived from the preset itself, not i18n's default */}
+                  { }
                   {viewConfig.enableShortcuts && (
                     <EventCalendarViewShortcut>
                       {count}
@@ -404,7 +376,6 @@ function EventCalendarViewSwitcher({
   )
 }
 
-/** Outline key badge; theme-token only, so it adapts to every style. */
 function EventCalendarViewShortcut({ children }: { children: ReactNode }) {
   const viewConfig = useEventCalendarViewConfig()
   return (
@@ -425,25 +396,13 @@ interface EventCalendarDatePickerProps extends Omit<
   "children"
 > {
   children?: ReactNode
-  /** "auto" (default) resolves per view: range for week/N-days/agenda. */
   mode?: "auto" | "single" | "range"
-  /** Hover/focus-visible hint; defaults to null - no tooltip, because the
-   *  button opens an overlay (see the NavButtonProps tooltip policy). */
   tooltip?: ReactNode | null
   asChild?: boolean
 }
 
-/** Views whose period reads better as a highlighted range. */
 const RANGE_VIEWS: CalendarView[] = ["week", "days", "agenda"]
 
-/**
- * Optional go-to-date picker (shadcn Calendar in a popover), view-aware:
- * week/N-days/agenda highlight the whole active range (any click re-anchors
- * the period), other views select a single date. Not part of the default
- * nav - compose it yourself (or any external picker driving
- * useEventCalendarNavigation().goTo). No tooltip by default: it opens an
- * overlay (see the NavButtonProps tooltip policy); pass `tooltip` to opt in.
- */
 function EventCalendarDatePicker({
   className,
   asChild = false,
@@ -528,7 +487,6 @@ interface EventCalendarToolbarProps extends HTMLAttributes<HTMLDivElement> {
   asChild?: boolean
 }
 
-/** Free slot for consumer toolbar buttons; pure layout shell. */
 function EventCalendarToolbar({
   className,
   asChild = false,
@@ -553,20 +511,10 @@ function EventCalendarToolbar({
 }
 
 interface EventCalendarNavProps extends HTMLAttributes<HTMLDivElement> {
-  /**
-   * Render the view switcher in the composed layout. Turn off when the
-   * calendar ships with a fixed view (e.g. a month-only embed) and users
-   * should not be able to change it.
-   * @default true
-   */
   showViewSwitcher?: boolean
   asChild?: boolean
 }
 
-/**
- * Default composed nav: Today, prev/next, title, spacer, view switcher.
- * Pass children to use it as a pure layout shell instead.
- */
 function EventCalendarNav({
   className,
   asChild = false,
@@ -589,7 +537,6 @@ function EventCalendarNav({
       {...props}
     >
       {children ?? (
-        // Shared provider: first tooltip waits, moving between buttons is instant
         <TooltipProvider
           delayDuration={tooltips.delay}
           skipDelayDuration={tooltips.timeout}
@@ -600,8 +547,8 @@ function EventCalendarNav({
             <EventCalendarNavPrev />
             <EventCalendarNavNext />
           </div>
-          {/* ms-3 sets the title apart from the tight control cluster so the
-              period reads as its own group, not another button */}
+          {
+}
           <EventCalendarTitle className="ms-3" />
           <div className="grow" />
         </TooltipProvider>

@@ -60,8 +60,6 @@ const rootScript = fileURLToPath(
   new URL('./windows-owned-process-control-root.cjs', import.meta.url),
 )
 
-// Passively count complete frames to EOF. The production controller authenticates
-// HELLO; the raw observer never interprets unauthenticated bytes as native evidence.
 function readUntilEof(socket: Socket) {
   const result = fixtureResult<number>()
   let frames = 0
@@ -114,8 +112,6 @@ export class ControlTap {
     if (!path.startsWith(pipePrefix) || !controlName.test(target)) return open()
     if (this.target && this.target !== target) throw new Error('unexpected second control launch')
     this.target = target
-    // The first-client case withholds only the parent dial. It doesn't substitute a
-    // server or bypass the helper's kernel client-PID check.
     const socket = this.attack === 'hold-parent' ? unconnected() : open()
     const closed = new Promise<void>((resolve) => socket.once('close', resolve))
     this.sockets.set(socket, closed)
@@ -143,8 +139,6 @@ export class ControlTap {
       } else if (this.attack === 'replay-auth' || this.attack === 'replay-stop') {
         if (type === 'auth' && envelope.seq === 0) this.auth = Buffer.from(frame)
         else if (type === 'stop' && envelope.seq === 2 && this.replayArmed && this.auth) {
-          // Only replay actual signed bytes, at the runtime STOP. A helper ignoring
-          // the replay would still see a real STOP and could otherwise return EMPTY 1.
           replacement = Buffer.concat([this.attack === 'replay-auth' ? this.auth : frame, frame])
         }
       }
@@ -301,7 +295,7 @@ export class ControlFixture {
   private helper?: ReturnType<typeof observe> & { stderr: () => string }
   private native?: ReturnType<typeof observe>
   private nativeAdmissionAttempted = false
-  private nativeReply = 1 // First complete line is the readiness marker.
+  private nativeReply = 1
   private control?: NonNullable<ReturnType<typeof ownedLaunchControl>>
   private retained = false
   private closing?: Promise<Cleanup>
@@ -313,7 +307,6 @@ export class ControlFixture {
   async prepareWitness(): Promise<void> {
     if (this.witness) return
     this.witness = await startWitness({ powershellPath: this.powershell, deadlineMs: 10_000 })
-    // Readiness prewarms compilation; the test runner is not a cleanup target.
   }
 
   async prepareNative(): Promise<void> {
@@ -334,7 +327,6 @@ export class ControlFixture {
     let spawnError: NodeJS.ErrnoException | undefined
     child.on('error', (error) => (spawnError = error))
     child.stdin.on('error', () => undefined)
-    // ChildProcess close joins the process and output pipes, but not stdin.
     const inputClosed = new Promise<void>((resolve) => child.stdin.once('close', resolve))
     const observed = observe(child)
     const native = (this.native = {
@@ -346,7 +338,6 @@ export class ControlFixture {
       () => {
         if (spawnError) throw spawnError
         if (/^ready\r?\n/.test(native.stdout())) return true
-        // Do not report the encoded bootstrap or a raw PowerShell error record.
         const compilerId = /\bCS\d{4}\b/.exec(stderr())?.[0]
         if (compilerId) throw new Error(`native fixture compile failed (${compilerId})`)
         if (child.exitCode !== null || child.signalCode !== null)
@@ -387,15 +378,10 @@ export class ControlFixture {
         },
         beforeJoin: async () => {
           if (!this.tap.replayInjected() || !this.helper) return
-          // On authenticated ERROR the retained lease immediately starts its
-          // producer join. Let the Helper finish its own rejection before that
-          // join disconnects and kills it; the controller's stop watchdog stays armed.
           try {
             await this.helper.exit.wait(5_000, 'replay helper native exit')
           } catch (error) {
             if (!(error instanceof FixtureDeadlineError)) throw error
-            // If it failed to exit, let the original join force cleanup. The
-            // assertion still requires unforced exit 125, not fallback termination.
           }
         },
       },
@@ -539,16 +525,12 @@ export class ControlFixture {
         throw new Error('original completion settled before the injection')
       }
     })
-    // Do not let a setup or HELLO failure masquerade as a write deadline. Once
-    // injected, the actual write callback is still required for evidence.
     const write = this.tap.injectedOnSocket()
     await Promise.race([write, failureBeforeWrite.then(() => write)])
   }
 
   async wrongAuthClosure() {
     if (!this.control || !this.helper) throw new Error('no owned helper')
-    // Authenticate the single greeting with the original launch's verifier, not
-    // the raw frame counter or the process exit code.
     const hello = await within(this.control.identity, 3_000, 'wrong AUTH helper HELLO')
     if (
       hello.pid !== this.helper.child.pid ||
@@ -563,7 +545,7 @@ export class ControlFixture {
     if (op === 'first') {
       const pid = this.helper?.child.pid
       if (!pid) throw new Error('missing launched helper for first-client observation')
-      await this.holdNativeHelper(pid) // No HELLO is possible before a rejected peer.
+      await this.holdNativeHelper(pid)
     }
     const record = await this.probe({ op, target: this.tap.leaf() })
     const clientPid = integer(record, 'clientPid')
@@ -582,7 +564,6 @@ export class ControlFixture {
     const stdin = this.helper?.child.stdin
     if (!stdin || !this.identity) throw new Error('no pinned root probe input')
     const target = this.tap.leaf()
-    // This is only the Win32 pipe name, after spawn; never the launch spec or credential.
     stdin.write(`${target}\n`)
     const request = await until(
       () => {
@@ -702,7 +683,6 @@ export class ControlFixture {
       if (!native) {
         if (this.nativeAdmissionAttempted)
           throw new Error('native fixture admission was not tracked')
-        // No admission was attempted; there is no native fixture actor to join.
         nativeFixtureClosed = true
         return
       }
@@ -713,8 +693,6 @@ export class ControlFixture {
         throw new Error('native fixture exit was not clean')
       nativeFixtureClosed = true
     }
-    // Only the handle scan can hold duplicated root handles. Close that inspector
-    // before verifying exit. An unpinned launch still needs its read-only snapshot.
     if (this.identity) await cleanup(closeNative)
     await cleanup(async () => {
       if (!this.helper) return
@@ -727,8 +705,6 @@ export class ControlFixture {
     if (this.control)
       await cleanup(() => within(this.control!.joinControlClose(), 3_000, 'original control close'))
     await cleanup(async () => {
-      // Also join the original lease for a failure before REGISTERED: AUTH can
-      // already have allowed the helper to duplicate a parent Job handle.
       if (!this.retained || !this.control) return
       await within(this.control.lease.revoke(), 22_000, 'original Job lease drain')
       jobLeaseRevoked = true
@@ -744,7 +720,6 @@ export class ControlFixture {
             'pinned root exit',
             20,
           )
-        // Only the grace deadline, not an observer failure, permits termination.
         try {
           await waitForRootExit(performance.now() + 3_000)
         } catch (error) {
@@ -757,13 +732,10 @@ export class ControlFixture {
         rootExit = 'observed'
       } else if (this.helper) {
         if (!helperClosed) throw new Error('unconfirmed helper exit; cannot certify root absence')
-        // No phase or sentinel alone excludes a suspended root. Query after
-        // helper exit so it cannot admit another process after the snapshot.
         const matches = await this.rootSnapshot()
         if (matches.length !== 0) {
           if (matches.length !== 1) throw new Error('ambiguous nonce-bearing root snapshot')
           await this.prepareWitness()
-          // Re-verify the snapshot's PID through a handle before any cleanup.
           const witness = this.witness!
           const root = await witness.pin({
             pid: matches[0]!,

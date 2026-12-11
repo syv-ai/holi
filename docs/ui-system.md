@@ -311,6 +311,9 @@ motion, header and edge through the injected stylesheet and cannot resize.
 
 ## Per-vault theming
 
+The paint-only whitelist and component ownership contract are recorded in
+[ADR 0012](adr/0012-renderer-style-and-theme-contract.md).
+
 - A vault re-skins colours and chrome, never layout, through a whitelisted token map in
   `.holi/settings/theme.css` (committed) and `.holi/settings/theme.local.css` (machine-local,
   overrides per token). The whitelist (`THEME_TOKENS` in `packages/shared/src/theme.ts`) is the

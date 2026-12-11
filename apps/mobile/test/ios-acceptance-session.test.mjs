@@ -132,7 +132,7 @@ describe('iOS acceptance session', () => {
                 )
                   return checkpoint
               } catch {
-                // The checkpoint may not have been published yet.
+                void 0
               }
               await new Promise((resolve) => setTimeout(resolve, 5))
             }
@@ -157,10 +157,8 @@ describe('iOS acceptance session', () => {
     const { root, session } = await fixture()
     try {
       const pidFile = join(root, 'pid')
-      // A malformed command is rejected before process launch.
       await expect(session.request('normal', { caseId: 'invalid' })).rejects.toThrow()
       expect(session.summary().launchAttempts).toBe(0)
-      // The public budget cannot exceed the hard whole-run process ceiling.
       expect(() =>
         createIOSAcceptanceSession({
           root,

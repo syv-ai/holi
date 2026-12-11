@@ -44,23 +44,13 @@ import {
 import type { MailState } from './use-mail'
 import { cn, openExternal } from '@/plugin-api'
 
-/** What an address in a message offers, from its menu. Each is absent where
- *  it cannot work: no agent in this vault, an address Gmail's grammar would
- *  misread. */
 export interface AddressActions {
   compose: (address: MailAddress) => void
   filter: (email: string) => void
-  /** A new calendar event with this person as its guest. */
   newEvent: (address: MailAddress) => void
-  /** Null while no plugin provides an agent. */
   startSession: ((address: MailAddress) => void) | null
 }
 
-/**
- * The open thread, filling the block's content area. Every body goes through
- * `SandboxedHtml`, the same sanitiser, sandboxed frame and remote-content
- * blocking the old reader uses (docs/features/google.md, Rules).
- */
 export function MailReader({
   mail,
   composer,
@@ -80,8 +70,6 @@ export function MailReader({
 }) {
   const reader = mail.reader
   const attachmentActions = useAttachmentActions()
-  // A refresh that failed keeps the thread as it was: say so in a toast, not
-  // a box above it (docs/ui-system.md, States).
   useErrorToast(
     'mail-thread-refresh',
     mail.threadError === null ? null : `Couldn’t refresh this thread. ${mail.threadError}`,
@@ -159,7 +147,6 @@ export function MailReader({
             <Skeleton className="h-5 w-1/2" />
           </div>
         ) : visible && mail.threadError === null ? (
-          // An invitation's actions wait for a thread that read cleanly.
           <MailInvitation
             thread={thread}
             hasInvite={mail.openRow?.hasInvite === true}
@@ -174,8 +161,6 @@ export function MailReader({
             message={message}
             threadUrl={thread.webUrl}
             hintOwner={`account:${accountSub ?? 'no-account'}:thread:${thread.id}:visible:${visible}`}
-            // Only the last opens expanded, so a long thread does not bury
-            // what is new.
             initiallyOpen={index === thread.messages.length - 1}
             position={index + 1}
             total={thread.messages.length}
@@ -256,7 +241,7 @@ function MessageBlock({
           </Button>
         </CollapsibleTrigger>
 
-        {/* Only an open message builds its frame. */}
+        {}
         <CollapsibleContent>
           <div className="flex flex-col gap-3 md:pl-10.5">
             <MessageAddresses
@@ -279,8 +264,6 @@ function MessageBlock({
   )
 }
 
-/** Who a message is from and went to; a row is absent rather than empty.
- *  Each address opens a menu of what to do with that person. */
 function MessageAddresses({
   message,
   actions,
@@ -327,7 +310,6 @@ function MessageAddresses({
   )
 }
 
-/** One address, and what to do with that person. */
 function AddressMenu({
   address,
   actions,
@@ -381,7 +363,6 @@ function AddressMenu({
   )
 }
 
-/** A sandboxed frame when there is HTML, the plain text otherwise. */
 function MessageBody({
   message,
   threadUrl,
@@ -405,11 +386,6 @@ function MessageBody({
   )
 }
 
-/**
- * What came with a message, in the block's attachment group. Pressing one
- * saves it into the vault as a local file and opens it in Holi; its menu also
- * starts a session on it and opens the thread in Gmail.
- */
 function Attachments({
   messageId,
   attachments,
@@ -421,7 +397,6 @@ function Attachments({
   attachments: MailAttachment[]
   webUrl: string
   actions: AttachmentActions
-  /** Changes when the tab is hidden, so an open menu closes with it. */
   menuKey: string
 }) {
   if (attachments.length === 0) return null
@@ -440,8 +415,6 @@ function Attachments({
   )
 }
 
-/** One attachment. A failure is a toast, and its icon stays destructive
- *  until it next works (docs/ui-system.md, States). */
 function AttachmentButton({
   target,
   webUrl,

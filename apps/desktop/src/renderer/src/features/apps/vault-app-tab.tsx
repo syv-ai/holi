@@ -1,9 +1,3 @@
-/**
- * A vault app in a tab: a header with its name and folder, the controls the
- * `app` surface brings (Reload, the log) and Edit source, which opens the
- * bundle's `index.html` beside it; then the app itself. Everything app-shaped
- * comes from the registry's `app` surface, so core never imports the plugin.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { AppWindowIcon, CodeIcon, SearchIcon } from 'lucide-react'
 
@@ -55,7 +49,7 @@ export function VaultAppTab({
             onClick={() => openTab({ kind: 'doc', path: `${path}/index.html` }, { beside: true })}
           >
             <CodeIcon data-icon="inline-start" aria-hidden="true" />
-            {/* The label gives way in a narrow pane; the name stays. */}
+            {}
             <span className="hidden @lg/view-header:inline">Edit source</span>
           </Button>
           {Actions !== undefined ? <Actions id={path} /> : null}

@@ -1,20 +1,12 @@
-/**
- * The mail sanitizer: the one place Holi turns attacker-controlled input into
- * markup. Every test is an attack or a leak whose output looks fine: a tracking
- * pixel, a restyling `<style>`, a form that posts on click.
- */
 import { describe, expect, it } from 'vitest'
 import { sanitizeMailHtml } from '../renderer/mail-html'
 
-/** Parse the result so assertions ask about the DOM, not string spelling. */
 function parse(html: string): HTMLElement {
   const host = document.createElement('div')
   host.innerHTML = html
   return host
 }
 
-/** Every `on*` attribute left anywhere in the output. The safety property is
- *  "nothing can fire", which is not the same as "the element is gone". */
 function handlerAttributes(html: string): string[] {
   return [...parse(html).querySelectorAll('*')].flatMap((element) =>
     [...element.attributes].map((a) => a.name).filter((name) => name.startsWith('on')),
@@ -46,8 +38,6 @@ describe('sanitizeMailHtml — script execution', () => {
   })
 
   it('survives the mXSS shapes that defeat regex strippers', () => {
-    // A naive tag stripper leaves something live in both. Assert inertness,
-    // not absence: that is all safety needs.
     const nested = sanitizeMailHtml('<scr<script>ipt>alert(1)</scr</script>ipt>')
     const svg = sanitizeMailHtml('<svg><style><img src=x onerror=alert(1)></style></svg>')
 
@@ -89,9 +79,6 @@ describe('sanitizeMailHtml — embedding and exfiltration', () => {
 
 describe('sanitizeMailHtml — styling', () => {
   it('keeps <style> out of the markup, and hands the sheet over separately', () => {
-    // The tag stays forbidden: allowing it changes how DOMPurify parses, and the
-    // mXSS payload above stops being neutralised. The sheet still travels in
-    // `css`. Both halves are asserted, because they must hold together.
     const { html, css } = sanitizeMailHtml('<style>body{display:none}</style><p>hi</p>')
 
     expect(html).not.toContain('display:none')
@@ -113,7 +100,6 @@ describe('sanitizeMailHtml — remote content', () => {
 
     expect(result.blockedRemoteCount).toBe(1)
     expect(result.html).not.toContain('tracker.test')
-    // The element stays: removing it would reflow designed mail.
     expect(parse(result.html).querySelector('img')?.hasAttribute('src')).toBe(false)
   })
 
@@ -129,7 +115,6 @@ describe('sanitizeMailHtml — remote content', () => {
 
     expect(result.blockedRemoteCount).toBe(1)
     expect(result.html).not.toContain('tracker.test')
-    // Only the fetching declaration goes; the rest of the styling survives.
     expect(parse(result.html).querySelector('div')?.getAttribute('style')).toContain('red')
   })
 
@@ -150,8 +135,6 @@ describe('sanitizeMailHtml — remote content', () => {
   })
 
   it('leaves a stylesheet no route to fetch, now that the stylesheet survives', () => {
-    // `@import` and `url()` in a <style> are fetches no attribute pass sees. The
-    // frame's CSP is the backstop, not the only guard.
     const result = sanitizeMailHtml(
       '<style>@import "https://tracker.test/x.css";p{background:url(https://tracker.test/p.png)}</style>',
     )
@@ -161,10 +144,6 @@ describe('sanitizeMailHtml — remote content', () => {
     expect(result.css).not.toContain('@import')
   })
 
-  /**
-   * The stylesheet is carried, not dropped: MJML puts column widths in a
-   * media query, and without it multi-column mail renders stacked.
-   */
   it('carries the stylesheet that holds a column layout', () => {
     const result = sanitizeMailHtml(
       '<style>@media only screen and (min-width:480px){' +
@@ -174,7 +153,6 @@ describe('sanitizeMailHtml — remote content', () => {
 
     expect(result.css).toContain('min-width:480px')
     expect(result.css).toContain('.mj-column-per-65{width:65%!important}')
-    // And it is still not in the markup (see the mXSS reasoning above).
     expect(parse(result.html).querySelector('style')).toBeNull()
     expect(result.html).not.toContain('65%')
   })
@@ -192,8 +170,6 @@ describe('sanitizeMailHtml — remote content', () => {
       '<style>.hero{background:url(https://tracker.test/p.png);color:red}</style>',
     )
 
-    // As with inline styles: the declaration goes, its neighbours stay, and it
-    // is counted.
     expect(result.css).not.toContain('tracker.test')
     expect(result.css).toContain('color:red')
     expect(result.blockedRemoteCount).toBe(1)
@@ -219,7 +195,6 @@ describe('sanitizeMailHtml — remote content', () => {
   })
 
   it('leaves a data: url in CSS alone, and does not count it', () => {
-    // A data: url discloses nothing, so counting it would make the banner lie.
     const result = sanitizeMailHtml(
       '<div style="background-image:url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)">x</div>',
     )
@@ -240,7 +215,6 @@ describe('sanitizeMailHtml — remote content', () => {
   })
 
   it('still refuses scripts when remote content is allowed', () => {
-    // "Load images" is a content decision, never a safety one.
     const result = sanitizeMailHtml('<script>alert(1)</script><img src="https://cdn.test/a.png">', {
       allowRemoteContent: true,
     })

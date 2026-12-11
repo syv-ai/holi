@@ -1,21 +1,3 @@
-/**
- * A vault file that is not a note or an app, opened in a tab. A plugin that
- * claims the path with a view shows it (PDF, a community plugin's files);
- * otherwise `fileKind` decides: an image in an image view, an office document
- * in a placeholder, and anything else, css, yaml, json, `.gitignore` or `.env`,
- * as code, editable on arrival like a note.
- *
- * Code is the plain CodeMirror editor (`plainTextExtensions`) dressed as
- * ReUI's code block, its Shiki colours and its measures (`codeLook`), with
- * line numbers. It saves like a note: shortly after the last
- * keystroke, the file whole. A json or yaml file that does not parse is not
- * saved until it does (`syntaxValid`; the editor's own strip says why), so a
- * half-typed settings file never reaches the vault. Its header is a
- * document's: the breadcrumb, the save state and History (`FileHistoryButton`).
- *
- * An html file opens rendered (`HtmlPage`, its scripts running in a sandboxed
- * frame), and the header's Source toggle shows the same editor instead.
- */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { fileKind, fileRefreshToken, findHeadingLine, readableDoc } from '@holi/shared'
 import { Annotation, Compartment, EditorState, Prec } from '@codemirror/state'
@@ -101,10 +83,8 @@ function FileHeader({
 
 type SaveState = SaveStatusKind
 
-/** An MDX source: inert, checked, and Markdown's way back (`MdxDowngradeButton`). */
 const isMdxPath = (path: string) => /\.mdx$/i.test(path)
 
-/** How long after the last keystroke a text file is written. */
 const SAVE_DELAY_MS = 600
 const externalReload = Annotation.define<boolean>()
 
@@ -115,18 +95,14 @@ const SAVE_LABEL: Record<SaveState, string> = {
   error: 'Not saved',
 }
 
-/** What a text file's tab shows: the page it renders to, or its text. */
 type FileMode = 'rendered' | 'source'
 
-/** An html file opens as the page it is; every other text file as its text. */
 /** @public */
 export function initialFileMode(path: string): FileMode {
-  // Vault-app source is an explicit editing surface, not another rendered app.
   if (/\.app\/index\.html$/i.test(path)) return 'source'
   return languageIdForPath(path) === 'html' ? 'rendered' : 'source'
 }
 
-/** The header's switch between an html file's page and its text. */
 function SourceToggle({
   mode,
   onModeChange,
@@ -155,10 +131,8 @@ function SourceToggle({
 type Load =
   { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; text: string }
 
-/** True only when FileView will choose the core CodeMirror editor. */
 export function isCoreTextFilePath(path: string, claims: readonly PathClaim[]): boolean {
   if (/\.md$/i.test(path)) return false
-  // MDX remains an inert source file even if a future file-kind or plugin claims it.
   if (isMdxPath(path)) return true
   if (claims.some((claim) => claim.view !== undefined && claim.match(path))) return false
   const kind = fileKind(path)
@@ -175,13 +149,6 @@ function FileLoading({ label }: { label: string }) {
   )
 }
 
-/**
- * The file in CodeMirror, saving as it is typed. `text` is the file as the
- * view last knew it; a change on disk arrives through it and replaces the
- * document unless local edits are still pending, which win. ⌘F opens the
- * find bar over the text (`code-find-bar.tsx`), seeded with the selection
- * when it is one line; ⌘G and ⇧⌘G step from the text too while it is open.
- */
 function TextEditor({
   path,
   text,
@@ -225,10 +192,8 @@ function TextEditor({
   const callbacks = useRef({ onSaved, onSaveState })
   callbacks.current = { onSaved, onSaveState }
   const [view, setView] = useState<EditorView | null>(null)
-  /** The find bar, open while set; a new request refocuses it. */
   const [find, setFind] = useState<FindRequest | null>(null)
   const [count, setCount] = useState<FindCount>({ total: 0, current: null })
-  /** What keeps an MDX file from going back to Markdown, as typed. */
   const [mdxOnly, setMdxOnly] = useState<MdxOnlySyntax | null>(() =>
     isMdxPath(path) ? mdxOnlySyntax(text) : null,
   )
@@ -295,13 +260,10 @@ function TextEditor({
   useEffect(() => {
     const host = hostRef.current
     if (host === null || remote === null) return
-    // Where this file was left, when it was open before: the caret clamped
-    // to the text as it is now.
     const spot = memory.get(remote, path)
     const length = lastText.current.length
     const clamp = (at: number) => Math.min(Math.max(at, 0), length)
 
-    /** Write the text now; `gated` holds it back while its syntax is broken. */
     function write(view: EditorView, gated: boolean, captured = false): Promise<void> {
       window.clearTimeout(saveTimer.current)
       saveTimer.current = undefined
@@ -339,8 +301,6 @@ function TextEditor({
         selection:
           spot === undefined ? undefined : { anchor: clamp(spot.anchor), head: clamp(spot.head) },
         extensions: [
-          // The code block's look: no soft wrap, as in the block. MDX is
-          // prose, so it keeps the wrap a note has.
           ...(isMdxPath(path)
             ? plainTextExtensions(path)
             : plainTextExtensions(path).filter(
@@ -366,7 +326,6 @@ function TextEditor({
             if (update.selectionSet) {
               const { anchor, head } = update.state.selection.main
               memory.note(remote, path, { anchor, head })
-              // A caret clears this file's report, never another's.
               if (focusState.current) publishCurrentSelection(update.view)
             }
             if (!update.docChanged) return
@@ -390,15 +349,12 @@ function TextEditor({
     const scroller = view.scrollDOM
     if (spot !== undefined) {
       scroller.scrollTop = spot.scrollTop
-      // Again once the editor has measured, should it not have yet.
       requestAnimationFrame(() => {
         scroller.scrollTop = spot.scrollTop
       })
     }
     const noteScroll = () => memory.note(remote, path, { scrollTop: scroller.scrollTop })
     scroller.addEventListener('scroll', noteScroll, { passive: true })
-    // A rename, move, delete, vault switch or quit writes the edit first, to
-    // the path it was typed at, broken syntax and all; ⌘S keeps the gate.
     const unregister = registerBuffer(
       () => write(view, false, true),
       () => save(view),
@@ -418,7 +374,6 @@ function TextEditor({
       unregister()
       leaveWriter.current = null
       scroller.removeEventListener('scroll', noteScroll)
-      // A closed editor leaves what it showed for `doc-changes.ts`.
       sawText(remote, path, view.state.doc.toString())
       if (dirty.current) void save(view).catch(() => undefined)
       view.destroy()
@@ -434,7 +389,6 @@ function TextEditor({
     if (wasVisible && !(visible && sourceDisplayed)) {
       const current = viewRef.current
       if (current !== null) {
-        // Keep the last selected passage available when the agent becomes active.
         sawText(remote!, path, current.state.doc.toString())
         if (dirty.current) void leaveWriter.current?.(current).catch(() => undefined)
       }
@@ -446,7 +400,6 @@ function TextEditor({
     if (focused && viewRef.current !== null) publishCurrentSelection(viewRef.current)
   }, [focused, path, publishCurrentSelection, view])
 
-  // A change on disk comes back in, unless local edits are still pending.
   useEffect(() => {
     const view = viewRef.current
     if (view === null || text === lastText.current) return
@@ -621,8 +574,6 @@ function TextFileView({
     }
   }, [remote, path, attempt])
 
-  // A change on disk (a pull, the agent) is read back in; the editor decides
-  // whether its pending edits keep it out.
   const ready = load.kind === 'ready'
   useEffect(() => {
     const previous = observedFile.current
@@ -655,7 +606,6 @@ function TextFileView({
     return () => {
       live = false
     }
-    // Reconsider a file version skipped while the initial read was pending.
   }, [refreshToken, remote, path, ready, mtime])
 
   return (
@@ -705,7 +655,6 @@ function TextFileView({
             path={path}
             text={load.text}
             onSaved={(text) => {
-              // A read begun before this write cannot replace its durable result.
               writeGeneration.current++
               setLoad({ kind: 'ready', text })
               setSourceRevision((revision) => revision + 1)
@@ -743,9 +692,6 @@ function ImageFileView({ path }: { path: string }) {
   )
 }
 
-/** A rich format nothing here renders, an office document or a PDF with its
- *  plugin off. It stays in the vault and syncs; there is deliberately no
- *  "open elsewhere", so the file is not edited outside the vault's history. */
 function UnviewableFile({ path }: { path: string }) {
   const kind = fileKind(path)
   return (

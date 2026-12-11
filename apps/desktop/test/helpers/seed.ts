@@ -1,7 +1,3 @@
-/**
- * The seed contributions the app passes, for tests that need a vault seeded
- * the way a real one is.
- */
 import { claudeSeed } from '../../src/plugins/agent/main/claude/seed'
 import { appsSeed } from '../../src/plugins/apps/main/seed'
 import { automationsSeed } from '../../src/plugins/automations/main/seed'

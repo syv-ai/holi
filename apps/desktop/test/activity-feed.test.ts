@@ -1,7 +1,3 @@
-/**
- * The activity feed's read of `git log`, against real repositories: the parse
- * is only as good as its agreement with what git actually prints.
- */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'

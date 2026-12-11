@@ -52,8 +52,6 @@ describe('subscriptions IPC', () => {
     ])
     await writeFile(join(root, 'seed.md'), 'seed\n', 'utf8')
     await gitCommit(root, ['seed.md'], 'seed')
-    // Keep origin canonical for identity checks. A push-only local URL and a
-    // local protocol policy prevent fixture lifecycle sync from reaching a network.
     const localRemote = join(fixture.base, 'query-origin.git')
     await exec('git', ['clone', '--bare', root, localRemote])
     await exec('git', ['-C', root, 'remote', 'set-url', '--push', 'origin', localRemote])
@@ -66,12 +64,8 @@ describe('subscriptions IPC', () => {
     await exec('git', ['-C', root, 'config', '--local', 'protocol.https.allow', 'never'])
     await caller.vaults.open({ remote: REMOTE })
     const active = host.active()!
-    // Own the fixture's Git history: long timer intervals do not stop startup
-    // sync that was already admitted while opening the vault.
     active.pause('subscription history fixture')
     await active.drainSync()
-    // Subscription query fixtures have immutable commit history. Never permit
-    // host lifecycle sync to contact any transport, even the local mirror.
     active.repo.push = vi.fn(async () => ({ kind: 'nothing-to-push' as const }))
     active.repo.pull = vi.fn(async () => ({ kind: 'up-to-date' as const }))
     active.repo.fetch = vi.fn(async () => {})
@@ -141,8 +135,6 @@ describe('subscriptions IPC', () => {
     await exec('git', ['-C', active.root, 'add', 'owned.md'])
     await exec('git', ['-C', active.root, 'commit', '-m', 'managed'])
     const sha = await active.repo.head()
-    // This proves the recorder's durable exact identity is consumed by the
-    // registered caller procedure after a process-style restart.
     await recorder.record(managedTicket, active.root, sha)
     expect(await readFile(join(userData, 'managed-commit-provenance.json'), 'utf8')).toContain(sha)
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
@@ -485,8 +477,6 @@ describe('subscriptions IPC', () => {
 
   it('reports a true unborn HEAD as a pending baseline', async () => {
     const { caller, active } = await realRepo()
-    // Host setup seeds an initial commit. Removing only the branch ref leaves
-    // HEAD symbolic but genuinely unborn, while preserving all stored objects.
     await exec('git', ['-C', active.root, 'update-ref', '-d', 'refs/heads/main'])
     await expect(caller.subscriptions.changes({ remote: REMOTE, path: '' })).resolves.toMatchObject(
       {
@@ -604,8 +594,6 @@ describe('subscriptions IPC', () => {
       '-m',
       'symlink',
     ])
-    // The path was ordinary content when committed; replacing its ancestor
-    // with a symlink before the query must still fence its old history.
     await rm(join(active.root, 'swapped'), { recursive: true })
     await symlink(outside, join(active.root, 'swapped'))
     const result = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
@@ -706,8 +694,6 @@ describe('subscriptions IPC', () => {
 
   it('captures the active repository and userData before awaiting HEAD', async () => {
     const { caller, host, registry, base, userData, root } = await rig()
-    // This fixture also opens a real host. Keep its canonical origin but route
-    // any startup transport to a disposable local bare repository.
     await exec('git', ['init', '-b', 'main', root])
     await exec('git', ['-C', root, 'config', 'user.name', 'Test'])
     await exec('git', ['-C', root, 'config', 'user.email', 'test@example.invalid'])
@@ -912,8 +898,6 @@ describe('subscriptions IPC', () => {
     const result = await caller.subscriptions.changes({ remote: REMOTE, path: 'notes' })
     expect(result).toMatchObject({ complete: true, history: 'ok', changes: expected })
 
-    // Reconstruct the public query dependencies from disk rather than reusing
-    // either the router's store or its Git instance.
     const file = join(userData, 'subscription-seen.json')
     const before = await readFile(file, 'utf8')
     const store = createSeenRevisions(file)
@@ -1077,7 +1061,6 @@ describe('subscriptions IPC', () => {
         caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, ...input }),
       ).rejects.toThrow()
     const beforeScopeChange = await caller.subscriptions.readForDisplay({ remote: REMOTE, path })
-    // Removing the nearer scope falls back to an older root baseline, not the captured context.
     await caller.subscriptions.set({ remote: REMOTE, path: 'notes', enabled: false })
     await expect(
       caller.subscriptions.acknowledgeDisplay({

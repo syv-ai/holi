@@ -33,8 +33,6 @@ type RemoteProvenance = {
   parents: Set<RemoteProvenance>
 }
 
-// Explicit HTTPS is the only network entry point. Remote children can name
-// same-origin relative URLs, but never resolve to a vault path or a package.
 function relativeUrl(specifier: string): boolean {
   return /^(?:\.\.?\/|\/(?!\/))/.test(specifier)
 }
@@ -51,8 +49,6 @@ export interface MdxDependencyOptions {
       url: string,
       signal: AbortSignal,
       localTreeCurrent: () => boolean,
-      // Collects authorized hops for this fetch. For a consent discovery, the graph
-      // adds inherited origins to the same set before inspection returns.
       discoveryOrigins: Set<string>,
       kind?: MdxExternalResourceKind,
     ): Promise<{ url: string; text?: string; bytes?: Uint8Array }>
@@ -169,7 +165,6 @@ async function inspectGraph(
         }
       }
     }
-    // The consent store's atomic publication guard cannot await filesystem I/O.
     const localTreeCurrent = () => {
       try {
         return (
@@ -313,7 +308,6 @@ async function inspectGraph(
             continue
           }
           if (remote || absolute) {
-            // Validate the raw spelling before consulting either canonical graph cache.
             const destination =
               absolute || (remote && (format === 'css' || relativeUrl(spec) || documentResource))
                 ? resolveMdxExternalResource(spec, kind, remote?.url)
@@ -361,8 +355,6 @@ async function inspectGraph(
               )
               continue
             }
-            // Reserve the fetcher's maximum body size before contacting a server.
-            // Failed/aliased fetches also consume a graph slot, not just parsed modules.
             if (depth + 1 > DEPTH_LIMIT || count >= MODULE_LIMIT || readBudget < FILE_LIMIT) {
               diagnostics.push(
                 failure(`Dependency graph limit reached at ${target.origin}`, line, dep.column),
@@ -396,7 +388,6 @@ async function inspectGraph(
                 if (remote && error.origin)
                   discoveries.push({ from: remote.provenance, origins: discoveryOrigins })
               } else {
-                // A partial failed response has no trusted byte count.
                 readBudget -= FILE_LIMIT
               }
               continue
@@ -603,8 +594,6 @@ async function inspectGraph(
     await check()
     await validateTree()
     await check()
-    // An earlier traversal may have discovered consent before another path to the
-    // same canonical module was visited. Walk the recorded paths, not the network.
     for (const { from, origins } of discoveries) {
       const seen = new Set<RemoteProvenance>()
       const upstream = [from]

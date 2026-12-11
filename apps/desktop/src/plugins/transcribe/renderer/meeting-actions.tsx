@@ -1,11 +1,3 @@
-/**
- * What a person does to a meeting itself, from the list and from its review:
- * Rename (its title, in place: Enter saves, Escape puts it back; the folder
- * it was filed under keeps its name) and Delete, asked first, which removes
- * its transcript, minutes and topics from this machine and the vault and
- * leaves the tasks made from it. A meeting that records or finishes cannot
- * be deleted.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Ellipsis } from 'lucide-react'
 import { useRef, useState } from 'react'
@@ -31,7 +23,6 @@ interface MeetingRef {
   phase: MeetingPhase
 }
 
-/** A meeting's title open for editing; saves on Enter or leaving it. */
 export function TitleEditor({
   meeting,
   className,
@@ -46,7 +37,6 @@ export function TitleEditor({
   const setStates = useSetAtom(meetingStatesAtom)
   const [draft, setDraft] = useState(meeting.title)
   const [error, setError] = useState<string | null>(null)
-  /** Set once Enter or Escape settled it, so the blur after does not. */
   const settled = useRef(false)
 
   const save = async () => {
@@ -100,7 +90,6 @@ export function TitleEditor({
   )
 }
 
-/** A meeting's menu: Rename and Delete. */
 export function MeetingMenu({
   meeting,
   onRename,
@@ -115,8 +104,6 @@ export function MeetingMenu({
   const displayed = useMeetingsDisplayed()
   const [deleting, setDeleting] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  /** Rename was picked: the title field opens once the menu has closed and
-   *  would no longer take focus back from it. */
   const renaming = useRef(false)
   const running = meeting.phase === 'recording' || meeting.phase === 'finishing'
 

@@ -1,12 +1,3 @@
-/**
- * Where each note of the graph view sits (`docs/features/graph.md`), by a
- * d3-force layout run to rest in one go: the view draws a still picture, so
- * nothing settles on screen, and a graph of a vault is laid out once per
- * change rather than once per frame.
- *
- * `previous` seeds a note's position from the last layout, so a note added or
- * a link written moves the picture a little rather than reshuffling it.
- */
 import {
   forceLink,
   forceManyBody,
@@ -21,7 +12,6 @@ export interface Point {
   y: number
 }
 
-/** d3's default cooling, run to `alphaMin`: about 300 ticks. */
 const TICKS = 300
 
 export function layoutGraph(
@@ -36,7 +26,6 @@ export function layoutGraph(
   const simulation = forceSimulation(data)
     .force('link', forceLink(edges.map(([source, target]) => ({ source, target }))).distance(36))
     .force('charge', forceManyBody().strength(-48).distanceMax(400))
-    // A gentle pull to the middle keeps notes with no links from drifting off.
     .force('x', forceX(0).strength(0.06))
     .force('y', forceY(0).strength(0.06))
     .stop()
@@ -44,8 +33,6 @@ export function layoutGraph(
   return data.map((d) => ({ x: d.x ?? 0, y: d.y ?? 0 }))
 }
 
-/** The box around every point, or a unit box round the origin when there are
- *  none. */
 export function boundsOf(points: readonly Point[]): {
   minX: number
   minY: number

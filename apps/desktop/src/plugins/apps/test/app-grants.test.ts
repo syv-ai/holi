@@ -34,7 +34,6 @@ beforeEach(async () => {
 
 const grants = () => createAppGrants(store, () => clock)
 
-/** Approve what the app declares, for the code as it is now. */
 async function approve(g: ReturnType<typeof grants>, bundle: string, affordances: string[]) {
   const { codeHash } = await g.status('o/r', root, bundle)
   return g.grant('o/r', root, bundle, affordances, codeHash)
@@ -53,8 +52,6 @@ describe('bundleCodeHash', () => {
   })
 
   it('cannot be kept by moving bytes across a file boundary', async () => {
-    // One file whose bytes spell out a second file's entry must not hash like
-    // two files.
     await put('A.app/index.html', Buffer.from('<p>\u0000A.app/x.js\u0000evil()'))
     const one = await bundleCodeHash(root, 'A.app')
     await put('A.app/index.html', '<p>')
@@ -168,7 +165,6 @@ describe('bundleAuthorship', () => {
     expect(await bundleAuthorship(root, 'Mail.app')).toEqual({ added: null, last: null })
   })
 
-  // The dialog names the code being approved, and records are not code.
   it('names who added the code and who last changed it, not its records', async () => {
     await commit('Ada Holm', 'the app')
     await put('Mail.app/index.html', '<p>v2</p>')

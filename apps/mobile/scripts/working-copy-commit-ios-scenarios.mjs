@@ -42,7 +42,6 @@ const atPhase = (observed, phase, occurrence = 1) => {
 }
 const pathProfile = (path) => path.replace(/txn-[a-f0-9-]{36}/i, 'txn-UUID')
 
-/** Offline real-process acceptance, using the whole-run mailbox and owned simulator. */
 export async function runWorkingCopyCommitIOSScenarios({
   artifacts,
   documents,

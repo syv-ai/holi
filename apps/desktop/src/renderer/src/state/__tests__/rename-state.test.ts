@@ -1,11 +1,3 @@
-/**
- * The renderer half of rename.
- *
- * The property that matters is the *order*: flush the buffer, commit a clean
- * restore point, rename, then commit again — so the rename lands as one commit
- * on top of a state that is already safe. The open tab following the file is
- * the shell's, done by whoever asked for the rename (`onMoved`).
- */
 import { createElement } from 'react'
 import { EditorView } from '@codemirror/view'
 import { createStore, Provider } from 'jotai'
@@ -51,7 +43,6 @@ describe('renameNoteAtom', () => {
       createElement(Provider, { store }, createElement(FileView, { path }))
     const view = render(at('old.txt'))
 
-    // An edit still inside the save delay when the rename starts.
     const content = await waitFor(() => {
       const node = document.querySelector<HTMLElement>('.cm-content')
       if (node === null) throw new Error('no editor yet')
@@ -61,7 +52,6 @@ describe('renameNoteAtom', () => {
     editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: 'b\n' } })
 
     await act(() => store.set(renameNoteAtom, { from: 'old.txt', to: 'sub/new.txt' }))
-    // The tab follows the file, and the editor on the old path goes.
     view.rerender(at('sub/new.txt'))
     await act(() => new Promise((resolve) => setTimeout(resolve, 800)))
     view.unmount()

@@ -1,4 +1,3 @@
-/** A vault that will not open says why, where its views and files would be. */
 import { createStore, Provider } from 'jotai'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -8,7 +7,6 @@ import { activeRemoteAtom, openedRemoteAtom, vaultsAtom } from '@/state/vaults'
 import { switchVaultAtom } from '@/state/vault-switch'
 import { installFakeHoli, type FakeHoli } from '@/test/fake-holi'
 
-// jsdom has no layout.
 vi.mock('@/components/ui/resizable', () => ({
   ResizablePanelGroup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ResizablePanel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -24,7 +22,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** What the shell reads besides the vault itself. */
 function answer(path: string): unknown {
   if (path === 'settings.read') return { ...VAULT_SETTING_DEFAULTS, warnings: [] }
   if (path === 'settings.pluginFailures') return {}
@@ -75,7 +72,6 @@ test('the view and the files show the reason, and Retry opens the vault', async 
   )
 })
 
-// The snapshot is still the vault just left while the next one opens.
 test('a failed switch leaves no refused subscription request behind', async () => {
   let selected = 'owner/repo'
   holi = installFakeHoli((op) => {

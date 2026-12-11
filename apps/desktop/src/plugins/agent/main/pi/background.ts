@@ -92,12 +92,10 @@ export interface PiBackgroundDeps {
   activationSignal?: AbortSignal
   binDir?: () => string
   env?: (binDir: string | undefined) => Record<string, string>
-  /** Publishes the activation's durable link before spawn. Injected children require explicit proof. */
   allocateOwnership?: (id: string, proof: 'native' | 'explicit') => CallerOwnership
   spawn?: ConstructorParameters<typeof PiRpcRun>[0]['spawn']
 }
 
-/** Owns one activation's RPC processes and joins every admitted turn at leave. */
 export function createPiBackground(deps: PiBackgroundDeps) {
   const platform = deps.platform ?? process.platform
   let remote: string | null = null
@@ -166,9 +164,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
       let finalEdge = invalidated || job.removal ? 'forget' : edge
       if (finalEdge === 'forget' || !job.run.isAlive) {
         if (finalEdge === 'forget' && job.run.isAlive) void job.run.close()
-        // Natural EOF can precede root exit. Observe its receipt without
-        // converting it to an explicit stop. Only positive physical proof
-        // authorizes releasing a stopped turn when the combined receipt fails.
         try {
           await job.run.drained
         } catch {
@@ -228,7 +223,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     job.state = 'idle'
     job.outcome = result.status
     job.error = result.error
-    // A failed turn doesn't replace an answer already published live.
     if (result.status === 'completed') job.reply = result.output
     if (result.status === 'completed' && !job.keep) {
       job.retentionTimer = setTimeout(() => {
@@ -244,9 +238,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     }
   }
 
-  // The owner joins history, not publication. Once drainage and that bounded
-  // join succeed, durable caller settlement and retirement commit the result
-  // of an exiting run. A previously published live turn is not rolled back.
   async function settle(job: PiJob): Promise<void> {
     const owner = job.ownership
     try {
@@ -255,8 +246,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
       } catch (error) {
         failOwnership(owner, error)
         if (platform === 'win32') throw error
-        // A broken output stream still owes the turn's guarded forget once
-        // the writer is gone. Unknown physical state must leave it open.
         await job.run.physicalDrain
       }
       await joinTurns(job)
@@ -283,8 +272,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     }
   }
 
-  // All removal paths join the same settlement. A rejected job stays routable
-  // to its original owner, with the same rejection on every subsequent Stop.
   function retire(job: PiJob): Promise<void> {
     clearRetention(job)
     if (job.removal) return job.removal
@@ -301,8 +288,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
         }
       }
     })
-    // Store the removal first: synchronous process callbacks must see the
-    // stopped owner. POSIX must close the GO gate before startup can resume.
     if (platform !== 'win32') void job.run.close()
     void job.removal.catch(recordFailure)
     return job.removal
@@ -334,9 +319,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     const isCurrent = () => job.currentTurn === turn && canPublish(job)
     await finalize(job, turn, result.status === 'completed' ? 'end' : 'forget')
     if (!isCurrent()) return
-    // This is the live-publication edge. Recheck the observed phase after
-    // history, even when the semantic result arrived while stdout was open.
-    // No await between this decision and either publication or staging.
     const failure = job.ownership.failure
     if (job.run.isAlive) {
       publish(
@@ -355,8 +337,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     } finally {
       await finalize(job, turn, 'forget')
       job.turns.delete(turn)
-      // Exiting turns remain current through durable owner settlement. Their
-      // history promise must finish first so settlement can join it.
       if (job.currentTurn === turn && job.run.isAlive && canPublish(job)) {
         job.currentTurn = undefined
         advanceFollowUps(job)
@@ -374,8 +354,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     job.turns.add(turn)
     job.currentTurn = turn
     if (deps.beginManagedTurn !== undefined) {
-      // Claim synchronously before sending a prompt. Generic host teardown
-      // cannot forget this handle even when the physical receipt rejects.
       try {
         turn.managed = { handle: deps.beginManagedTurn(job.id), deadline: new AbortController() }
       } catch (error) {
@@ -470,15 +448,10 @@ export function createPiBackground(deps: PiBackgroundDeps) {
         nonLaunch(ownership)
         return refused(error)
       }
-      // A possibly launched native child can throw with a physical cleanup
-      // receipt. Record the original cause now and join cleanup without
-      // reclassifying it as non-admission, even if cleanup later succeeds.
       failOwnership(ownership, error)
       try {
         await (error as { cleanup?: Promise<void> } | null)?.cleanup
-      } catch {
-        // Cleanup cannot replace the first failure.
-      }
+      } catch {}
       throw error
     }
     if (run.startup) {
@@ -504,7 +477,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
       keep: args.keep === true,
       turns: new Set(),
       ownership,
-      // The continuation reads the job only after this synchronous registration.
       settlement: Promise.resolve().then(() => settle(job)),
     }
     void job.settlement.catch(() => {})
@@ -513,8 +485,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
       void retire(job)
       return { ok: false as const, message: 'No vault is open.' }
     }
-    // A child without a receipt is already closed to RPC admission, but its
-    // job stays indexed so teardown can surface that same failure.
     if (!run.isAlive) await run.drained
     startTurn(job, args.prompt)
     return { ok: true as const, sessionId: id }
@@ -523,8 +493,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
   function startTurn(job: PiJob, prompt: string): PiOwnership['failure'] {
     clearRetention(job)
     const turn = begin(job)
-    // Only owner settlement joins turns. Tracking the raw promise in activation work
-    // would let leave wait indefinitely after the bounded join has rejected.
     turn.promise = ownTurn(job, turn, prompt)
     return job.ownership.failure
   }
@@ -552,8 +520,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     if (leavePromise) return leavePromise
     invalidated = true
     root = null
-    // The deferred pass also joins registration interrupted by a reentrant
-    // invalidation. It is not the POSIX stop edge for known owners.
     leavePromise = Promise.resolve().then(async () => {
       await Promise.allSettled([...jobs.values()].map(retire))
       while (work.size) await Promise.allSettled([...work])
@@ -614,14 +580,10 @@ export function createPiBackground(deps: PiBackgroundDeps) {
             job.run.followUp(text)
             return
           } catch (error) {
-            // RPC can resolve its result synchronously before the awaiting
-            // turn resumes to close admission. Only that refusal is queued.
             if (!(error instanceof Error) || error.message !== 'Pi RPC run is not active')
               throw error
           }
         }
-        // Acknowledge when dispatched, not when the next reply completes.
-        // Until then the prior turn owns both publication and any failure.
         return new Promise<void>((resolve, reject) => job.followUps.push({ text, resolve, reject }))
       }
       if (!job.removal && (job.outcome === 'failed' || job.outcome === 'aborted')) {

@@ -1,12 +1,3 @@
-/**
- * Apps: every vault app, most recently opened first, from the sidebar's row
- * under Search, each on a card (`app-card.tsx`) with its preview and its
- * menu. Read off the registry's `app` surface (its `instances`, label, icon,
- * `describe`, `preview`, `archived` and `archive`), so core never reaches
- * into the apps plugin, and the page says so when that plugin is off. An
- * archived app leaves the grid for the Archived view, behind the header's
- * toggle, until it is brought back.
- */
 import { useMemo, useState } from 'react'
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import { AppWindowIcon, ArchiveIcon, PlusIcon, SettingsIcon } from 'lucide-react'
@@ -32,7 +23,6 @@ export function AppsView({
   visible = true,
   onOpen,
 }: {
-  /** Whether this launcher is displayed in a pane. */
   visible?: boolean
   onOpen: (path: string) => void
 }) {
@@ -45,17 +35,13 @@ export function AppsView({
   const canAsk = useAtomValue(canStartConversationAtom)
   const startConversation = useSetAtom(startConversationAtom)
   const reveal = useSetAtom(revealInFilesAtom)
-  /** The Archived view, while there is anything in it. */
   const [showArchived, setShowArchived] = useState(false)
   const inArchive = showArchived && archivedApps.length > 0
   const apps = inArchive ? archivedApps : live
-  /** Every app, whichever view: what the stamps are needed for. */
   const all = useMemo(() => [...live, ...archivedApps], [live, archivedApps])
   const remote = useAtomValue(activeRemoteAtom)
   const snapshot = useAtomValue(snapshotAtom)
   const loaded = useAtomValue(snapshotLoadedAtom)
-  /** Each app's newest file mtime, so its card reads its description again
-   *  when the app changes. */
   const stamps = useMemo(() => {
     const out = new Map<string, string>()
     for (const app of all) {
@@ -68,7 +54,6 @@ export function AppsView({
     return out
   }, [all, snapshot.files])
   const openTab = useSetAtom(openTabAtom)
-  /** The apps plugin's New app, as the Files menu offers it. */
   const { create: newApp, creating } = useNewApp(onOpen)
 
   const labelOf = (path: string) =>
@@ -78,8 +63,6 @@ export function AppsView({
         ? surface.label(path)
         : surface.label
 
-  /** Archive or Unarchive, and the toast that undoes it. Nothing is
-   *  deleted: one line of the app's manifest changes, and syncs. */
   async function setArchived(path: string, archived: boolean, undo = true) {
     const name = labelOf(path)
     try {
@@ -92,7 +75,6 @@ export function AppsView({
       )
       return
     }
-    // The undo of an archive is not itself offered back as one more toast.
     if (!undo) return
     toast(archived ? `${name} archived` : `${name} is back in Apps`, {
       duration: Infinity,
@@ -113,8 +95,6 @@ export function AppsView({
     }
   }
 
-  /** A chat about the app, beside this page: the new-session page with the
-   *  app as a chip in its composer. */
   async function ask(path: string) {
     const res = await startConversation({
       text: '',

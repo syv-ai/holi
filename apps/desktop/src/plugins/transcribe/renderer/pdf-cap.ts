@@ -1,8 +1,3 @@
-/**
- * The PDF plugin's `pdf.render`, asked by name for Export minutes as PDF: the
- * shape comes from `@holi/shared` (`plugin-wire.ts`), and the PDF plugin's
- * test checks its own answer fits it.
- */
 import type { RenderedPdf } from '@holi/shared'
 import { capClient, type UiCapability } from '@/plugin-api'
 

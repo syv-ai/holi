@@ -1,5 +1,3 @@
-// Independent of the producer/broker implementation. This fragment runs only in
-// the registration witness, under its existing admission gate and cleanup owner.
 export const registrationInspectorSource = String.raw`
 public static partial class HoliWitness {
   [DllImport("kernel32.dll", SetLastError=true)] static extern uint GetProcessId(IntPtr h);

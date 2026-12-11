@@ -25,10 +25,9 @@ publication or blocks the other if its build fails. Until its feed is there, a L
 dev client simply finds it on a later check. Re-runs reuse the run number and tag and replace
 the same assets. Each release contains every commit before it, so a commit whose build failed
 is covered by the next one that succeeds. Publishing retries a failed GitHub API call a few
-times before it gives up. When a commit's dev prerelease fails or is cancelled and no newer one
-exists, the workflow opens a single issue labelled `dev-release-failed` (a later failure updates it), and the
-next dev prerelease at least as new closes it. Without that the dev channel would fall behind
-`main` and nobody would notice.
+times before it gives up. Release also has a manual preview mode that builds a signed,
+notarized macOS dmg and an unsigned Windows installer as workflow artifacts only. It
+creates no tag, release or update feed.
 
 **Signing and notarizing happen inside `electron-builder`.** It signs with the Developer ID
 certificate in `CSC_LINK`/`CSC_KEY_PASSWORD` under the hardened runtime and
@@ -164,6 +163,8 @@ change the team sees in the commit and can delete again.
 **Dev and installed are separate apps.** The packaged app is named Holi through
 `extraMetadata.productName`, so its `userData` is `Holi/`, while `pnpm dev` keeps `@holi/desktop/`.
 A dev build reports updates as unsupported.
+
+Shipped seed updates and frozen once-seeded files follow [the seed lifecycle decision](../adr/0010-user-owned-vault-seeds.md).
 
 ## Rules
 

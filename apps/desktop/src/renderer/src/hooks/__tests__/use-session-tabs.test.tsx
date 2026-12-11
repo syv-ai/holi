@@ -10,7 +10,6 @@ import { AGENTS_HOME_KEY, sessionKey } from '@/state/tab-descriptor'
 
 import { useSessionTabs } from '../use-session-tabs'
 
-/** The hook as the shell mounts it: fed the focused tab. */
 function useShellSide() {
   const ws = useAtomValue(shellWorkspaceAtom)
   useSessionTabs(focusedTab(ws))
@@ -39,7 +38,6 @@ test('picking it again after looking elsewhere focuses its tab, not a copy', () 
   const { store } = setup()
   act(() => store.set(agentsSelectionAtom, { ...ONE }))
   act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'Notes/A.md')))
-  // The focused document clears the selection, so the row reads as unopened.
   expect(store.get(agentsSelectionAtom)).toBeNull()
   act(() => store.set(agentsSelectionAtom, { ...ONE }))
   const ws = store.get(shellWorkspaceAtom)

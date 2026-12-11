@@ -26,7 +26,6 @@ type Options = {
   endpoint?: string
   username?: string
   runId?: string
-  /** Synchronous native checkpoint; never reenter the checkout from this callback. */
   onNativeIntegrationCheckpoint?: (phase: string, path: string) => void
   onPublicationCheckpoint?: (phase: string, path: string) => void
   onCheckpoint?: (
@@ -43,7 +42,6 @@ function identity(value: NSDictionary<string, NSObject>): ManagedWorkingCopyIden
   }
 }
 
-/** Composes the portable working-copy interface with the embedded iOS implementation. */
 export function createManagedWorkingCopyIOS(
   target: { remote: string; root: string; branch: string },
   credential?: string,
@@ -216,8 +214,6 @@ export function createManagedWorkingCopyIOS(
         if (expected.nativeId) throw new TransportFailure('stale', 'Managed checkout disappeared')
         return
       }
-      // Read only the binding before recovery; do not let a stale handle recover
-      // a replacement checkout, and do not access Git before storage recovery.
       const binding = identity(checked((error) => records.readIdentityAtRootError(path, error)))
       if (
         binding.remote !== expected.remote ||
@@ -262,7 +258,6 @@ export function createManagedWorkingCopyIOS(
         }
         return binding
       }
-      // Resume a complete metadata stage; incomplete network stages remain intact.
       let receipt = previous.find((item) => {
         const record = item.objectForKey('receipt') as NSDictionary<string, NSObject>
         if (

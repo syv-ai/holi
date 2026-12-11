@@ -1,10 +1,3 @@
-/**
- * Groups as code keeps them: the scribe's `holi meeting group` checked and
- * written (a start writes its group, a line in the open group cuts it, a
- * line in a closed group is refused), lines and times derived, fields a
- * person edited kept, suggestion ids stable; new lines joining the open
- * group; and a person's split, merge and edit.
- */
 import { describe, expect, it } from 'vitest'
 import { CapabilityError } from '../../../main/capabilities/error'
 import type { Segment, Topic } from '../shared/meeting'
@@ -42,7 +35,6 @@ const refused = (f: () => unknown): CapabilityError => {
   throw new Error('expected a refusal')
 }
 
-/** The meeting's first group, open over every line, as the first line makes it. */
 const opened = (): Topic[] => extendTopics([], segments)
 
 const write = (
@@ -78,7 +70,6 @@ describe('a group the scribe sends', () => {
       questions: [],
       suggestions: [{ kind: 'feature', title: 'Export', why: 'asked', segments: [3, 4] }],
     })
-    // Fields left out stay out: they keep their value when written.
     expect(parseGroup(group())).toEqual({
       startIndex: 0,
       title: 'Budget',
@@ -170,17 +161,14 @@ describe('writing a group', () => {
       ['t0', [0, 1, 2, 3], false, true],
       ['t4', [4, 5, 6, 7, 8, 9], true, undefined],
     ])
-    // Ends never pass the next group's start.
     expect(one.topics[0]!.end).toBe(40)
     expect(one.topics[1]).toMatchObject({ start: 40, end: 102, title: 'Export' })
 
-    // A group the scribe summarised before it was cut is not stale.
     const summed = write(opened(), { startIndex: 0, summary: ['So far'] }).topics
     const cut = write(summed, { startIndex: 6 }).topics
     expect(cut[0]).toMatchObject({ open: false, summary: ['So far'] })
     expect(cut[0]!.stale).toBeUndefined()
 
-    // Writing the closed one clears its stale mark.
     const written = write(one.topics, { startIndex: 0, title: 'Budget', summary: ['Costs'] })
     expect(written.topics[0]!.stale).toBeUndefined()
   })
@@ -221,7 +209,6 @@ describe('writing a group', () => {
       }),
     )
     expect(err.message).toContain('not in this group or an earlier one')
-    // The open group may cite an earlier group's lines.
     const later = write(ok.topics, {
       startIndex: 5,
       suggestions: [{ kind: 'action', title: 'Send it', why: '', segments: [2, 7] }],
@@ -244,7 +231,6 @@ describe('writing a group', () => {
       {
         startIndex: 0,
         suggestions: [
-          // Same title, other lines; same lines, other title; and a new one.
           { kind: 'feature', title: 'export', why: 'sharper', segments: [4] },
           { kind: 'action', title: 'Mail the offer', why: '', segments: [2] },
           { kind: 'feature', title: 'Dark mode', why: '', segments: [5] },
@@ -270,7 +256,6 @@ describe('writing a group', () => {
       summary: ['New'],
     })
     expect(topic).toMatchObject({ title: 'Money', keywords: ['cash', 'pay'], summary: ['New'] })
-    // The same keywords are no change; only the title was refused.
     expect(kept).toEqual(['title'])
   })
 })
@@ -300,7 +285,6 @@ describe('a person', () => {
     ])
     expect(t[1]!.suggestions.map((s) => s.title)).toEqual(['CSV'])
     expect(t[2]!.suggestions.map((s) => s.title)).toEqual(['PDF'])
-    // Splitting the open group leaves its second half open, not stale.
     const open = splitTopic(three(), segments, 9)
     expect(open.at(-1)).toMatchObject({ id: 't9', open: true })
     expect(open.at(-1)!.stale).toBeUndefined()
@@ -324,7 +308,6 @@ describe('a person', () => {
       end: 80,
     })
     expect(t[0]!.suggestions.map((s) => s.title)).toEqual(['CSV', 'PDF'])
-    // Merging the open group keeps the merged one open.
     const last = mergeTopic(three(), segments, 't8')
     expect(last.at(-1)).toMatchObject({ id: 't4', open: true, lines: [4, 5, 6, 7, 8, 9] })
     expect(last.at(-1)!.stale).toBeUndefined()
