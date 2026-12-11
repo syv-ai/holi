@@ -135,6 +135,7 @@ const CORE_SEEDS = [coreSeed(MAIN_PLUGINS.map((p) => p.info))]
 // Declared before the launch check below, which starts `main()` synchronously:
 // a `let` still in its temporal dead zone would throw during startup.
 let mainWindow: BrowserWindow | null = null
+let openCommunityLink: (win: BrowserWindow, url: string, current: () => boolean) => void = () => {}
 let mdxDocumentReady = () => false
 let invalidateMdxDiagnostics = (_retireDocument?: boolean): void => {}
 let closeMdxDiagnostics = (): void => {}
@@ -353,6 +354,7 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     },
     FRAME_SCHEMES,
     FRAME_ORIGINS,
+    (url, current) => openCommunityLink(win, url, current),
   )
   // A reload is a new page, which has not landed its vault yet.
   win.webContents.on('did-navigate', () => {
@@ -1041,6 +1043,45 @@ async function main(): Promise<void> {
     claims: (root) => plugins.scanClaimsFor(root),
   })
   const dispatch = capabilityHost.dispatch
+  openCommunityLink = (win, url, sourceCurrent) => {
+    const active = host.active()
+    const current = () =>
+      active !== null &&
+      host.active() === active &&
+      mainWindow === win &&
+      !win.isDestroyed() &&
+      sourceCurrent()
+    if (!current()) return
+    if (!/^https?:/.test(url)) {
+      void shell.openExternal(url)
+      return
+    }
+    void (async () => {
+      const names = await capabilityHost.names(active!.remote, 'ui')
+      if (!current()) return
+      if (!names.includes('browser.open')) {
+        await shell.openExternal(url)
+        return
+      }
+      await dispatch({
+        door: 'ui',
+        remote: active!.remote,
+        name: 'browser.open',
+        params: { url },
+        beforeInvoke: async () => {
+          if (!current())
+            throw new CapabilityError('UNAVAILABLE', 'The source frame is no longer active.')
+        },
+      })
+    })().catch(() => {
+      if (current())
+        activity.write({
+          channel: 'plugins',
+          level: 'error',
+          message: 'Could not open the link in Holi’s browser.',
+        })
+    })
+  }
 
   // The vault's own `.pre-commit-config.yaml`: who allowed it, and its runs.
   const preCommit = createVaultPreCommit({ file: join(userDataDir, 'pre-commit-allowed.json') })

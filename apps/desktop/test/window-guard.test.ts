@@ -8,9 +8,12 @@
  * audited). Holi is a single page that never navigates on purpose, so the
  * honest rule is "the document we loaded, and nothing else".
  */
-import { expect, test } from 'vitest'
+import { EventEmitter } from 'node:events'
+import type { BrowserWindow } from 'electron'
+import { expect, test, vi } from 'vitest'
 import {
   appFrameExit,
+  guardNavigation,
   externalUrl,
   isAllowedNavigation,
   originFrameExit,
@@ -118,4 +121,31 @@ test('a frame on no registered origin is left alone, as before', () => {
   const origins = new Set(['http://127.0.0.1:3040'])
   expect(originFrameExit('http://127.0.0.1:3050/', 'https://example.com', origins)).toBeNull()
   expect(originFrameExit('about:blank', 'http://127.0.0.1:3040/', origins)).toBeNull()
+})
+
+test('registered community-frame links use the host browser route and retain their source lease', () => {
+  const contents = Object.assign(new EventEmitter(), { setWindowOpenHandler: vi.fn() })
+  const win = { webContents: contents } as unknown as BrowserWindow
+  const external = vi.fn()
+  const community = vi.fn()
+  const origins = new Set(['http://127.0.0.1:3040'])
+  guardNavigation(win, PROD, external, FRAMES, origins, community)
+  const frame = { url: 'http://127.0.0.1:3040/', detached: false }
+  const preventDefault = vi.fn()
+  contents.emit('will-frame-navigate', {
+    isMainFrame: false,
+    frame,
+    url: 'https://www.reuters.com/world/',
+    preventDefault,
+  })
+  expect(preventDefault).toHaveBeenCalledOnce()
+  expect(external).not.toHaveBeenCalled()
+  expect(community).toHaveBeenCalledWith('https://www.reuters.com/world/', expect.any(Function))
+  const current = community.mock.calls[0]![1] as () => boolean
+  expect(current()).toBe(true)
+  frame.detached = true
+  expect(current()).toBe(false)
+  frame.detached = false
+  origins.clear()
+  expect(current()).toBe(false)
 })
