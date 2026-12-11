@@ -180,7 +180,15 @@ vault. A failed refresh shows an inline error and can be retried. Removing a vau
 
 **The frame** is `http://localhost:<port>/`, whichever loopback the server took (Vite takes ::1 on
 macOS). While a server is up its origin is registered with the window guard: the frame may move
-within it, and a link out of it opens in the browser.
+within it. An in-place HTTP(S) link leaving the origin opens in a native Holi browser
+tab when Browser is enabled, otherwise in the system browser. New-window links retain
+their system-browser behavior. The native guard rechecks source, window and displayed-vault
+ownership before opening; it does not expose a frame API or credentials. A server opts into Vim hints by serving the file named by
+`HOLI_BRIDGE_SCRIPT` as same-origin JavaScript and loading it in its document; the script
+does not expose a general capability bridge. Native dialogs then participate in community
+Vim hints, scoped to their visible controls; text editing and
+custom overlay handling remain protected. See
+[ADR 0009](../adr/0009-community-frame-browser-navigation.md).
 
 **Updates.** Holi asks GitHub for each release-installed plugin's newest release tag when a
 vault opens, hourly while it stays open, and freshly when the settings section opens (main caches
