@@ -68,9 +68,17 @@
       ...document.querySelectorAll(
         'dialog[open], [role="menu"], [role="listbox"], [role="alertdialog"], [role="dialog"], [aria-modal="true"], [data-holi-overlay]',
       ),
-    ].some(visiblyActive)
-  const eligible = (event) =>
-    enabled && !document.hidden && !editable(event) && !composing && !overlay()
+    ].findLast(visiblyActive)
+  const eligible = (event) => {
+    const scope = overlay()
+    return (
+      enabled &&
+      !document.hidden &&
+      !editable(event) &&
+      !composing &&
+      (!scope || scope.matches('dialog[open]'))
+    )
+  }
   const labelFor = (element) => {
     const labelledBy = element.getAttribute('aria-labelledby')
     const referenced = labelledBy
@@ -91,6 +99,8 @@
     return text.replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL)
   }
   const visible = (element) => {
+    const scope = overlay()
+    if (scope && !scope.contains(element)) return false
     if (
       !element.isConnected ||
       element.matches(':disabled,[aria-disabled="true"]') ||

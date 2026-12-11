@@ -249,7 +249,7 @@ export function FilesSection({
         scopes: current?.remote === remote ? current.scopes : [],
         error: null,
         pending: current?.remote === remote ? current.pending : null,
-        loading: true,
+        loading: current?.remote === remote ? current.loading || current.error !== null : true,
       }))
       const currentRequest = () =>
         request === subscriptionRequest.current &&

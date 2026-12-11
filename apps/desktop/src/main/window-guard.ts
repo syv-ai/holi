@@ -62,6 +62,7 @@ export function guardNavigation(
   openExternal: (url: string) => void,
   frameSchemes: ReadonlySet<string>,
   frameOrigins: ReadonlySet<string> = new Set(),
+  openCommunityLink?: (url: string, isCurrent: () => boolean) => void,
 ): void {
   win.webContents.setWindowOpenHandler(({ url }) => {
     const external = externalUrl(url)
@@ -75,10 +76,28 @@ export function guardNavigation(
   win.webContents.on('will-frame-navigate', (event) => {
     if (event.isMainFrame) return
     const from = event.frame?.url ?? ''
-    const exit =
-      appFrameExit(from, event.url, frameSchemes) ?? originFrameExit(from, event.url, frameOrigins)
+    const community = originFrameExit(from, event.url, frameOrigins)
+    const exit = appFrameExit(from, event.url, frameSchemes) ?? community
     if (exit === null) return
     event.preventDefault()
-    if (exit.open !== null) openExternal(exit.open)
+    if (exit.open === null) return
+    if (community !== null && openCommunityLink !== undefined) {
+      const frame = event.frame
+      const origin = originOf(from)
+      openCommunityLink(exit.open, () => {
+        try {
+          return (
+            frame !== undefined &&
+            frame !== null &&
+            !frame.detached &&
+            frame.url === from &&
+            origin !== null &&
+            frameOrigins.has(origin)
+          )
+        } catch {
+          return false
+        }
+      })
+    } else openExternal(exit.open)
   })
 }

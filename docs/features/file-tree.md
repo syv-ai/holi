@@ -81,6 +81,8 @@ query receipt, so later arrivals remain unread. Ordinary file viewing acknowledg
 only a proved committed revision actually displayed in a visible, unlocked view.
 Subscriptions and retained seen revisions are machine-local main-process state,
 keyed by vault remote; the shell-mounted unread projection follows the active vault.
+Cached subscription controls stay usable during background snapshot refreshes; initial
+loading, error retries and pending subscription writes remain guarded.
 
 Subscribed history uses bulk local Git traversal rather than a recent-commit window
 or endpoint net diff. It retains early edits, reverts, deletions and changes against

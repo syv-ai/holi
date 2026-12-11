@@ -297,7 +297,13 @@ scheme and sends a link out of it to the browser. A plugin's own code sits in `m
 community plugins ([community plugins](features/community-plugins.md)), which hosts
 plugins from other repositories as processes it runs, never as code it loads. A renderer
 plugin may give its claims and sidebar apps as atoms, for contributions that follow what main
-tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`). A community
+tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`).
+In-place HTTP(S) exits from a registered community origin use the UI capability door
+to open an enabled native Browser tab, with system-browser fallback when unavailable.
+The source document, origin lease, window and displayed vault are rechecked before
+invocation; no frame credential or generic capability bridge is introduced. Native
+community dialogs scope the existing Vim hints to their own controls. See
+[ADR 0009](adr/0009-community-frame-browser-navigation.md). A community
 manifest can contribute a sidebar server without claiming a file. Its backend may delegate
 owned runs through the configured agent only after separate vault/install/provider-bound approval.
 A private route lease on the existing bridge supplies a serve-generation credential, never a
@@ -378,7 +384,7 @@ The file tree is a walk plus a watcher. Folders are real directories. A file wit
 `.local.` marker is machine-local: it shows under _show hidden files_ and never syncs. A
 file changing under an open editor (the agent, a pull, another window) is one event: a
 clean buffer reloads, a dirty one takes a 3-way merge, and an overlap goes to reconcile.
-The [lossless editor sync decision](adr/0009-lossless-editor-sync.md) explains the
+The [lossless editor sync decision](adr/0018-lossless-editor-sync.md) explains the
 flush and merge boundary.
 
 See [vaults-sync](features/vaults-sync.md), [history](features/history.md),

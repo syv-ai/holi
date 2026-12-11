@@ -1,4 +1,4 @@
-# 0009: Pending editor buffers and flush-before-commit
+# 0018: Pending editor buffers and flush-before-commit
 
 - Status: Accepted
 - Date: 2026-12-10

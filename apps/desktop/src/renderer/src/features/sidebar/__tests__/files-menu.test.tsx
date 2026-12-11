@@ -626,6 +626,8 @@ test('background refresh preserves the usable tree while genuine folder changes 
   )
   await admitted
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Subscribe this vault' })).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Subscribe kunder' })).toBeEnabled()
   expect(folder).toHaveAttribute('aria-expanded', 'true')
   expect(note).toHaveFocus()
   expect(note).toHaveAttribute('aria-selected', 'true')
