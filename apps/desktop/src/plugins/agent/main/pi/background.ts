@@ -551,7 +551,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
   function leave(): Promise<void> {
     if (leavePromise) return leavePromise
     invalidated = true
-    remote = null
     root = null
     // The deferred pass also joins registration interrupted by a reentrant
     // invalidation. It is not the POSIX stop edge for known owners.
@@ -582,7 +581,13 @@ export function createPiBackground(deps: PiBackgroundDeps) {
       root = nextRoot
     },
     sessions,
-    isDrained: (id: string) => retired.get(id) === remote,
+    async stopOwned(id: string) {
+      if (retired.get(id) === remote) return { ok: true as const }
+      const job = jobs.get(id)
+      if (!job || job.remote !== remote) return null
+      await retire(job)
+      return { ok: true as const }
+    },
     launch: (args: PiLaunch) => track(launch(args)),
     reply(id: string): string | null {
       const job = jobs.get(id)

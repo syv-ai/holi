@@ -275,8 +275,11 @@ does not end them. Revoking approval, disabling the plugin, changing its provide
 updating or removing its installation drains pending launches and owned runs. A late successful
 launch is stopped, and a failed stop blocks replacement rather than being treated as success.
 Pi retains a stop receipt after its process and ownership have drained, even when its visible
-session expires. Later cleanup uses that receipt instead of falling through to Claude Code;
-missing sessions without a receipt still do not count as successful teardown.
+session expires. Cleanup joins an owned Pi run or uses its receipt instead of falling through to
+Claude Code, including during shutdown after ordinary agent admission is revoked. The original
+vault identity remains attached to cleanup; launch and follow-up admission stay closed. Missing
+sessions without a receipt still do not count as successful teardown, and failed physical drain
+remains a failure.
 See [ADR 0008](../adr/0008-community-plugin-agent-delegation.md) for the trust and lifecycle decision.
 
 ## Rules
