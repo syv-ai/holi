@@ -307,6 +307,11 @@ export function createCodexTuiTerminals({
     },
     snapshot(id) {
       const s = sessions.get(id)
+      if (s?.handle) {
+        const fresh = s.handle.output.subarray(s.offset)
+        s.offset = s.handle.output.length
+        if (fresh.length) deliver(s, s.decoder.decode(fresh, { stream: true }))
+      }
       return s
         ? {
             output: s.output,

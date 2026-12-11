@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import xterm from '@xterm/headless'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -32,7 +33,37 @@ const promptWasObserved = (text, prompt) =>
       text.includes('enterconfirm') &&
       text.includes('escskip')
 
-export function inspectCodexTuiEvidence(bytes, receipt, identity) {
+const codexTuiScreen = async (raw) => {
+  const terminal = new xterm.Terminal({
+    cols: 120,
+    rows: 40,
+    allowProposedApi: true,
+    scrollback: 0,
+  })
+  try {
+    await new Promise((resolve, reject) => {
+      try {
+        terminal.write(raw, resolve)
+      } catch (error) {
+        reject(error)
+      }
+    })
+    const buffer = terminal.buffer.active
+    return Array.from({ length: buffer.length }, (_, row) => {
+      const line = buffer.getLine(row)
+      return line
+        ? Array.from(
+            { length: line.length },
+            (_, column) => line.getCell(column)?.getChars() ?? '',
+          ).join('')
+        : ''
+    }).join(' ')
+  } finally {
+    terminal.dispose()
+  }
+}
+
+export async function inspectCodexTuiEvidence(bytes, receipt, identity) {
   if (!Buffer.isBuffer(bytes) || bytes.length > 4 * 1024 * 1024)
     throw new Error('Native evidence size exceeded')
   const proof = JSON.parse(bytes)
@@ -132,6 +163,22 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
           (key) => Number.isSafeInteger(entry.receipt[key]) && entry.receipt[key] > 1,
         ),
     )
+  const submissionObserved = await Promise.all(
+    native.map(async (entry) => {
+      const returns = entry.inputs?.filter((input) => input.hex === '0d') ?? []
+      if (returns.length < 3) return true
+      const raw = Buffer.from(entry.rawBase64 ?? '', 'base64')
+      const offset = returns[2].outputOffset
+      if (!Number.isSafeInteger(offset) || offset > raw.length) return false
+      const screen = normalizedOutput(Buffer.from(await codexTuiScreen(raw.subarray(0, offset))))
+      return (
+        screen.includes('askcodextodoanything') &&
+        screen.includes('replywithashortfixtureacknowledgement.') &&
+        !screen.includes('working') &&
+        !screen.includes('workedfor')
+      )
+    }),
+  )
   const complete =
     settled &&
     protocolShape &&
@@ -144,8 +191,12 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
         scenarios[index].contexts.length === (index < 2 ? 1 : 2),
     ) &&
     native.length === 6 &&
-    native.every((entry) => {
+    native.every((entry, entryIndex) => {
       const raw = Buffer.from(entry.rawBase64 ?? '', 'base64')
+      const returns = entry.inputs.flatMap((input, index) =>
+        input.hex === '0d' ? [{ ...input, index }] : [],
+      )
+      const submittedPrompt = returns[2]
       return (
         !entry.failure &&
         raw.length > 0 &&
@@ -207,7 +258,10 @@ export function inspectCodexTuiEvidence(bytes, receipt, identity) {
                     candidate.outputOffset >= entry.fixtureConsents[1].outputOffset,
                 ),
           ) &&
-        entry.inputs.filter(({ hex }) => hex === '0d').length === 2
+        (returns.length === 2 ||
+          (returns.length === 3 &&
+            returns[2].index > returns[1].index &&
+            submissionObserved[entryIndex]))
       )
     }) &&
     scenarios[0].contexts[0].consumed?.some(
@@ -395,7 +449,7 @@ export async function runCodexTuiProducer({
       throw new Error('Invalid native settlement file')
     const bytes = await readFile(proofPath)
     const receipt = JSON.parse(await readFile(receiptPath, 'utf8'))
-    const inspected = inspectCodexTuiEvidence(bytes, receipt, { ...identity, root })
+    const inspected = await inspectCodexTuiEvidence(bytes, receipt, { ...identity, root })
     evidence.native = inspected.proof
     evidence.settlement = receipt
     const absent = (pid) => {
