@@ -227,6 +227,22 @@ export function PluginsSettings({
                     STATUS[row.status]
                   )}
                   {row.install?.kind === 'dev' && <> · from {row.install.folder}</>}
+                  {row.sidebar !== undefined && (
+                    <>
+                      {' '}
+                      Sidebar command:{' '}
+                      <span className="font-mono">{row.sidebar.serve.join(' ')}</span>.
+                    </>
+                  )}
+                  {row.sidebar?.background && (
+                    <>
+                      {' '}
+                      Runs in the background while Holi and this vault are active, even with its
+                      view closed. Disable the plugin to stop it. Agent access requires separate
+                      approval.
+                    </>
+                  )}
+
                   {row.commandsNote !== null && (
                     <span className="text-destructive"> {row.commandsNote}</span>
                   )}
