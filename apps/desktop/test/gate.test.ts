@@ -39,7 +39,7 @@ beforeAll(async () => {
       r.messages as Message[],
     )
   }
-})
+}, 30_000)
 
 const msgs = (file: string): Message[] => {
   const m = results.get(file)

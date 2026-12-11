@@ -10,14 +10,14 @@ name: CI
 
 on:
   push:
-    branches: [main, feat/fresh-frontend, 'refac/**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
       native-suite:
         type: choice
         default: mdx
-        options: [mdx, production-app]
+        options: [mdx, production-app, mobile-ios]
 
 concurrency:
   group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'mdx') || '' }}
@@ -160,7 +160,7 @@ jobs:
   release-build:
     if: github.event_name != 'workflow_dispatch'
     name: macOS release build
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
       # Exercise the release build without packaging, signing or publishing.
@@ -657,10 +657,7 @@ jobs:
         run: pnpm --filter @holi/desktop exec node scripts/run-ipc-sender-native-smoke.mjs "$RUNNER_TEMP/holi-506-evidence"
 
       - name: Install native acceptance media tools
-        run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
-          fi
+        uses: ./.github/actions/setup-native-media
 
       - name: Run strict native child-hint acceptance
         run: |
@@ -680,7 +677,7 @@ jobs:
           if-no-files-found: error
 
   mdx-execution-smoke:
-    if: github.event_name != 'workflow_dispatch' || inputs.native-suite != 'production-app'
+    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'mdx'
     name: Native offline mdx execution
     runs-on: macos-26-intel
     timeout-minutes: 15
@@ -693,14 +690,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node apps/desktop/node_modules/electron/install.js
       - name: Install native acceptance media tools
-        run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
-          fi
+        uses: ./.github/actions/setup-native-media
       - name: Execute the packaged local mdx graph
         id: execution
         run: HOLI_MDX_SMOKE_VIDEO=1 pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --execution-only "$RUNNER_TEMP/holi-970-evidence"
@@ -791,3 +785,267 @@ jobs:
           path: ${{ runner.temp }}/holi-test-diagnostics/
           retention-days: 7
           if-no-files-found: error
+  mobile-ios-changes:
+    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'mobile-ios'
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.detect.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          # No pnpm in this job: setup-node would cache with the packageManager field.
+          package-manager-cache: false
+      - name: Test mobile change detection
+        run: node --test .github/workflows/mobile-ios-changes.test.mjs
+      - name: Detect mobile compatibility inputs
+        id: detect
+        env:
+          INPUT_NATIVE_SUITE: ${{ inputs.native-suite }}
+        run: node .github/workflows/mobile-ios-changes.mjs
+
+  # Keep this exact legacy status name for existing branch protection. Native simulator
+  # coverage runs independently on relevant pull requests and main changes.
+  simulator:
+    name: Unsigned NativeScript simulator
+    needs: mobile-ios-changes
+    if: always() && (github.event_name != 'workflow_dispatch' || inputs.native-suite == 'mobile-ios')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      TZ: UTC
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - name: Fail if change detection failed
+        if: needs.mobile-ios-changes.result != 'success'
+        run: exit 1
+      - name: Skip summary for unrelated changes
+        if: needs.mobile-ios-changes.outputs.run != 'true'
+        run: echo 'Mobile compatibility skipped; no relevant inputs changed.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v5
+        if: needs.mobile-ios-changes.outputs.run == 'true'
+      - uses: pnpm/action-setup@v5
+        if: needs.mobile-ios-changes.outputs.run == 'true'
+      - uses: actions/setup-node@v5
+        if: needs.mobile-ios-changes.outputs.run == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install only mobile and shared dependencies
+        if: needs.mobile-ios-changes.outputs.run == 'true'
+        run: pnpm --filter @holi/mobile... install --frozen-lockfile
+      - name: Check portable mobile and shared modules
+        if: needs.mobile-ios-changes.outputs.run == 'true'
+        run: |
+          pnpm --filter @holi/shared typecheck
+          pnpm --filter @holi/shared test
+          pnpm --filter @holi/mobile typecheck
+          pnpm --filter @holi/mobile lint
+          pnpm --filter @holi/mobile test
+
+  native-shell:
+    name: Native iOS shell UI
+    needs: mobile-ios-changes
+    if: >-
+      needs.mobile-ios-changes.result == 'success' && needs.mobile-ios-changes.outputs.run == 'true'
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      TZ: UTC
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      HOLI_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+      HOLI_IOS_DEVICE_TYPE: com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
+      HOLI_IOS_ARTIFACTS: /tmp/holi-shell-evidence
+      HOLI_IOS_PRIVATE: /tmp/holi-shell-private
+      HOLI_IOS_WORK_BUDGET_MS: '3600000'
+      HOLI_IOS_FINALIZATION_BUDGET_MS: '120000'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install only mobile and shared dependencies
+        run: pnpm --filter @holi/mobile... install --frozen-lockfile
+      - name: NativeScript Ruby project adapter and native build tools
+        run: |
+          gem install --user-install xcodeproj -v 1.28.1 --no-document
+          cmake --version
+          git --version
+          openssl version
+          xcrun --sdk iphonesimulator --show-sdk-path
+      - name: Build and verify native shell UI
+        run: pnpm --filter @holi/mobile test:ios:shell
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: mobile-ios-shell-evidence
+          path: /tmp/holi-shell-evidence
+          if-no-files-found: warn
+
+  native-host:
+    name: Native host integration contract
+    needs: mobile-ios-changes
+    if: >-
+      needs.mobile-ios-changes.result == 'success' && needs.mobile-ios-changes.outputs.run == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      TZ: UTC
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install only mobile and shared dependencies
+        run: pnpm --filter @holi/mobile... install --frozen-lockfile
+      - name: Build pinned native host and run its integration contract
+        run: pnpm --filter @holi/mobile test:native-host
+
+  native:
+    name: Native iOS simulator
+    needs: mobile-ios-changes
+    if: >-
+      needs.mobile-ios-changes.result == 'success' && needs.mobile-ios-changes.outputs.run == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # Keep runtime verification on ARM: measured Intel cold starts were several times slower.
+    runs-on: macos-15
+    # Fifteen minutes for native work, two for cleanup, and three for setup/artifact upload.
+    timeout-minutes: 20
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      TZ: UTC
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      HOLI_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+      HOLI_IOS_DEVICE_TYPE: com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
+      HOLI_IOS_ARTIFACTS: /tmp/holi-265-ci
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - name: Start native work deadline
+        run: echo "HOLI_IOS_WORK_DEADLINE_MS=$(node -p 'Date.now() + 15 * 60 * 1000')" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install only mobile and shared dependencies
+        run: pnpm --filter @holi/mobile... install --frozen-lockfile
+      - name: NativeScript Ruby project adapter and native build tools
+        run: |
+          gem install --user-install xcodeproj -v 1.28.1 --no-document
+          cmake --version
+          git --version
+          openssl version
+          tar --version
+          xcrun --sdk iphonesimulator --show-sdk-path
+      - name: Identify completed simulator dependency
+        id: libgit2-key
+        run: echo "key=$(node apps/mobile/scripts/build-libgit2-ios.mjs --cache-key)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: libgit2-cache
+        with:
+          path: apps/mobile/.native-deps/libgit2-1.9.7-iphonesimulator/install
+          key: ${{ steps.libgit2-key.outputs.key }}
+      - name: Prepare validated simulator dependency
+        id: libgit2-prepare
+        run: |
+          started=$(node -p 'Date.now()')
+          mkdir -p "$HOLI_IOS_ARTIFACTS"
+          pnpm --filter @holi/mobile exec node --import tsx --input-type=module -e '
+            import { runCommand } from "./scripts/host-checks.mjs";
+            const deadline = Number(process.env.HOLI_IOS_WORK_DEADLINE_MS);
+            const remaining = deadline - Date.now();
+            if (!Number.isFinite(deadline) || remaining <= 4000) throw new Error("Native work deadline expired before libgit2 preparation");
+            delete process.env.HOLI_IOS_WORK_DEADLINE_MS;
+            await runCommand(process.execPath, ["scripts/build-libgit2-ios.mjs"], {
+              cwd: process.cwd(),
+              log: `${process.env.HOLI_IOS_ARTIFACTS}/libgit2-prepare.log`,
+              timeout: remaining - 4000,
+              killGrace: 2000,
+              drainProcessGroup: true,
+            });
+          '
+          elapsed=$((($(node -p 'Date.now()') - started) / 1000))
+          echo "seconds=$elapsed" >> "$GITHUB_OUTPUT"
+          echo "Validated libgit2 simulator dependency preparation: ${elapsed}s (cache transfer is reported in the preceding step)." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache/save@v4
+        if: >-
+          success() && steps.libgit2-cache.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        with:
+          path: apps/mobile/.native-deps/libgit2-1.9.7-iphonesimulator/install
+          key: ${{ steps.libgit2-key.outputs.key }}
+      - name: Build, install, launch and verify the actual native runtime
+        run: pnpm --filter @holi/mobile test:ios
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: mobile-ios-compatibility
+          path: /tmp/holi-265-ci
+          if-no-files-found: warn
+
+  native-archive:
+    name: Native iOS unsigned archive
+    needs: mobile-ios-changes
+    if: >-
+      needs.mobile-ios-changes.result == 'success' && needs.mobile-ios-changes.outputs.run == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # Pin Intel: the hosted ARM pool can cancel before acquiring a runner.
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      TZ: UTC
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install only mobile and shared dependencies
+        run: pnpm --filter @holi/mobile... install --frozen-lockfile
+      - name: Native build tools
+        run: |
+          gem install --user-install xcodeproj -v 1.28.1 --no-document
+          cmake --version
+          xcrun --sdk iphoneos --show-sdk-path
+      - name: Build and verify unsigned device archive
+        run: pnpm --filter @holi/mobile archive:ios
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: mobile-ios-unsigned-archive
+          path: |
+            apps/mobile/.artifacts/ios/Holi.xcarchive.tar.gz
+            apps/mobile/.artifacts/ios/receipt.json
+            apps/mobile/.artifacts/ios/build-settings.json
+            apps/mobile/.artifacts/ios/application-properties.plist
+          include-hidden-files: true
+          if-no-files-found: warn

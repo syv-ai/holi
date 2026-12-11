@@ -511,9 +511,13 @@ See [agent-sessions](features/agent-sessions.md),
   references to exact in-memory URLs. A module that imports CSS waits for the stylesheet
   link to load; the browser applies nested imports and their qualifiers. CSP and the
   offline session admit only the current publication’s exact URLs for their designated
-  request classes. The host attaches the view only after module linking and the first
-  React commit. Readiness comes from the host, not a document marker or message from
-  vault code. The diagnostics lease owns `presentExecution` and `executionState` for the
+  request classes. The guest is created with logical `show: true` so runtime rendering
+  and native media-query changes can settle while it remains physically detached; this
+  does not promise a usable detached viewport. The host attaches the view only after
+  module linking, the first React commit, runtime two-animation-frame settlement and
+  `flushSync`, with current theme, bounds and currentness checked before attachment.
+  Readiness comes from the host, not a document marker or message from vault code
+  ([MDX startup](adr/0016-mdx-detached-render-startup.md)). The diagnostics lease owns `presentExecution` and `executionState` for the
   exact publication. Epochs increase across the lease; revisions order intents in one
   epoch. A hidden intent retires that epoch even during startup, and retrying an error
   takes a new epoch. The host samples current bounds and theme before attachment and
@@ -551,13 +555,12 @@ See [agent-sessions](features/agent-sessions.md),
 
 `pnpm dev` runs the app and `pnpm --filter @holi/desktop build` builds it with
 electron-vite. `pnpm --filter @holi/desktop package:mac` packages it with
-electron-builder (`apps/desktop/electron-builder.yml`); CI publishes a signed, notarized
-build as a GitHub release whenever the version changes, and the installed app updates
-itself from there ([updates](features/updates.md)). There is no Docker, database or
+electron-builder (`apps/desktop/electron-builder.yml`); `.github/workflows/release.yml`
+publishes stable and dev releases and offers a manual artifact-only preview. CI also
+contains the path-gated mobile iOS compatibility jobs. The installed app updates itself
+from published feeds ([updates](features/updates.md)). There is no Docker, database or
 compose file.
 
-Every structural rule is a tool, and `.github/workflows/ci.yml` runs them all on each
-push and pull request: `pnpm typecheck`, `pnpm lint` (layers, styling, motion, the
-plugin seam), `pnpm knip`, `pnpm rulecast` (names and folders), `pnpm test` and the
-commit-message check. A rule that is not in CI does not exist;
-[renderer](renderer.md#rules) lists who owns which.
+The repository has four workflow files: CI, Release, Pages deployment and pull-request
+author assignment. CI runs structural rules and tests on pull requests and main pushes;
+[renderer](renderer.md#rules) lists who owns each rule.

@@ -711,8 +711,8 @@ export function createMdxDiagnostics(options: {
     async compileModules(input) {
       try {
         return await compileSource(input, true)
-      } catch {
-        throw new Error('MDX module compilation unavailable')
+      } catch (error) {
+        throw new Error('MDX module compilation unavailable', { cause: error })
       }
     },
     async acquireArtifact(input) {

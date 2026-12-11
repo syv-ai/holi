@@ -73,7 +73,7 @@ for (const [name, before, after, expected] of [
   })
 }
 
-test('workflow dispatch always requests native compatibility', async () => {
+test('workflow dispatch requests native compatibility only when selected', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mobile-ios-changes-'))
   try {
     const outputPath = join(directory, 'output')
@@ -84,6 +84,7 @@ test('workflow dispatch always requests native compatibility', async () => {
         env: {
           ...process.env,
           GITHUB_EVENT_NAME: 'workflow_dispatch',
+          INPUT_NATIVE_SUITE: 'mobile-ios',
           GITHUB_EVENT_PATH: join(directory, 'event.json'),
           GITHUB_OUTPUT: outputPath,
         },

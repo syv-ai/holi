@@ -1,52 +1,45 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
 import test from 'node:test'
 
-const workflow = readFileSync(
-  new URL('../.github/workflows/harness-monitor.yml', import.meta.url),
-  'utf8',
-)
-
-test('reporting reconciles after checker failures when discovery succeeded', () => {
-  assert.match(
-    workflow,
-    /report:\n\s+needs: \[discover, codex-check, claude-check, pi-compatibility\]\n\s+if: always\(\) && needs\.discover\.result == 'success'/,
-  )
-  assert.match(workflow, /Prepare explicit missing-check coverage/)
-  assert.match(workflow, /Checker failed or produced no result; required coverage is unavailable/)
-  for (const name of ['codex-checks', 'claude-checks']) {
-    assert.match(
-      workflow,
-      new RegExp(
-        `- uses: actions/upload-artifact@v4\\n\\s+if: always\\(\\)\\n\\s+with:\\n\\s+name: ${name}`,
-      ),
-    )
-  }
-  assert.match(workflow, /name: pi-probe-results\n\s+path: \$\{\{ runner\.temp \}\}\/pi-results\//)
-  assert.match(workflow, /Only this reporting job receives the issue-write token/)
-})
-
-test('every workflow run block has valid bash syntax', () => {
-  const blocks = [...workflow.matchAll(/^        run: \|\n((?:          .*\n|\n)+)/gm)]
-  assert.ok(blocks.length > 0, 'expected multiline run blocks')
-  for (const [index, match] of blocks.entries()) {
-    const script = match[1]
-      .split('\n')
-      .map((line) => (line.startsWith('          ') ? line.slice(10) : line))
-      .join('\n')
+test('workflow and composite-action run blocks have valid bash syntax', () => {
+  const workflows = readdirSync(new URL('../.github/workflows/', import.meta.url))
+    .filter((name) => name.endsWith('.yml'))
+    .map((name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8'))
+  const blocks = workflows.flatMap((workflow) => {
+    const jobs = workflow.split(/\n  [a-z0-9-]+:\n/).slice(1)
+    return jobs.flatMap((job) => {
+      if (/^    runs-on: windows-/m.test(job) && !/^      shell: bash\s*$/m.test(job)) return []
+      return [...job.matchAll(/^        run: \|\n((?:          .*\n|\n)+)/gm)].map((match) =>
+        match[1]
+          .split('\n')
+          .map((line) => line.replace(/^ {10}/, ''))
+          .join('\n'),
+      )
+    })
+  })
+  assert.ok(blocks.length > 0, 'expected multiline workflow run blocks')
+  const actionFiles = readdirSync(new URL('../.github/actions/', import.meta.url), {
+    recursive: true,
+    withFileTypes: true,
+  })
+  const actionBlocks = actionFiles
+    .filter((entry) => entry.isFile() && entry.name === 'action.yml')
+    .flatMap((entry) => {
+      const source = readFileSync(join(entry.parentPath, entry.name), 'utf8')
+      return [...source.matchAll(/^      run: \|\n((?:        .*\n|\n)+)/gm)].map((match) =>
+        match[1]
+          .split('\n')
+          .map((line) => line.replace(/^ {8}/, ''))
+          .join('\n'),
+      )
+    })
+  assert.ok(actionBlocks.length > 0, 'expected multiline composite action run blocks')
+  for (const [index, script] of [...blocks, ...actionBlocks].entries()) {
     const result = spawnSync('bash', ['-n'], { input: script, encoding: 'utf8' })
-    assert.equal(result.status, 0, `workflow run block ${index + 1}: ${result.stderr}`)
+    assert.equal(result.status, 0, `run block ${index + 1}: ${result.stderr}`)
   }
-})
-
-test('Pi and Codex consumer jobs build the native helper, never the Electron PTY', () => {
-  for (const job of ['pi-compatibility', 'codex-check']) {
-    const block = workflow.split(`  ${job}:`)[1].split(/\n  [a-z-]+:/)[0]
-    assert.match(block, /node scripts\/build-posix-lease\.mjs/)
-    assert.doesNotMatch(block, /rebuild:natives/)
-    assert.match(block, /native\.outcome/)
-  }
-  assert.match(workflow, /GITHUB_STEP_SUMMARY/)
-  assert.match(workflow, /name: harness-monitor-report/)
 })
