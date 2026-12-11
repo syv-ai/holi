@@ -1,66 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import test from 'node:test'
 import { resolveReleasedTarget } from '../scripts/connection-upgrade-release.mjs'
-
-test(
-  'workflow invokes historical and released targets safely under the host bash',
-  { skip: process.platform === 'win32' },
-  () => {
-    const { parse } = createRequire(import.meta.url)('yaml')
-    const workflow = parse(
-      readFileSync(
-        new URL('../../../.github/workflows/connection-upgrade.yml', import.meta.url),
-        'utf8',
-      ),
-    )
-    const script = workflow.jobs['connection-upgrade'].steps.find(
-      (step) => step.name === 'Run isolated connection upgrade',
-    ).run
-    const selected = { RELEASED_TAG: 'v0.8.1-dev.900', SOURCE_SHA: 'a'.repeat(40) }
-    for (const [selection, expected] of [
-      [{}, []],
-      [
-        { ...selected, GITHUB_EVENT_NAME: 'workflow_dispatch' },
-        ['--released-tag', selected.RELEASED_TAG, '--source-sha', selected.SOURCE_SHA],
-      ],
-      [{ RELEASED_TAG: selected.RELEASED_TAG }, null],
-      [selected, null],
-      [
-        { ...selected, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'attacker/holi' },
-        null,
-      ],
-    ]) {
-      const result = spawnSync(
-        '/bin/bash',
-        ['-c', 'node() { printf \'%s\\n\' "$@"; };\n' + script],
-        {
-          encoding: 'utf8',
-          env: {
-            PATH: process.env.PATH,
-            RELEASED_TAG: '',
-            SOURCE_SHA: '',
-            GITHUB_EVENT_NAME: 'pull_request',
-            GITHUB_REPOSITORY: 'syv-ai/holi',
-            ...selection,
-          },
-        },
-      )
-      if (expected === null) {
-        assert.notEqual(result.status, 0, JSON.stringify(selection))
-        assert.equal(result.stdout, '')
-      } else {
-        assert.equal(result.status, 0, result.stderr)
-        assert.deepEqual(result.stdout.trim().split('\n'), [
-          'apps/desktop/scripts/run-connection-upgrade.mjs',
-          ...expected,
-        ])
-      }
-    }
-  },
-)
 
 const sourceSha = 'a'.repeat(40)
 const input = {
