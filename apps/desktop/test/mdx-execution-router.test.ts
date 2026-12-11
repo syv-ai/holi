@@ -428,6 +428,7 @@ class ElectronGuest extends EventEmitter {
   readonly stylesheetResult = gate<'load' | 'error'>()
   offline = false
   visible = false
+  private backgroundThrottling = true
   destroyed = false
   url = ''
   bootstrap = ''
@@ -536,6 +537,12 @@ class ElectronGuest extends EventEmitter {
   }
   setWindowOpenHandler() {}
   setWebRTCIPHandlingPolicy() {}
+  getBackgroundThrottling() {
+    return this.backgroundThrottling
+  }
+  setBackgroundThrottling(allowed: boolean) {
+    this.backgroundThrottling = allowed
+  }
 
   private context(id: number, name: string, isDefault: boolean) {
     this.debugger.emit('message', {}, 'Runtime.executionContextCreated', {

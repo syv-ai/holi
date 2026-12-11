@@ -11,6 +11,8 @@ import type { BrowserWindow, Rectangle, WebContents } from 'electron'
 import { startMdxNativeTraffic } from './mdx-native-netlog'
 import { rejectOnRetirement } from './mdx-native-smoke-ui.mjs'
 
+type RenderPause = { paused: boolean; done: Promise<void>; release: () => void }
+
 const origin = 'https://mdx-execution.invalid'
 const marker = 'holi-native-default-credential-507'
 const priorExecution = 'holi-native-prior-execution'
@@ -47,6 +49,7 @@ async function until<T>(probe: () => T | Promise<T>, name: string) {
 
 const guestState = `(() => ({
   theme:document.querySelector('[data-theme]')?.dataset.theme,
+  firstTheme:document.querySelector('[data-first-theme]')?.dataset.firstTheme,
   counter:document.querySelector('#counter')?.textContent,
   counterLabel:document.querySelector('#counter')?.getAttribute('aria-label'),
   heading:document.querySelector('h1')?.textContent,
@@ -646,13 +649,27 @@ async function captureGuest(view: WebContentsView, bounds: Rectangle) {
     assert(view.getVisible(), 'The execution view is attached but hidden')
     assert.deepEqual(view.getBounds(), bounds, 'Guest placement changed before capture')
     viewport = await withinBudget(
-      contents.executeJavaScript(`({
-      width: innerWidth, height: innerHeight, scale: devicePixelRatio,
-      visibility: document.visibilityState,
-    })`),
+      contents.executeJavaScript(`new Promise(resolve => {
+        const resized = () => {
+          if (innerWidth !== ${bounds.width} || innerHeight !== ${bounds.height}) return;
+          removeEventListener('resize', resized);
+          resolve({
+            width: innerWidth, height: innerHeight, scale: devicePixelRatio,
+            visibility: document.visibilityState,
+          });
+        };
+        addEventListener('resize', resized);
+        resized();
+      })`),
     )
     assert.equal(viewport.width, bounds.width, 'Guest viewport width differs from placement')
     assert.equal(viewport.height, bounds.height, 'Guest viewport height differs from placement')
+    assert(view.getVisible(), 'The execution view became hidden before capture')
+    assert.deepEqual(
+      view.getBounds(),
+      bounds,
+      'Guest placement changed while awaiting its viewport',
+    )
     const { data } = await withinBudget(
       contents.debugger.sendCommand('Page.captureScreenshot', {
         format: 'png',
@@ -937,6 +954,9 @@ export function createMdxExecutionProbes({
       crashed: boolean
       chooserCancellationInstalled: boolean
       acknowledgedTheme: string | null
+      renderPause?: RenderPause
+      nativeThemeGate?: Promise<unknown>
+      nativePauseGate?: Promise<unknown>
       css?: ReturnType<typeof observeCssResources>
     }
   >()
@@ -961,6 +981,7 @@ export function createMdxExecutionProbes({
         crashed: false,
         chooserCancellationInstalled: false,
         acknowledgedTheme: null as string | null,
+        renderPause: undefined as RenderPause | undefined,
         css: observeCss ? observeCssResources(contents) : undefined,
       }
       const debug = contents.debugger
@@ -974,6 +995,21 @@ export function createMdxExecutionProbes({
           return result.then((response) => {
             record.chooserCancellationInstalled =
               params?.enabled === true && params?.cancel === true
+            return response
+          })
+        }
+        if (method === 'Runtime.evaluate' && record.renderPause && !record.renderPause.paused) {
+          const pause = record.renderPause
+          return result.then(async (response) => {
+            if (
+              response.result?.value === true &&
+              (await contents.executeJavaScript(
+                "Boolean(document.querySelector('[data-first-theme]'))",
+              ))
+            ) {
+              pause.paused = true
+              await Promise.race([pause.done, record.retired])
+            }
             return response
           })
         }
@@ -1111,15 +1147,15 @@ export function createMdxExecutionProbes({
     }
     if (action === 'capture') {
       assert(rect && rect.width > 0 && rect.height > 0)
-      const image =
+      const view =
         record && !record.destroyed
-          ? await record.contents.capturePage({
-              x: 0,
-              y: 0,
-              width: rect.width,
-              height: rect.height,
-            })
-          : await owner.capturePage(rect)
+          ? nativeViews().find((view) => view.webContents === record.contents)
+          : undefined
+      if (record && !record.destroyed)
+        assert(view, 'Capture target is not an attached native guest')
+      const image = view
+        ? await captureGuest(view, view.getBounds())
+        : await owner.capturePage(rect)
       assert(!image.isEmpty(), 'No native image was captured')
       const resized = image.resize({ width: rect.width, height: rect.height })
       const sample = [
@@ -1135,6 +1171,82 @@ export function createMdxExecutionProbes({
     const contents = record.contents
     assert(!contents.isDestroyed())
     switch (action) {
+      case 'arm-render-pause': {
+        assert(!record.renderPause)
+        let release!: () => void
+        const done = new Promise<void>((resolve) => (release = resolve))
+        record.renderPause = { paused: false, done, release }
+        return true
+      }
+      case 'render-paused':
+        return record.renderPause?.paused === true
+      case 'release-render':
+        assert(record.renderPause?.paused)
+        record.renderPause.release()
+        return true
+      case 'pause-native-theme': {
+        const paused = new Promise<void>((resolve) => {
+          const onMessage = (_event: Electron.Event, method: string) => {
+            if (method !== 'Debugger.paused') return
+            contents.debugger.off('message', onMessage)
+            resolve()
+          }
+          contents.debugger.on('message', onMessage)
+        })
+        assert(!record.nativePauseGate)
+        await contents.debugger.sendCommand('Debugger.enable')
+        record.nativePauseGate = contents.debugger.sendCommand('Runtime.evaluate', {
+          expression: 'debugger; true',
+          returnByValue: true,
+          disableBreaks: false,
+        })
+        void record.nativePauseGate.catch(() => {})
+        await paused
+        return true
+      }
+      case 'start-native-theme-gate': {
+        assert(!record.nativeThemeGate)
+        record.nativeThemeGate = contents.debugger.sendCommand('Runtime.evaluate', {
+          expression: `new Promise(resolve => {
+            const query = matchMedia('(prefers-color-scheme:dark)');
+            query.addEventListener('change', event => resolve({
+              dark: matchMedia('(prefers-color-scheme:dark)').matches,
+              trusted: event.isTrusted,
+            }), { once: true });
+          })`,
+          awaitPromise: true,
+          returnByValue: true,
+        })
+        void record.nativeThemeGate.catch(() => {})
+        return true
+      }
+      case 'drain-native-theme-gate': {
+        assert(record.nativeThemeGate)
+        const { result } = (await record.nativeThemeGate) as { result: { value: unknown } }
+        record.nativeThemeGate = undefined
+        return result.value
+      }
+      case 'native-theme-snapshot': {
+        const { result } = await contents.debugger.sendCommand('Runtime.evaluate', {
+          expression: `(() => {
+            const theme = document.querySelector('[data-theme]')?.dataset.theme;
+            return {
+              theme,
+              dark: theme === 'dark',
+              nativeDark: matchMedia('(prefers-color-scheme:dark)').matches,
+            };
+          })()`,
+          returnByValue: true,
+        })
+        return result.value
+      }
+      case 'resume-native-theme': {
+        if (!record.nativePauseGate) return true
+        await contents.debugger.sendCommand('Debugger.resume')
+        await record.nativePauseGate
+        record.nativePauseGate = undefined
+        return true
+      }
       case 'css-resources': {
         const view = nativeViews().find((view) => view.webContents === contents)
         assert(record.css && view)

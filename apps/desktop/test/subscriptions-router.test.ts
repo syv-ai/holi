@@ -1,8 +1,28 @@
 import { execFile } from 'node:child_process'
+import type { execFileSync as ExecFileSync } from 'node:child_process'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  const execFileSync: typeof ExecFileSync = ((...args: Parameters<typeof actual.execFileSync>) => {
+    const last = args.at(-1)
+    if (
+      args[0] === 'git' &&
+      last &&
+      typeof last === 'object' &&
+      'timeout' in last &&
+      typeof last.timeout === 'number' &&
+      last.timeout < 1_000
+    ) {
+      return actual.execFileSync(...args.slice(0, -1), { ...last, timeout: 1_000 } as never)
+    }
+    return actual.execFileSync(...(args as never))
+  }) as typeof ExecFileSync
+  return { ...actual, execFileSync }
+})
 import { rig, REMOTE } from './helpers/router-fixtures'
 import { seedVault } from './helpers/seed'
 import { createManagedCommitProvenance } from '../src/main/managed-commit-provenance'

@@ -5,7 +5,10 @@ export function createMdxSmokeClient(page) {
   const rpc = (operation) => page.evaluate(`window.holi.trpc(${JSON.stringify(operation)})`)
   const call = async (name, input, type) => {
     const response = await rpc(wire(name, input, type))
-    assert(response?.ok, `${name} refused by the application router`)
+    assert(
+      response?.ok,
+      `${name} refused by the application router: ${response?.message ?? 'unknown reason'}`,
+    )
     return response.data
   }
   const refuse = async (response, label, message) => {
