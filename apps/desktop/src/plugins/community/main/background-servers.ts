@@ -77,7 +77,7 @@ export function createBackgroundServers(deps: {
       })(),
     )
   }
-  const reconcile = async (retry?: string) => {
+  const reconcile = async (options: { retry?: string; admit?: boolean } = {}) => {
     const generation = ++revision
     if (closed) return
     const { intents: desired, failures } = await deps.servers.reconcileSidebars(deps.context)
@@ -87,12 +87,12 @@ export function createBackgroundServers(deps: {
     for (const [id, intent] of intents) {
       if (
         !desired.some((next) => next.id === id && next.fingerprint === intent.fingerprint) ||
-        (id === retry && intent.failure)
+        (id === options.retry && intent.failure)
       )
         retiring.push(retire(id, intent))
     }
     await Promise.all(retiring)
-    if (closed || generation !== revision) return
+    if (closed || generation !== revision || options.admit === false) return
     for (const next of desired) {
       if (intents.has(next.id) || failures.some((failure) => failure.id === next.id)) continue
       const intent = { fingerprint: next.fingerprint, controller: new AbortController() }
@@ -105,7 +105,7 @@ export function createBackgroundServers(deps: {
   return {
     reconcile,
     async retry(id: string) {
-      await reconcile(id)
+      await reconcile({ retry: id })
       await intents.get(id)?.pending
     },
     project(row: PluginRow): PluginRow {
