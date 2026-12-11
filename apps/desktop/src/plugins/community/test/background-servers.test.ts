@@ -251,3 +251,82 @@ test('a successful view start restores background ownership before the view can 
   expect(await response(ui.port)).toBe(pid)
   expect((await a.call('community.list'))[0].check).toBeNull()
 })
+
+test('disable stops the backend despite a failed delegated drain and blocks replacement until recovery', async () => {
+  let refuseStop = true
+  const sessions = new Set<string>()
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const h = await harness({
+    background: true,
+    call: async (name, params) => {
+      if (name === 'agent.launch') {
+        sessions.add('owned-session')
+        return { ok: true, sessionId: 'owned-session' }
+      }
+      if (
+        name === 'agent.stop' &&
+        params !== null &&
+        typeof params === 'object' &&
+        'id' in params &&
+        params.id === 'owned-session'
+      ) {
+        if (refuseStop) return { ok: false, message: 'provider cannot confirm termination' }
+        sessions.delete('owned-session')
+        return { ok: true }
+      }
+      throw new Error(`Unexpected capability: ${name}`)
+    },
+  })
+  try {
+    const a = await h.activate('a')
+    const b = await h.activate('b')
+    await running(a)
+    const siblingPort = await running(b)
+    const approval = (await a.call('community.list'))[0].agentApproval
+    await a.call('community.agentGrant', { id: 'sample', token: approval.token })
+    const port = await running(a)
+    const pid = Number(await response(port))
+    const route = [...a.routes.values()][0]!
+    const reply = await route(
+      JSON.stringify({ method: 'start', prompt: 'background work' }),
+      new AbortController().signal,
+    )
+    expect(reply.status).toBe(200)
+    expect(sessions.size).toBe(1)
+    const before = (await starts(a.root)).length
+    await a.disable()
+    await expect(response(port)).rejects.toThrow()
+    expect(() => process.kill(pid, 0)).toThrow()
+    expect(sessions.size).toBe(1)
+    expect(a.routes.size).toBe(0)
+    expect(
+      errors.mock.calls.some((args) =>
+        args.some(
+          (error) =>
+            error instanceof AggregateError &&
+            error.errors.some(
+              (cause) =>
+                cause instanceof Error &&
+                cause.message.includes('provider cannot confirm termination'),
+            ),
+        ),
+      ),
+    ).toBe(true)
+    await writeFile(
+      join(a.root, '.holi/settings/plugins.yaml'),
+      'plugins:\n  community: true\n  sample: true\n',
+    )
+    await a.refresh()
+    await expect(a.call('community.sidebarAcquire', { id: 'sample' })).rejects.toThrow()
+    expect(await starts(a.root)).toHaveLength(before)
+    expect(await response(siblingPort)).toMatch(/^\d+$/)
+    refuseStop = false
+    await a.refresh()
+    expect(sessions.size).toBe(0)
+    expect(await response(await running(a))).toMatch(/^\d+$/)
+    expect(await starts(a.root)).toHaveLength(before + 1)
+  } finally {
+    refuseStop = false
+    errors.mockRestore()
+  }
+})

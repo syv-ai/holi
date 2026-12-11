@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect } from 'vitest'
-import type { CapabilityTable, PluginCtx } from '../../../main/plugin-api'
+import type { CapabilityTable, PluginCtx, PrivateRouteHandler } from '../../../main/plugin-api'
 import { communityMain } from '../main'
 import { communityOwner } from '../main/owner'
 import { createInstallStore } from '../main/store'
@@ -13,7 +13,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-export async function sidebarFixture(options: { background?: boolean } = { background: true }) {
+export async function sidebarFixture(
+  options: { background?: boolean; call?: PluginCtx['call'] } = { background: true },
+) {
   const { background } = options
   installCommunityCatalogue()
   const base = await mkdtemp(join(tmpdir(), 'holi-background-'))
@@ -59,6 +61,7 @@ export async function sidebarFixture(options: { background?: boolean } = { backg
     let table!: CapabilityTable
     let snapshot!: (snapshot: never) => void
     const controller = new AbortController()
+    const routes = new Map<string, PrivateRouteHandler>()
     const dispose = await communityMain.activate!({
       userData,
       root,
@@ -72,11 +75,17 @@ export async function sidebarFixture(options: { background?: boolean } = { backg
       emit() {},
       hear: () => () => {},
       frameOrigin: () => () => {},
-      privateRoute: (path: string) => ({
-        url: `http://127.0.0.1:1234${path}`,
-        token: 'test-private-token',
-        dispose() {},
-      }),
+      call: options.call,
+      privateRoute: (path: string, handler: PrivateRouteHandler) => {
+        routes.set(path, handler)
+        return {
+          url: `http://127.0.0.1:1234${path}`,
+          token: 'test-private-token',
+          dispose() {
+            routes.delete(path)
+          },
+        }
+      },
       onSnapshot: (listener: typeof snapshot) => {
         snapshot = listener
         return () => {}
@@ -118,6 +127,7 @@ export async function sidebarFixture(options: { background?: boolean } = { backg
       disable,
       snapshot,
       controller,
+      routes,
       expectCloseFailure: (error: unknown) => {
         expectedCloseFailure = error
       },

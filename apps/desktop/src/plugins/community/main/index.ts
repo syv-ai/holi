@@ -160,15 +160,23 @@ export const communityMain: MainPlugin = {
         if (!signal.aborted) ctx.emit(ctx.remote, 'commands', null)
       })
       if (signal.aborted) return
-      await delegation.reconcile()
-      await background!.reconcile()
+      const cleanup = await Promise.allSettled([
+        delegation.reconcile(),
+        background!.reconcile({ admit: false }),
+        (async () => {
+          const rows = await listPlugins(ctx.root, { store, consent, checks })
+          const ready = new Set(rows.filter((row) => row.running).map((row) => row.id))
+          await owner.supervisor.stopAll((key) => {
+            const [root, id] = key.split('\0')
+            return root === ctx.root && !ready.has(id!)
+          })
+        })(),
+      ])
+      const failures = cleanup.filter((result) => result.status === 'rejected')
+      if (failures.length === 1) throw failures[0]!.reason
+      if (failures.length) throw new AggregateError(failures.map((result) => result.reason))
       if (signal.aborted) return
-      const rows = await listPlugins(ctx.root, { store, consent, checks })
-      const ready = new Set(rows.filter((row) => row.running).map((row) => row.id))
-      await owner.supervisor.stopAll((key) => {
-        const [root, id] = key.split('\0')
-        return root === ctx.root && !ready.has(id!)
-      })
+      await background!.reconcile()
       if (signal.aborted) return
       const asked = await runChecks(ctx.root, { ...owner, checks, signal }, { passive: true })
       if (asked && !signal.aborted) ctx.emit(ctx.remote, 'check', null)
