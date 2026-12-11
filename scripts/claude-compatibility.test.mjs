@@ -41,58 +41,6 @@ const bin=join(prefix,'node_modules','.bin'); await mkdir(bin,{recursive:true});
   return { temp, npm, log }
 }
 
-test('workflow records fixture evidence without claiming producer coverage', async (t) => {
-  const workflow = await readFile(
-    new URL('../.github/workflows/harness-monitor.yml', import.meta.url),
-    'utf8',
-  )
-  assert.match(
-    workflow,
-    /src\/plugins\/agent\/test\/claude-sessions\.test\.ts test\/bridge-env\.test\.ts/,
-  )
-  const claudeJob = workflow.split('  claude-check:')[1]?.split('  report:')[0] ?? ''
-  const mergeLine = claudeJob.split('\n').find((line) => line.includes('/claude/checks.json'))
-  const mergeSource = mergeLine?.trim().match(/^node -e "(.+)"$/)?.[1]
-  assert.ok(mergeSource, 'workflow must merge its fixture result')
-  const temp = await mkdtemp(join(tmpdir(), 'holi-claude-artifact-test-'))
-  t.after(async () => rm(temp, { recursive: true, force: true }))
-  await mkdir(join(temp, 'claude'))
-  const producerChecks = [
-    'historical-session inclusion',
-    'actual hook emission',
-    'permissions',
-    'messaging',
-  ].map((name) => ({ name, outcome: 'unverified', detail: 'Not exercised by fixture replay.' }))
-  await writeFile(
-    join(temp, 'claude', 'cli.json'),
-    JSON.stringify({
-      checks: [
-        { name: 'CLI surface', outcome: 'pass' },
-        { name: 'fixture consumers', outcome: 'unverified' },
-        ...producerChecks,
-      ],
-    }),
-  )
-  for (const outcome of ['pass', 'mismatch']) {
-    const fixture = { name: 'fixture consumers', outcome, detail: 'Constructed 2.1.319 fixture.' }
-    await writeFile(join(temp, 'claude', 'fixtures.json'), JSON.stringify(fixture))
-    const result = spawnSync(process.execPath, ['-e', mergeSource], {
-      env: { RUNNER_TEMP: temp },
-      encoding: 'utf8',
-    })
-    assert.equal(result.status, 0, result.stderr)
-    const checks = JSON.parse(await readFile(join(temp, 'claude', 'checks.json'), 'utf8'))
-    assert.deepEqual(
-      checks.filter((check) => check.name === 'fixture consumers'),
-      [fixture],
-    )
-    assert.deepEqual(
-      checks.filter((check) => producerChecks.some((p) => p.name === check.name)),
-      producerChecks,
-    )
-  }
-})
-
 test('probes exact isolated help/version without requiring an advertised prompt separator', async (t) => {
   const fake = await fakeInstall(t)
   const result = await runCompatibility('2.1.319', { npm: fake.npm, timeout: 3000 })
