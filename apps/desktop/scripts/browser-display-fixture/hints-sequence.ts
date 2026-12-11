@@ -1585,20 +1585,46 @@
       entered,
     }
     const before = await crossA.executeJavaScript('qaClicks.length')
+    let delayedActivation: any
     try {
       await pressLabel(delayed.key)
       await pending
+      delayedActivation = hintUiCalls
+        .filter((call) => call.name === 'browser.hints-activate')
+        .at(-1)?.params
+      assert(delayedActivation, 'selected child activation did not reach the capability')
       await pageNativePress('Escape')
       await until(async () => (await hostHintCount()) === 0, 'delayed child cancellation')
+      await until(
+        () =>
+          hintOperations.some(
+            (operation) =>
+              operation.name === 'browser.hints-clear' &&
+              operation.scope.tab === delayedActivation.owner.tab &&
+              operation.scope.nonce === delayedActivation.owner.nonce &&
+              operation.scope.attachment === delayedActivation.owner.attachment &&
+              operation.scope.request === delayedActivation.owner.request &&
+              operation.settledAt !== undefined,
+          ),
+        'this child request cancellation clear acknowledged before releasing activation',
+      )
     } finally {
       hintActivationGate = undefined
       release()
     }
     await until(
-      () => hintUiCalls.some((call) => call.name === 'browser.hints-clear'),
-      'child cancellation clear acknowledged',
+      () =>
+        hintOperations.some(
+          (operation) =>
+            operation.name === 'browser.hints-activate' &&
+            operation.scope.tab === delayedActivation?.owner.tab &&
+            operation.scope.nonce === delayedActivation?.owner.nonce &&
+            operation.scope.attachment === delayedActivation?.owner.attachment &&
+            operation.scope.request === delayedActivation?.owner.request &&
+            operation.settledAt !== undefined,
+        ),
+      'cancelled child activation settled',
     )
-    await wait(150)
     assert.equal(await crossA.executeJavaScript('qaClicks.length'), before)
     hintMark('direct-child-delayed-selection-cancelled-before-native-input')
 
