@@ -508,6 +508,7 @@ async function main(): Promise<void> {
     appFrames,
     // The bridge and the `holi` command exist before any vault can open.
     route: (path, route, remote) => bridge.route(path, route, remote),
+    privateRoute: (path, handler, signal) => bridge.privateRoute(path, handler, signal),
     binDir: (remote) => vaultCli.forRemote(remote),
     githubToken: () => session.token(),
     frameOrigin: acquireFrameOrigin,

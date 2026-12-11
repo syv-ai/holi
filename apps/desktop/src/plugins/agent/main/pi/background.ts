@@ -104,6 +104,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
   let root: string | null = null
   let invalidated = deps.activationSignal?.aborted ?? false
   const jobs = new Map<string, PiJob>()
+  const retired = new Map<string, string>()
   const work = new Set<Promise<unknown>>()
   const failures = new Set<unknown>()
   let leavePromise: Promise<void> | undefined
@@ -291,6 +292,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
       if (platform === 'win32') void job.run.close()
       await job.settlement
       if (jobs.get(job.id) === job) {
+        retired.set(job.id, job.remote)
         jobs.delete(job.id)
         try {
           changed()
@@ -400,7 +402,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     const bin = deps.bin()
     if (bin === null) return { ok: false as const, message: 'Pi is not installed.' }
     let id = randomUUID().replaceAll('-', '').slice(0, 8)
-    while (jobs.has(id)) id = randomUUID().replaceAll('-', '').slice(0, 8)
+    while (jobs.has(id) || retired.has(id)) id = randomUUID().replaceAll('-', '').slice(0, 8)
     let job!: PiJob
     const refused = (error: unknown) => ({
       ok: false as const,
@@ -549,7 +551,6 @@ export function createPiBackground(deps: PiBackgroundDeps) {
   function leave(): Promise<void> {
     if (leavePromise) return leavePromise
     invalidated = true
-    remote = null
     root = null
     // The deferred pass also joins registration interrupted by a reentrant
     // invalidation. It is not the POSIX stop edge for known owners.
@@ -580,6 +581,13 @@ export function createPiBackground(deps: PiBackgroundDeps) {
       root = nextRoot
     },
     sessions,
+    async stopOwned(id: string) {
+      if (retired.get(id) === remote) return { ok: true as const }
+      const job = jobs.get(id)
+      if (!job || job.remote !== remote) return null
+      await retire(job)
+      return { ok: true as const }
+    },
     launch: (args: PiLaunch) => track(launch(args)),
     reply(id: string): string | null {
       const job = jobs.get(id)

@@ -9,6 +9,7 @@ import {
   $navigateTo,
   ActionBar,
   ListView,
+  computed,
   defineComponent,
   h,
   nextTick,
@@ -19,6 +20,7 @@ import {
 import { vaultRelPath, type VaultRelPath } from '@holi/shared/mobile-path-safety'
 import { createCancellation } from './device-auth'
 import type { NotesBrowser } from './notes-browser'
+import { createNotesSearch, type NotesSearchState } from './notes-search'
 
 type Row = { path: VaultRelPath; kind: 'folder' | 'note' }
 type Collection = 'recents' | 'favourites'
@@ -40,7 +42,7 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true) =
     onTap,
     isEnabled,
     accessibilityState: isEnabled ? undefined : AccessibilityState.Disabled,
-    style: dynamicType,
+    style: { ...dynamicType, minHeight: 44 },
   })
 const label = (text: string, id: string) =>
   h('Label', { text, automationText: id, textWrap: true, style: dynamicType })
@@ -319,6 +321,19 @@ export function createNotesBrowserView(navigation: Navigation) {
       let active = false
       let generation = 0
       let returnFocus: string | undefined
+      let notesPage: Page | undefined
+      const searchState = ref<NotesSearchState>({
+        query: '',
+        phase: 'browsing',
+        paths: [],
+        unreadableCount: 0,
+      })
+      const search = createNotesSearch(props.browser, (state) => {
+        searchState.value = state
+      })
+      const searchRows = computed(() =>
+        searchState.value.paths.map((path) => ({ path, kind: 'note' as const })),
+      )
 
       const refresh = async () => {
         if (!active) return
@@ -359,12 +374,20 @@ export function createNotesBrowserView(navigation: Navigation) {
         active = false
         generation++
         if (loading.value) initialized = false
+        void search.setActive(false)
       }
-      onUnmounted(leave)
-      const open = (item: Row) => {
+      onUnmounted(() => {
+        leave()
+        search.dispose()
+      })
+      const dismissSearchKeyboard = () => {
+        notesPage?.ios?.view?.endEditing(true)
+      }
+      const open = (item: Row, result = false) => {
         if (!active || loading.value) return
+        dismissSearchKeyboard()
         nav.run((frame) => {
-          returnFocus = `${item.kind}-${item.path}`
+          returnFocus = result ? `notes-search-result-${item.path}` : `${item.kind}-${item.path}`
           if (item.kind === 'folder')
             $navigateTo(NotesView, { frame, props: { ...vault, folder: item.path } })
           else $navigateTo(NoteView, { frame, props: { ...vault, path: item.path } })
@@ -382,14 +405,27 @@ export function createNotesBrowserView(navigation: Navigation) {
         : root
           ? 'Notes'
           : name(props.folder)
-      return () =>
-        h(
+      const searchMode = () => searchState.value.query.trim().length > 0
+      const itemLoading = (event: ItemEventData) => {
+        const contentView = event.ios.contentView as UIView
+        const current = event.view.nativeViewProtected
+        for (let index = contentView.subviews.count - 1; index >= 0; index--) {
+          const subview = contentView.subviews.objectAtIndex(index)
+          if (subview !== current) subview.removeFromSuperview()
+        }
+      }
+      return () => {
+        const searching = searchMode()
+        const state = searchState.value
+        return h(
           'Page',
           {
             automationText: 'notes-browser',
             style: dynamicType,
             onNavigatedTo: async (event: EventData) => {
               active = true
+              notesPage = event.object as Page
+              void search.setActive(true)
               const target = returnFocus
               returnFocus = undefined
               const pending = !initialized || props.collection ? refresh() : undefined
@@ -399,7 +435,13 @@ export function createNotesBrowserView(navigation: Navigation) {
                 restorePageFocus(
                   event.object as Page,
                   target,
-                  error.value ? 'notes-retry' : 'notes-refresh',
+                  error.value
+                    ? 'notes-retry'
+                    : searchMode()
+                      ? searchState.value.phase === 'error'
+                        ? 'notes-search-retry'
+                        : 'notes-search'
+                      : 'notes-refresh',
                 )
             },
             onNavigatedFrom: leave,
@@ -410,74 +452,164 @@ export function createNotesBrowserView(navigation: Navigation) {
               !root,
               root ? (props.remote.split('/').at(-1) ?? props.remote) : 'Vaults',
             ),
-            h('GridLayout', { rows: 'auto,*' }, [
-              h('StackLayout', { row: 0 }, [
-                nav.recovery(),
-                root ? label(props.remote, 'notes-vault-identity') : null,
-                root
-                  ? h('StackLayout', [
-                      button('Recents', 'notes-recents', () => openCollection('recents')),
-                      button('Favourites', 'notes-favourites', () => openCollection('favourites')),
-                    ])
-                  : null,
-                error.value
-                  ? label(
-                      props.collection
-                        ? `Could not load ${title.toLowerCase()}.`
-                        : 'This folder could not be loaded.',
-                      'notes-error',
-                    )
-                  : null,
-                button(
-                  error.value ? 'Retry' : 'Refresh',
-                  error.value ? 'notes-retry' : 'notes-refresh',
-                  () => void refresh(),
-                  !loading.value,
-                ),
-              ]),
-              h('GridLayout', { row: 1 }, [
+            h('GridLayout', { rows: 'auto,auto,*' }, [
+              h('TextField', {
+                row: 0,
+                text: state.query,
+                hint: 'Search notes',
+                automationText: 'notes-search',
+                accessibilityRole: 'search',
+                accessibilityLabel: 'Search notes',
+                returnKeyType: 'search',
+                autocorrect: false,
+                autocapitalizationType: 'none',
+                style: { ...dynamicType, minHeight: 44 },
+                onTextChange: (event: { value?: string; object?: { text?: string } }) =>
+                  void search.setQuery(event.value ?? event.object?.text ?? ''),
+              }),
+              h('StackLayout', { row: 1 }, [nav.recovery()]),
+              h('GridLayout', { row: 2, rows: '*' }, [
                 h(
-                  ListView,
+                  'GridLayout',
                   {
-                    items: rows.value,
-                    visibility: rows.value.length ? 'visible' : 'collapse',
-                    automationText: props.collection ? 'notes-library-list' : 'notes-folder-list',
-                    onItemLoading: (event: ItemEventData) => {
-                      const contentView = event.ios.contentView as UIView
-                      const current = event.view.nativeViewProtected
-                      for (let index = contentView.subviews.count - 1; index >= 0; index--) {
-                        const subview = contentView.subviews.objectAtIndex(index)
-                        if (subview !== current) subview.removeFromSuperview()
-                      }
-                    },
+                    rows: 'auto,*',
+                    visibility: searching ? 'visible' : 'collapse',
                   },
-                  {
-                    default: ({ item }: { item: Row }) =>
-                      h('Button', {
-                        text: props.collection ? item.path : name(item.path),
-                        textWrap: true,
-                        automationText: `${item.kind}-${item.path}`,
-                        onTap: () => open(item),
-                        style: dynamicType,
-                        padding: 16,
-                      }),
-                  },
+                  [
+                    h('StackLayout', { row: 0 }, [
+                      button('Clear search', 'notes-search-clear', () => void search.setQuery('')),
+                      state.phase === 'loading' ? spinner('notes-search-loading') : null,
+                      state.phase === 'error'
+                        ? h('StackLayout', [
+                            label('Search could not be completed.', 'notes-search-error'),
+                            button(
+                              'Retry search',
+                              'notes-search-retry',
+                              () => void search.retry(),
+                              true,
+                            ),
+                          ])
+                        : null,
+                      state.phase === 'incomplete'
+                        ? h('StackLayout', [
+                            label(
+                              `${state.unreadableCount} notes could not be read. Results may be incomplete.`,
+                              'notes-search-incomplete',
+                            ),
+                            button(
+                              'Retry search',
+                              'notes-search-retry',
+                              () => void search.retry(),
+                              true,
+                            ),
+                          ])
+                        : null,
+                      state.phase === 'ready' && state.paths.length === 0
+                        ? label('No matching notes.', 'notes-search-empty')
+                        : null,
+                    ]),
+                    h(
+                      ListView,
+                      {
+                        row: 1,
+                        items: searchRows.value,
+                        visibility: searchRows.value.length ? 'visible' : 'collapse',
+                        automationText: 'notes-search-list',
+                        onItemLoading: itemLoading,
+                      },
+                      {
+                        default: ({ item }: { item: Row }) =>
+                          h('Button', {
+                            text: item.path,
+                            textWrap: true,
+                            automationText: `notes-search-result-${item.path}`,
+                            accessibilityLabel: `Open note ${item.path}`,
+                            onTap: () => open(item, true),
+                            style: dynamicType,
+                            padding: 16,
+                          }),
+                      },
+                    ),
+                  ],
                 ),
-                !ready.value && loading.value ? spinner() : null,
-                !error.value && ready.value && rows.value.length === 0
-                  ? label(
-                      props.collection === 'recents'
-                        ? 'No recent notes yet.'
-                        : props.collection === 'favourites'
-                          ? 'No favourite notes yet.'
-                          : 'This folder has no notes or folders.',
-                      'notes-empty',
-                    )
-                  : null,
+                h(
+                  'GridLayout',
+                  {
+                    rows: 'auto,*',
+                    visibility: searching ? 'collapse' : 'visible',
+                  },
+                  [
+                    h('StackLayout', { row: 0 }, [
+                      root ? label(props.remote, 'notes-vault-identity') : null,
+                      root
+                        ? h('StackLayout', [
+                            button('Recents', 'notes-recents', () => openCollection('recents')),
+                            button('Favourites', 'notes-favourites', () =>
+                              openCollection('favourites'),
+                            ),
+                          ])
+                        : null,
+                      error.value
+                        ? label(
+                            props.collection
+                              ? `Could not load ${title.toLowerCase()}.`
+                              : 'This folder could not be loaded.',
+                            'notes-error',
+                          )
+                        : null,
+                      button(
+                        error.value ? 'Retry' : 'Refresh',
+                        error.value ? 'notes-retry' : 'notes-refresh',
+                        () => void refresh(),
+                        !loading.value,
+                      ),
+                    ]),
+                    h('GridLayout', { row: 1 }, [
+                      h(
+                        ListView,
+                        {
+                          items: rows.value,
+                          visibility: rows.value.length ? 'visible' : 'collapse',
+                          automationText: props.collection
+                            ? 'notes-library-list'
+                            : 'notes-folder-list',
+                          onItemLoading: itemLoading,
+                        },
+                        {
+                          default: ({ item }: { item: Row }) =>
+                            h('Button', {
+                              text: props.collection ? item.path : name(item.path),
+                              textWrap: true,
+                              automationText: `${item.kind}-${item.path}`,
+                              accessibilityLabel:
+                                item.kind === 'folder'
+                                  ? `Open folder ${item.path}`
+                                  : `Open note ${item.path}`,
+                              onTap: () => open(item),
+                              style: dynamicType,
+                              padding: 16,
+                            }),
+                        },
+                      ),
+                      !ready.value && loading.value ? spinner() : null,
+                      !error.value && ready.value && rows.value.length === 0
+                        ? label(
+                            props.collection === 'recents'
+                              ? 'No recent notes yet.'
+                              : props.collection === 'favourites'
+                                ? 'No favourite notes yet.'
+                                : 'This folder has no notes or folders.',
+                            'notes-empty',
+                          )
+                        : null,
+                    ]),
+                  ],
+                ),
               ]),
             ]),
           ],
         )
+      }
     },
   })
   return NotesView

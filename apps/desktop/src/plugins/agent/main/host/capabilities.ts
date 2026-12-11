@@ -132,6 +132,7 @@ export interface AgentCapabilitiesDeps {
   captureFinalization?: () => <T>(work: () => Promise<T>) => Promise<T>
   /** Pi's per-job RPC supervisor; unlike Claude it is managed by Holi. */
   pi?: {
+    stopOwned(id: string): Promise<ActionResult | null>
     sessions(): SessionSummary[]
     launch(args: {
       name: string
@@ -143,7 +144,6 @@ export interface AgentCapabilitiesDeps {
     }): Promise<unknown>
     message(id: string, text: string): Promise<void>
     reply(id: string): string | null
-    stop(id: string): Promise<ActionResult>
   }
 }
 
@@ -820,11 +820,8 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx, { id }): Promise<ActionResult> => {
         if (!live(ctx)) return notOpen
         if (deps.jobs.has(id)) return deps.jobs.stop(id)
-        return deps.own.has(id)
-          ? deps.own.stop(id)
-          : deps.pi?.sessions().some((item) => item.id === id)
-            ? deps.pi.stop(id)
-            : deps.sessions.stop(id)
+        if (deps.own.has(id)) return deps.own.stop(id)
+        return (await deps.pi?.stopOwned(id)) ?? deps.sessions.stop(id)
       },
     }),
 

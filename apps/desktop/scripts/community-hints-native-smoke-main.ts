@@ -9,6 +9,12 @@ import { communityCapabilities } from '../src/plugins/community/main/capabilitie
 import bridgeAsset from '../src/plugins/community/shared/hint-bridge.js?asset&asarUnpack'
 import type { CapabilityContext } from '../src/main/capabilities/registry'
 
+import { install } from '../src/main/plugin-host/installed'
+import { AGENT_INFO } from '../src/plugins/agent/info'
+import { COMMUNITY_INFO } from '../src/plugins/community/info'
+
+install([{ info: AGENT_INFO }, { info: COMMUNITY_INFO }])
+
 const root = process.env.HOLI_510_ROOT!
 const userData = join(root, 'profile')
 const vault = join(root, 'vault')

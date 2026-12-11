@@ -39,6 +39,38 @@ export function createNotesBrowser(
       .filter((entry) => entry.kind === 'file' && publicMarkdown(entry.path))
       .map((entry) => entry.path)
   return {
+    async search(
+      query: string,
+      signal?: { readonly aborted: boolean },
+    ): Promise<{ paths: VaultRelPath[]; unreadableCount: number }> {
+      if (disposed) throw new Error('Notes browser disposed')
+      const stopped = () => disposed || signal?.aborted
+      if (stopped()) throw new Error('Notes search cancelled')
+      const term = query.trim().toLowerCase()
+      if (!term) return { paths: [], unreadableCount: 0 }
+      const paths = await inventory()
+      if (stopped()) throw new Error('Notes search cancelled')
+      const matches: VaultRelPath[] = []
+      let unreadableCount = 0
+      for (const path of [...new Set(paths)].sort(comparePaths)) {
+        if (stopped()) throw new Error('Notes search cancelled')
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        if (stopped()) throw new Error('Notes search cancelled')
+        const pathMatches = path.toLowerCase().includes(term)
+        if (pathMatches) matches.push(path)
+        try {
+          const document = await storage.read(path)
+          if (stopped()) throw new Error('Notes search cancelled')
+          const body = utf8Decode(document.bytes)
+          if (!pathMatches && body.toLowerCase().includes(term)) matches.push(path)
+        } catch {
+          if (stopped()) throw new Error('Notes search cancelled')
+          unreadableCount++
+        }
+      }
+      if (stopped()) throw new Error('Notes search cancelled')
+      return { paths: matches, unreadableCount }
+    },
     async folder(
       path: VaultRelPath | null,
     ): Promise<{ folders: VaultRelPath[]; notes: VaultRelPath[] }> {

@@ -70,7 +70,7 @@ async function runShellSimulator() {
   let appData
   let provenance
   let primaryError
-  const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',') ?? []
+  const selectedPhaseNames = process.env.HOLI_IOS_PHASE?.split(',').filter(Boolean) ?? []
   const expectedTests = []
   let cleanupResult
   let finalizationCommand
@@ -230,10 +230,26 @@ async function runShellSimulator() {
         await mkdir(join(shellFixture, 'Empty'), { recursive: true })
         await mkdir(join(shellFixture, 'Assets'), { recursive: true })
         await writeFile(join(shellFixture, 'Projects', 'nested.md'), 'Nested source fixture.\n')
+        await writeFile(
+          join(shellFixture, 'Searchable.md'),
+          'needle body fixture for literal search.\n',
+        )
+        await writeFile(join(shellFixture, 'PathOnly.md'), 'A distinct public path match.\n')
+        await mkdir(join(shellFixture, 'SearchPages'), { recursive: true })
+        for (let index = 1; index <= 28; index++) {
+          const number = String(index).padStart(2, '0')
+          await writeFile(
+            join(shellFixture, 'SearchPages', `Match ${number}.md`),
+            `needle body scrolling match ${number}.\n`,
+          )
+        }
         await writeFile(join(shellFixture, 'Assets', 'image.png'), Buffer.from([137, 80, 78, 71]))
-        await writeFile(join(shellFixture, '.secrets.md'), 'secret fixture\n')
-        await writeFile(join(shellFixture, 'USER.local.md'), 'local fixture\n')
-        await writeFile(join(shellFixture, '.env'), 'secret fixture\n')
+        await writeFile(join(shellFixture, '.secrets.md'), 'hidden-sentinel-8f31\n')
+        await writeFile(join(shellFixture, 'USER.local.md'), 'hidden-sentinel-8f31\n')
+        await writeFile(join(shellFixture, '.env'), 'hidden-sentinel-8f31\n')
+        await mkdir(join(shellFixture, 'node_modules'), { recursive: true })
+        await writeFile(join(shellFixture, 'node_modules', 'Ignored.md'), 'hidden-sentinel-8f31\n')
+        await writeFile(join(shellFixture, '.gitignore'), 'node_modules/\n')
         for (let index = 1; index <= 24; index++) {
           const number = String(index).padStart(2, '0')
           await writeFile(
@@ -247,8 +263,19 @@ async function runShellSimulator() {
             (_, index) => `Note ${String(index + 1).padStart(2, '0')}.md`,
           ),
           'Projects/nested.md',
+          'Searchable.md',
+          'PathOnly.md',
+          ...Array.from(
+            { length: 28 },
+            (_, index) => `SearchPages/Match ${String(index + 1).padStart(2, '0')}.md`,
+          ),
+          '.secrets.md',
+          'USER.local.md',
+          '.env',
+          'node_modules/Ignored.md',
           'README.md',
           'selected.md',
+          '.gitignore',
         ]
         const ownedNoteHashes = async () =>
           Object.fromEntries(
@@ -327,39 +354,42 @@ async function runShellSimulator() {
           }
           return hash.digest('hex')
         }
-        const otherVaultNotes = selectedPhaseNames.length
-          ? {}
-          : {
-              vault: ['main.md', 'selected.md'],
-              partial: ['main.md'],
-              missing: ['main.md'],
-              cancel: ['main.md'],
-            }
+        const acquiredVaults = new Set()
+        const otherVaultNotes = {
+          vault: ['main.md', 'selected.md'],
+          partial: ['main.md'],
+          missing: ['main.md'],
+          cancel: ['main.md'],
+        }
         const offlineVaultSnapshot = async () => ({
           shell: {
             notes: await ownedNoteHashes(),
             identity: await readFile(join(shellFixture, '.git', 'holi-managed.json')),
           },
           ...Object.fromEntries(
-            await Promise.all(
-              Object.entries(otherVaultNotes).map(async ([name, paths]) => {
-                const root = join(appData, 'vaults', 'fixture', name)
-                const notes = Object.fromEntries(
-                  await Promise.all(
-                    paths.map(async (path) => [
-                      path,
-                      createHash('sha256')
-                        .update(await readFile(join(root, path)))
-                        .digest('hex'),
-                    ]),
-                  ),
-                )
-                return [
-                  name,
-                  { notes, identity: await readFile(join(root, '.git', 'holi-managed.json')) },
-                ]
-              }),
-            ),
+            (
+              await Promise.all(
+                Object.entries(otherVaultNotes)
+                  .filter(([name]) => acquiredVaults.has(name))
+                  .map(async ([name, paths]) => {
+                    const root = join(appData, 'vaults', 'fixture', name)
+                    const notes = Object.fromEntries(
+                      await Promise.all(
+                        paths.map(async (path) => [
+                          path,
+                          createHash('sha256')
+                            .update(await readFile(join(root, path)))
+                            .digest('hex'),
+                        ]),
+                      ),
+                    )
+                    return [
+                      name,
+                      { notes, identity: await readFile(join(root, '.git', 'holi-managed.json')) },
+                    ]
+                  }),
+              )
+            ).filter(([, value]) => value !== null),
           ),
         })
         const offlineAssertion = async () => {
@@ -411,6 +441,7 @@ async function runShellSimulator() {
                 await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
               )
               assert.equal(identity.remote, 'fixture/vault')
+              acquiredVaults.add('vault')
               assert.equal(identity.branch, 'review/mobile')
               assert.equal(identity.endpoint, fixture.endpoint)
               assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
@@ -478,6 +509,7 @@ async function runShellSimulator() {
                 await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
               )
               assert.equal(identity.remote, 'fixture/partial')
+              acquiredVaults.add('partial')
               assert.equal(identity.branch, 'main')
               assert.equal(identity.endpoint, partialEndpoint)
               assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
@@ -508,6 +540,7 @@ async function runShellSimulator() {
                 await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
               )
               assert.equal(identity.remote, 'fixture/missing')
+              acquiredVaults.add('missing')
               assert.equal(identity.branch, 'main')
               assert.equal(identity.endpoint, missingEndpoint)
               assert.match(identity.nativeId, /^[0-9a-f-]{36}$/i)
@@ -594,6 +627,7 @@ async function runShellSimulator() {
                 await readFile(join(checkout, '.git', 'holi-managed.json'), 'utf8'),
               )
               assert.equal(identity.remote, 'fixture/cancel')
+              acquiredVaults.add('cancel')
               assert.equal(identity.branch, 'main')
               assert.equal(identity.endpoint, cancelEndpoint)
               await receipt('cancellation-retry.json', {
@@ -655,6 +689,43 @@ async function runShellSimulator() {
             },
           },
           {
+            name: 'phase-11-native-notes-search',
+            tests: [
+              'testNativeNotesSearchMatchesPathAndBodyAndRestoresContext',
+              'testNativeNotesSearchDynamicTypeKeepsResultsReachable',
+              'testNativeNotesSearchNavigationRetryPreservesContext',
+              'testNativeNotesSearchRetryAndDelayedCompletionDrain',
+            ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
+            after: async () => {
+              await offlineAssertion()
+              assert.equal(
+                await readFile(join(appData, `shell-search-delayed-read-${runId}.txt`), 'utf8'),
+                'completed',
+              )
+              await receipt('native-notes-search.json', {
+                searchedFiles: ownedNotePaths.filter(
+                  (path) =>
+                    path === 'Searchable.md' ||
+                    path === 'PathOnly.md' ||
+                    path.startsWith('SearchPages/') ||
+                    path === '.secrets.md' ||
+                    path === 'USER.local.md' ||
+                    path === '.env' ||
+                    path === 'node_modules/Ignored.md',
+                ),
+                delayedStorageReadCompleted: true,
+                vaults: Object.keys(offlineSnapshot),
+                noteHashesUnchanged: true,
+                networkRequests: 0,
+              })
+            },
+          },
+          {
             name: 'phase-10-native-notes-metadata',
             tests: [
               'testNativeNotesCollectionsPersistOfflineAndSeparateSamePathAcrossVaults',
@@ -674,7 +745,40 @@ async function runShellSimulator() {
         const selectedPhases = selectedPhaseNames.length
           ? phases.filter(({ name }) => selectedPhaseNames.includes(name))
           : phases
-        assert.equal(selectedPhases.length, selectedPhaseNames.length || phases.length)
+        assert.ok(
+          selectedPhases.length === (selectedPhaseNames.length || phases.length),
+          'HOLI_IOS_PHASE contains an unknown phase name',
+        )
+        assert.equal(
+          new Set(selectedPhaseNames).size,
+          selectedPhaseNames.length,
+          'Duplicate phase selection',
+        )
+        const selectedNames = new Set(selectedPhases.map(({ name }) => name))
+        if (selectedNames.has('phase-3b-partial-pack-retry'))
+          assert.ok(
+            selectedNames.has('phase-3-partial-pack-recovery'),
+            'Partial retry requires phase 3',
+          )
+        if (selectedNames.has('phase-6-cancelled-acquisition-retry'))
+          assert.ok(
+            selectedNames.has('phase-4-native-acquisition-cancellation'),
+            'Cancellation retry requires phase 4',
+          )
+        if (
+          [...selectedNames].some(
+            (name) =>
+              name.startsWith('phase-7') ||
+              name.startsWith('phase-8') ||
+              name.startsWith('phase-9') ||
+              name.startsWith('phase-10') ||
+              name.startsWith('phase-11'),
+          )
+        )
+          assert.ok(
+            selectedNames.has('phase-2-picker-acquisition'),
+            'Native notes phases require phase 2',
+          )
         expectedTests.push(...selectedPhases.flatMap(({ tests }) => tests))
         for (const phase of selectedPhases) {
           process.stdout.write(`PI_PROGRESS: Native shell ${phase.name} started\n`)

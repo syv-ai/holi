@@ -1,7 +1,7 @@
 # Community plugins
 
 A community plugin is a plugin from another repository: a program Holi installs on this machine and
-runs as its own process, which opens one kind of file in a tab by serving it from a local server.
+runs as its own process. It can open files in tabs or contribute a sidebar destination, served from a local server.
 Prezzi, Syv.ai's slide decks, is the first: a `slides.md` in a vault opens as the live deck, with
 its visual editor saving back to the file. The `community` plugin hosts them, and is off by default;
 with it off, no community plugin runs, as Obsidian's restricted mode.
@@ -176,8 +176,7 @@ server and says why (for example, permission for a new version or a plugin turne
 non-running claim never shadows a running owner. Check again uses the same row refresh as settings
 and vault changes: only the latest request in the current vault lifetime can apply its rows or
 error, so an old answer cannot undo a restored frame, even after leaving and reopening the same
-vault. A failed refresh shows an inline error and can be retried. Leaving the vault and quitting
-stop every server.
+vault. A failed refresh shows an inline error and can be retried. Removing a vault and quitting stop its servers; switching the displayed vault is not vault removal.
 
 **The frame** is `http://localhost:<port>/`, whichever loopback the server took (Vite takes ::1 on
 macOS). While a server is up its origin is registered with the window guard: the frame may move
@@ -206,6 +205,82 @@ plugin running here.
 **The agent knows the plugins.** The session overview the agent gets at each start names every
 plugin the vault pins, whether the vault turns it on, and the commands it gives the agent
 ([agent-memory.md](agent-memory.md)), so it finds the plugin before it goes looking elsewhere.
+
+## Sidebar destinations
+
+A manifest may contribute one destination alongside Mail and Calendar without claiming a file:
+
+```json
+{
+  "id": "daily-reader",
+  "name": "Daily reader",
+  "version": "0.1.0",
+  "sidebar": {
+    "label": "Daily reader",
+    "icon": "newspaper",
+    "serve": ["node", "server.mjs", "--vault", "{vault}", "--port", "{port}"]
+  },
+  "agent": { "allow": [] }
+}
+```
+
+The sidebar command accepts only `{vault}` and `{port}` placeholders and must pass the port.
+Its process receives `HOLI_VAULT_ROOT` and `HOLI_PORT`, not `HOLI_FILE`. It uses the same server
+supervisor, frame sandbox, navigation guard, readiness and lease rules as file servers. File and
+sidebar servers have separate identities. The sidebar identity is namespaced by plugin ID, never
+its display label; a plugin named Mail cannot replace Mail. A stopped plugin is not listed, and
+an already-open destination explains unavailability and can be checked again after restoring it.
+
+Icons are bundled names, not URLs or supplied SVG: `plug` (the default), `rss`, `newspaper`,
+`book-open`, `layout-dashboard`, `globe`, `inbox`, `calendar`, `mail`, `bookmark`, `music`,
+and `chart-no-axes-combined`. The label is one non-empty line, at most 80 characters.
+
+## Delegating agent runs
+
+`agent.allow` declares the static rules a plugin requests for its background runs. It grants
+nothing by itself. Settings asks separately to let the plugin choose prompts, spend agent usage
+and send vault data to the configured provider. This approval is required for development folders
+too; installation consent never implies delegation consent. Native permission prompts remain.
+Claude Code receives these allow rules, Codex receives its existing job permission rules, and Pi
+does not enforce these declarations as tool restrictions; its approval dialog says so.
+
+A machine-private grant in `userData/plugin-agent-consent.json` is bound to the vault, installation,
+manifest and pin snapshot, declaration and configured provider. A changed identity requires approval
+again. Grant and revoke are UI-door capabilities, not agent CLI commands. There is no privileged
+run-launch member in preload, the iframe or its hint bridge. This is a trusted-code approval, not an operating-system
+sandbox: community processes already run with the person's machine permissions.
+
+An approved plugin's Holi-launched **serve process** receives `HOLI_AGENT_URL` and
+`HOLI_AGENT_TOKEN`. Setup and readiness checks do not. POST JSON to that URL with the token in
+`X-Holi-Plugin-Token`:
+
+- `{"method":"start","prompt":"Write today's digest into Digest.md","name":"Daily digest"}`
+- `{"method":"list"}`
+- `{"method":"stop","id":"<owned run id>"}`
+
+The JSON reply is a run record, or an array for list: `id`, `provider`, `name`, `state` and an
+optional `error`. The ID is plugin-owned, not the underlying agent session ID. Requests cannot
+select a vault, another plugin, provider or additional permissions. Prompts are non-empty and at
+most 100,000 characters; names are one line of at most 100. Results belong in vault files; this
+API does not promise a provider-independent transcript. Runs appear in Holi's ordinary agent
+sessions with a `[community:<id>]` name prefix. Explicit agent completion outcomes update their
+records; an absent session is not treated as proof of physical teardown.
+
+The private credential is bound to that exact serve generation. It cannot authenticate the CLI or
+another plugin's route. Browser Origin requests and preflights are refused. Credentials are not
+returned in settings rows or written into the vault. Closing the server revokes its credential,
+not its owned runs; reopening obtains a fresh credential and can list those runs. Runs are owned
+by the plugin installation in that vault, not by the displayed tab. Switching the displayed vault
+does not end them. Revoking approval, disabling the plugin, changing its provider or declaration,
+updating or removing its installation drains pending launches and owned runs. A late successful
+launch is stopped, and a failed stop blocks replacement rather than being treated as success.
+Pi retains a stop receipt after its process and ownership have drained, even when its visible
+session expires. Cleanup joins an owned Pi run or uses its receipt instead of falling through to
+Claude Code, including during shutdown after ordinary agent admission is revoked. The original
+vault identity remains attached to cleanup; launch and follow-up admission stay closed. Missing
+sessions without a receipt still do not count as successful teardown, and failed physical drain
+remains a failure.
+See [ADR 0008](../adr/0008-community-plugin-agent-delegation.md) for the trust and lifecycle decision.
 
 ## Rules
 
@@ -241,8 +316,9 @@ plugin the vault pins, whether the vault turns it on, and the commands it gives 
   and a plugin's flags are its business.
 - **A seeded ask rule for `holi plugin`.** Ask outranks allow, so it would override a person's own
   allow for one verb and ask forever; nothing seeded allows the verbs, so they ask already.
-- **Allow rules in the manifest.** Calls to a plugin's command ask, as any command does; a plugin
-  that could pre-allow itself would be consented to once and never asked about again.
+- **Automatically granting manifest rules.** Calls to a plugin's command still ask. An
+  `agent.allow` declaration is a separate background-run request and applies only after explicit
+  provider-bound delegation approval; it never pre-allows the plugin's own commands.
 
 - **Loading plugin JavaScript into main or the renderer.** A deck needs a Node server anyway, and a
   process boundary keeps plugin code out of the processes that hold the token and the vault.
