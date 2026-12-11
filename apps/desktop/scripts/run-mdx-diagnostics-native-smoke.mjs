@@ -535,7 +535,14 @@ async function runNative(electron, artifact) {
         checks,
         ui,
         report: executionScenarios,
-        reattach: async () => (await attachPage(target)).page,
+        reattach: async () => {
+          const { page: replacement } = await attachPage(target)
+          await waitFor(
+            () => ui.cleanDiagnostics(replacement),
+            'replacement editor diagnostics before execution compilation',
+          )
+          return replacement
+        },
         saveImage,
         saveVideo,
       })
