@@ -8,15 +8,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Run the isolated signed PR 729 connection upgrade test
+        description: Build preview artifacts without publishing
         type: choice
         required: true
         default: normal
-        options: [normal, connection-test]
-      reviewed_sha:
-        description: Exact reviewed PR 729 head SHA (required for connection-test)
-        type: string
-        required: false
+        options: [normal, preview]
 
 concurrency:
   # Serialize reruns of the same commit, but never discard a later push while
@@ -48,7 +44,7 @@ jobs:
   build-mac:
     needs: version
     # workflow_dispatch can run on any branch; only main publishes.
-    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.mode == 'normal')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
@@ -87,7 +83,7 @@ jobs:
 
   build-linux:
     needs: version
-    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.mode == 'normal')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -112,7 +108,7 @@ jobs:
 
   build-windows:
     needs: version
-    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: needs.version.outputs.exists == 'false' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.mode == 'normal')
     runs-on: windows-latest
     defaults:
       run:
@@ -140,7 +136,7 @@ jobs:
           if-no-files-found: error
 
   prerelease-version:
-    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'preview'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -160,7 +156,7 @@ jobs:
 
   build-prerelease-mac:
     needs: prerelease-version
-    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'preview'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
@@ -196,7 +192,7 @@ jobs:
 
   build-prerelease-linux:
     needs: prerelease-version
-    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'preview'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -218,7 +214,7 @@ jobs:
 
   build-prerelease-win:
     needs: prerelease-version
-    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'preview'
     runs-on: windows-latest
     defaults:
       run:
@@ -245,7 +241,7 @@ jobs:
 
   publish-prerelease:
     needs: [prerelease-version, build-prerelease-mac]
-    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'preview'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -282,7 +278,7 @@ jobs:
 
   publish-prerelease-linux:
     needs: [prerelease-version, build-prerelease-linux, publish-prerelease]
-    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'preview'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -310,7 +306,7 @@ jobs:
 
   publish-prerelease-win:
     needs: [prerelease-version, build-prerelease-win, publish-prerelease]
-    if: github.ref == 'refs/heads/main' && inputs.mode != 'connection-test'
+    if: github.ref == 'refs/heads/main' && inputs.mode != 'preview'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -340,7 +336,7 @@ jobs:
     needs: [version, build-mac, build-linux, build-windows]
     # Two commits with the same bumped version can build concurrently. Only
     # one may create the stable tag; a later run observes it and stops.
-    if: inputs.mode != 'connection-test'
+    if: inputs.mode != 'preview'
     concurrency:
       group: stable-${{ needs.version.outputs.tag }}
       cancel-in-progress: false
@@ -378,158 +374,40 @@ jobs:
             "${NOTES_ARGS[@]}" \
             artifacts/*
 
-  connection-test-candidate:
-    name: PR 729 signed current-fix upgrade test
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'connection-test' && github.repository == 'syv-ai/holi'
-    runs-on: macos-15
-    timeout-minutes: 55
-    permissions:
-      contents: read
+  preview-mac:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+    runs-on: macos-latest
     steps:
-      - name: Validate the exact reviewed live PR head
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-          WORKFLOW_SHA: ${{ github.workflow_sha }}
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]
-          [[ "$REVIEWED_SHA" =~ ^[a-f0-9]{40}$ ]]
-          [[ "$GITHUB_REPOSITORY" == 'syv-ai/holi' ]]
-          [[ "$GITHUB_WORKFLOW" == 'Release' ]]
-          [[ "$WORKFLOW_REF" == '.github/workflows/release.yml@refs/heads/fix/565-upgrade-connection-restoration' ]]
-          [[ "$GITHUB_REF" == 'refs/heads/fix/565-upgrade-connection-restoration' ]]
-          [[ "$GITHUB_SHA" == "$REVIEWED_SHA" ]]
-          [[ -z "${GITHUB_WORKFLOW_SHA:-}" || "$GITHUB_WORKFLOW_SHA" == "$REVIEWED_SHA" ]]
-          [[ "$WORKFLOW_SHA" == "$REVIEWED_SHA" ]]
-          LIVE="$(gh api repos/syv-ai/holi/pulls/729 --jq '.head.sha + " " + .head.ref + " " + .head.repo.full_name')"
-          [[ "$LIVE" == "$REVIEWED_SHA fix/565-upgrade-connection-restoration syv-ai/holi" ]]
-
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.reviewed_sha }}
-          persist-credentials: false
-
-      - name: Recheck exact workflow, checkout and live PR head before signing
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-          WORKFLOW_SHA: ${{ github.workflow_sha }}
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$GITHUB_REPOSITORY" == 'syv-ai/holi' ]]
-          [[ "$GITHUB_WORKFLOW" == 'Release' ]]
-          [[ "$WORKFLOW_REF" == '.github/workflows/release.yml@refs/heads/fix/565-upgrade-connection-restoration' ]]
-          [[ "$GITHUB_REF" == 'refs/heads/fix/565-upgrade-connection-restoration' ]]
-          [[ "$GITHUB_SHA" == "$REVIEWED_SHA" && "$WORKFLOW_SHA" == "$REVIEWED_SHA" ]]
-          [[ -z "${GITHUB_WORKFLOW_SHA:-}" || "$GITHUB_WORKFLOW_SHA" == "$REVIEWED_SHA" ]]
-          [[ "$(git rev-parse HEAD)" == "$REVIEWED_SHA" ]]
-          LIVE="$(gh api repos/syv-ai/holi/pulls/729 --jq '.head.sha + " " + .head.ref + " " + .head.repo.full_name')"
-          [[ "$LIVE" == "$REVIEWED_SHA fix/565-upgrade-connection-restoration syv-ai/holi" ]]
-
       - uses: ./.github/actions/setup
-
-      - name: Compile first-target observer before signing
-        run: |
-          xcode-select -p
-          xcrun swiftc --version
-          xcrun --show-sdk-version
-          xcrun swiftc -parse-as-library apps/desktop/scripts/upgrade-first-target.swift -o "$RUNNER_TEMP/holi-565-first-target-check"
-
-      - name: Calculate isolated candidate version
-        id: candidate
-        run: |
-          set -euo pipefail
-          read -r NEXT_PATCH < <(node -e 'const [major, minor, patch] = require("./apps/desktop/package.json").version.split(".").map(Number); console.log(`${major}.${minor}.${patch + 1}`)')
-          VERSION="${NEXT_PATCH}-dev.${GITHUB_RUN_NUMBER}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "bundle_short_version=$NEXT_PATCH" >> "$GITHUB_OUTPUT"
-          echo "bundle_version=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-
-      - name: Recheck exact reviewed context immediately before signing
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-          WORKFLOW_SHA: ${{ github.workflow_sha }}
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$GITHUB_REPOSITORY" == 'syv-ai/holi' ]]
-          [[ "$GITHUB_WORKFLOW" == 'Release' ]]
-          [[ "$WORKFLOW_REF" == '.github/workflows/release.yml@refs/heads/fix/565-upgrade-connection-restoration' ]]
-          [[ "$GITHUB_REF" == 'refs/heads/fix/565-upgrade-connection-restoration' ]]
-          [[ "$GITHUB_SHA" == "$REVIEWED_SHA" && "$WORKFLOW_SHA" == "$REVIEWED_SHA" ]]
-          [[ -z "${GITHUB_WORKFLOW_SHA:-}" || "$GITHUB_WORKFLOW_SHA" == "$REVIEWED_SHA" ]]
-          [[ "$(git rev-parse HEAD)" == "$REVIEWED_SHA" ]]
-          LIVE="$(gh api repos/syv-ai/holi/pulls/729 --jq '.head.sha + " " + .head.ref + " " + .head.repo.full_name')"
-          [[ "$LIVE" == "$REVIEWED_SHA fix/565-upgrade-connection-restoration syv-ai/holi" ]]
-
-      - name: Package, sign and notarize without publishing
+      - name: Package, sign and notarize
         working-directory: apps/desktop
-        run: pnpm exec electron-builder --mac --arm64 --publish never --config.extraMetadata.version="${{ steps.candidate.outputs.version }}" --config.mac.bundleShortVersion="${{ steps.candidate.outputs.bundle_short_version }}" --config.mac.bundleVersion="${{ steps.candidate.outputs.bundle_version }}" --config.mac.extendInfo.HoliUpgradeSourceSha="${{ inputs.reviewed_sha }}" --config.mac.extendInfo.HoliUpgradeVersion="${{ steps.candidate.outputs.version }}" --config.publish.channel=dev
+        run: pnpm exec electron-builder --mac dmg --arm64 --publish never
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-
-      - name: Verify candidate and write strict manifest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-          WORKFLOW_SHA: ${{ github.workflow_sha }}
-          VERSION: ${{ steps.candidate.outputs.version }}
-          BUNDLE_VERSION: ${{ steps.candidate.outputs.bundle_version }}
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$GITHUB_REPOSITORY" == 'syv-ai/holi' ]]
-          [[ "$GITHUB_WORKFLOW" == 'Release' ]]
-          [[ "$WORKFLOW_REF" == '.github/workflows/release.yml@refs/heads/fix/565-upgrade-connection-restoration' ]]
-          [[ "$GITHUB_REF" == 'refs/heads/fix/565-upgrade-connection-restoration' ]]
-          [[ "$GITHUB_SHA" == "$REVIEWED_SHA" && "$WORKFLOW_SHA" == "$REVIEWED_SHA" ]]
-          [[ -z "${GITHUB_WORKFLOW_SHA:-}" || "$GITHUB_WORKFLOW_SHA" == "$REVIEWED_SHA" ]]
-          [[ "$(git rev-parse HEAD)" == "$REVIEWED_SHA" ]]
-          LIVE="$(gh api repos/syv-ai/holi/pulls/729 --jq '.head.sha + " " + .head.ref + " " + .head.repo.full_name')"
-          [[ "$LIVE" == "$REVIEWED_SHA fix/565-upgrade-connection-restoration syv-ai/holi" ]]
-          APP=apps/desktop/release/mac-arm64/Holi.app
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -dv --verbose=4 "$APP" 2>&1 | grep -F 'TeamIdentifier=2DD8ZKZ975'
-          [[ "$(plutil -extract HoliUpgradeSourceSha raw -o - "$APP/Contents/Info.plist")" == "$REVIEWED_SHA" ]]
-          [[ "$(plutil -extract HoliUpgradeVersion raw -o - "$APP/Contents/Info.plist")" == "$VERSION" ]]
-          [[ "$(plutil -extract CFBundleVersion raw -o - "$APP/Contents/Info.plist")" == "$BUNDLE_VERSION" ]]
-          spctl --assess --type execute --verbose=2 "$APP"
-          xcrun stapler validate "$APP"
-          mkdir -p candidate
-          ZIP="Holi-${VERSION}-mac-arm64.zip"
-          cp "apps/desktop/release/$ZIP" candidate/
-          cp apps/desktop/release/dev-mac.yml candidate/
-          ZIP_SHA="$(shasum -a 256 "candidate/$ZIP" | awk '{print $1}')"
-          export ZIP_SHA
-          node --input-type=module -e 'import { writeFile } from "node:fs/promises"; import { candidateManifest } from "./apps/desktop/scripts/connection-upgrade-candidate.mjs"; const manifest = candidateManifest({ sourceSha: process.env.REVIEWED_SHA, version: process.env.VERSION, bundleVersion: Number(process.env.BUNDLE_VERSION), zipName: `Holi-${process.env.VERSION}-mac-arm64.zip`, sha256: process.env.ZIP_SHA }); await writeFile("candidate/candidate-manifest.json", JSON.stringify(manifest, null, 2) + "\n");'
-
-      - name: Upload short-lived signed candidate
-        uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v6
         with:
-          name: holi-pr729-current-fix-${{ inputs.reviewed_sha }}
-          path: candidate/
-          retention-days: 1
+          name: Holi-preview-mac-arm64
+          path: apps/desktop/release/*.dmg
           if-no-files-found: error
 
-      - name: Run native connection upgrade against current fix
+  preview-windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup
+      - name: Package
+        working-directory: apps/desktop
+        run: pnpm exec electron-builder --win nsis --x64 --publish never --config.npmRebuild=false
         env:
-          HOLI_CONNECTION_TEST_MODE: 'true'
-          GH_TOKEN: ${{ github.token }}
-        run: node apps/desktop/scripts/run-connection-upgrade.mjs --candidate-dir candidate --reviewed-sha '${{ inputs.reviewed_sha }}'
-
-      - name: Upload connection upgrade evidence
-        if: always()
-        uses: actions/upload-artifact@v6
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v6
         with:
-          name: connection-upgrade-evidence-${{ github.run_id }}
-          path: ${{ runner.temp }}/holi-565-evidence/
-          retention-days: 7
-          if-no-files-found: warn
+          name: Holi-preview-windows-x64
+          path: apps/desktop/release/*.exe
+          if-no-files-found: error
