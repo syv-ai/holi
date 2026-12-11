@@ -1,8 +1,3 @@
-/**
- * The meetings sidebar's sections: what is still under way (recording,
- * finishing, or failed and waiting on a retry), then the history by when
- * each meeting was. Weeks start on Monday.
- */
 import type { MeetingSummary } from './meeting'
 
 export interface MeetingGroup {

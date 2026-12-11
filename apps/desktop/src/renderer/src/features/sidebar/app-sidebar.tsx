@@ -46,14 +46,10 @@ export function AppSidebar({
   ownApps = [],
   onLeaveSettings,
 }: {
-  /** The open tab: a vault path, or the board. */
   activeId: string | null
-  /** Rail mode: the list is closed but the shell keeps its spine. */
+
   collapsed?: boolean
-  /** Where the destinations and profile are: at the sidebar's foot, or in
-   *  the shell's navigation rail (`navigationRail`), where the vault picker
-   *  sits in a cell as tall as the rail's Search and the view header, a rule
-   *  under all three. */
+
   navigation?: 'foot' | 'rail'
   onOpen: (id: string) => void
   onMoved: (moves: Move[]) => void
@@ -63,14 +59,13 @@ export function AppSidebar({
   onToggle: () => void
   activeApp: string | null
   onOpenApp: (id: string) => void
-  /** The front page forward, or beside what is in front (`useFrontPage`). */
+
   onOpenFrontPage: (beside: boolean) => void
-  /** The sidebar in front (`sidebarFront`): the files, the vault apps, or an
-   *  app's own. */
+
   front?: string
-  /** The apps that draw their own sidebar here (`SidebarApp.sidebar`). */
+
   ownApps?: readonly string[]
-  /** Settings' Back: the tab Settings came from. */
+
   onLeaveSettings?: () => void
 }) {
   const remote = useAtomValue(activeRemoteAtom)

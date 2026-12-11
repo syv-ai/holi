@@ -9,6 +9,9 @@ the [command menu](command-palette.md) (⌘K).
 
 ## How it works
 
+The shell-owned sidebar slots, plugin-owned view state, responsive fallbacks and
+navigation-scoped Files override follow [the sidebar hosting decision](../adr/0019-sidebar-hosting-and-navigation.md).
+
 - **Vault switcher** (after shadcn's team switcher): the vault's initial on a tile, its
   name and owner, and a menu of vaults with Add vault. Its row is the switcher's tall
   size, so the hover fill has room around the mark.

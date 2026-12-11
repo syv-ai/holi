@@ -5,8 +5,6 @@ import { SidebarHostsProvider, SidebarPortal, useSidebarHosted } from '../sideba
 import { SidebarStack } from '../sidebar-stack'
 import { FILES } from '../sidebar-front'
 
-/** Stands in for an app's view: its column goes to the shell's sidebar when
- *  the shell lends one, else it stays in the view. */
 function MailView() {
   const hosted = useSidebarHosted()
   return (

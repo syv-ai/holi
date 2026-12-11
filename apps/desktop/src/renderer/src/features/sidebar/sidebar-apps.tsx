@@ -15,7 +15,6 @@ import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
 import { railLabel, railTooltip } from './rail-tooltip'
 
-/** Every running plugin's apps (Mail, Calendar), in their order. */
 export function useSidebarApps(): readonly SidebarApp[] {
   return useAtomValue(sidebarAppsAtom)
 }
@@ -23,13 +22,8 @@ export function useSidebarApps(): readonly SidebarApp[] {
 const LISTED = atom(true)
 const NO_UNREAD = atom<number | null>(null)
 
-/** What a destination's row takes from whoever lays it out: the rail makes
- *  each one draggable. */
 export type DestinationItemProps = Omit<ComponentProps<typeof SidebarMenuItem>, 'children'>
 
-/** One place the sidebar's foot or the navigation rail goes to: `key` names it
- *  for an arrangement (`board`, `apps`, or the app's id), `label` for the
- *  foot's fixed order. A destination whose app is hidden renders nothing. */
 export interface Destination {
   key: string
   label: string
@@ -42,7 +36,6 @@ function unreadStatus(unread: number | null): string | undefined {
   return `${unread} unread ${unread === 1 ? 'thread' : 'threads'}`
 }
 
-/** One app's row: hidden while its `visible` says no (no account, say). */
 function SidebarAppItem({
   app,
   active,
@@ -63,7 +56,6 @@ function SidebarAppItem({
   return (
     <SidebarMenuItem {...item}>
       <SidebarMenuButton
-        // A sidebar app's key is `app.<id>` in the shortcut table.
         tooltip={railTooltip(app.label, status, `app.${app.id}`)}
         isActive={active}
         aria-current={active ? 'page' : undefined}
@@ -86,11 +78,6 @@ function SidebarAppItem({
 
 const APP_ORDER: readonly string[] = ['mail', 'calendar', 'board', 'apps', 'meetings']
 
-/**
- * The app destinations and tab views this vault has: Board and Apps where
- * they are on, then every running plugin's apps in their own order. Each
- * renders its row, so a caller decides the order and what wraps it.
- */
 export function useDestinations({
   activeId,
   activeApp,
@@ -177,8 +164,6 @@ export function useDestinations({
   return destinations
 }
 
-/** The sidebar's foot: the destinations in one stable order, after `lead`
- *  (the front page); plugin apps it does not name follow. */
 export function SidebarApps({
   lead,
   activeId,

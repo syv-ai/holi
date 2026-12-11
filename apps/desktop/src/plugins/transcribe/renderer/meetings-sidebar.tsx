@@ -1,11 +1,3 @@
-/**
- * The Meetings app's part of the shell's sidebar. The header holds the one
- * Record, which starts with the title, profile and audio set below it, and
- * Stop with the time while a meeting records. The body has that setup
- * (`MeetingHeader` stacked), then the meetings:
- * what is still under way, then the history by day (`groupMeetings`). Picking
- * one shows it in the view.
- */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { AudioLines, Circle, Square } from 'lucide-react'
 import { useState } from 'react'
@@ -44,7 +36,6 @@ import {
   speechKeyAtom,
 } from './state'
 
-/** The phases worth a word beside a meeting's title. */
 const PHASE_BADGE: Partial<Record<MeetingPhase, string>> = {
   recording: 'Recording',
   finishing: 'Finishing',

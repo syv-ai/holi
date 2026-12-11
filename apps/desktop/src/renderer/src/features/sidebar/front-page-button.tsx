@@ -15,7 +15,7 @@ export function FrontPageButton({
 }: {
   activeId: string | null
   onOpen: (beside: boolean) => void
-  /** What the rail lays on its row (dragging, keys); nothing at the foot. */
+
   item?: DestinationItemProps
 }) {
   const frontPage = useAtomValue(frontPageAtom) ?? null

@@ -13,21 +13,8 @@ import { FrontPageButton } from './front-page-button'
 import { arrangeRail, moveRailKey, saveRail, stepRailKey } from './rail-order'
 import { useDestinations, type Destination, type DestinationItemProps } from './sidebar-apps'
 
-/** A rail row in flight, so a drop elsewhere (the tab strip, for Board)
- *  never reads as a move. */
 const RAIL_MIME = 'application/x-holi-rail'
 
-/**
- * The navigation rail (`navigationRail`): a narrow column before the sidebar
- * that holds where a person goes rather than what is in the vault.
- *
- * Search leads it in the brand's fill, in a cell as tall as the vault picker's
- * beside it and the view header's (`h-14`), so the rule under the three runs
- * as one line. The destinations follow in this machine's arrangement
- * (`railOrderAtom`): a person drags one to a new place, or moves the focused
- * one with ⌥↑ and ⌥↓. Board's drag still carries it to the tab strip, the
- * same gesture landing somewhere else. The profile sits at the foot.
- */
 export function NavigationRail({
   activeId,
   activeApp,
@@ -36,13 +23,12 @@ export function NavigationRail({
   onOpenSearch,
   onOpenFrontPage,
 }: {
-  /** The open tab: a vault path, or the board. */
   activeId: string | null
   activeApp: string | null
   onOpen: (id: string) => void
   onOpenApp: (id: string) => void
   onOpenSearch: () => void
-  /** The front page forward, or beside what is in front (`useFrontPage`). */
+
   onOpenFrontPage: (beside: boolean) => void
 }) {
   const destinations: Destination[] = [
@@ -58,7 +44,7 @@ export function NavigationRail({
   const byKey = new Map(destinations.map((d) => [d.key, d]))
   const [saved, setSaved] = useAtom(railOrderAtom)
   const order = arrangeRail([...byKey.keys()], saved)
-  /** The order while a drag is over the rail, shown before it is saved. */
+
   const [preview, setPreview] = useState<string[] | null>(null)
   const dragging = useRef<string | null>(null)
   const shown = preview ?? order
@@ -78,7 +64,6 @@ export function NavigationRail({
     return {
       draggable: true,
       onDragStart: (event) => {
-        // Board's own drag set the tab first; this adds the rail's.
         event.dataTransfer.setData(RAIL_MIME, key)
         event.dataTransfer.effectAllowed = 'move'
         dragging.current = key

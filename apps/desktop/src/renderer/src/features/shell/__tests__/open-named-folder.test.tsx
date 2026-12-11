@@ -255,7 +255,7 @@ test('a directory link from Settings exposes Files without replacing Settings or
 test('Reveal in Files from a page with its own sidebar brings the files forward', async () => {
   const store = directoryShell()
   await screen.findByRole('navigation', { name: 'Settings' })
-  // An app card's Reveal in Files asks with the path alone, no folder fields.
+
   act(() => store.set(revealInFilesAtom, 'kunder'))
   expect(await screen.findByRole('treeitem', { name: 'kunder' })).toBeInTheDocument()
   expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull()
@@ -268,7 +268,6 @@ test('Show vault brings the files forward until another tab comes forward', asyn
   expect(await screen.findByRole('treeitem', { name: 'kunder' })).toBeInTheDocument()
   expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull()
 
-  // Away and back: Settings gets its own sidebar again.
   await userEvent.click(await screen.findByRole('tab', { name: 'Preview' }))
   act(() => store.set(openTabAtom, { kind: 'settings' }))
   expect(await screen.findByRole('navigation', { name: 'Settings' })).toBeInTheDocument()

@@ -492,9 +492,6 @@
     animation: motion-in-fade 150ms var(--ease-settle) both;
   }
 }
-/* The sidebar's contents changing with the rail: the next sidebar comes in
-   from the side of the rail it was picked on, and the last one leaves the
-   other way, both by the same short distance. */
 @utility motion-in-from-below {
   animation: motion-in-from-below var(--motion-arrive) var(--ease-settle) both;
   @media (prefers-reduced-motion: reduce) {

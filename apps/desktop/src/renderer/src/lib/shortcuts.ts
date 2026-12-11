@@ -112,7 +112,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     keys: ['⇧⌘B'],
     whileTyping: true,
   },
-  // ⇧⌘H would be the editor's highlight, which takes the key first.
+
   {
     id: 'frontPage.open',
     label: 'Open front page',
@@ -342,9 +342,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
     keys: ['⇧⌘C'],
     whileTyping: true,
   },
-  // Transcribe's app. Not ⇧⌘R (force reload) nor ⇧⌘I: on Windows and Linux
-  // that is Ctrl+Shift+I, Electron's stock View menu's Developer Tools, which
-  // the native menu takes before the renderer sees it.
+
   {
     id: 'app.meetings',
     label: 'Open Meetings',

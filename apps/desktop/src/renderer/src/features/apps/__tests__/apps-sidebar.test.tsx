@@ -7,9 +7,6 @@ import { coreContributionAtom } from '@/state/plugins'
 import { APPS_KEY, tabKey } from '@/state/tab-descriptor'
 import { AppsSidebarBody } from '../apps-sidebar'
 
-/** The vault apps' sidebar: picking an app or All apps goes through the
- *  shell's navigation, which also closes the sidebar's sheet on a phone,
- *  rather than opening a tab behind it. */
 test('picking an app or All apps navigates through the shell', async () => {
   const store = createStore()
   store.set(coreContributionAtom, {

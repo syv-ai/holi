@@ -1,9 +1,3 @@
-/**
- * Meetings in the shell's one sidebar: the setup and the one Record live in
- * the sidebar while it is open, Record there uses the title typed beside it,
- * a folded sidebar gives the view its setup back, and a list kept in the view
- * keeps its way back to it.
- */
 import { render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -12,8 +6,7 @@ import { emptyVaultSnapshot } from '@holi/shared'
 import { activeRemoteAtom } from '@/plugin-api'
 import { SidebarHostsProvider } from '../sidebar-hosts'
 import { SidebarStack } from '../sidebar-stack'
-// This integration test puts the real Meetings view in the shell's sidebar;
-// production core stays plugin-free.
+
 // eslint-disable-next-line no-restricted-imports -- Stub the real plugin's capture, as its own tests do.
 import { startCapture } from '../../../../../plugins/transcribe/renderer/audio/capture'
 // eslint-disable-next-line no-restricted-imports -- Exercise the real Meetings view at the sidebar seam.
@@ -78,7 +71,6 @@ function storeFor() {
   return store
 }
 
-/** The shell with Meetings in front: its sidebar, open or folded, and its view. */
 function Shell({
   store,
   open,
@@ -141,8 +133,7 @@ test('a list kept in the view keeps its way back to it', async () => {
     },
   ])
   store.set(shownMeetingIdAtom, meeting.id)
-  // A Meetings list opened as a tab of its own (`id=''`) gets the files
-  // sidebar, so the list stays in the view.
+
   render(<Shell store={store} open id="" />)
   const view = screen.getByRole('main', { name: 'View' })
   await userEvent.click(await within(view).findByRole('button', { name: 'All meetings' }))

@@ -6,22 +6,11 @@ import { arrangeRail } from './rail-order'
 import { SidebarHost } from './sidebar-hosts'
 import { slideFrom } from './sidebar-front'
 
-/** A sidebar the shell draws itself (the files, the vault apps). */
 export interface CoreSidebar {
   header: ReactNode
   body: ReactNode
 }
 
-/**
- * Every sidebar the shell has, stacked in one place: a header row over a
- * body, with one rule under the header. Only `front` shows. When it changes,
- * the next comes in from the side of the rail it was picked on as the last
- * leaves the other way; the rule and the edge stay still.
- *
- * `core` sidebars are drawn here; any other id is an app's, which draws into
- * its places through `SidebarPortal`. Every one stays mounted, hidden, so
- * an app's list keeps its scroll and state while another is in front.
- */
 export function SidebarStack({
   front,
   core,
@@ -29,7 +18,7 @@ export function SidebarStack({
 }: {
   front: string
   core: Readonly<Record<string, CoreSidebar>>
-  /** The apps that draw their own sidebar, by id. */
+
   apps: readonly string[]
 }) {
   const saved = useAtomValue(railOrderAtom)
@@ -44,8 +33,7 @@ export function SidebarStack({
     setShown({ front, leaving: shown.front, from: slideFrom(shown.front, front, order) })
   }
   const moved = shown.leaving !== null
-  // The leaving sidebar goes when its motion ends; a hidden window runs no
-  // motion, so it also goes once the motion would have.
+
   useEffect(() => {
     if (shown.leaving === null) return
     const timer = window.setTimeout(() => setShown((s) => ({ ...s, leaving: null })), LEAVE_MS)
@@ -111,5 +99,4 @@ export function SidebarStack({
   )
 }
 
-/** Past `--motion-leave`, so the fallback never cuts the motion short. */
 const LEAVE_MS = 400

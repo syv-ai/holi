@@ -1,9 +1,3 @@
-/**
- * The vault apps' sidebar, in front for the launcher and any open vault
- * app: a header with New app, and every app by name, the archived ones
- * folded under their own row. Read off the `app` surface, as the launcher
- * (`apps-view.tsx`) is, so it says so when the apps plugin is off.
- */
 import { useState } from 'react'
 import { atom, useAtomValue } from 'jotai'
 import {
@@ -29,8 +23,6 @@ import { useNewApp } from './use-new-app'
 
 const NO_APPS = atom<readonly string[]>([])
 
-/** `onOpen` is the shell's navigation (a tab key), which also closes the
- *  sidebar's sheet on a phone. */
 export function AppsSidebarHeader({ onOpen }: { onOpen: (key: string) => void }) {
   const { create, creating } = useNewApp((path) => onOpen(tabKey({ kind: 'vault-app', path })))
   return (

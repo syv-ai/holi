@@ -111,7 +111,7 @@ function SidebarWidthHarness({
   railWidth = 0,
 }: {
   app?: string | null
-  /** The navigation rail before the panel, as the shell lays it out. */
+
   railWidth?: number
 }) {
   const fold = useSidebarFold(app, railWidth)

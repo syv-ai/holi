@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { groupMeetings } from '../shared/meeting-history'
 import type { MeetingSummary } from '../shared/meeting'
 
-const now = new Date(2026, 11, 9, 15, 0).getTime() // a Wednesday
+const now = new Date(2026, 11, 9, 15, 0).getTime()
 const at = (day: number, hour = 10) => new Date(2026, 11, day, hour).getTime()
 const meeting = (id: string, startedAt: number, phase: MeetingSummary['phase'] = 'done') => ({
   id,

@@ -1,10 +1,3 @@
-/**
- * The sidebar while Settings is the tab in front, one of the shell's
- * sidebars (`sidebar-stack.tsx`): Back in the header row, then the pages
- * under their groups, the open one lit (after Linear and ReUI's profile-9).
- * It replaces the files rather than folding them to the rail, so the sidebar
- * keeps its width and the pages read as a place you went to.
- */
 import { useAtom, useAtomValue } from 'jotai'
 
 import {
@@ -20,10 +13,8 @@ import { ChevronLeftIcon } from 'lucide-react'
 
 import { pageFor, settingsGroupsAtom } from './settings-pages'
 
-/** The sidebar rows' own fill, as the files nav draws it. */
 const ROW = 'hover:bg-foreground/5 data-active:bg-foreground/10 data-active:hover:bg-foreground/12'
 
-/** Back, over the pages, in the sidebar's header row. */
 export function SettingsNavHeader({ onBack }: { onBack: () => void }) {
   return (
     <SidebarMenu>
@@ -37,7 +28,6 @@ export function SettingsNavHeader({ onBack }: { onBack: () => void }) {
   )
 }
 
-/** The pages under their groups, the open one lit. */
 export function SettingsNavBody() {
   const groups = useAtomValue(settingsGroupsAtom)
   const [section, setSection] = useAtom(settingsSectionAtom)

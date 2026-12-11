@@ -29,9 +29,6 @@ function Calendar({
   ...props
 }: React.ComponentProps<typeof DayPicker> & {
   buttonVariant?: React.ComponentProps<typeof Button>["variant"]
-  /** `fit`: in a narrow column (inside an `@container`) the days give up a
-   *  little width each, down to 20px at the default text size, rather than
-   *  run past its edge. */
   size?: "default" | "fit"
 }) {
   const defaultClassNames = getDefaultClassNames()

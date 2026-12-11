@@ -80,10 +80,8 @@ function AlertDescription({
 const alertActionVariants = cva("flex gap-1.5", {
   variants: {
     placement: {
-      // Beside the text, or under it on a narrow window.
       default:
         "max-sm:col-start-2 max-sm:mt-2 max-sm:justify-start sm:col-start-3 sm:row-start-1 sm:justify-end sm:self-center",
-      // Always under the text: an alert in a narrow column (a sidebar) on a wide window.
       below: "col-start-2 row-start-3 mt-2 justify-start",
     },
   },

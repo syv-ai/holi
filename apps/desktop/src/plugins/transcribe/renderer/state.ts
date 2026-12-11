@@ -41,15 +41,11 @@ export const profilesAtom = atom<readonly MeetingProfile[] | null>(null)
 
 export const speechKeyAtom = atom<SpeechKeyStatus | null>(null)
 
-/** Which audio the next Record takes, as the header's toggles and the
- *  sidebar's Record both read it. */
 export const recordSourcesAtom = atom<readonly ('microphone' | 'system')[]>([
   'microphone',
   'system',
 ])
 
-/** The next meeting's title, as the header's field and the sidebar's
- *  Record both read it; cleared once a meeting stops. */
 export const recordTitleAtom = atom('')
 
 const pickedProfileAtom = atom<string | null>(null)

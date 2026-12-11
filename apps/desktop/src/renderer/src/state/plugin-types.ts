@@ -209,11 +209,7 @@ export interface SidebarApp {
   keepMounted?: boolean
   visible?: Atom<boolean>
   unreadAtom?: Atom<number | null>
-  /**
-   * The shell's sidebar while this app is in front: `own`, the app draws
-   * its column there (`SidebarPortal`); `collapsed`, the sidebar folds away
-   * and gives the app the room. Unset, the files stay.
-   */
+
   sidebar?: 'own' | 'collapsed'
 }
 
