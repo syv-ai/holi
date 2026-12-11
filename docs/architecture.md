@@ -87,11 +87,15 @@ acquisition publish a notes browser and vault identity together and select Notes
 a failed or cancelled switch preserves the prior usable browser. The native shell
 provides a read-only notes library with recent and favourite collections, folder and
 note navigation, note metadata actions and distinct content and metadata recovery.
-Settings and vault selection are native pages above the current browser page, so Back
-returns to the same page; replacing vault identity resets browser navigation. A cancelled
-iOS edge swipe leaves the current page and its pending note read intact. Committed
-departure cancels the read, and a vault switch disposes the old browser. Collections
-refresh their metadata on return without replacing their lists.
+Its native search field matches note paths and bodies across the selected vault; results
+retain full relative paths and unreadable notes are reported without hiding matches.
+Browsing and search lists remain separate so clearing a query restores browsing and
+returning from a note preserves search results and position. Settings and vault selection
+are native pages above the current browser page, so Back returns to the same page;
+replacing vault identity resets browser navigation. A cancelled iOS edge swipe leaves
+the current page and its pending note read intact. Committed departure cancels the read,
+and a vault switch disposes the old browser. Collections refresh their metadata on return
+without replacing their lists.
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated
 repository and branch discovery, and native vault acquisition. Views receive sanitized

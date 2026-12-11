@@ -1,4 +1,5 @@
-import { Application, File, Frame, knownFolders, Utils } from '@nativescript/core'
+import type { VaultRelPath } from '@holi/shared/mobile-path-safety'
+import { Application, File, Frame, knownFolders, Utils, type Page } from '@nativescript/core'
 import { createGitHubCredentials } from './github-credentials'
 import { createGitHubHttp, type NativeRequest } from './github-http'
 import { listGitHubBranches, listGitHubRepositories } from './github-repositories'
@@ -116,6 +117,25 @@ export function createFixtureMobileShell() {
   let metadataWriteFault = mode === 'notes-metadata-write-once'
   let favouriteWriteFault = mode === 'notes-favourite-write-once'
   let releaseDelayedRead: (() => void) | undefined
+  let releaseSearchRead: (() => void) | undefined
+  let searchReadStarted = false
+  let searchReadFault = mode === 'notes-search-read-error-once'
+  let searchEnumerationFault = mode === 'notes-search-enumeration-error-once'
+  let navigationFaultArmed = false
+  if (mode === 'notes-search-navigation-error-once') {
+    const navigate = Frame.prototype.navigate
+    Frame.prototype.navigate = function (
+      this: Frame,
+      entry: string | (() => Page) | Parameters<Frame['navigate']>[0],
+    ) {
+      if (navigationFaultArmed) {
+        navigationFaultArmed = false
+        Frame.prototype.navigate = navigate
+        throw new Error('Disposable search navigation failure')
+      }
+      return Reflect.apply(navigate, this, [entry])
+    }
+  }
   let readFault = mode === 'notes-error-once'
   const metadataSettings: MetadataKeyValue = {
     get(key) {
@@ -382,64 +402,128 @@ export function createFixtureMobileShell() {
         remote: selection.remote,
         root: createNativeVaultRoot()(selection.remote, false),
       })
-      return createNotesBrowser(
-        {
-          async entries() {
-            const entries = await storage.entries()
-            if (selection.remote === 'fixture/vault') releaseDelayedRead?.()
-            return entries
-          },
-          async read(path) {
-            if (readFault) {
-              readFault = false
-              throw new Error('Disposable note read failure')
-            }
-            const document = await storage.read(path)
-            if (
-              waitForCancelledBack &&
-              selection.remote === 'fixture/shell' &&
-              path === 'Note 01.md'
-            ) {
-              waitForCancelledBack = false
-              const frame = Frame.topmost()
-              const source = frame?.currentPage?.ios as UIViewController | undefined
-              if (!frame || !source) throw new Error('Missing fixture note controller')
-              await new Promise<void>((resolve) => {
-                const watch = () => {
-                  const attach = () => {
-                    const transition = source.transitionCoordinator
-                    if (!transition?.initiallyInteractive) return false
-                    return transition.animateAlongsideTransitionCompletion(
-                      () => {},
-                      (context) => {
-                        if (!context.cancelled) return
-                        frame.off(Frame.navigatingToEvent, watch)
-                        resolve()
-                      },
-                    )
-                  }
-                  if (!attach()) void Promise.resolve().then(attach)
-                }
-                frame.on(Frame.navigatingToEvent, watch)
-              })
-            }
-            if (
-              mode === 'notes-delayed-read' &&
-              selection.remote === 'fixture/shell' &&
-              path === 'Note 02.md'
-            ) {
-              recordEvidence('delayed-read', 'waiting')
-              await new Promise<void>((resolve) => {
-                releaseDelayedRead = resolve
-              })
-              releaseDelayedRead = undefined
-              recordEvidence('delayed-read', 'completed')
-            }
-            return document
-          },
+      const notesStorage = {
+        async entries() {
+          if (selection.remote !== 'fixture/shell') releaseSearchRead?.()
+          const entries = await storage.entries()
+          if (selection.remote === 'fixture/vault') releaseDelayedRead?.()
+          return entries
         },
-        () => createNoteMetadata(metadataSettings, selection.remote),
+        async read(path: VaultRelPath) {
+          if (readFault) {
+            readFault = false
+            throw new Error('Disposable note read failure')
+          }
+          const document = await storage.read(path)
+          if (
+            waitForCancelledBack &&
+            selection.remote === 'fixture/shell' &&
+            path === 'Note 01.md'
+          ) {
+            waitForCancelledBack = false
+            const frame = Frame.topmost()
+            const source = frame?.currentPage?.ios as UIViewController | undefined
+            if (!frame || !source) throw new Error('Missing fixture note controller')
+            await new Promise<void>((resolve) => {
+              const watch = () => {
+                const attach = () => {
+                  const transition = source.transitionCoordinator
+                  if (!transition?.initiallyInteractive) return false
+                  return transition.animateAlongsideTransitionCompletion(
+                    () => {},
+                    (context) => {
+                      if (!context.cancelled) return
+                      frame.off(Frame.navigatingToEvent, watch)
+                      resolve()
+                    },
+                  )
+                }
+                if (!attach()) void Promise.resolve().then(attach)
+              }
+              frame.on(Frame.navigatingToEvent, watch)
+            })
+          }
+          if (
+            mode === 'notes-delayed-read' &&
+            selection.remote === 'fixture/shell' &&
+            path === 'Note 02.md'
+          ) {
+            recordEvidence('delayed-read', 'waiting')
+            await new Promise<void>((resolve) => {
+              releaseDelayedRead = resolve
+            })
+            releaseDelayedRead = undefined
+            recordEvidence('delayed-read', 'completed')
+          }
+          return document
+        },
+      }
+      const browser = createNotesBrowser(notesStorage, () =>
+        createNoteMetadata(metadataSettings, selection.remote),
       )
+      let disposed = false
+      return {
+        ...browser,
+        async search(query: string, signal?: { readonly aborted: boolean }) {
+          releaseSearchRead?.()
+          const term = query.trim().toLowerCase()
+          const scan = createNotesBrowser({
+            async entries() {
+              if (searchEnumerationFault && term === 'needle body') {
+                searchEnumerationFault = false
+                throw new Error('Disposable search enumeration failure')
+              }
+              return notesStorage.entries()
+            },
+            async read(path) {
+              if (searchReadFault && term === 'searchable.md' && path === 'Searchable.md') {
+                searchReadFault = false
+                throw new Error('Disposable search note read failure')
+              }
+              const delay =
+                mode === 'notes-search-delayed-read' &&
+                term === 'needle body' &&
+                selection.remote === 'fixture/shell' &&
+                path === 'Searchable.md' &&
+                !searchReadStarted
+              if (delay) searchReadStarted = true
+              const document = await notesStorage.read(path)
+              if (delay) {
+                recordEvidence('search-delayed-read', 'read-complete-waiting-delivery')
+                if (!disposed && !signal?.aborted) {
+                  await new Promise<void>((resolve) => {
+                    const timer = setTimeout(resolve, 15000)
+                    releaseSearchRead = () => {
+                      clearTimeout(timer)
+                      resolve()
+                    }
+                  })
+                  releaseSearchRead = undefined
+                }
+                recordEvidence('search-delayed-read', 'completed')
+              }
+              return document
+            },
+          })
+          try {
+            const result = await scan.search(query, {
+              get aborted() {
+                return disposed || Boolean(signal?.aborted)
+              },
+            })
+            if (mode === 'notes-search-navigation-error-once' && term === 'searchable.md')
+              navigationFaultArmed = true
+            return result
+          } finally {
+            scan.dispose()
+          }
+        },
+        dispose() {
+          disposed = true
+          releaseSearchRead?.()
+          browser.dispose()
+        },
+      }
     },
   }
   return createShellView((publish) => createMobileShell(dependencies, publish))
