@@ -89,7 +89,6 @@ const timer=setInterval(()=>{
         )
         answer = run
         void run.catch(() => {})
-        // The descendant publishes only after installing SIGTERM resistance.
         await waitReady(ready)
         if (mode === 'cancel') controller.abort()
         else if (mode !== 'timeout') await writeFile(trigger, '')
@@ -107,8 +106,6 @@ const timer=setInterval(()=>{
         controller.abort()
         const stopped = await Promise.allSettled([probes.stop(), answer ?? Promise.resolve()])
         for (const result of stopped) if (result.status === 'rejected') failures.push(result.reason)
-        // Always attempt retained cleanup even when activation teardown failed.
-        // A failed physical proof preserves the directory and diagnostic receipts.
         let reaped = false
         try {
           await ledger.reap()

@@ -6,7 +6,6 @@ import { activityEntriesAtom, activityQueryAtom, activitySearchAtom } from '@/st
 import { LogSearch } from './log-search'
 import { outputFilterFields } from './output-filters'
 
-/** The Output's search: the vaults the log has named become Vault's options. */
 export function OutputSearch() {
   const entries = useAtomValue(activityEntriesAtom)
   const remotes = useMemo(

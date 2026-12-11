@@ -1,15 +1,3 @@
-/**
- * Suggestions in a settings file.
- *
- * **Driven through the source, not a mounted editor.** A `CompletionContext` is
- * the source's whole input, and a popup in jsdom would only tell us whether
- * jsdom lays out a tooltip.
- *
- * The one thing a real editor decides — that Enter and Tab reach the popup
- * rather than the indent commands — is keymap ORDER, and it is pinned at the
- * bottom by reading the facet rather than by pressing keys, which in jsdom
- * would assert jsdom's key handling instead of ours.
- */
 import { expect, test } from 'vitest'
 import { CompletionContext, acceptCompletion } from '@codemirror/autocomplete'
 import { EditorState } from '@codemirror/state'
@@ -18,7 +6,6 @@ import { SETTINGS_FILE, SETTINGS_LOCAL_FILE } from '@holi/shared'
 import { settingsCompletion, settingsCompletionSource } from '../settings-completion'
 import { plainTextExtensions } from '../extensions'
 
-/** What the source offers with the cursor at the end of `doc`. */
 function suggest(doc: string, explicit = false) {
   const state = EditorState.create({ doc })
   const context = new CompletionContext(state, doc.length, explicit)
@@ -35,21 +22,16 @@ test('a boolean setting offers true and false', () => {
 test('an enum offers its values, with the pane’s own wording beside them', () => {
   const result = suggest('colorScheme: ')
   expect(result?.options.map((o) => o.label)).toEqual(['system', 'light', 'dark'])
-  // The file and the settings tab should explain a choice in the same words.
   expect(result?.options.map((o) => o.detail)).toEqual(['Match my system', 'Light', 'Dark'])
 })
 
 test('a number offers the sizes the pane offers — a suggestion is not a closed set', () => {
-  // This is the difference from the dropdown it replaces. A menu would claim
-  // these are the only legal values; the setting takes any positive number.
   const result = suggest('maxCommittedFileBytes: ')
   expect(result?.options.map((o) => o.label)).toContain('10485760')
   expect(result?.options.map((o) => o.detail)).toContain('10 MB')
 })
 
 test('a hooks flag offers true and false, though it is not a setting by name', () => {
-  // The five switches live inside the `hooks` setting's type, not in
-  // VAULT_SETTINGS, so a naive key lookup finds nothing for them.
   expect(labels('  relink: ')).toEqual(['true', 'false'])
 })
 
@@ -67,20 +49,16 @@ test('completes a key, and types the colon for you', () => {
 })
 
 test('offers every setting, in either file', () => {
-  // The vault's file holds the vault's value for each, the local file this
-  // machine's override of any of them.
   expect(labels('', true)).toContain('colorScheme')
   expect(labels('', true)).toContain('dailyNotes')
 })
 
 test('an empty line stays quiet unless you ask', () => {
-  // Opening a file should not greet you with a list you did not summon.
   expect(suggest('', false)).toBeNull()
   expect(suggest('', true)).not.toBeNull()
 })
 
 test('a commented-out line still completes', () => {
-  // Every unset setting is a comment, so this is the common case, not an edge.
   expect(labels('# editorFont: ')).toContain('serif')
 })
 
@@ -91,16 +69,9 @@ test('nothing at all outside the settings files', () => {
 })
 
 test('the completion keys outrank the indent keys', () => {
-  // **Order, not presence.** Enter, Tab and the arrows are all bound further
-  // down the plain stack, so a `completionKeymap` added after them produces a
-  // popup that appears and cannot be used: Enter opens a line underneath it and
-  // Tab indents. Read off the facet, because pressing keys in jsdom would be a
-  // test of jsdom.
   const state = EditorState.create({ extensions: plainTextExtensions(SETTINGS_FILE) })
   const bindings = state.facet(keymap).flat()
   const first = (key: string): number => bindings.findIndex((b) => b.key === key)
-  // `acceptCompletion` is the completion keymap's Enter; `indentWithTab` and
-  // the defaults bring the other one.
   const completionEnter = bindings.findIndex((b) => b.key === 'Enter' && b.run === acceptCompletion)
   expect(completionEnter).toBeGreaterThanOrEqual(0)
   expect(first('Enter')).toBe(completionEnter)

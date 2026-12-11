@@ -1,15 +1,3 @@
-/**
- * The language inside a markdown fence. `markdown()` parses a fence's body as
- * plain text unless handed `codeLanguages`.
- *
- * Not `@codemirror/language-data`: ~40 extra packages as dynamic-import chunks,
- * and a deferred load that re-parses once the grammar lands. Every grammar here
- * is already a dependency and resolves synchronously. An unlisted language
- * renders untokenised; adding one is a line here.
- *
- * Broader than `languages.ts` on purpose: a note quotes whatever its author was
- * working on, while the editor only opens config and web files.
- */
 import { css } from '@codemirror/lang-css'
 import { html } from '@codemirror/lang-html'
 import { javascript } from '@codemirror/lang-javascript'
@@ -53,12 +41,7 @@ import { stex } from '@codemirror/legacy-modes/mode/stex'
 import { swift } from '@codemirror/legacy-modes/mode/swift'
 import { toml } from '@codemirror/legacy-modes/mode/toml'
 
-/**
- * The fence's language token: the first word of the info string, lowercased.
- * Handles ` ```js title="a.js" `, ` ```python {1,3} `, ` ```{r setup} ` and
- * ` ```.ts `.
- * @public exported for its test
- */
+/** @public */
 export function fenceLanguageId(info: string): string {
   return (
     info
@@ -70,8 +53,6 @@ export function fenceLanguageId(info: string): string {
     .toLowerCase()
 }
 
-/** A legacy stream mode, wrapped once and reused: a fence lookup runs on every
- *  parse. */
 const stream = (() => {
   const cache = new Map<StreamParser<unknown>, Language>()
   return (parser: StreamParser<unknown>): Language => {
@@ -83,7 +64,6 @@ const stream = (() => {
   }
 })()
 
-/** Same for the Lezer grammars, which build a `LanguageSupport` each call. */
 const lezer = (() => {
   const cache = new Map<string, Language>()
   return (key: string, make: () => Language): Language => {
@@ -95,17 +75,13 @@ const lezer = (() => {
   }
 })()
 
-/** Fence name → grammar. Aliases are spelled out: no rule covers `console`
- *  being shell or `r` being R. */
 const FENCE: Record<string, () => Language> = {
-  // ── The web, from real Lezer grammars ────────────────────────────────
   javascript: () => lezer('js', () => javascript().language),
   js: () => lezer('js', () => javascript().language),
   mjs: () => lezer('js', () => javascript().language),
   cjs: () => lezer('js', () => javascript().language),
   node: () => lezer('js', () => javascript().language),
   jsx: () => lezer('jsx', () => javascript({ jsx: true }).language),
-  // Unlike `languages.ts`: a fence is a quotation, not something the vault runs.
   typescript: () => lezer('ts', () => javascript({ typescript: true }).language),
   ts: () => lezer('ts', () => javascript({ typescript: true }).language),
   tsx: () => lezer('tsx', () => javascript({ typescript: true, jsx: true }).language),
@@ -122,7 +98,6 @@ const FENCE: Record<string, () => Language> = {
   markdown: () => markdownLanguage,
   md: () => markdownLanguage,
 
-  // ── Everything else, from the legacy stream modes ────────────────────
   python: () => stream(python),
   py: () => stream(python),
   shell: () => stream(shell),
@@ -181,12 +156,6 @@ const FENCE: Record<string, () => Language> = {
   tex: () => stream(stex),
 }
 
-/**
- * The grammar for a fence's info string, or `null` (untokenised).
- *
- * A function rather than `LanguageDescription`s, which go through an async
- * `load` for a dynamic import we are not doing.
- */
 export function fenceLanguage(info: string): Language | null {
   const make = FENCE[fenceLanguageId(info)]
   return make === undefined ? null : make()

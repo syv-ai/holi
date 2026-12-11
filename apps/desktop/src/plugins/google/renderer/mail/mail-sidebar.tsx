@@ -3,24 +3,13 @@ import type { PanelImperativeHandle } from 'react-resizable-panels'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import { cn, readStoredSize, writeStoredSize } from '@/plugin-api'
 
-/** The list column's width in pixels, and how far a drag may take it. */
 const LIST_WIDTH = 440
 const LIST_MIN_WIDTH = 320
 const LIST_MAX_WIDTH = 640
-/** The reader keeps at least this much beside it. */
 const READER_MIN_WIDTH = 360
-/** This machine's dragged width, as the app sidebar keeps its own. */
 const WIDTH_KEY = 'holi.mail.list-width'
-/** A press that moves less than this is a click on the divider, not a drag. */
 const CLICK_SLOP = 4
 
-/**
- * The mail list column beside the reader, split the way the app's own sidebar
- * is: the same resizable panel and divider. Dragging the divider resizes the
- * list and this machine remembers the width; a still click on it folds the
- * list away and brings it back. No fill of its own, so the window's surface
- * shows through.
- */
 export function MailColumns({
   list,
   children,
@@ -76,7 +65,6 @@ export function MailColumns({
       orientation="horizontal"
       elementRef={element}
       disabled={singleColumn}
-      // Only a person's drag is saved: mounting and the fold report too.
       onLayoutChanged={(_layout, meta) => {
         if (meta.isUserInteraction) writeStoredSize(WIDTH_KEY, width.current)
       }}

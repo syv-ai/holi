@@ -8,7 +8,6 @@ import type { MdxResources } from '../src/main/mdx-resources'
 type Mode = 'policy' | 'crash' | 'hang' | 'hold'
 const origin = 'https://mdx-compiler.invalid'
 
-/** Native fixture instrumentation; this module is never imported by the app. */
 export async function createGuestProbes() {
   let traffic = 0
   const server = createServer((_request, response) => {

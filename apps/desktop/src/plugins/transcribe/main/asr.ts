@@ -1,48 +1,24 @@
-/**
- * One chunk to the speech service's `/audio/transcriptions`: syv.ai's batch
- * endpoint by default, where a self-contained clip of a few seconds decodes
- * in about a second, which is what makes chunked uploads live captions; or
- * any service that answers OpenAI's form of it (`speech-service.ts`).
- *
- * syv.ai's own fields (`diarize`, `vocab`) go to syv.ai alone; another
- * service gets the words to get right as OpenAI's `prompt`, and no
- * `Authorization` without a key, as a local server wants. The key is the one
- * `speech-key.ts` resolves. Main makes the request itself: the key never
- * crosses to the renderer.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import type { SpeechService } from '../shared/meeting'
 import { endpointOf, isSyv, SYV_MODELS_URL } from './speech-service'
 import type { AsrSegment } from './stitcher'
 import { encodeWav } from './wav'
 
-/** A chunk is seconds of audio; an answer slower than this is a hung request. */
 const TIMEOUT_MS = 60_000
-/** A test answers at once; past this the service is not there. */
 const CHECK_TIMEOUT_MS = 15_000
 
 export interface AsrRequest {
   service: SpeechService
-  /** The mono WAV to transcribe. */
   wav: Uint8Array
-  /** None for a service that takes requests without one. */
   apiKey: string | null
   model: string
-  /** 'auto' sends no language: the service detects it. */
   language: 'da' | 'en' | 'auto'
-  /** Ask syv.ai for speaker labels (one microphone in a room). */
   diarize: boolean
-  /** Words to get right: the profile's glossary terms. */
   vocab: readonly string[]
-  /** Seconds of audio, for a service that answers text without segments. */
   duration: number
 }
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>
 
-/** The service refused a request. `status` is HTTP's; a 401 or 403 is the
- *  key, which no retry fixes. */
 class AsrError extends Error {
   constructor(
     message: string,
@@ -53,11 +29,9 @@ class AsrError extends Error {
   }
 }
 
-/** Whether a refusal is the key's: missing, wrong or revoked. */
 export const keyRefused = (err: unknown): boolean =>
   err instanceof AsrError && (err.status === 401 || err.status === 403)
 
-/** The multipart body, as the service reads it. */
 function asrForm(req: AsrRequest): FormData {
   const form = new FormData()
   form.append('file', new Blob([new Uint8Array(req.wav)], { type: 'audio/wav' }), 'chunk.wav')
@@ -77,8 +51,6 @@ function asrForm(req: AsrRequest): FormData {
 const auth = (key: string | null): Record<string, string> =>
   key === null || key === '' ? {} : { Authorization: `Bearer ${key}` }
 
-/** The segments the service heard. Throws with the status and the start of
- *  the answer when it refuses. */
 export async function transcribe(fetchImpl: Fetch, req: AsrRequest): Promise<AsrSegment[]> {
   const res = await fetchImpl(endpointOf(req.service), {
     method: 'POST',
@@ -116,12 +88,8 @@ export async function transcribe(fetchImpl: Fetch, req: AsrRequest): Promise<Asr
   return segments
 }
 
-/** Half a second of silence, 16 kHz mono 16-bit: what a test sends a
- *  service with no free way to ask about a key. */
 const silence = (): Uint8Array => encodeWav(16_000, [new Int16Array(8000)])
 
-/** Whether the service takes requests with this key: syv.ai's free model
- *  list (no credits, no audio), else half a second of silence. */
 export async function checkService(
   fetchImpl: Fetch,
   service: SpeechService,

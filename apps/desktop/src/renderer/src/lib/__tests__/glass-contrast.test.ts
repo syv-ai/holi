@@ -170,7 +170,6 @@ describe('macOS glass text contrast from the production CSS cascade', () => {
         expect(theme[name], name).toMatch(/^oklch\([\d.]+\s+[\d.]+\s+[\d.]+\)$/)
       }
     }
-    // The sidebar is the page's ground, so it is opaque wherever the page is.
     expect(light['--sidebar']).toBe('var(--background)')
     expect(dark['--sidebar']).toBeUndefined()
     expect(solid['--glass-ground']).toBe('100%')
@@ -189,7 +188,6 @@ describe('macOS glass text contrast from the production CSS cascade', () => {
 
   for (const theme of themes) {
     for (const mode of modes) {
-      // The chrome and the view share one ground, so one check covers both.
       it(`${theme} ${mode} text clears AA over black and white`, () => {
         const darkTheme = theme === 'dark'
         const modeCss = mode === 'Clear' ? clear : mode === 'Solid' ? solid : {}

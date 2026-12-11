@@ -1,10 +1,5 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
-/**
- * The app-shell-4 mail view, rendered on its own against faked Google
- * capabilities: what it asks Gmail for, what it shows, and that HTML bodies
- * still go through the sandboxed frame.
- */
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Toaster } from 'sonner'
@@ -145,8 +140,6 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   forgetImageSenders: () => ({ ok: true }),
 }
 
-// The Undo toast is spied on; failures reach a real Toaster, mounted for each
-// test, so a test reads and acts on them as the person does.
 vi.mock('sonner', async (original) => {
   const sonner = await original<typeof import('sonner')>()
   return {
@@ -256,7 +249,6 @@ const thread = {
 
 beforeEach(async () => {
   window.localStorage.removeItem('holi.mail.single-column')
-  // jsdom has no layout: model a viewport with one complete, fixed-height row.
   const rect = HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
@@ -615,7 +607,6 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
   expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false, expectedAccountSub: 'a' })
   expect(await screen.findByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
 
-  // Only the last message is open; its HTML lives in a frame, not the app.
   const frame = await waitFor(() => {
     const found = document.querySelector('iframe')
     expect(found).not.toBeNull()
@@ -626,15 +617,12 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
   expect(frame.contentDocument?.querySelector('script')).toBeNull()
   expect(document.body.textContent).not.toContain('alert(1)')
 
-  // The earlier message is collapsed to its first line and owns no attachments.
   const collapsedMessage = screen.getByRole('button', { name: /Expand message 1 of 2/ })
   expect(collapsedMessage).toBeInTheDocument()
   expect(
     within(collapsedMessage.closest('article')!).queryByRole('button', { name: /^q2\.xlsx/ }),
   ).toBeNull()
 
-  // This message's attachment comes before its HTML body. Pressing it saves it
-  // into the vault by its place in the message; its menu opens the thread in Gmail.
   const expandedMessage = frame.closest('article')!
   const attachment = within(expandedMessage).getByRole('button', { name: /^q2\.xlsx/ })
   expect(attachment.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -853,7 +841,6 @@ test.each(
     let deltaReady = false
     searchMock.mockImplementation(async ({ pageToken, refresh, query }: SearchParams) => {
       if (offPage && pageToken === 'page-2' && !refresh) {
-        // A shifted continuation overlaps the open row, but only the other thread is gone.
         return {
           ...page([older]),
           unreadableThreadIds: [original.id],
@@ -891,7 +878,6 @@ test.each(
     } else {
       deltaReady = true
       await user.click(screen.getByRole('button', { name: 'Refresh mail' }))
-      // Return to the draft while the list refresh is in flight.
       await user.click(editor)
       expect(editor).toHaveFocus()
     }
@@ -927,7 +913,6 @@ test.each(
     expect(respondMock).not.toHaveBeenCalled()
 
     if (!offPage) {
-      // A different query has its own first page, not proof that the open thread recovered.
       await user.click(screen.getByRole('button', { name: 'Search' }))
       await user.type(screen.getByLabelText('Search mail'), 'subject:workshop{Enter}')
       expect(await screen.findByText(searchHit.subject)).toBeVisible()
@@ -937,8 +922,6 @@ test.each(
   },
 )
 
-/** The toast whose text matches: a failure is a toast, not an alert where it
- *  happened. */
 function findToast(text: RegExp | string): Promise<HTMLElement> {
   return waitFor(() => {
     const toast = queryToast(text)
@@ -957,14 +940,11 @@ function queryToast(text: RegExp | string = /./): HTMLElement | null {
   )
 }
 
-/** Catch me up is a menu while an earlier attempt may have left its session
- *  running: open it and pick `item`. */
 async function chooseFromCatchUp(user: ReturnType<typeof userEvent.setup>, item: string) {
   await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   await user.click(await screen.findByRole('menuitem', { name: item }))
 }
 
-/** Open the menu, check one item, and close it again. */
 async function expectCatchUpItem(
   user: ReturnType<typeof userEvent.setup>,
   item: string,
@@ -977,7 +957,6 @@ async function expectCatchUpItem(
   await user.keyboard('{Escape}')
 }
 
-/** Locked on a session that may still run: the button opens recovery, not a start. */
 const expectCatchUpLocked = () =>
   expect(screen.getByRole('button', { name: 'Catch me up' })).toHaveAttribute(
     'aria-haspopup',
@@ -1200,7 +1179,6 @@ test.each([
     checkpoint('recover list history')
     refused = true
     await user.click(driver.getByRole('button', { name: 'Refresh mail' }))
-    // The list's recovery is a toast with Try again, outside either surface.
     await screen.findByRole('button', { name: 'Try again' })
     expect(resets).toBe(0)
     expect(reader.queryByRole('button', { name: 'Join meeting' })).not.toBeInTheDocument()
@@ -1210,7 +1188,6 @@ test.each([
     )
     if (verdict === 503) {
       const failure = await findToast('Snapshot temporarily unavailable')
-      // Recovery intent survives a failed snapshot; this click must not replay the gap.
       await user.click(within(failure).getByRole('button', { name: 'Retry' }))
     }
     const expectedResets = verdict === 503 ? 2 : 1
@@ -1314,7 +1291,6 @@ test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite
         getDefaultStore().set(refreshGoogleAtom)
         await vi.runAllTimersAsync()
       })
-      // The failure's toast is posted on a timer of its own, after the render.
       await act(async () => vi.advanceTimersByTimeAsync(0))
     } finally {
       vi.useRealTimers()
@@ -1557,7 +1533,6 @@ test.each([{ name: 'MailShell', Reader: MailShell }])(
       expect(occurrence.getByRole('button', { name })).toBeDisabled()
       expect(series.getByRole('button', { name })).toBeDisabled()
     }
-    // The binding is still healthy; only the old invitation data was retired.
     await act(async () => finishJoin())
     expect(openExternal).not.toHaveBeenCalled()
     expect(series.getByRole('button', { name: 'Join meeting' })).toBeDisabled()
@@ -1592,7 +1567,6 @@ test.each(['sent', 'uncertain'] as const)(
     const readUnavailable = 'Calendar status is temporarily unavailable'
     invitationMock.mockResolvedValueOnce(invitations(workshopSeries, workshopOccurrence))
     if (outcome === 'sent') {
-      // A scan can fail with a recovery reason rather than a rejected capability call.
       invitationMock.mockResolvedValueOnce({ invitations: [], recoveryReason: readUnavailable })
     } else {
       invitationMock.mockRejectedValueOnce(new Error(readUnavailable))
@@ -1616,7 +1590,6 @@ test.each(['sent', 'uncertain'] as const)(
       expect(await series.findByText(/couldn’t confirm whether Google accepted/i)).toBeVisible()
       expect(occurrence.queryByText('Response: Accepted')).not.toBeInTheDocument()
       expect(occurrence.getByRole('button', { name: 'Join meeting' })).toBeDisabled()
-      // No single-card readback: the user can reconcile, but cannot replay the RSVP.
       await user.click(region.getByRole('button', { name: 'Retry' }))
     }
     await findToast(/temporarily unavailable/i)
@@ -2208,7 +2181,6 @@ test('a failed Close keeps editing gated for the next navigation attempt', async
   const subject = within(region).getByRole('textbox', { name: 'Subject' })
   await user.type(subject, 'unsaved subject')
   const close = within(region).getByRole('button', { name: 'Close' })
-  // Let the failed blur save settle before Close retries it.
   await user.pointer({ target: close, keys: '[MouseLeft>]' })
   await waitFor(() =>
     expect(within(region).getByTestId('save-state')).toHaveTextContent('Not saved'),
@@ -2636,7 +2608,6 @@ test.each([
     await screen.findByRole('list', { name: 'Inbox' })
     await user.click(screen.getByRole('button', { name: 'Catch me up' }))
   }
-  // With no vault the list says so in place; a refused start is a toast.
   if (missing === 'vault') expect(await screen.findByRole('alert')).toHaveTextContent(message)
   else await findToast(message)
   expect(agentStartMock).not.toHaveBeenCalled()

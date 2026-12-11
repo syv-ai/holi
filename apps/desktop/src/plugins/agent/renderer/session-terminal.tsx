@@ -1,13 +1,3 @@
-/**
- * One of Holi's terminals onto Claude Code: the agents list or one
- * background session, an ordinary tab with its own xterm, scrollback, data tap
- * and geometry.
- *
- * It stays **mounted for as long as its terminal exists** and is merely hidden
- * when another tab is showing: unmounting would throw away the scrollback and
- * replaying main's mirror to get it back is a visible repaint. When its client
- * exits (a detach, or its session stopped) the tab closes.
- */
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -53,16 +43,9 @@ import {
   vaultsAtom,
 } from '@/plugin-api'
 
-/** Claude Code is an Ink TUI: it draws its own cursor, so xterm's would blink a
- * second one at the buffer end. Ink's init re-enables it (`\x1b[?25h`), hence
- * the re-apply after the first output. `?1004l` kills focus reporting, whose
- * `\x1b[I` would otherwise land in Claude's input box as stray characters. */
 const HIDE_CURSOR = '\x1b[?25l'
 const DISABLE_FOCUS_REPORTING = '\x1b[?1004l'
 
-/** A hidden container measures 0×0, and FitAddon clamps that to its 2×1 minimum
- * instead of bailing: fitting there would SIGWINCH the PTY into a 2-column
- * sliver. */
 const MIN_FITTABLE_PX = 10
 
 export function SessionTerminal({
@@ -75,14 +58,9 @@ export function SessionTerminal({
 }: {
   terminalId: string
   sessionId?: string
-  /** The owning tab, when its selection names a session rather than a terminal. */
   focusId?: string
-  /** This terminal's tab is the one showing. Drives the deferred build and the
-   *  refit; the host is hidden rather than unmounted when false. */
   visible: boolean
   provider?: 'pi' | 'claude' | 'codex'
-  /** Every fit, so the panel can spawn the next session at a geometry that has
-   *  actually been measured — a tab that has never been shown has none. */
   onGeometry?: (cols: number, rows: number) => void
 }): React.JSX.Element {
   const store = useStore()
@@ -93,22 +71,14 @@ export function SessionTerminal({
   const binding = useRef({ sessionId, provider, focusId })
   binding.current = { sessionId, provider, focusId }
   const hostRef = useRef<HTMLDivElement | null>(null)
-  /** Where xterm actually opens: the box INSIDE the gutter. FitAddon sizes the
-   *  terminal from its parent's computed size, which under `border-box` includes
-   *  padding, so a padded host would draw rows and columns into the gutter. The
-   *  gutter is the inset between the two boxes. */
   const mountRef = useRef<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const disposeRef = useRef<(() => void) | null>(null)
-  /** Claude's TUI rewrites cells constantly and drops xterm's live selection
-   * before the user can reach for copy — keep the last one. */
   const selectionRef = useRef('')
   const lastSizeRef = useRef({ cols: 0, rows: 0 })
   const geometryRef = useRef(onGeometry)
   geometryRef.current = onGeometry
-  // The vault this terminal is in: every byte and resize says which, so main
-  // can drop one that outlived a vault switch.
   const remote = useAtomValue(activeRemoteAtom)
   const focused = useAtomValue(activeSurfaceIdAtom('agent')) === focusId
   const focusedRef = useRef(focused)
@@ -118,9 +88,6 @@ export function SessionTerminal({
   visibleRef.current = visible
   const remoteRef = useRef(remote)
   remoteRef.current = remote
-  // What a path in the output may link to: the vault's files, and its clone's
-  // root for an absolute path. Read through refs, so the provider registered
-  // once sees the vault as it is now.
   const snapshot = useAtomValue(snapshotAtom)
   const root = useAtomValue(vaultsAtom).find((v) => v.remote === remote)?.path ?? null
   const paths = useMemo(
@@ -132,7 +99,6 @@ export function SessionTerminal({
   const openDocument = useSetAtom(openDocumentAtom)
   const openRef = useRef(openDocument)
   openRef.current = openDocument
-  /** Refit and tell the PTY the new geometry — xterm's cols/rows are the truth. */
   const syncSize = useCallback(
     (lifetime = lifetimeRef.current) => {
       if (
@@ -150,10 +116,10 @@ export function SessionTerminal({
       try {
         fit.fit()
       } catch {
-        return // not laid out yet
+        return
       }
       const { cols, rows } = term
-      if (cols === lastSizeRef.current.cols && rows === lastSizeRef.current.rows) return // a redundant resize is a SIGWINCH → full TUI redraw
+      if (cols === lastSizeRef.current.cols && rows === lastSizeRef.current.rows) return
       lastSizeRef.current = { cols, rows }
       geometryRef.current?.(cols, rows)
       resizeTerminal(lifetime.remote, terminalId, cols, rows)
@@ -161,18 +127,6 @@ export function SessionTerminal({
     [terminalId],
   )
 
-  /**
-   * Build the terminal on FIRST SHOW, not on mount.
-   *
-   * `term.open()` against a `display:none` host leaves xterm's renderer with
-   * no measurements, and everything written afterwards silently fails to
-   * paint: a live session in a blank panel. Main's mirror is what makes
-   * deferring safe: whatever the PTY printed before this terminal existed is
-   * replayed by `attach()`.
-   *
-   * Once built it lives for this session's lifetime, so scrollback survives a
-   * tab switch with no replay and no repaint.
-   */
   const build = useCallback(() => {
     const mount = mountRef.current
     if (!mount || termRef.current || remote === null) return
@@ -180,8 +134,6 @@ export function SessionTerminal({
     lifetimeRef.current = lifetime
     const isLive = () =>
       lifetime.live && lifetimeRef.current === lifetime && remoteRef.current === remote
-    // onData includes xterm's automatic protocol replies. Keep those flowing
-    // while hidden; disable only the textarea and our native input shortcuts.
     const sendData = (data: string) => {
       if (isLive()) typeIntoTerminal(remote, terminalId, data)
     }
@@ -203,16 +155,10 @@ export function SessionTerminal({
       fontSize: 13,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
       scrollback: 10_000,
-      cursorBlink: false, // Ink owns the cursor
-      // Native providers can cache explicit RGB text across appearance changes.
-      // xterm adjusts glyph contrast without rewriting their cells or prompts.
+      cursorBlink: false,
       minimumContrastRatio: 4.5,
-      // Inherit the pane's surface while using the same token-backed ANSI
-      // palette as Holi's other terminal.
       allowTransparency: true,
       theme: terminalTheme(mount),
-      // OSC 8 hyperlinks may include file URLs, so allow the protocol through
-      // xterm only with an activation handler that explicitly classifies it.
       linkHandler: {
         allowNonHttpProtocols: true,
         activate: (event, text) => {
@@ -239,23 +185,13 @@ export function SessionTerminal({
     )
     term.registerLinkProvider = originalRegisterLinkProvider
     term.open(mount)
-    // The WebGL renderer, after `open` (it needs the element). The DOM one
-    // corrects each glyph to the cell with a letter-spacing under 1/64px,
-    // which Chromium rounds to nothing, so a full row drew a few px past the
-    // grid and its last column was clipped. WebGL draws on the grid. A lost
-    // context (the GPU reset, or too many terminals) falls back to DOM.
     try {
       const webgl = new WebglAddon()
       webgl.onContextLoss(() => webgl.dispose())
       term.loadAddon(webgl)
-    } catch {
-      // No WebGL2 here: the DOM renderer stays.
-    }
+    } catch {}
     termRef.current = term
     fitRef.current = fit
-    // Its output, and, so a paste into this session can be followed by the
-    // keyboard, its focus: see `session-terminals.ts` for the case the
-    // visible effect below misses.
     const filterPiOutput = provider === 'pi' ? createPiMouseSelectionFilter() : undefined
     const wheelRouter = provider === 'pi' ? createPiWheelRouter(sendData) : undefined
     let replayed = false
@@ -340,15 +276,6 @@ export function SessionTerminal({
       if (selected) selectionRef.current = selected
     })
 
-    /**
-     * The panel's one key hook: see `agent-terminal-keys.ts` for which chords
-     * it claims and why.
-     *
-     * `preventDefault()` is load-bearing, not decoration: xterm returns early
-     * from its own keydown when this handler answers `false`, WITHOUT
-     * preventing the default, so the browser would go on to raise `keypress`
-     * on the hidden textarea and the key would be sent a second time.
-     */
     term.attachCustomKeyEventHandler((e) => {
       if (!isLive() || !visibleRef.current) return false
       const selected = term.getSelection() || selectionRef.current
@@ -377,9 +304,6 @@ export function SessionTerminal({
 
     const routeWheel = (event: WheelEvent) => {
       if (!isLive() || !visibleRef.current || !wheelRouter || !mount.isConnected) return
-      // PTY observation leads xterm's asynchronous write queue. The live buffer
-      // is authoritative: don't capture native wheel scrolling until xterm has
-      // actually entered the alternate screen.
       if (term.buffer.active.type !== 'alternate') return
       const screen = mount.querySelector<HTMLElement>('.xterm-screen')
       if (!screen) return
@@ -390,7 +314,6 @@ export function SessionTerminal({
     const stopColorQueries = suppressTerminalColorQueries(term)
     const typed = term.onData(sendData)
 
-    // A vault path in the output opens the file in a pane.
     const links = term.registerLinkProvider({
       provideLinks(y, callback) {
         const buffer = term.buffer.active
@@ -428,9 +351,6 @@ export function SessionTerminal({
             : found.flatMap((link) => {
                 const start = logical.cellAt(link.start)
                 const end = logical.cellAt(link.end - 1)
-                // xterm prunes overlapping ranges in the queried row. Returning
-                // another link elsewhere in this logical line can evict that
-                // link before xterm gets the query for its own row.
                 if (!start || !end || start.y > y || end.y < y) return []
                 return [
                   {
@@ -444,8 +364,6 @@ export function SessionTerminal({
       },
     })
 
-    // Replay what main's mirror recorded (output from before this terminal
-    // existed), THEN start taking live data.
     void (async () => {
       const state = await agentCap.attach(remote, { id: terminalId })
       if (!isLive()) return
@@ -456,10 +374,6 @@ export function SessionTerminal({
       await write(HIDE_CURSOR)
     })()
 
-    // Ink's startup re-enables the cursor, so hiding it once is not enough for a
-    // session that has only just spawned: its mirror is empty, the replay above
-    // writes nothing, and Ink's `\x1b[?25h` arrives afterwards. Without this a
-    // fresh tab shows xterm's cursor beside Claude's for the life of the session.
     const reHide = setTimeout(() => {
       if (isLive()) void write(HIDE_CURSOR)
     }, 500)
@@ -513,9 +427,6 @@ export function SessionTerminal({
     invalidateHints.current?.()
   }, [visible, remote, vaultRevision, viewer, sessionId, provider, focusId])
 
-  // Becoming visible is what builds it the first time and refits it every time:
-  // the host was `display:none` a tick ago and has no final size yet, so wait
-  // for flex layout to resolve (two rAFs) before measuring.
   useEffect(() => {
     if (!visible) {
       if (termRef.current?.textarea) termRef.current.textarea.disabled = true
@@ -536,11 +447,7 @@ export function SessionTerminal({
       if (!live) return
       innerFrame = requestAnimationFrame(() => {
         refit()
-        // A newly shown active tab gets the keyboard, unless the person has
-        // already focused a foreground control while layout was settling.
         const active = document.activeElement
-        // Radix selects during mouse-down, before native focus reaches the
-        // selected shell-tab trigger. That is still the opening gesture.
         const selectedTab = active?.closest('[role="tab"][aria-selected="true"]')
         const tabHandoff = Boolean(selectedTab?.closest('[data-slot="site-header"]'))
         if (
@@ -557,11 +464,6 @@ export function SessionTerminal({
           term?.focus()
       })
     })
-    // A fit before xterm has measured its cells (a just-built terminal, a font
-    // still loading) does nothing, and a pane that keeps its size never fires
-    // the observer again: the program would stay at the 80×24 it opened at.
-    // So fit again once the fonts are in and after the first output. A fit
-    // that changes nothing sends nothing.
     void document.fonts?.ready.then(refit)
     const firstOutput = term?.onWriteParsed(() => {
       firstOutput?.dispose()
@@ -578,17 +480,12 @@ export function SessionTerminal({
   }, [visible, build, syncSize])
 
   return (
-    // `hidden`, never unmounted: the scrollback and the scroll position are in
-    // this xterm, and rebuilding them from the mirror is a repaint you can see.
     <div
       ref={hostRef}
       data-session-terminal={terminalId}
       className={cn('relative min-h-0 flex-1', !visible && 'hidden')}
     >
-      {/* The gutter is the inset, not padding: xterm measures the box it is
-          opened in, and an inset box measures what it is. 16px either side,
-          the plugin panes' one left edge (`PaneToolbar`), 12px above and
-          below. */}
+      {}
       <div ref={mountRef} className="text-foreground absolute inset-x-4 inset-y-3" />
     </div>
   )

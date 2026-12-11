@@ -8,7 +8,6 @@ import {
 
 import { NO_TOOLS, PiRpcConfigurationError, type PiRpcOptions, type PiRunResult } from './rpc'
 
-/** One stock Pi RPC process per managed run; messages are JSON records, never shell text. */
 export class WindowsPiRpcRun {
   private readonly child: ManagedOwnedChild
   private readonly onStats?: PiRpcOptions['onStats']
@@ -40,9 +39,7 @@ export class WindowsPiRpcRun {
   private lastError?: string
   private phase: 'prompt' | 'setting-model' | 'idle' = 'idle'
   private readonly commands = new Map<string, { type: string; streamingBehavior?: unknown }>()
-  /** Present for Windows launches without a helper PID, which need classification before use. */
   readonly startup?: Promise<Error | null>
-  /** Only unknown ownership rejects; command and output failures are turn/launch errors. */
   readonly drained: Promise<void>
   wasNotAdmitted = false
   get physicalDrain(): Promise<void> {
@@ -50,8 +47,6 @@ export class WindowsPiRpcRun {
   }
 
   private get windowsExitKnown(): boolean {
-    // Node sets these before emitting exit, so an earlier listener can flush
-    // stdout before our own synchronous exit listener runs.
     return true && (this.exited || this.child.exitCode != null || this.child.signalCode != null)
   }
 
@@ -97,8 +92,6 @@ export class WindowsPiRpcRun {
     }
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
       this.exited = true
-      // Pi can exit while a tool holds the POSIX group. Preserve escalation
-      // until child close. On Windows the join classifies the exit and output.
       if (windows) this.clearStatsTimer()
       else
         this.finish({
@@ -122,8 +115,6 @@ export class WindowsPiRpcRun {
       child.off('exit', onExit)
       child.off('close', onClose)
       child.stdout?.off('data', onData)
-      // Discard late output without retaining the RPC parser. The shared join
-      // keeps late error events handled even when receipt failure came first.
       child.stdout?.resume()
       for (const source of sources) source?.off('error', onError)
       this.commands.clear()
@@ -135,8 +126,6 @@ export class WindowsPiRpcRun {
         this.exited = true
         this.wasNotAdmitted = ownership === 'not-started'
         if (windows && !this.closed && ownership === 'empty' && code === 0 && signal === null) {
-          // EMPTY alone does not verify the pipes. Only the full join can
-          // authorize a buffered event or acknowledgement to complete a turn.
           child.stdout?.off('data', onData)
           if (!error && this.pending.length) this.exitError ??= 'Incomplete Pi RPC record at exit'
           if (!error && this.exitError === undefined) {
@@ -164,8 +153,6 @@ export class WindowsPiRpcRun {
       },
     )
     void this.drained.catch(() => undefined)
-    // A missing PID only tells us to wait for the producer's classification.
-    // Install the child and stdio observers above even for this launch path.
     if (windows && child.pid === undefined) {
       this.startup = joined.then(({ ownership, error }) =>
         ownership === 'not-started' ? (error ?? new Error('Pi RPC did not start')) : null,
@@ -181,9 +168,7 @@ export class WindowsPiRpcRun {
     this.active = true
     this.started = false
     this.lastError = undefined
-    // A late acknowledgement for the last turn cannot settle this one.
     this.commands.clear()
-    // Each turn's result is that turn's answer, not every answer so far.
     this.output = ''
     this.phase = this.configuredModel === undefined || this.modelSet ? 'prompt' : 'setting-model'
     const result = new Promise<PiRunResult>((resolve, reject) => {
@@ -202,13 +187,11 @@ export class WindowsPiRpcRun {
 
   private pendingPrompt?: string
 
-  /** Queue an instruction while active; Pi delivers it after the current turn. */
   steer(message: string): void {
     this.requireActive()
     this.send({ type: 'prompt', message, streamingBehavior: 'steer' })
   }
 
-  /** Queue an instruction for after Pi finishes its current work. */
   followUp(message: string): void {
     this.requireActive()
     if (!this.isAlive) throw new Error('Pi RPC process exited before the follow-up')
@@ -219,9 +202,7 @@ export class WindowsPiRpcRun {
     if (this.closed) return this.drained
     try {
       if (!this.windowsExitKnown) this.send({ type: 'abort' })
-    } catch {
-      /* process may already be closing */
-    }
+    } catch {}
     this.closed = true
     this.finish({ status: 'aborted', output: this.output })
     this.kill()
@@ -237,13 +218,10 @@ export class WindowsPiRpcRun {
   }
 
   private kill(): void {
-    // Only the launch adapter owns the original native handle and escalation.
     if (this.windowsExitKnown || this.child.pid === undefined) return
     try {
       this.child.kill('SIGTERM')
-    } catch {
-      /* the join retains proof failure */
-    }
+    } catch {}
   }
 
   private requireActive(): void {
@@ -310,7 +288,6 @@ export class WindowsPiRpcRun {
       this.commands.delete(id)
       const command = request.type
       if (command === 'get_session_stats') {
-        // Even an unsuccessful stats response releases a pending settlement.
         this.publish(() => this.onStatsResponse(record))
         return
       }
@@ -337,9 +314,6 @@ export class WindowsPiRpcRun {
           request.streamingBehavior === undefined &&
           !this.started
         ) {
-          // Pi's handled disposition means an extension consumed this prompt;
-          // no agent_start or agent_settled will follow. Queued steer/follow-up
-          // prompts must never complete the active run.
           const result: PiRunResult = {
             status: 'completed',
             output: this.output,
@@ -389,8 +363,6 @@ export class WindowsPiRpcRun {
   }
 
   private publish(publication: () => void): void {
-    // Snapshot terminal events at their original position in the stream and
-    // consume response IDs on arrival. Progress can continue while these wait.
     if (this.exitError !== undefined) return
     if (this.windowsExitKnown && !this.exitVerified) this.exitPublications.push(publication)
     else publication()
@@ -406,7 +378,6 @@ export class WindowsPiRpcRun {
         return
       }
     }
-    // A live settlement may have been waiting for optional stats when Pi exited.
     if (this.statsPending && this.exitError === undefined) this.finish(this.statsPending)
   }
 
@@ -424,9 +395,7 @@ export class WindowsPiRpcRun {
           this.finish(result)
         }, 1000)
         return
-      } catch {
-        // Completion does not depend on optional usage data.
-      }
+      } catch {}
     }
     this.publish(() => this.finish(result))
   }
@@ -459,8 +428,6 @@ export class WindowsPiRpcRun {
   private fail(error: string): void {
     if (this.closed) return
     if (this.windowsExitKnown) {
-      // Retain the first turn error, but let an unconfirmed join reject the
-      // pending prompt with the original ownership failure and cleanup lease.
       this.exitError ??= error
       this.exitPublications.length = 0
       return

@@ -1,7 +1,3 @@
-/**
- * A document's frontmatter as YAML text, in a CodeMirror field of its own
- * (`frontmatterYamlExtensions`).
- */
 import { useEffect, useRef } from 'react'
 import { yamlParses } from '@holi/shared'
 import { EditorState } from '@codemirror/state'
@@ -10,7 +6,6 @@ import { EditorView } from '@codemirror/view'
 import { registerBuffer } from '@/lib/buffer-registry'
 import { frontmatterYamlExtensions } from '@/editor/extensions'
 
-/** How long typing pauses before the YAML is written back. */
 const COMMIT_DELAY_MS = 600
 
 function validFrontmatterYaml(text: string): boolean {
@@ -28,7 +23,6 @@ export function FrontmatterYaml({
 }) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
-  /** The latest YAML supplied by the file, distinct from an in-progress draft. */
   const written = useRef(yaml)
   const commitRef = useRef(onCommit)
   commitRef.current = onCommit
@@ -90,15 +84,12 @@ export function FrontmatterYaml({
     return () => {
       window.clearTimeout(timer)
       deregister()
-      // Buffer lifecycle callers flush before unmount. Do not start an
-      // unawaited write from cleanup, where rename/quit cannot observe errors.
       validRef.current(true)
       view.current = null
       editor.destroy()
     }
   }, [])
 
-  // A file change replaces the field unless there is an actual local draft.
   useEffect(() => {
     const editor = view.current
     if (editor === null) return

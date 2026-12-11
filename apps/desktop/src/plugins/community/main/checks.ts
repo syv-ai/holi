@@ -1,17 +1,3 @@
-/**
- * A plugin's readiness `check` (docs/features/community-plugins.md): whether
- * it can do its work now, beyond being set up, such as a companion app having
- * a setting switched on. Run when the vault opens, when a plugin is turned on
- * there, right after setup, and when the person asks again, never on a timer.
- * The last answer is kept here, in memory, per vault and plugin: a vault's
- * plugins are activated afresh each time it opens, so leaving the vault drops
- * it.
- *
- * A failing check never stops the plugin. Its row says so, with the
- * manifest's hint, beside the status rather than as one.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import type { PluginCheck } from '@holi/shared'
 import { UnconfirmedOwnedProgramError } from '../../../main/plugin-api'
 import { expandCommand, runCheck } from './setup'
@@ -22,18 +8,11 @@ type CheckCompletion =
   | { kind: 'stopped' }
   | {
       kind: 'joined'
-      /** A current answer from this launch or a newer one. Null means the
-       *  join proved drain only for the authorization the caller now holds. */
       answerSince(fingerprint: string): CheckResult | null
     }
 
 export interface Checks {
-  /** The last answer for the plugin `id` in the vault at `root`, or null
-   *  when it has not been asked since it was last forgotten. */
   get(root: string, id: string): CheckResult | null
-  /** Ask now, in `cwd`, or join the running check. On Windows that can be
-   *  a stale launch still draining. Read the completed ticket against the
-   *  freshly authorized fingerprint, not as proof that a new check ran. */
   run(
     root: string,
     id: string,
@@ -41,13 +20,8 @@ export interface Checks {
     cwd: string,
     fingerprint?: string,
   ): Promise<CheckCompletion>
-  /** Drop the answer, for a plugin removed, replaced, set up again or turned
-   *  off. A check still running from before is not kept when it ends. */
   forget(root: string, id: string): Promise<void>
-  /** Invalidate synchronously. Returns a join only if a check is still draining;
-   *  throws an already retained proof failure instead of reporting idle. */
   invalidate(root: string, id: string): Promise<CheckCompletion> | undefined
-  /** Stop every check still running, as the vault's plugins stop. */
   stop(): Promise<void>
 }
 
@@ -59,7 +33,6 @@ export function createChecks(runner: typeof runCheck = runCheck): Checks {
     { result: CheckResult; fingerprint: string; generation: number; launch: number }
   >()
   let launches = 0
-  /** Bumped by `forget`: an answer from an older generation is stale. */
   const generations = new Map<string, number>()
   const running = new Map<
     string,
@@ -89,7 +62,6 @@ export function createChecks(runner: typeof runCheck = runCheck): Checks {
       if (stopping.signal.aborted) return Promise.resolve({ kind: 'stopped' })
       const generation = generationOf(key)
       const pending = running.get(key)
-      // Even after invalidation, a Windows check still owns its launch until joined.
       if (pending !== undefined && (windows || pending.generation === generation))
         return pending.ask
       const launch = ++launches
@@ -111,7 +83,6 @@ export function createChecks(runner: typeof runCheck = runCheck): Checks {
             results.delete(key)
             throw failure
           }
-          // A known command failure is a readiness answer, not a disposal failure.
         }
         const result: CheckResult = ok ? { ok: true } : { ok: false, hint: check.hint }
         if (generationOf(key) === generation)
@@ -131,7 +102,6 @@ export function createChecks(runner: typeof runCheck = runCheck): Checks {
         }
       })().finally(() => {
         stopping.signal.removeEventListener('abort', stop)
-        // A waiter who needs a current answer must never rejoin this ticket.
         if (running.get(key)?.ask === ask) running.delete(key)
       })
       running.set(key, { generation, ask, abort })
@@ -150,7 +120,6 @@ export function createChecks(runner: typeof runCheck = runCheck): Checks {
         const failure = failures.values().next().value
         if (failure) throw failure
       })
-      // Aborting the attachment starts stop without awaiting it; cleanup rejoins it.
       void stopped.catch(() => {})
       return stopped
     },

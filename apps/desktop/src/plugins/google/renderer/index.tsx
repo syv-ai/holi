@@ -1,8 +1,3 @@
-/**
- * Google's renderer side (docs/features/google.md): Mail and Calendar, their
- * nav items once an account is connected, and the Connections section of the
- * settings tab.
- */
 import { Cable, CalendarDays, Mail } from 'lucide-react'
 import { PLUGINS_FILE, PLUGINS_LOCAL_FILE } from '@holi/shared'
 import { openTabAtom, type RendererPlugin, type SidebarApp } from '@/plugin-api'
@@ -60,8 +55,6 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
       icon: Cable,
       description: 'The accounts this vault reads mail and calendar from.',
       headings: [],
-      // Nothing on disk in the vault: a Google grant is the machine's, held by
-      // main's credential storage, and the renderer never sees a token.
       files: [],
       Component: ConnectionsSection,
     },

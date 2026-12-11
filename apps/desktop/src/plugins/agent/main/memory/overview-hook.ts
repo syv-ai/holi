@@ -10,7 +10,6 @@ type Json = Record<string, unknown>
 const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-/** Keep the memory overview command in an adopted vault's SessionStart hooks. */
 export async function reconcileMemoryOverviewHook(
   root: string,
   enabled: boolean,

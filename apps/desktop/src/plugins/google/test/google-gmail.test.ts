@@ -1,11 +1,3 @@
-/**
- * Gmail parsing — the MIME walk, the header quirks, and the stable link.
- *
- * Almost every test here is a case that produces *plausible but wrong* output
- * rather than an error: a subject taken from the wrong message, a body decoded
- * with the wrong base64 alphabet, a display name split in half by its own
- * comma, or a permalink that opens the wrong mailbox.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { GoogleApi } from '../main/api'
 import { openGoogleCache } from '../main/cache'
@@ -55,21 +47,10 @@ interface RawLabel {
   type: string
 }
 
-/** The `q` Gmail was actually asked, decoded. Reading the parameter rather than
- *  the URL matters: a space is encoded as `+`, which `decodeURIComponent` leaves
- *  alone, so a naive assertion passes or fails for the wrong reason. */
 function queryParam(url: string): string {
   return new URL(url).searchParams.get('q') ?? ''
 }
 
-/**
- * A fake Gmail that answers threads.list, threads.get and labels.list.
- *
- * `invites` is the answer to the *second* threads.list — the `filename:ics`
- * question `fetchThreadSummaries` asks to find calendar invites. It has to be
- * routed separately from `list`, because answering both from one array would
- * make every thread an invite and the intersection would test nothing.
- */
 function gmail(
   list: { id: string }[],
   threads: Record<string, unknown>,
@@ -99,7 +80,6 @@ function gmail(
     if (path.includes('/messages/') && new URL(url).searchParams.get('format') === 'metadata') {
       const message = body as Record<string, unknown>
       const payload = message.payload as Record<string, unknown> | undefined
-      // Gmail metadata never includes MIME children, even when fields requests them.
       body = {
         ...message,
         ...(payload === undefined
@@ -117,11 +97,8 @@ describe('messageUrl', () => {
   it('searches by rfc822msgid, so the link survives a multi-account login', () => {
     const url = messageUrl('<abc@syv.ai>', 'thread-1')
 
-    // The /u/0/ slot is login-order-dependent; the search resolves against
-    // whichever account actually holds the message.
     expect(url).toContain('#search/')
     expect(decodeURIComponent(url)).toContain('rfc822msgid:abc@syv.ai')
-    // Angle brackets are part of the header, not of the id.
     expect(decodeURIComponent(url)).not.toContain('<')
   })
 
@@ -144,7 +121,6 @@ describe('bodyTextOf', () => {
   })
 
   it('decodes base64url — a body containing - or _ must not corrupt', () => {
-    // A payload whose base64 encoding contains the url-safe characters.
     const text = 'subject ?? >>> ~~~ ???'
     const body = bodyTextOf({ mimeType: 'text/plain', body: { data: b64(text) } })
 
@@ -203,9 +179,6 @@ describe('bodyHtmlOf', () => {
       ],
     })
 
-    // Untouched, including the styling: main is not in the business of deciding
-    // what markup is safe, and half-stripping here would only make the renderer's
-    // sanitizer harder to reason about.
     expect(html).toBe('<p style="color:red">the html one</p>')
   })
 
@@ -251,9 +224,6 @@ describe('htmlToText', () => {
   })
 
   it('strips tags without executing anything — it is a formatter, not a sanitizer', () => {
-    // Its consumers are the agent CLI and the text fallback, and both put the
-    // result in a text node or a JSON string. Nothing renders this as markup —
-    // the UI reads `html` and sanitizes it (renderer/mail-html.ts).
     expect(htmlToText('<img src=x onerror=alert(1)><b>bold</b>')).toBe('bold')
   })
 })
@@ -570,7 +540,6 @@ describe('listThreads', () => {
     async (returnedId, returnedThread) => {
       const threadId = 'one-thread'
       const id = 'requested-message'
-      // Gmail's metadata projection leaves the MIME children unexpanded.
       const payload = {
         mimeType: 'application/octet-stream',
         headers: [
@@ -1000,16 +969,6 @@ describe('listThreads', () => {
     expect(new URL(second.seen[0]!).searchParams.get('q')).toBe('from:x is:unread')
   })
 
-  /**
-   * The meeting badge (item 8).
-   *
-   * A thread's attachments are NOT knowable from the summary fetch: it asks for
-   * `format: 'metadata'`, which returns headers and no `payload.parts`, and
-   * `attachmentsOf` reads parts. Asking for `format: 'full'` would download
-   * every body in the page to draw one icon — the exact N+1 this module exists
-   * to avoid. So the question is turned around: Gmail is asked which threads
-   * hold an `.ics`, once, and the answer is intersected with the page.
-   */
   it('marks the threads holding a calendar invite, and only those', async () => {
     const second = { ...thread, id: 't2' }
     const { api } = gmail([{ id: 't1' }, { id: 't2' }], { t1: thread, t2: second }, [], undefined, [
@@ -1032,28 +991,17 @@ describe('listThreads', () => {
     const lists = seen.filter((u) => new URL(u).pathname.endsWith('/threads'))
     expect(lists).toHaveLength(2)
     expect(queryParam(lists[1]!)).toContain('filename:ics')
-    // The whole point: every thread is still fetched at metadata detail.
     const gets = seen.filter((u) => /\/threads\/t1$/.test(new URL(u).pathname))
     expect(gets).toHaveLength(1)
     expect(new URL(gets[0]!).searchParams.get('format')).toBe('metadata')
   })
 
-  /**
-   * The silently-wrong case, and the reason this is not just `filename:ics`.
-   *
-   * `threads.list` is newest-first over the whole mailbox. Unbounded, the invite
-   * question answers "the most recent threads with an .ics" — so scrolling back
-   * to a page from 2001 would intersect it against this year's invites, match
-   * nothing, and drop every badge. The window comes from the dates of the very
-   * threads being intersected.
-   */
   it('bounds the invite question to the dates of the threads it is intersecting', async () => {
     const { api, seen } = gmail([{ id: 't1' }], { t1: thread }, [], undefined, [{ id: 't1' }])
 
     await listThreads(api)
 
     const q = queryParam(seen.filter((u) => new URL(u).pathname.endsWith('/threads'))[1]!)
-    // The fixture's newest message is epoch ms 1000000060000 — 2001-09-09.
     const after = Number(/after:(\d+)/.exec(q)![1])
     const before = Number(/before:(\d+)/.exec(q)![1])
     expect(after).toBeLessThan(1000000000)
@@ -1066,7 +1014,6 @@ describe('listThreads', () => {
     const page = await listThreads(api)
 
     expect(page.threads).toEqual([])
-    // One list, and no second question about a page that has no threads in it.
     expect(seen.filter((u) => new URL(u).pathname.endsWith('/threads'))).toHaveLength(1)
   })
 
@@ -1075,10 +1022,7 @@ describe('listThreads', () => {
 
     const [summary] = (await listThreads(api)).threads
 
-    // "Re: Q2 budget" would make a renamed thread look like a different one.
     expect(summary!.subject).toBe('Q2 budget')
-    // A bare address with no display name: the name falls back to it so a row
-    // always has something to print, and the address travels either way.
     expect(summary!.from).toEqual({ name: 'someone@else.com', email: 'someone@else.com' })
     expect(summary!.date).toBe(new Date(1_000_000_060_000).toISOString())
     expect(summary!.messageCount).toBe(2)
@@ -1089,12 +1033,6 @@ describe('listThreads', () => {
     expect((await listThreads(api)).threads[0]!.unread).toBe(true)
   })
 
-  /**
-   * "Answered" means **the ball is in their court**: the last message in the
-   * thread is one the user sent. Deliberately not "there is a sent message
-   * somewhere in here" — in a long back-and-forth that is true forever and
-   * therefore says nothing about what is still outstanding.
-   */
   it('marks a thread answered when the last message is one the user sent', async () => {
     const answered = {
       id: 't1',
@@ -1118,8 +1056,6 @@ describe('listThreads', () => {
     }
     const { api } = gmail([{ id: 't1' }], { t1: theirTurn })
 
-    // The user replied, and then someone answered — it needs them again, so the
-    // marker has to come back off.
     expect((await listThreads(api)).threads[0]!.answered).toBe(false)
   })
 
@@ -1139,13 +1075,6 @@ describe('listThreads', () => {
     expect(new URL(get).searchParams.get('format')).toBe('metadata')
   })
 
-  /**
-   * The flags a mail list is actually scanned by.
-   *
-   * Gmail sends all of these on the same `metadata` request the list already
-   * makes — every one of them was being parsed away and thrown out.
-   */
-
   it('marks a starred thread', async () => {
     const starred = {
       id: 't1',
@@ -1161,8 +1090,6 @@ describe('listThreads', () => {
     }
     const { api } = gmail([{ id: 't1' }], { t1: starred })
 
-    // Starred on *any* message: that is what Gmail's own star on a thread row
-    // means, and the thread is the unit the user acts on.
     expect((await listThreads(api)).threads[0]!.starred).toBe(true)
   })
 
@@ -1193,8 +1120,6 @@ describe('listThreads', () => {
     }
     const { api } = gmail([{ id: 't1' }], { t1: drafting })
 
-    // "You started replying and stopped" is a third state, distinct from both
-    // `answered` and untouched — and the one most likely to be forgotten.
     const [summary] = (await listThreads(api)).threads
     expect(summary!.hasDraft).toBe(true)
     expect(summary!.answered).toBe(false)
@@ -1206,8 +1131,6 @@ describe('listThreads', () => {
       ['CATEGORY_SOCIAL', 'social'],
       ['CATEGORY_UPDATES', 'updates'],
       ['CATEGORY_FORUMS', 'forums'],
-      // The one that gets guessed wrong: Gmail calls the Primary tab
-      // "personal", and a `primary` lookup against the label name finds nothing.
       ['CATEGORY_PERSONAL', 'primary'],
     ] as const) {
       const { api } = gmail([{ id: 't1' }], {
@@ -1257,15 +1180,12 @@ describe('listThreads', () => {
   it('excludes system labels from the label list', async () => {
     const { api } = gmail([{ id: 't1' }], { t1: filed }, USER_LABELS)
 
-    // INBOX and UNREAD are not things the user filed this under; rendering them
-    // as chips is noise on every single row.
     expect((await listThreads(api)).threads[0]!.labels).toEqual(['Work/Clients'])
   })
 
   it('names the labels a thread is filed under, rather than showing their ids', async () => {
     const { api } = gmail([{ id: 't1' }], { t1: filed }, USER_LABELS)
 
-    // `Label_12` is not a thing to show anyone.
     expect((await listThreads(api)).threads[0]!.labels).toEqual(['Work/Clients'])
   })
 
@@ -1296,8 +1216,6 @@ describe('listThreads', () => {
   })
 
   it('asks Gmail for the label names once, not once per thread', async () => {
-    // The N+1 this whole area keeps inviting: a per-thread lookup would be 25
-    // extra requests to render 25 chips.
     const ids = ['t1', 't2', 't3']
     const threads = Object.fromEntries(
       ids.map((id) => [
@@ -1336,8 +1254,6 @@ describe('listThreads', () => {
       ],
     })
 
-    // Both forms are legal in one header; the https one is a link Holi can hand
-    // to the browser, and a mailto would mean composing on the user's behalf.
     const both = gmail([{ id: 't1' }], {
       t1: newsletter('<mailto:stop@list.test>, <https://list.test/unsub?u=9>'),
     })
@@ -1350,8 +1266,6 @@ describe('listThreads', () => {
   })
 
   it('asks for the recipient and unsubscribe headers in the same request', async () => {
-    // Free: the same `metadata` request the list already makes. Guarding it
-    // here because the array form is exactly what the `(no subject)` bug broke.
     const { api, seen } = gmail([{ id: 't1' }], { t1: thread })
 
     await listThreads(api)
@@ -1364,14 +1278,6 @@ describe('listThreads', () => {
     expect(asked).toContain('Reply-To')
     expect(asked).toContain('List-Unsubscribe')
   })
-
-  /**
-   * The category filter is a **query**, not a client-side filter.
-   *
-   * Gmail's search grammar already has `category:primary`, the search box
-   * passes that grammar through verbatim, and composing the two keeps one code
-   * path instead of two ways to narrow a list that then disagree.
-   */
 
   it('composes the category into Gmail’s own query grammar', async () => {
     const { api, seen } = gmail([{ id: 't1' }], { t1: thread })
@@ -1386,21 +1292,11 @@ describe('listThreads', () => {
 
     await listThreads(api, { query: 'from:jane', category: 'promotions' })
 
-    // Searching inside Promotions has to work; dropping either half makes the
-    // search box lie about what it is searching.
     const q = new URL(seen[0]!).searchParams.get('q')!
     expect(q).toContain('from:jane')
     expect(q).toContain('category:promotions')
   })
 
-  /**
-   * The Sent mailbox is a **query**, exactly as the category tabs are.
-   *
-   * Gmail has no separate endpoint for it and does not need one: `in:sent` is
-   * the same grammar the search box already speaks, so Sent costs one term
-   * rather than a second listing path with its own summary shape and its own
-   * bugs.
-   */
   it('lists Sent by asking for it, not through a second code path', async () => {
     const { api, seen } = gmail([{ id: 't1' }], { t1: thread })
 
@@ -1424,8 +1320,6 @@ describe('listThreads', () => {
 
     await listThreads(api, { query: 'from:jane', mailbox: 'sent' })
 
-    // A search that silently stayed inside Sent would come back empty for a
-    // reason the user cannot see — the same argument as the category tabs.
     expect(new URL(seen[0]!).searchParams.get('q')).toBe('from:jane')
   })
 
@@ -1450,10 +1344,6 @@ describe('listThreads', () => {
   })
 
   it('asks for each metadata header as its own query parameter', async () => {
-    // The bug this pins: sent as ONE comma-joined value, Gmail reads it as a
-    // single header *name*, matches nothing, and returns a message with no
-    // headers at all — so every thread in the list renders as "(no subject)"
-    // from an empty sender. It fails silently, with a 200.
     const { api, seen } = gmail([{ id: 't1' }], { t1: thread })
 
     await listThreads(api)
@@ -1538,19 +1428,11 @@ describe('readThread', () => {
       from: { name: 'Holm, Ada', email: 'ada@syv.ai' },
       body: 'here is the plan',
     })
-    // A comma inside a quoted display name must not split one person into two.
-    // Both halves travel now: the name is what a list shows, the address is the
-    // only thing that identifies them — see `parseAddress`.
     expect(thread.messages[0]!.to).toEqual([
       { name: 'Doe, Jane', email: 'jane@x.com' },
       { name: 'bob@y.com', email: 'bob@y.com' },
     ])
   })
-
-  /**
-   * Attachments — free, because `readThread` already asks for `format=full`,
-   * so the parts are in the response either way.
-   */
 
   it('lists a message’s attachments', async () => {
     const { api } = gmail([], {
@@ -1606,8 +1488,6 @@ describe('readThread', () => {
       },
     })
 
-    // The mirror of `bodyTextOf`'s attachment test: a part with no filename is
-    // the message, however file-like its mime type looks.
     expect((await readThread(api, 't1')).messages[0]!.attachments).toEqual([])
   })
 
@@ -1667,8 +1547,6 @@ describe('readThread', () => {
       },
     })
 
-    // Who else saw this is part of reading it — a reply-all is a different act
-    // from a reply, and the header is the only thing that says which.
     expect((await readThread(api, 't1')).messages[0]!.cc).toEqual([
       { name: 'Doe, Bob', email: 'bob@y.com' },
       { name: 'sam@z.com', email: 'sam@z.com' },
@@ -1688,12 +1566,6 @@ describe('readThread', () => {
     expect((await readThread(api, 't1')).subject).toBe('(no subject)')
   })
 
-  /**
-   * A message carries BOTH representations, and which consumer gets which is the
-   * whole design: the UI renders `html` through the renderer's
-   * sanitizer so designed mail looks like mail, and the agent reads `body`,
-   * because an LLM wants prose and not a table layout.
-   */
   it('carries the html body and the text body side by side', async () => {
     const { api } = gmail([], {
       t1: {
@@ -1718,8 +1590,6 @@ describe('readThread', () => {
 
     const [message] = (await readThread(api, 't1')).messages
 
-    // The text comes from the real text/plain part, NOT from converting the
-    // HTML — the sender wrote it, so it beats anything derived.
     expect(message!.body).toBe('the plain one')
     expect(message!.html).toBe('<p>the <b>html</b> one</p>')
   })
@@ -1784,7 +1654,6 @@ describe('textOnly', () => {
     })
     const thread = await readThread(api, 't1')
     const before = structuredClone(thread)
-    // The pre-existing HTML-to-text reader representation must not gain quote markers.
     expect(thread.messages[0]!.body).toBe(
       'On Tuesday Ada wrote:\n\nOld first paragraph.\n\nOld second paragraph.\n\nNested older history.\n\nNew bottom-posted answer.',
     )
@@ -1851,8 +1720,6 @@ describe('textOnly', () => {
   })
 
   it('drops html entirely, so the agent never receives markup', () => {
-    // The shape the agent's JSON had before senders became addresses: the
-    // projection passes each field through as it finds it.
     const projected = textOnly({
       id: 't1',
       subject: 'Newsletter',
@@ -1876,30 +1743,16 @@ describe('textOnly', () => {
       date: '2026-08-04T09:00:00.000Z',
       body: 'the plain one',
     })
-    // Not merely falsy — the key must be absent, or it lands in the JSON the
-    // agent reads and doubles the size of every `holi google read`.
     expect('html' in projected.messages[0]!).toBe(false)
   })
 })
 
-/**
- * The unread filter, the counts, and how fresh a page is.
- *
- * All three exist for the list footer and its toggle. The counts are the one
- * that needed care: the category picker deliberately refuses to show
- * `resultSizeEstimate`, and this must not quietly reintroduce the same problem
- * under a different name.
- */
 describe('unread, counts and freshness', () => {
   it('composes is:unread into the one query grammar', async () => {
     const { api, seen } = gmail([], {})
 
     await listThreads(api, { unread: true })
 
-    // Gmail's own grammar, ANDed like the category is — so there is one way to
-    // narrow a list rather than a query and a client-side filter that can
-    // disagree about what is on screen. Read as a parameter, not by decoding
-    // the URL: a space is `+` in a query string and survives decodeURIComponent.
     expect(queryParam(seen[0]!)).toBe('is:unread')
     expect(new URL(seen[0]!).searchParams.getAll('labelIds')).toEqual(['INBOX'])
   })
@@ -1929,8 +1782,6 @@ describe('unread, counts and freshness', () => {
 
     const page = await listThreads(api)
 
-    // The footer says how old what you are reading is, so the time has to come
-    // from the fetch rather than from the render.
     expect(Date.parse(page.syncedAt)).toBeGreaterThanOrEqual(before)
   })
 
@@ -1943,9 +1794,6 @@ describe('unread, counts and freshness', () => {
     })) as unknown as typeof globalThis.fetch
     const api = new GoogleApi({ accessToken: async () => 'at', fetch: fetchImpl })
 
-    // Gmail's own bookkeeping for the label. `resultSizeEstimate` is the thing
-    // the category picker refuses to show, because an approximate number
-    // presented as a count is one people trust and it is wrong.
     expect(await fetchMailCounts(api)).toEqual({ unread: 7, total: 431 })
   })
 
@@ -1958,8 +1806,6 @@ describe('unread, counts and freshness', () => {
     })) as unknown as typeof globalThis.fetch
     const api = new GoogleApi({ accessToken: async () => 'at', fetch: fetchImpl })
 
-    // A footer decoration must never cost the mail it sits under, and "0
-    // unread" would be a claim rather than an absence.
     expect(await fetchMailCounts(api)).toBeNull()
   })
 })
@@ -1986,8 +1832,6 @@ describe('addresses', () => {
 
     const { from } = (await readThread(api, 't1')).messages[0]!
 
-    // Addresses are compared, not only shown — two spellings of one colleague
-    // must group, and case is not significant in any mail system in use.
     expect(from).toEqual({ name: 'Mette Nielsen', email: 'mette@syv.ai' })
   })
 
@@ -2012,22 +1856,10 @@ describe('addresses', () => {
 
     const { from } = (await readThread(api, 't1')).messages[0]!
 
-    // An empty `email` is the signal the UI reads as "show the name, offer no
-    // mailto:" — a link to nothing is worse than plain text.
     expect(from).toEqual({ name: 'Mail Delivery Subsystem', email: '' })
   })
 })
 
-/**
- * The number beside a Gmail tab.
- *
- * The picker showed none for a long time, and the reason was sound: the obvious
- * source is `resultSizeEstimate`, and an estimate presented as a count is a
- * number people trust and it is wrong. What these pin is the source that made
- * counts possible without breaking that rule — and, in particular, that it is
- * scoped to the **inbox**, because the other exact source (`labels.get` on
- * `CATEGORY_PROMOTIONS`) counts the whole mailbox including archived mail.
- */
 describe('category counts', () => {
   function counting(body: unknown) {
     const seen: string[] = []
@@ -2050,8 +1882,6 @@ describe('category counts', () => {
   it('counts the ids Gmail returns rather than trusting an estimate', async () => {
     const { api } = counting({
       threads: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
-      // Present and deliberately wrong: if this is ever read, the count stops
-      // being exact and the picker goes back to lying.
       resultSizeEstimate: 41,
     })
 
@@ -2063,8 +1893,6 @@ describe('category counts', () => {
 
     await fetchCategoryUnread(api, 'promotions')
 
-    // Every term matters. Without `in:inbox` this counts archived promotional
-    // mail, which is a number about the mailbox rather than about the tab.
     const q = new URL(seen[0]!).searchParams.get('q')
     expect(new URL(seen[0]!).searchParams.getAll('labelIds')).toEqual(['INBOX'])
     expect(q).toContain('category:promotions')
@@ -2072,8 +1900,6 @@ describe('category counts', () => {
   })
 
   it('says `more` when the answer ran past a page', async () => {
-    // 500 is Gmail's maximum. Reporting it as a flat "500" would be a number
-    // that quietly means "at least 500".
     const { api } = counting({ threads: [{ id: 'a' }], nextPageToken: 'p2' })
 
     expect(await fetchCategoryUnread(api, 'updates')).toEqual({ count: 1, more: true })
@@ -2099,8 +1925,6 @@ describe('category counts', () => {
 
     const counts = await fetchCategoryCounts(api)
 
-    // A tab with no entry renders no number at all, so a category missing here
-    // is a silently blank row rather than an error.
     expect(Object.keys(counts).sort()).toEqual([
       'forums',
       'primary',
@@ -2112,16 +1936,7 @@ describe('category counts', () => {
   })
 })
 
-/**
- * The four writes.
- *
- * What these protect is **which request each one makes**, because every wrong
- * answer here is silent. Trash in particular: adding a `TRASH` label through
- * `modify` returns 200 and does not trash anything, so a test that only
- * asserted "a POST happened" would pass against a feature that never worked.
- */
 describe('thread mutations', () => {
-  /** A Gmail that records writes and answers each with an empty body. */
   function writable() {
     const posts: { url: string; body: unknown }[] = []
     const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
@@ -2146,8 +1961,6 @@ describe('thread mutations', () => {
   })
 
   it('marks a thread unread by adding UNREAD back', async () => {
-    // The other direction, which the agent needs for "leave this one for me".
-    // Read is a two-way label, exactly like starred.
     const { posts, api } = writable()
 
     await setThreadRead(api, 't1', false)
@@ -2174,9 +1987,6 @@ describe('thread mutations', () => {
   })
 
   it('trashes through /trash, NOT by adding a TRASH label', async () => {
-    // The failure this exists for: `modify` with `addLabelIds: ['TRASH']`
-    // answers 200 and leaves the thread exactly where it was. There is no error
-    // to notice — only mail that comes back after a refresh.
     const { posts, api } = writable()
 
     await trashThread(api, 't1')
@@ -2216,23 +2026,11 @@ describe('thread mutations', () => {
       fetch: fetchImpl as unknown as typeof globalThis.fetch,
     })
 
-    // Swallowing this is what would let the cache record an archive Google
-    // refused — the one divergence a delta sync cannot detect, because from
-    // Gmail's side nothing ever changed.
     await expect(archiveThread(api, 't1')).rejects.toThrow()
   })
 })
 
-/**
- * Sending, drafting and replying.
- *
- * The fake **refuses the way Google refuses**: a `raw` that is not valid
- * base64url comes back 400. That is the whole point of writing it this way —
- * a fake that accepts any string would pass a plain-base64 bug straight through
- * to the first real send, which is exactly the failure mode this fake exists to catch.
- */
 describe('send, draft and reply', () => {
-  /** Decode what the fake was handed back into an RFC-822 document. */
   function rawOf(body: unknown): string {
     const raw =
       (body as { raw?: string; message?: { raw?: string } }).raw ??
@@ -2249,8 +2047,6 @@ describe('send, draft and reply', () => {
     return line?.slice(line.indexOf(':') + 1).trim()
   }
 
-  /** A Gmail that serves one thread and accepts writes — validating `raw` the
-   *  way Gmail does, so an encoding bug fails here rather than in a mailbox. */
   function mailbox(thread?: Record<string, unknown>, sendResponse: unknown = { id: 'm-9' }) {
     const posts: { url: string; method: string; body: unknown }[] = []
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
@@ -2261,7 +2057,6 @@ describe('send, draft and reply', () => {
       const raw = (body.raw ?? (body.message as { raw?: string } | undefined)?.raw) as
         string | undefined
       if (raw !== undefined && !/^[A-Za-z0-9_-]+$/.test(raw)) {
-        // Gmail's own refusal for a `raw` in the wrong alphabet or with padding.
         return {
           ok: false,
           status: 400,
@@ -2279,7 +2074,6 @@ describe('send, draft and reply', () => {
     return { posts, api }
   }
 
-  /** A two-message thread: Ada wrote, the user replied, Ada wrote again. */
   const THREAD = {
     id: 't1',
     messages: [
@@ -2351,8 +2145,6 @@ describe('send, draft and reply', () => {
   })
 
   it('reports success when the response body cannot be read — a resend is worse', async () => {
-    // Google accepted it. The mail is gone. Anything but success here makes the
-    // caller try again, and a real person gets two copies.
     const fetchImpl = vi.fn(async () => ({
       ok: true,
       status: 200,
@@ -2398,7 +2190,6 @@ describe('send, draft and reply', () => {
     )
 
     expect(posts[0]!.url).toBe('https://gmail.googleapis.com/gmail/v1/users/me/drafts')
-    // Without threadId the draft is a loose message that never joins the thread.
     expect((posts[0]!.body as { message: { threadId?: string } }).message.threadId).toBe('t1')
     expect(headerIn(rawOf(posts[0]!.body), 'In-Reply-To')).toBe('<msg-3@mail.example>')
     expect(headerIn(rawOf(posts[0]!.body), 'References')).toBe('<msg-3@mail.example>')
@@ -2426,8 +2217,6 @@ describe('send, draft and reply', () => {
   })
 
   it('carries In-Reply-To AND References so the reply stays in its thread', async () => {
-    // The failure this exists for: with In-Reply-To alone the send succeeds,
-    // returns an id, and Gmail files it as a brand new thread.
     const { posts, api } = mailbox(THREAD)
 
     await replyToThread(api, 't1', 'Looks right to me.')
@@ -2445,15 +2234,9 @@ describe('send, draft and reply', () => {
     await replyToThread(api, 't1', 'Looks right to me.')
 
     const raw = rawOf(posts[0]!.body)
-    // m3 is the last inbound message; m2 is the user's own and must not be the
-    // recipient — replying to yourself is the classic version of this bug.
     expect(headerIn(raw, 'To')).toBe('ada@syv.ai')
   })
 
-  // Reply, not reply-all. Copying the thread's Cc by default means one
-  // instruction reaches six people instead of one, on the single operation
-  // that reaches people at all — and the user approving the prompt cannot see
-  // the recipient list, because it is derived rather than typed.
   it('does not copy the thread’s Cc unless reply-all was asked for', async () => {
     const { posts, api } = mailbox(THREAD)
 
@@ -2518,15 +2301,6 @@ describe('send, draft and reply', () => {
   })
 })
 
-/**
- * The composer's Gmail surface.
- *
- * Everything here reaches another human or edits something that will. The fake
- * below **refuses the way Google refuses** — a malformed `raw` is a 400, an
- * unknown draft is a 404, a missing scope is a 403 — because this pillar's
- * standing failure mode is a fake that accepts everything and passes a real bug
- * straight through to a mailbox.
- */
 describe('the composer surface', () => {
   interface DraftRecord {
     id: string
@@ -2534,7 +2308,6 @@ describe('the composer surface', () => {
     raw: string
   }
 
-  /** Decode a `raw` the way Gmail would, so an encoding bug fails here. */
   function decode(raw: string): string {
     return Buffer.from(raw, 'base64url').toString('utf8')
   }
@@ -2564,13 +2337,6 @@ describe('the composer surface', () => {
     return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) }
   }
 
-  /**
-   * A Gmail that keeps draft state and enforces the refusals that matter.
-   *
-   * `sendAsScope: false` models an account whose token lacks the settings
-   * scope; `drafts` is seeded state so `update`, `read` and `delete` have
-   * something real to act on.
-   */
   function composer(
     options: {
       drafts?: DraftRecord[]
@@ -2596,11 +2362,9 @@ describe('the composer surface', () => {
       const rawOf = (b: Record<string, unknown> | undefined): string | undefined =>
         (b?.message as { raw?: string } | undefined)?.raw ?? (b?.raw as string | undefined)
 
-      // Gmail's own refusals, in the order it applies them.
       const raw = rawOf(body)
       if (raw !== undefined) {
         if (!/^[A-Za-z0-9_-]+$/.test(raw)) return refuse(400, 'invalidArgument')
-        // A message with no recipient is refused at send, not at draft.
         if (path.endsWith('/messages/send') && headerIn(decode(raw), 'To') === '') {
           return refuse(400, 'invalidArgument')
         }
@@ -2657,7 +2421,6 @@ describe('the composer surface', () => {
           drafts.delete(draftId)
           return { ok: true, status: 204, json: async () => ({}), text: async () => '' }
         }
-        // A draft read comes back as a parsed message, not as `raw`.
         const record = drafts.get(draftId)!
         return ok({ id: draftId, message: messageFromRaw(record) })
       }
@@ -2672,14 +2435,6 @@ describe('the composer surface', () => {
     return { api, calls, drafts }
   }
 
-  /**
-   * A part's bytes as `drafts.get` hands them over: base64url of the content
-   * **after** its transfer encoding has been undone. Gmail decodes that itself,
-   * so a part written base64 (which the text parts are, to keep a long
-   * paragraph under the 998-octet line limit) comes back as plain text — and a
-   * double that skipped this step would hand `readDraft` base64 and call it the
-   * message.
-   */
   function partData(content: string, encoding: string | undefined): string {
     const bytes =
       encoding?.toLowerCase() === 'base64'
@@ -2688,9 +2443,6 @@ describe('the composer surface', () => {
     return bytes.toString('base64url')
   }
 
-  /** Turn a stored `raw` back into the payload shape `drafts.get` returns, so
-   *  `readDraft` is exercised against Gmail's actual response shape rather than
-   *  against the bytes we happened to send. */
   function messageFromRaw(record: DraftRecord): Record<string, unknown> {
     const text = decode(record.raw)
     const [head = '', ...rest] = text.split('\r\n\r\n')
@@ -2785,9 +2537,6 @@ describe('the composer surface', () => {
     })
 
     it('takes recipients from the caller, never from the thread', async () => {
-      // The difference from `replyToThread`, and the reason both exist. The UI
-      // has already shown the user chips they may have edited; deriving
-      // recipients here would silently discard that edit.
       const { api, calls } = composer({ thread: THREAD })
 
       await sendInThread(api, 't1', { ...MAIL, to: ['someone@else.example'], cc: ['x@y.example'] })
@@ -2837,8 +2586,6 @@ describe('the composer surface', () => {
     })
 
     it('updates in place when given a draftId, rather than making a second draft', async () => {
-      // The failure this prevents: the user watches their message fork into two
-      // drafts because every autosave created a new one.
       const { api, calls, drafts } = composer({ drafts: [{ id: 'd-1', raw: 'AAAA' }] })
 
       const result = await saveDraft(api, MAIL, { draftId: 'd-1' })
@@ -2926,8 +2673,6 @@ describe('the composer surface', () => {
     })
 
     it('carries the threading headers on every save, not only on send', async () => {
-      // `drafts.update` REPLACES the draft, so a save that omits them strips
-      // them — and a draft sent later from a phone starts a new thread.
       const { api, calls } = composer({ drafts: [{ id: 'd-1', raw: 'AAAA' }], thread: THREAD })
 
       await saveDraft(api, MAIL, { draftId: 'd-1', threadId: 't1' })
@@ -2956,8 +2701,6 @@ describe('the composer surface', () => {
 
   describe('sendDraft', () => {
     it('sends through drafts/send so Gmail deletes the draft atomically', async () => {
-      // messages.send + drafts.delete leaves an orphan draft whenever the second
-      // call fails — a message the user already sent, still sitting in Drafts.
       const { api, calls, drafts } = composer({ drafts: [{ id: 'd-1', raw: 'AAAA' }] })
 
       const result = await sendDraft(api, 'd-1')
@@ -3004,8 +2747,6 @@ describe('the composer surface', () => {
     })
 
     it('surfaces a missing scope as `scope`, not as an empty list', async () => {
-      // An empty list would silently turn every reply-all into one that copies
-      // the user on their own message.
       const { api } = composer({ sendAsScope: false })
 
       await expect(listSendAs(api)).rejects.toMatchObject({ code: 'scope' })
@@ -3014,9 +2755,6 @@ describe('the composer surface', () => {
 
   describe('fetchAttachment', () => {
     it('converts base64url to standard base64', async () => {
-      // `attachments.get` answers base64url; MIME needs standard base64. The two
-      // differ in three characters, and forgetting it produces a file that opens
-      // as garbage — visible only to the recipient.
       const bytes = Buffer.from([0xfb, 0xef, 0xbe])
       const { api } = composer({
         attachment: { data: bytes.toString('base64url'), size: bytes.length },
@@ -3086,8 +2824,6 @@ describe('the composer surface', () => {
     })
 
     it('marks a draft written elsewhere as foreign, with no markdown to trust', async () => {
-      // `markdown: null` is the instruction to the renderer to convert. Main
-      // cannot do it: turndown needs a DOM and main has none.
       const raw = toBase64Url(
         [
           'To: bo@example.com',
@@ -3104,22 +2840,10 @@ describe('the composer surface', () => {
 
       expect(draft.foreign).toBe(true)
       expect(draft.markdown).toBeNull()
-      // No `text/html` part at all — so "convert the html" would convert
-      // nothing. The plain text IS the message, and it travels for that case:
-      // this is the shape of every draft the agent wrote before the marker
-      // existed, and of anything from a plain-text client.
       expect(draft.html).toBeNull()
       expect(draft.text).toBe('plain words')
     })
 
-    /**
-     * "Byte-exact" has to include the bytes nobody looks at.
-     *
-     * `replyBody` opens with two blank lines so the cursor sits above the quoted
-     * original. Trimming on the way back in deletes exactly that: the user saves
-     * a half-written reply, reopens it, and their writing space is gone with
-     * their text flush against the `---`. It reads as the editor eating input.
-     */
     it('preserves the leading blank lines a reply is written into', async () => {
       const markdown = '\n\nmy answer\n\n---\n\n> what they wrote\n'
       const raw = toBase64Url(buildRfc822({ ...MAIL, body: markdown, html: '<p>x</p>' }))
@@ -3149,13 +2873,6 @@ describe('the composer surface', () => {
   })
 })
 
-/**
- * Forwarding the original's attachments.
- *
- * The bytes are fetched HERE, in main, from a message id the renderer supplied.
- * That is what buys a forward that carries its files with no file picker, no
- * base64 in renderer state, and no size cap to design.
- */
 describe('fetchMessageAttachments', () => {
   function messageWith(payload: unknown, data = 'AAEC') {
     const fetchImpl = vi.fn(async (url: string) => {
@@ -3218,8 +2935,6 @@ describe('fetchMessageAttachments', () => {
   })
 
   it('ignores a body part, which has no attachmentId', async () => {
-    // An inline text part is not a file, and a forward that attached the
-    // message body as a download would be nonsense.
     const api = messageWith({
       mimeType: 'multipart/mixed',
       parts: [{ mimeType: 'text/plain', body: { data: 'aGk' } }],
@@ -3229,9 +2944,6 @@ describe('fetchMessageAttachments', () => {
   })
 
   it('returns nothing for a message with no attachments at all', async () => {
-    // The empty case matters: `data.ts` leaves `attachments` absent for it, so
-    // the forward takes the multipart/alternative path rather than building an
-    // empty multipart/mixed.
     const api = messageWith({ mimeType: 'text/plain', body: { data: 'aGk' } })
 
     expect(await fetchMessageAttachments(api, 'm1')).toEqual([])

@@ -1,7 +1,3 @@
-/**
- * The History's search field and its filter menu (docs/features/agent-sessions.md,
- * The Agents view), over the state in `../state/session-list`.
- */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useRef } from 'react'
 import { ListFilterIcon, SearchIcon } from 'lucide-react'
@@ -51,10 +47,6 @@ const SOURCES: readonly { value: SessionSource; label: string }[] = [
   { value: 'agents', label: 'Holis and automations' },
 ]
 
-/** MonoCode's search field with its filter button, as a ReUI input group.
- *  It is the History's launcher too (⌘J focuses it): typing narrows the
- *  sessions, ↓ goes into them, and Enter opens the one conversation left,
- *  or else starts a new session with what was typed as its first prompt. */
 export function SessionSearch(): React.JSX.Element {
   const [query, setQuery] = useAtom(sessionQueryAtom)
   const [filter, setFilter] = useAtom(sessionFilterAtom)
@@ -92,7 +84,6 @@ export function SessionSearch(): React.JSX.Element {
             e.preventDefault()
             setQuery('')
           } else if (e.key === 'ArrowDown') {
-            // Into the list, where the cards' own arrows take over.
             const card = e.currentTarget
               .closest('[data-agents-history]')
               ?.querySelector<HTMLElement>('[data-session-card]')
@@ -104,7 +95,6 @@ export function SessionSearch(): React.JSX.Element {
             e.preventDefault()
             const prompt = query.trim()
             setQuery('')
-            // A search down to one conversation opens it; anything else is a prompt.
             const lone = prompt !== '' && matches.length === 1 ? matches[0] : undefined
             if (lone !== undefined) void open(lone.item)
             else void start(prompt === '' ? {} : { prompt })

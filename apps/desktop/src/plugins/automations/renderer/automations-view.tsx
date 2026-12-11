@@ -1,9 +1,6 @@
 /**
- * The Automations view (docs/features/scheduled-agents.md), after MonoCode's
- * `AutomationsView` (MIT, Copyright (c) 2026 Nick; see ../../holis/NOTICE.md):
- * the vault's automations in a column, each a card with its trigger, name,
- * who carries it out and when it last ran, its Active state on the right;
- * beside them the one open in the editor, or a new one.
+ * After MonoCode's `AutomationsView` (MIT, Copyright (c) 2026 Nick; see
+ * ../../holis/NOTICE.md).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Clock, Plus, Search, Zap } from 'lucide-react'
@@ -26,8 +23,6 @@ import { IconButton } from '@/composites/icon-button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Skeleton } from '@/components/ui/skeleton'
 
-/** An automation's state: running on its clock, waiting for a new approval,
- *  broken, or off. */
 const STATUS_BADGE = {
   on: { variant: 'success', label: 'Active' },
   changed: { variant: 'warning', label: 'Changed' },

@@ -1,12 +1,3 @@
-/**
- * Mail attention is account-owned, not view-owned.
- *
- * One account/session poll is shared by every vault activation that uses it.
- * The unread snapshot is always maintained; the machine-local notification
- * preference only decides whether one eligible vault raises the aggregate
- * native banner. A separate Gmail history cursor observes genuine message
- * delivery without borrowing the mail list cache or its automation polling.
- */
 import type { Notice } from '../../../main/plugin-api'
 import { MAIL_ATTENTION_EVENT, OPEN_MAIL_EVENT, type MailAttentionSnapshot } from '../shared/types'
 import { GoogleApiError, type GoogleApi } from './api'
@@ -26,20 +17,15 @@ const SEEN_CAP = 1_000
 
 export { MAIL_ATTENTION_EVENT }
 
-/** The identity/lifetime facts the module needs from a connected grant. */
 export interface MailAttentionSession {
   accountSub: string | null
 }
 
 interface MailAttentionSubscription {
   remote: string
-  /** Read fresh after network work, so a preference change cannot race a banner. */
   notifications(): Promise<{ enabled: boolean; anonymize: boolean }>
-  /** A full snapshot, suitable for a revision-aware renderer store. */
   changed(snapshot: MailAttentionSnapshot): void
-  /** The activation-bound native notification adapter (`PluginCtx.notify`). */
   notify(notice: Notice): boolean
-  /** Stops publication synchronously when the activation is revoked. */
   signal?: AbortSignal
 }
 
@@ -49,10 +35,6 @@ interface MailAttentionLease {
   stop(): Promise<void>
 }
 
-/**
- * The module's small interface. `subscribe` owns one vault activation;
- * `refresh` re-resolves every vault/account mapping and polls each account once.
- */
 export interface MailAttention {
   subscribe(subscription: MailAttentionSubscription): Promise<MailAttentionLease>
   refresh(options?: { drain?: boolean }): Promise<void>
@@ -163,7 +145,6 @@ export function createMailAttention<S extends MailAttentionSession>(
         subscriber.removeAbort = () => input.signal?.removeEventListener('abort', stop)
       }
       await reconcileSubscriber(subscriber, true)
-      // Activation owns this poll, but vault opening does not wait on Gmail.
       if (subscriber.state !== null) void pollAccount(subscriber.state)
       return {
         snapshot: () => ({ ...subscriber.snapshotValue }),
@@ -421,8 +402,6 @@ export function createMailAttention<S extends MailAttentionSession>(
       try {
         current = await deps.sessionFor(subscriber.remote)
       } catch {
-        // An uncertain mapping cannot authorize publication or a banner, but it
-        // also is not proof that the account was disconnected.
         publishUncertain(subscriber)
         continue
       }

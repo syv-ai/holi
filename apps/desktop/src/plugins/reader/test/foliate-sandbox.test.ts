@@ -1,8 +1,3 @@
-/**
- * The vendored foliate-js keeps a book's script from running only because its
- * iframes are sandboxed without `allow-scripts` (renderer/vendor/foliate/vendored.md).
- * An update that brings upstream's sandbox back must fail here, not in a book.
- */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'

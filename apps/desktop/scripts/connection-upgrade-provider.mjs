@@ -35,7 +35,6 @@ const json = (res, body, status = 200) => {
   res.end(JSON.stringify(body))
 }
 
-/** Create isolated local providers for a controlled native connection-upgrade run. */
 export async function createUpgradeProviders(root) {
   const owned = new Set()
   const servers = new Set()

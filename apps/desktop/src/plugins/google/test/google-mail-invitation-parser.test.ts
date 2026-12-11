@@ -242,8 +242,8 @@ it.each([
     try {
       expect(new Date('2026-10-25T00:30:00Z').getTimezoneOffset()).toBe(offset)
       for (const [civil, instant] of [
-        ['20261025T023000', '2026-10-25T00:30:00.000Z'], // First 02:30, on summer time.
-        ['20260329T023000', '2026-03-29T01:30:00.000Z'], // Skipped 02:30, using winter offset.
+        ['20261025T023000', '2026-10-25T00:30:00.000Z'],
+        ['20260329T023000', '2026-03-29T01:30:00.000Z'],
       ]) {
         const source = calendar(
           `DTSTART;TZID=Europe/Paris:${civil}\r\nRECURRENCE-ID;TZID=Europe/Paris:${civil}`,

@@ -1,11 +1,3 @@
-/**
- * The open PDF's comment threads, read from the viewer's own store, for an ask
- * sent from the top bar.
- *
- * The store rather than the file, so a mark made a moment ago is included
- * before its save. Threading rules are `@holi/shared`'s, shared with
- * `holi pdf comments`.
- */
 import {
   commentThreads,
   glyphRuns,
@@ -15,8 +7,6 @@ import {
 } from '../shared/pdf-comments'
 
 export const ASK_AGENT_THREAD = 'holi:ask-agent-thread'
-/** With no comment selected the button asks about the PDF itself: the way
- *  into a chat about the file, whatever it is marked with. */
 export const ASK_AGENT_PDF = 'holi:ask-agent-pdf'
 
 interface Rect {
@@ -24,7 +14,6 @@ interface Rect {
   size: { width: number; height: number }
 }
 
-/** The fields of an embedpdf annotation object this reads. */
 interface StoreAnnotation {
   id: string
   type: number
@@ -84,14 +73,10 @@ function toInput(a: StoreAnnotation, markedText: string | undefined): PdfAnnotat
   }
 }
 
-/** The threads as the store has them, with only embedpdf's saved marked text.
- *  Cheap and synchronous: what a command's `visible` and `disabled` read. */
 export function threadsInViewer(state: unknown, documentId: string): PdfCommentThread[] {
   return commentThreads(objectsIn(state, documentId).map((a) => toInput(a, savedText(a))))
 }
 
-/** The id of the selected annotation, if one is selected; a mark grouped under
- *  another (Replace Text's strikeout) answers with its leader's. */
 export function selectedAnnotationId(state: unknown, documentId: string): string | null {
   const doc = docState(state, documentId)
   const uid = doc?.selectedUids?.[0]
@@ -100,13 +85,11 @@ export function selectedAnnotationId(state: unknown, documentId: string): string
   return object.replyType === 2 && object.inReplyToId !== undefined ? object.inReplyToId : object.id
 }
 
-/** The thread the annotation with `id` belongs to, as its mark or a reply. */
 export function threadOf(threads: PdfCommentThread[], id: string | null): PdfCommentThread | null {
   if (id === null) return null
   return threads.find((t) => t.id === id || t.replies.some((r) => r.id === id)) ?? null
 }
 
-/** The slice of embedpdf's engine this needs: the viewer's, over its worker. */
 export interface GlyphEngine {
   getPageGlyphs(
     doc: unknown,
@@ -120,12 +103,6 @@ export interface GlyphEngine {
   ): { toPromise(): Promise<string[]> }
 }
 
-/**
- * The threads for an ask, with the marked text of a mark another tool wrote
- * read back from the page's glyphs, the way `holi pdf comments` does, so an
- * Acrobat highlight reads the same in both. Falls back to what the store has
- * if the engine cannot say.
- */
 export async function threadsForAsk(
   state: unknown,
   documentId: string,

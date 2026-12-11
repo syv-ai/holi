@@ -157,7 +157,6 @@ const evidenceFiles = ['result.json', 'electron-smoke.log']
 const checks = []
 const portServer = createServer()
 
-// Never inherit provider/CI tokens, NODE_OPTIONS, custom trust roots or proxies.
 const desktopEnv = Object.fromEntries(
   ['PATH', 'LANG', 'LC_ALL', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'XAUTHORITY'].flatMap(
     (key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]]),
@@ -176,7 +175,6 @@ const shutdown = new AbortController()
 const ui = createMdxSmokeUi(shutdown.signal)
 const { waitFor, windowStatus } = ui
 const interrupted = (signal) => {
-  // A caller interrupt also goes through finally rather than leaving the app and profile behind.
   logs += `\nRunner interrupted by ${signal}\n`
   cdp?.close()
   socket?.close()
@@ -343,7 +341,6 @@ try {
   shutdown.signal.throwIfAborted()
   if (buildOnly) outcome = 'built, not executed'
   else {
-    // Don't invoke Electron's lazy installer (or its environment overrides) from the smoke runner.
     const installed = dirname(require.resolve('electron/package.json'))
     const binary = await readFile(join(installed, 'path.txt'), 'utf8').catch(() => null)
     assert(binary, 'Install the workspace Electron binary before running native acceptance')

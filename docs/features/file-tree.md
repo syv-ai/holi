@@ -125,6 +125,8 @@ later changes remain unread across restart. See [History](history.md).
 
 **Colours and counts.** A folder can be given a colour from its row menu (Colour, eight categorical hues and No colour). Its glyph takes the hue with a light fill of it, so a person finds their folders at a glance, as a knowledge base's coloured folders do. Colours are per vault and machine-local (local storage, keyed by remote), as pins are: how one person marks their folders is not a decision about the vault. A colour names a path, so a renamed folder loses it until it is coloured again, and an undone rename brings it back. An emoji from the icon map still wins over the glyph. Every folder also shows, at its row's end, how many files it holds at any depth, of those the tree shows.
 
+Path identity and filesystem access follow [canonical path authority](../adr/0017-canonical-path-authority.md).
+
 ## Rules
 
 - The tree is a view of the snapshot. It never caches vault data.

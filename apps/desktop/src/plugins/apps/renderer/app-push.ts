@@ -1,16 +1,3 @@
-/**
- * What a running vault app is told has changed, as signatures.
- *
- * `AppFrame` posts a topic to its frame whenever that topic's signature
- * changes, so a rescan that changed nothing says nothing. Kept here, derived
- * once for the vault, rather than in each frame: every open app would
- * otherwise recompute the same thing on every snapshot.
- *
- * A push carries no data (the app reads again through main, where every
- * refusal lives), but its timing still says something happened, so the
- * signatures leave the agent surface out: an app is not told a memory was
- * written.
- */
 import { atom } from 'jotai'
 import { isAgentSurfacePath, type VaultSnapshot } from '@holi/shared'
 import { storeTopic } from '../shared/bridge'
@@ -22,8 +9,6 @@ import {
   syncStateAtom,
 } from '@/plugin-api'
 
-/** The vault-wide topics: docs, one per plugin that claims files (`tasks`),
- *  sync, agent, recents, history. */
 export const appPushSignaturesAtom = atom((get): Record<string, string> => {
   const snapshot = get(snapshotAtom)
   const epochs = get(historyEpochsAtom)
@@ -45,7 +30,6 @@ export const appPushSignaturesAtom = atom((get): Record<string, string> => {
   }
 })
 
-/** One `store:<collection>` signature per collection in `bundle`'s `data/`. */
 export function storeSignatures(snapshot: VaultSnapshot, bundle: string): Record<string, string> {
   const prefix = `${bundle}/data/`
   const byCollection: Record<string, string[]> = {}

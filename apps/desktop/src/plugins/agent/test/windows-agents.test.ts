@@ -13,8 +13,6 @@ import { isFullPath, notFound, presetOf, readHarness } from '../main/harness/rec
 import { shellEnv } from '../../../main/terminal/terminals'
 import { signalPty } from '../../../main/terminal/pty'
 
-/** The Windows environment an Explorer or Start-menu launch hands Holi: the
- *  key is `Path`, and there is no `PATH`. */
 const EXPLORER = {
   Path: 'C:\\Windows\\system32;C:\\Users\\ada\\AppData\\Roaming\\npm',
   USERPROFILE: 'C:\\Users\\ada',
@@ -42,7 +40,6 @@ describe('the agent environment on Windows', () => {
     expect(dirs).toContain('C:\\Users\\ada\\AppData\\Roaming\\npm')
     expect(dirs.indexOf('C:\\Windows\\system32')).toBe(1)
     expect(dirs.slice(-2)).toEqual(['C:\\holi\\bin\\fallback', 'C:\\vault\\.holi\\commands'])
-    // The npm folder is on the inherited PATH and in the fallbacks: listed once.
     expect(dirs.filter((dir) => dir === 'C:\\Users\\ada\\AppData\\Roaming\\npm')).toHaveLength(1)
   })
 
@@ -117,7 +114,6 @@ describe('a harness’s program on Windows', () => {
   })
 })
 
-/** A PTY that records how it was stopped. */
 class FakePty implements PtyProcess {
   kills: Array<string | undefined> = []
   private exitCb: ((e: { exitCode: number }) => void) | null = null

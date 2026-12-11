@@ -1,8 +1,5 @@
 type LaunchPlan = { file: string; args: string[]; cwd: string }
 
-// Only the Node host is detached. Its referenced native child can roll back
-// after the original parent disappears; the native broker still owns protocol
-// decisions and watches the original parent, not this byte proxy.
 const bootstrap = String.raw`
 const { spawn } = require('node:child_process');
 const { finished } = require('node:stream/promises');
@@ -86,8 +83,6 @@ if (native) {
 }
 `
 
-// Match libuv's Windows argv quoting (with windowsVerbatimArguments off).
-// Quoted arguments double backslash runs only before a quote or the closing quote.
 function windowsQuotedLength(arg: string): number {
   if (arg.includes('\0')) throw new TypeError('broker host arguments must not contain NUL')
   if (!arg.length) return 2
@@ -105,11 +100,9 @@ function windowsQuotedLength(arg: string): number {
   return length
 }
 
-/** Plan a detached host on the bundled Node image. Only the public native invocation
- * belongs in argv; the original parent writes the private spec to the host's stdin. */
 export function brokerHostPlan(nodeImage: string, native: LaunchPlan): LaunchPlan {
   const args = ['-e', bootstrap, '--', native.file, native.cwd, ...native.args]
-  const length = args.length + windowsQuotedLength(nodeImage) // One space per argument.
+  const length = args.length + windowsQuotedLength(nodeImage)
   if (args.reduce((total, arg) => total + windowsQuotedLength(arg), length) >= 32_000)
     throw new RangeError('broker host command line must be shorter than 32000 UTF-16 code units')
   return { file: nodeImage, args, cwd: native.cwd }

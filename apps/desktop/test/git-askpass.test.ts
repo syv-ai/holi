@@ -11,8 +11,6 @@ const exec = promisify(execFile)
 
 async function gitShell(): Promise<string> {
   if (process.platform !== 'win32') return 'sh'
-  // The app needs Git on PATH, not sh. Use Git's bundled interpreter in tests
-  // too, rather than assuming the runner exposes Unix tools in its parent PATH.
   const { stdout } = await exec('git', ['--exec-path'], { timeout: 5_000 })
   return join(stdout.trim(), '..', '..', '..', 'usr', 'bin', 'sh.exe')
 }

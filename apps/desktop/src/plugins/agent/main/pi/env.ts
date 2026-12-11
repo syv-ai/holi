@@ -1,10 +1,5 @@
 import { buildAgentEnv } from '../claude/cli'
 
-/**
- * Remove only the parent Pi session's process-local identity and worktree
- * handoff. Pi's configuration still comes from its normal home and config
- * files; unrelated environment configuration is passed through unchanged.
- */
 const PARENT_SESSION_ENV = [
   'PI_SESSION_ID',
   'PI_SESSION_FILE',

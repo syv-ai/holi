@@ -1,7 +1,3 @@
-/**
- * The capabilities PDF's renderer calls through the UI door: templates,
- * render and the viewer's signatures.
- */
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -28,7 +24,6 @@ const TEMPLATE_FILES = {
   '.holi/document-templates/plain/template.typ': '#let doc(p, meta: (:), assets: "") = []',
 }
 
-/** A drawing with every character the comment and the string must survive. */
 const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><style>.a > text { fill: #333 }</style>' +
   '<rect width="80" height="40" fill="#eef"/><text class="a" x="4" y="24">A --> "B" \\</text></svg>'
@@ -39,7 +34,6 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true })
 })
 
-/** A vault holding `files`, and a runner for PDF's entries at the UI door. */
 async function rig(files: Record<string, string> = {}, useFakeTypst = false) {
   base = await mkdtemp(join(tmpdir(), 'holi-pdf-caps-'))
   const root = join(base, 'vault')
@@ -71,7 +65,6 @@ async function rig(files: Record<string, string> = {}, useFakeTypst = false) {
   return { root, run }
 }
 
-/** A deterministic Typst stand-in that writes recognizable PDF bytes. */
 async function fakeTypst(): Promise<string> {
   const bin = join(base, 'typst')
   await writeFile(
@@ -174,7 +167,6 @@ describe('pdf capabilities', () => {
     await run('pdf.saveSignatures', { entriesJson: JSON.stringify(entries) })
 
     expect(JSON.parse((await run('pdf.signatures')) as string)).toEqual(entries)
-    // Never in the clone: a vault is a shared repo.
     await expect(readFile(join(root, 'pdf-signatures.json'), 'utf8')).rejects.toThrow()
   })
 
@@ -247,7 +239,7 @@ describe('pdf capabilities', () => {
   }, 30_000)
 
   it('a unique render goes beside the note and never replaces a file there (needs typst)', async () => {
-    if ((await resolveTypstBin()) === null) return // no typst: skip, don't fail
+    if ((await resolveTypstBin()) === null) return
     const { root, run } = await rig({
       ...TEMPLATE_FILES,
       '.holi/document-templates/plain/template.typ': plainTemplateTyp,

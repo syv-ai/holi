@@ -1,4 +1,3 @@
-/** The agent's lines in the activity log: starts, ends and turns, not ticks. */
 import { describe, expect, it } from 'vitest'
 import { createSessionLog } from '../src/plugins/agent/main/host/session-log'
 import type { SessionSummary } from '../src/plugins/agent/main/claude/listing'

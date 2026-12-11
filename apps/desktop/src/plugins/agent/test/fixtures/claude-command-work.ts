@@ -1,4 +1,3 @@
-/** Tracks execProgram callback work so fixture teardown can drain it before closing its supervisor. */
 export function trackCommandWork<T extends unknown[], R>(
   workSet: Set<Promise<void>>,
   invoke: (done: (...args: T) => void) => R,
@@ -28,7 +27,6 @@ export async function drainCommandWork(workSet: Set<Promise<void>>) {
   while (workSet.size) await Promise.all([...workSet])
 }
 
-/** A macOS ps -Eww row is owned when an isolated environment path occurs in it. */
 export function assertNoProfileProcesses(output: string, paths: string[]) {
   const survivors = output
     .split(/\r?\n/)

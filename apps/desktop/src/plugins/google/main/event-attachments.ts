@@ -29,7 +29,6 @@ const OPERATION_TIMEOUT_MS = 30_000
 type OperationOptions = {
   receipts: PermissionReceipts
   signal?: AbortSignal
-  /** Drive work can require consent that Calendar reads don't. */
   validateDrive?: Validate
 }
 
@@ -55,7 +54,6 @@ type Snapshot = {
   event: CalendarEvent
 }
 function segment(id: string): string {
-  // URL normalizes dot segments even when they are percent-encoded.
   if (!id || id === '.' || id === '..') throw new Error('Invalid Google resource id.')
   return encodeURIComponent(id)
 }
@@ -75,8 +73,6 @@ async function snapshot(
     validate,
     { signal },
   )
-  // Read the full event, without maxAttendees or a field mask. Solo events
-  // normally omit attendees; attendeesOmitted explicitly says not to trust it.
   const event = await api.get<CalendarEvent>(eventUrl(target), {}, validate, { signal })
   await untilGoogleAbort(signal, validate)
   if (
@@ -112,7 +108,6 @@ function editability(current: Snapshot): { reason: string } | { guests: string[]
   ) {
     return { reason: 'This event cannot be changed by this account.' }
   }
-  // A wildcard/weak tag is not a precondition on the event we read.
   if (typeof event.etag !== 'string' || !/^"[\x21\x23-\x7e]+"$/.test(event.etag)) {
     return { reason: 'The event has no usable version tag.' }
   }
@@ -178,7 +173,6 @@ const attachFailed = (message: string, event?: CalendarEvent): AttachEventFilesR
   calendarWriteStatus: 'not-written',
 })
 
-/** Only for a refusal before any write could have taken effect. */
 export function attachmentUpdateRefused(
   error: unknown,
   event?: CalendarEvent,
@@ -241,16 +235,12 @@ export async function attachEventFiles(
       }
     }
 
-    // A stale selection (including after a rejected ETag) never authorizes
-    // sharing files that were already on any prewrite snapshot.
     const newFiles = files.filter((file) => {
       if (!attached(event, file.id)) return true
       alreadyAttached.add(file.id)
       return false
     })
     if (newFiles.length === 0) break
-    // A matching URL can prevent a duplicate, but only Calendar's explicit
-    // Drive file ID can establish presence or authorize an access check.
     if (
       newFiles.some(({ webViewLink }) =>
         event.attachments?.some(
@@ -269,8 +259,6 @@ export async function attachEventFiles(
     const additions = newFiles.flatMap((file) => (file.attachment ? [file.attachment] : []))
     if (additions.length !== newFiles.length)
       return attachFailed('A selected Drive file cannot be attached and shared.', event)
-    // Send the original attachment objects unchanged; Calendar PATCH replaces
-    // the whole array. fileId is read-only and only Google resolves it.
     const merged = [...(event.attachments ?? []), ...additions]
     if (merged.length > ATTACHMENT_LIMIT) return attachFailed(LIMIT_MESSAGE, event)
     if (conflicts > CONFLICT_RETRIES)
@@ -290,8 +278,6 @@ export async function attachEventFiles(
       }
     } catch (error) {
       if (error instanceof GoogleApiError && error.status === 412) {
-        // Google rejected the stale precondition. Only this known refusal
-        // permits an automatic replay, after re-fetching and re-merging.
         try {
           current = await snapshot(api, target, validate, signal)
         } catch (error) {
@@ -302,8 +288,6 @@ export async function attachEventFiles(
       if (!isUncertainGoogleWrite(error)) return attachmentUpdateRefused(error, current.event)
       calendarWriteStatus = 'unknown'
     }
-    // Verify the current event before sharing. A read can show the files are
-    // present, but cannot attribute them to a PATCH whose response was lost.
     try {
       current = await snapshot(api, target, validate, signal)
     } catch (error) {
@@ -335,7 +319,6 @@ export async function attachEventFiles(
   return { ...access, calendarWriteStatus }
 }
 
-/** Check Calendar and Drive state without ever sending an invitation or a grant. */
 export async function checkEventFileAccess(
   api: GoogleApi,
   target: EventAttachmentTarget,
@@ -349,8 +332,6 @@ export async function checkEventFileAccess(
 
   const signal = options.signal ?? attachmentDeadline()
   const current = await snapshot(api, target, validate, signal)
-  // Calendar supplies the resolved Drive ID for Drive attachments. Do not
-  // consult a Drive ACL for a selected file that is no longer on the event.
   return reconcileGuestAccess(
     api,
     target,
@@ -424,7 +405,6 @@ async function reconcileGuestAccess(
   })
   let reconnect = result.reconnect
   if (!canGrant && (!confirmed.size || !guests.length)) {
-    // With no ACLs to request, still surface missing Drive consent.
     try {
       await untilGoogleAbort(signal, validateDrive)
     } catch (error) {
@@ -433,8 +413,6 @@ async function reconcileGuestAccess(
   }
   let guestsChecked: string[] | undefined
   try {
-    // Calendar, not Drive, determines what's attached and who's still a guest.
-    // Report the latest complete list, not the guests we attempted to share with.
     await refresh()
     const latest = guestList(current)
     if ('guests' in latest) guestsChecked = latest.guests

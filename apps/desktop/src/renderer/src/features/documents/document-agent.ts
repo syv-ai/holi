@@ -1,29 +1,3 @@
-/**
- * A document's agent runs, each with no terminal of its own in the page and
- * permission to touch only the files the run is about. The runs live in
- * `state/document-runs.ts`, keyed by path, so a run outlives its tab being
- * switched away; this follows the one on the document in front.
- *
- * Three kinds. **write**: the person pressed Space on an empty line and asked
- * for something; a marker line in the file says where. **rewrite**: a quick
- * command, or the person's own instruction, on a selection. These two run on
- * this machine's agent: Claude Code on Sonnet 5.5 (`agent.launch`),
- * pre-approved only the named file tools; Pi (`agent.launch`) with the
- * user's normal permissions, so the file instruction is not a boundary; Codex
- * as a job (`agent.job`) fenced to the document, which is copied into its
- * scratch folder and back. They edit the document, so it is locked while
- * they run. **vault-app**: Create
- * vault app (`startVaultAppAtom`), a vault app made from the document beside
- * it, which leaves the document alone, as a session the person can open,
- * watch and add to.
- *
- * A run's state is read off the agent's session rows: working, waiting on
- * the person (a permission prompt it was not pre-allowed), or done once the
- * session goes idle after working, ends, or says its outcome. A vault app is
- * done once its `app.yaml` is in the vault, whatever its session does next;
- * its session idle without it is waiting on the person, and one that ended
- * without it failed.
- */
 import { type AgentProviderId, type VaultSnapshot } from '@holi/shared'
 import { atom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useCallback, useEffect, useRef } from 'react'
@@ -50,8 +24,6 @@ import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 
 import { AGENT_MARKER } from './markdown'
 
-/** How long a vault app's run waits, after its session ended, for its
- *  `app.yaml` to show in the vault: a rescan behind the write. */
 const APP_SETTLE_MS = 10_000
 
 const SYSTEM = [
@@ -61,7 +33,6 @@ const SYSTEM = [
   'Touch only the files named in the request.',
 ].join(' ')
 
-/** Whether the app's finished marker is in the vault. */
 const appFinished = (snapshot: VaultSnapshot, app: string): boolean =>
   snapshot.files.some((f) => f.path === `${app}/app.yaml`)
 
@@ -102,8 +73,6 @@ function promptFor(
   }
 }
 
-/** Take the marker line out of the file, for a run that ended without doing
- *  so itself. */
 async function clearMarker(remote: string, path: string): Promise<void> {
   const text = await trpc.notes.read.query({ remote, path }).catch(() => null)
   if (text === null || !text.includes(AGENT_MARKER)) return
@@ -114,11 +83,6 @@ async function clearMarker(remote: string, path: string): Promise<void> {
   await trpc.notes.write.mutate({ remote, path, text: cleaned })
 }
 
-/**
- * The run on `path`, kept in step with its session, and the ways to start
- * and stop one. `start` expects the document already saved: for a write, with
- * the marker in place.
- */
 export function useDocumentAgent(path: string, focused = true) {
   const remote = useAtomValue(activeRemoteAtom)
   const loadSettings = useSetAtom(loadVaultSettingsAtom)
@@ -135,15 +99,10 @@ export function useDocumentAgent(path: string, focused = true) {
 
   const update = (patch: Partial<AgentRun>) => store.set(patchRunAtom, { path, patch })
 
-  // Follow the session: working, waiting on the person, then done. A vault
-  // app's session going idle or ending is not the app being done: that
-  // waits on the app, and idle until then is waiting on the person.
   useEffect(() => {
     if (!run || run.sessionId === null) return
     const app = run.kind === 'vault-app'
     const row = sessions.find((session) => session.id === run.sessionId)
-    // A ready app can still have an open fenced session. Keep following its
-    // result even after the pill is hidden and the app has been opened.
     if (app && run.status === 'done') {
       if (row?.outcome === 'failed') {
         update({
@@ -165,7 +124,6 @@ export function useDocumentAgent(path: string, focused = true) {
       }
       return
     }
-    // What its copy back left out, kept for the words if the app never comes.
     if (row.message !== undefined && row.message !== run.message) update({ message: row.message })
     if (row.outcome === 'failed') {
       const status = app && !row.closed ? 'needs-you' : 'failed'
@@ -184,12 +142,9 @@ export function useDocumentAgent(path: string, focused = true) {
       if (!app) ended()
       else if (run.status !== 'needs-you') update({ status: 'needs-you' })
     }
-    // `update` writes the same atom this reads; the run and rows are the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run, sessions])
 
-  // A vault app is done once its `app.yaml` is in the vault, and failed when
-  // its session ended and it never comes.
   const finished = run?.appPath !== undefined && appFinished(snapshot, run.appPath)
   const copyRow = sessions.find((row) => row.id === run?.sessionId)
   const copying = copyRow?.copying === true
@@ -212,12 +167,9 @@ export function useDocumentAgent(path: string, focused = true) {
       APP_SETTLE_MS,
     )
     return () => window.clearTimeout(timer)
-    // `update` writes the same atom this reads; the run and the app are the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run, finished, copying, copyFailed])
 
-  // Once a run's document is left, its completion must never navigate over
-  // whatever is in front, even if the person later returns to this view.
   useEffect(() => {
     if (focused) return
     setRuns((all) => {
@@ -241,7 +193,6 @@ export function useDocumentAgent(path: string, focused = true) {
     [path, setRuns, store, remote],
   )
 
-  // A write that ended without removing its marker leaves no trace of it.
   useEffect(() => {
     if (!run || isRunLive(run) || run.kind !== 'write' || remote === null) return
     void clearMarker(remote, path)
@@ -309,8 +260,6 @@ export function useDocumentAgent(path: string, focused = true) {
       launchRunAtom,
       provider === 'codex'
         ? {
-            // A job fenced to the document: it reads and writes that file
-            // alone, in a scratch folder, and only that file comes back.
             remote,
             path,
             capabilityName: 'agent.job',
@@ -338,8 +287,6 @@ export function useDocumentAgent(path: string, focused = true) {
     return store.get(documentRunsAtom)[path]?.status !== 'failed'
   }
 
-  // Stopped wins over anything the session says after: a run no longer live
-  // is not followed.
   const stop = async () => {
     if (!run || remote === null) return
     update({ status: 'stopped' })
@@ -368,7 +315,6 @@ export function useDocumentAgent(path: string, focused = true) {
     dismiss,
     markOpened,
     available: service !== null,
-    /** Create vault app can run on this note now. */
     appable: offer(path),
   }
 }

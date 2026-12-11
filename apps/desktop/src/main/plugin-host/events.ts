@@ -1,17 +1,3 @@
-/**
- * Plugin events (docs/architecture.md, Plugins): one channel per plugin,
- * `plugin:<id>`, carrying `{remote, name, payload}` both ways.
- *
- * Main to renderer is `emit`; renderer to main is `on`. Both keep their
- * order, because a terminal's bytes and keystrokes are events, and both are
- * gated: an event about a vault that does not run the plugin never leaves
- * main, and a message about a vault that is not the displayed one is dropped.
- *
- * No `electron` import: the composition root supplies the window and
- * `ipcMain` as closures, so this loads under plain Node in the tests.
- */
-
-/** An event's name: lowercase letters, digits and dashes. */
 const EVENT_NAME = /^[a-z][a-z0-9-]*$/
 
 export interface PluginEvent {
@@ -21,11 +7,8 @@ export interface PluginEvent {
 }
 
 export interface PluginEventsDeps {
-  /** Send to the window, if there is one. */
   send(channel: string, event: PluginEvent): void
-  /** Hear what the renderer sends on `channel`. Returns the undo. */
   listen(channel: string, handler: (message: unknown) => void): () => void
-  /** The displayed vault's remote, or null with none displayed. */
   liveRemote(): string | null
 }
 
@@ -36,9 +19,7 @@ export interface PluginEvents {
     handler: (remote: string, payload: unknown) => void,
     deliveryGuard?: (remote: string, payload: unknown) => () => boolean,
   ): () => void
-  /** Cancel queued delivery without letting an old gate block fresh work. */
   cancelPending(): void
-  /** Finish current outbound delivery before releasing its activation. */
   drain(): Promise<void>
 }
 
@@ -57,7 +38,6 @@ function isEvent(message: unknown): message is PluginEvent {
   return typeof m['remote'] === 'string' && typeof m['name'] === 'string'
 }
 
-/** A rejected gate is logged without breaking subsequent delivery. */
 function queue(label: string): EventQueue {
   let tail: Promise<void> = Promise.resolve()
   return {
@@ -68,12 +48,6 @@ function queue(label: string): EventQueue {
   }
 }
 
-/**
- * One activation's events, ordered separately for each remote. `runs` is
- * checked on every delivery, including disposal output. Cancellation starts
- * fresh queues: an abandoned gate cannot hold up a disposer or replacement.
- * Core code that is not a plugin yet passes no enablement gate.
- */
 export function pluginEvents(
   deps: PluginEventsDeps,
   id: string,

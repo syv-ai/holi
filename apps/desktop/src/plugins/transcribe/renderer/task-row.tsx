@@ -1,9 +1,3 @@
-/**
- * One task as one row: a feature to build or a to-do, its title, and where it
- * stands (not sent yet, or its run's state). A click opens it in the task
- * panel (`task-panel.tsx`), where its words are editable and it is sent; a
- * sent one opens its session from the row too.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Hammer, ListTodo, SquareArrowOutUpRight } from 'lucide-react'
 import { showAgentSessionAtom } from '@/plugin-api'
@@ -14,7 +8,6 @@ import type { CardKind, MeetingState, Card } from '../shared/meeting'
 import { RunState, useRun } from './run-state'
 import { openTaskAtom } from './state'
 
-/** What kind a task or suggestion is, as an icon named for it. */
 export function KindIcon({ kind }: { kind: CardKind }): React.JSX.Element {
   return kind === 'feature' ? (
     <Hammer aria-label="Feature" className="icon-sm shrink-0 text-muted-foreground" />
@@ -23,7 +16,6 @@ export function KindIcon({ kind }: { kind: CardKind }): React.JSX.Element {
   )
 }
 
-/** Open session, for a sent card. */
 export function OpenSession({ card }: { card: Card }): React.JSX.Element | null {
   const show = useSetAtom(showAgentSessionAtom)
   const { sent, run } = useRun(card)

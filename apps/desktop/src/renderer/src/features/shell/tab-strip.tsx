@@ -90,12 +90,8 @@ import { TAB_MIME, stripDropZone, tabDragAtom, useTabDragSource } from './use-ta
 export type HeaderTab = {
   id: string
   title: string
-  /** A view's own glyph (Settings' cog); a page when absent. */
   icon?: IconGlyph
-  /** Drawn in place of the glyph: a session's Claude mark or Holi face. */
   mark?: ReactNode
-  /** A session's state, or a document's Updated: a badge on a tab, a dot
-   *  on a split member's mark. */
   status?: 'working' | 'needs-you' | 'done' | 'updated'
 }
 
@@ -110,21 +106,11 @@ function spoken(tab: HeaderTab): string {
   return tab.status === undefined ? tab.title : `${tab.title}, ${STATUS_WORDS[tab.status]}`
 }
 
-/**
- * The one tab strip (docs/features/tabs-panes.md), in the title band always,
- * after Arc's: every entry, a split view among them as one pill holding its
- * members' marks and titles side by side. Clicking the pill selects the
- * split; clicking a member in it selects the split focused on that member.
- * Entries drag along the strip to reorder and onto the content to split
- * (`split-view.tsx`), and a split member's header drags here to leave its
- * split. On the phone's one column nothing drags.
- */
 export function TabStrip({
   onNewTab,
   onCloseRequest,
   draggable = true,
 }: {
-  /** +, as the shell opens a New tab (or the Agents home). */
   onNewTab: () => void
   onCloseRequest: (request: EntryCloseRequest) => void
   draggable?: boolean
@@ -174,20 +160,13 @@ export function TabStrip({
     const geometry = stripGeometry.current
     if (geometry === null) return
     if (geometry.workspace === ws && geometry.vaultRevision === vaultRevision) {
-      // Layout, not pointer movement, may clamp the viewport. Restore its
-      // intended offset when room returns, and start the next scroll delta
-      // from the post-projection position rather than counting that clamp.
       geometry.list.scrollLeft = geometry.intendedScrollLeft
       geometry.lastScrollLeft = geometry.list.scrollLeft
     }
     if (displayed === null) stripGeometry.current = null
   }, [displayed, ws, vaultRevision, drag])
-  /** The member of a split's pill that was right-clicked, whose own
-   *  actions its menu offers: a member has no header of its own. */
   const [menuMember, setMenuMember] = useState<string | null>(null)
   const [shortcutModifierHeld, setShortcutModifierHeld] = useState(false)
-  /** Radix also changes the controlled value on pointer press and focus.
-   *  Only keyboard interaction may select before the click handler. */
   const keyboardNavigation = useRef(false)
   useEffect(() => {
     const modifierHeld = (event: KeyboardEvent) => (isMac() ? event.metaKey : event.ctrlKey)
@@ -218,8 +197,6 @@ export function TabStrip({
       window.removeEventListener('blur', clearKeyboardNavigation)
     }
   }, [])
-  /** A member's part of the pill drags that member alone (out to the
-   *  strip, onto another view), not the whole split. */
   const memberDrag = (key: string) => {
     const source = dragSource(key)
     return {
@@ -253,8 +230,6 @@ export function TabStrip({
   }
   const split = activeSplit(ws)
   const count = ws.entries.length
-  /** Whether the strip holds more tabs than it shows, which is when it says
-   *  how many there are. */
   const listRef = useRef<HTMLDivElement>(null)
   const [overflowing, setOverflowing] = useState(false)
   useEffect(() => {
@@ -278,17 +253,12 @@ export function TabStrip({
   useEffect(() => {
     const list = listRef.current
     if (list === null) return
-    // The list and each entry: a window resize, or an entry turning into a
-    // wider split. A newly observed element reports at once, so the first
-    // measure needs no call of its own.
     const observer = new ResizeObserver(() => setOverflowing(list.scrollWidth > list.clientWidth))
     observer.observe(list)
     for (const child of list.children) observer.observe(child)
     return () => observer.disconnect()
   }, [ws.entries])
 
-  /** The rendered gesture may outlive its workspace or drag ownership until
-   *  React commits. Read the store at event time before allowing its operation. */
   function gestureContextCurrent(): boolean {
     return (
       store.get(activeRemoteAtom) === remote &&
@@ -298,8 +268,6 @@ export function TabStrip({
     )
   }
 
-  /** Capture the resting slots before presentation moves them. Scrolling
-   *  translates these same zones; hover never measures a displaced entry. */
   function stripDrop(event: DragEvent<HTMLElement>): typeof preview {
     if (!draggable || !event.dataTransfer.types.includes(TAB_MIME)) return null
     if (!gestureContextCurrent() || drag === null || drag.vault !== remote) return null
@@ -344,8 +312,6 @@ export function TabStrip({
     return next === ws ? null : { target: null, index, next, drag, workspace: ws }
   }
 
-  /** Keep every original DOM subtree in place while projecting the result.
-   *  A detached member can collapse its original group to one remaining view. */
   const projection = ws.entries.map((entry) => {
     if (displayed === null) return { entry, order: undefined }
     const id = entryId(entry)
@@ -371,8 +337,6 @@ export function TabStrip({
     displayed?.next.entries.filter((entry) => !projection.some((item) => item.entry === entry)) ??
     []
 
-  /** An entry as the tab switcher lists it: a tab's mark and title, a
-   *  split's members side by side, as in the strip. */
   function switcherRow(id: string): SwitcherRow {
     const entry = ws.entries.find((candidate) => entryId(candidate) === id)
     if (isSplit(entry)) {
@@ -401,8 +365,7 @@ export function TabStrip({
       onSelect={(id) => act((w) => selectEntry(w, id))}
       row={switcherRow}
     >
-      {/* A row, not a landmark: the title band holds it on desktop, the mobile
-        column's header on phones. */}
+      {}
       <div
         data-slot="site-header"
         className="group/strip flex h-full min-w-0 flex-1 items-center gap-2 px-2"
@@ -426,8 +389,6 @@ export function TabStrip({
               onPointerDownCapture={() => {
                 keyboardNavigation.current = false
               }}
-              // No bar: the app's would take 10px of the strip's height. It
-              // still scrolls, and the tab count says when it holds more.
               className="no-scrollbar min-w-0 flex-1 justify-start group-data-horizontal/tabs:h-9"
               onDragOver={(event) => {
                 const next = stripDrop(event)
@@ -439,8 +400,6 @@ export function TabStrip({
               onDragLeave={(event) => {
                 const to = event.relatedTarget
                 if (to instanceof Node && event.currentTarget.contains(to)) return
-                // Preview layout can move a child out from under the pointer;
-                // its dragleave is not a departure from the strip itself.
                 const rect = event.currentTarget.getBoundingClientRect()
                 if (
                   rect.width > 0 &&
@@ -480,8 +439,6 @@ export function TabStrip({
                 const previewMembers =
                   changed && isSplit(presented) ? presented.views.map(look) : null
                 const previewTab = changed && typeof presented === 'string' ? look(presented) : null
-                // A session from the menu: the right-clicked member of a
-                // split, else every file the entry shows.
                 const menuFiles = (
                   isSplit(entry)
                     ? menuMember !== null && entry.views.includes(menuMember)
@@ -495,8 +452,7 @@ export function TabStrip({
                 return (
                   <ContextMenu key={id} onOpenChange={captureMenu}>
                     <ContextMenuTrigger asChild>
-                      {/* The close button is the trigger's sibling: a button
-                        cannot hold another button. */}
+                      {}
                       <TabsEntry
                         size={
                           sticky
@@ -541,8 +497,6 @@ export function TabStrip({
                                 const wholeGroup = ws.entries.some(
                                   (candidate) => isSplit(candidate) && candidate.id === id,
                                 )
-                                // A primary-modifier click opens the clicked view
-                                // beside the active one rather than selecting it.
                                 if (event.altKey) openingBeside()
                                 if (
                                   !event.shiftKey &&
@@ -565,7 +519,7 @@ export function TabStrip({
                               }}
                               variant={sticky ? 'sticky' : 'tab'}
                             >
-                              {/* Transparent, not invisible: Chromium must keep the same native drag target. */}
+                              {}
                               <span className="relative flex min-w-0 flex-1 items-center gap-2">
                                 {shortcutModifierHeld && shortcutNumber !== null ? (
                                   <Kbd aria-hidden="true" variant="tab-shortcut">
@@ -632,8 +586,7 @@ export function TabStrip({
                             {sticky ? ', sticky' : ''}
                           </TooltipContent>
                         </Tooltip>
-                        {/* Shown on hover and keyboard focus, and always on the tab
-                          in front unless its status badge holds the place. */}
+                        {}
                         {!sticky ? (
                           <span
                             className={cn(
@@ -781,9 +734,6 @@ export function TabStrip({
   )
 }
 
-/** A split's pill inside: each member's mark and title, side by side and
- *  truncating evenly, a hairline between them. With the split active, the
- *  focused member's title has the full weight. */
 function SplitMembers({
   members,
   focused,
@@ -819,7 +769,6 @@ function SplitMembers({
   )
 }
 
-/** A strip entry's right-click menu. */
 function EntryMenu({
   view,
   split,
@@ -840,10 +789,8 @@ function EntryMenu({
   sessionCount,
   onStartSession,
 }: {
-  /** The view the menu is about: the tab, or the right-clicked member. */
   view: string
   split: ShellSplit | null
-  /** The right-clicked member of a split's pill, if any. */
   member: HeaderTab | null
   sticky: boolean
   onSticky: () => void
@@ -858,7 +805,6 @@ function EntryMenu({
   onCloseOthers: () => void
   onCloseRight: () => void
   onReopen: () => void
-  /** How many files Start session takes as its context; 0 hides it. */
   sessionCount: number
   onStartSession: () => void
 }) {
@@ -918,9 +864,6 @@ function EntryMenu({
   )
 }
 
-/** A tab's state, at its end: what a session is doing, or that a document
- *  changed while another tab was in front. Said in the tab's own label, so
- *  hidden from the reader here. */
 const TAB_STATUS = {
   working: { variant: 'info', label: 'Working' },
   'needs-you': { variant: 'warning', label: 'Needs you' },
@@ -948,8 +891,6 @@ function TabStatus({ status }: { status: NonNullable<HeaderTab['status']> }) {
   )
 }
 
-/** A tab's mark, with its state as a dot on its corner where there is no
- *  room for its badge (`dot`: a split's members, a dragged view's label). */
 export function TabMark({ tab, dot = true }: { tab: HeaderTab; dot?: boolean }) {
   const Glyph = tab.icon ?? FileTextIcon
   return (

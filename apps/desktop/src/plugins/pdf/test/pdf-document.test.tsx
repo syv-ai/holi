@@ -1,9 +1,3 @@
-/**
- * `PdfDocument` with embedpdf replaced by a fake that behaves the way the real
- * viewer does at the seams this component relies on: it renders whatever `src`
- * it was given, hands `onReady` a registry, and binds a keydown listener on
- * `document` from an effect. What a PDF looks like is the library's business.
- */
 import { Provider, createStore } from 'jotai'
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { emptyVaultSnapshot } from '@holi/shared'
@@ -23,14 +17,12 @@ const BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46])
 const seam = vi.hoisted(() => ({
   read: vi.fn(),
   write: vi.fn(),
-  /** Shortcuts the fake viewer's `document` listener saw. */
   seen: [] as string[],
   keyboardExecutions: [] as { owner: string; id: string }[],
   disabledCommands: {} as Record<string, string[]>,
   annotationCb: null as (() => void) | null,
   setTheme: vi.fn(),
   saveAsCopy: vi.fn(),
-  /** The zoom plugin's listener, and what was asked of it. */
   zoomCb: null as
     ((e: { documentId: string; level: string | number; newZoom: number }) => void) | null,
   requestZoom: vi.fn(),
@@ -51,18 +43,13 @@ const seam = vi.hoisted(() => ({
     stamp?: { manifests?: unknown }
     icons?: Record<string, unknown>
   } | null,
-  /** The viewer's shadow root, as the real container has one. */
   shadow: null as ShadowRoot | null,
-  /** What the viewer's store holds, for a read at send time. */
   store: {} as unknown,
-  /** The agent seam: an ask handed to the agent service. */
   send: vi.fn(),
 }))
 
 vi.mock('@/state/agent-service', async (original) => {
   const { atom } = await import('jotai')
-  // One service for the whole file: a new one per render would read as the
-  // agent coming and going.
   const service = {
     name: 'Claude',
     sessions: atom([]),
@@ -82,7 +69,6 @@ vi.mock('@/lib/trpc', () => ({
       read: { query: (input: unknown) => seam.read(input) },
       write: { mutate: (input: unknown) => seam.write(input) },
     },
-    // PDF's capabilities, through the UI door.
     cap: {
       run: {
         mutate: ({ name, paramsJson }: { name: string; paramsJson?: string }) =>
@@ -166,8 +152,6 @@ vi.mock('@embedpdf/react-pdf-viewer', () => {
     commands: {
       getCommandByShortcut: (s: string) =>
         s === 'h' || s === 'f+meta' || s === 'meta+p' || s === 'meta+z' ? { id: s } : null,
-      // ⌘P is print, which Holi disables by category; a disabled command must
-      // not be claimed, or the palette never opens while a PDF is on screen.
       resolve: (id: string, owner?: string) => ({
         disabled: id === 'meta+p' || seam.disabledCommands[owner ?? '']?.includes(id) === true,
         visible: true,
@@ -199,7 +183,6 @@ vi.mock('@embedpdf/react-pdf-viewer', () => {
       return { provides: () => plugin }
     },
     getStore: () => ({ getState: () => seam.store }),
-    // No glyphs: the ask falls back to what the store has.
     getEngine: () => null,
   })
   const PDFViewer = forwardRef(function FakeViewer(
@@ -224,21 +207,13 @@ vi.mock('@embedpdf/react-pdf-viewer', () => {
     },
     ref,
   ) {
-    // The real container is a custom element with an open shadow root, which
-    // is where the viewer's UI and its page images live.
     const [container] = useState(() => {
       const el = document.createElement('embedpdf-container')
       seam.shadow = el.attachShadow({ mode: 'open' })
       return Object.assign(el, { setTheme: seam.setTheme })
     })
     useImperativeHandle(ref, () => ({ container, registry: null }))
-    // Appended into its own div, as the real wrapper does.
     const divRef = useRef<HTMLDivElement>(null)
-    // The test id appears only once the mount effect below has run. A test
-    // finds the viewer by it and then drives `onInit`'s listeners and
-    // `onReady`'s callbacks, and the DOM commit that shows the div comes
-    // before React runs passive effects in a later task: under load the
-    // test could otherwise act on a viewer with nothing wired yet.
     const [mounted, setMounted] = useState(false)
     useEffect(() => {
       const registry = registryFor(config.src)
@@ -275,7 +250,6 @@ vi.mock('@embedpdf/react-pdf-viewer', () => {
       onReady?.(registry)
       setMounted(true)
       return () => document.removeEventListener('keydown', listener)
-      // Mounted once per src, like the real wrapper.
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
     return (
@@ -291,7 +265,6 @@ vi.mock('@embedpdf/react-pdf-viewer', () => {
     PDFViewer,
     ZoomMode: { FitWidth: 'fit-width' },
     SignatureMode: { SignatureOnly: 'signature-only' },
-    // The library's own (de)serializers, tagged so the test can see they ran.
     serializeEntries: (entries: unknown[]) => entries.map((e) => ({ serialized: e })),
     deserializeEntries: (entries: unknown[]) => entries.map((e) => ({ deserialized: e })),
   }
@@ -331,7 +304,6 @@ beforeEach(() => {
   seam.store = {}
   seam.send.mockReset().mockResolvedValue({ ok: true })
   urlCounter = 0
-  // jsdom has no object URLs.
   URL.createObjectURL = vi.fn(() => `blob:holi/${++urlCounter}`)
   URL.revokeObjectURL = vi.fn()
   store = createStore()
@@ -420,12 +392,9 @@ test("covers the viewer's white page placeholder from inside its shadow root", a
 test('stays invisible through its own loading states and arrives with the first page', async () => {
   mount()
   const viewer = await screen.findByTestId('pdf')
-  // Engine and plugin spinners, then a toolbar, then pages: none of it shows.
   expect(viewer).toHaveClass('opacity-0')
   expect(viewer).not.toHaveClass('motion-in-fade')
 
-  // Page images live in the shadow root; `load` does not bubble, so this is
-  // exactly what a capture listener on that root has to catch.
   const page = document.createElement('img')
   seam.shadow!.append(page)
   act(() => {
@@ -438,8 +407,6 @@ test('stays invisible through its own loading states and arrives with the first 
 test('arrives anyway when no page ever paints, so an error is never invisible', async () => {
   mount({ revealAfterMs: 10 })
   const viewer = await screen.findByTestId('pdf')
-  // Not asserted hidden first: the fallback may fire before `findBy` returns,
-  // and the test above already holds it hidden until a page paints.
   await waitFor(() => expect(viewer).toHaveClass('motion-in-fade'))
 })
 
@@ -448,15 +415,12 @@ test('opens at fit-width, held to 150% where that would overshoot, once', async 
   await screen.findByTestId('pdf')
   expect(seam.config?.zoom?.defaultZoomLevel).toBe('fit-width')
 
-  // A narrow pane: fit-width is under 150% and stands.
   act(() => seam.zoomCb!({ documentId: 'narrow', level: 'fit-width', newZoom: 0.75 }))
   expect(seam.requestZoom).not.toHaveBeenCalled()
 
-  // A wide pane: fit-width would be 237%, so the opening is 150%.
   act(() => seam.zoomCb!({ documentId: 'wide', level: 'fit-width', newZoom: 2.37 }))
   expect(seam.requestZoom).toHaveBeenCalledWith('wide', 1.5)
 
-  // Fit Width chosen later from the menu means fit width.
   seam.requestZoom.mockClear()
   act(() => seam.zoomCb!({ documentId: 'wide', level: 'fit-width', newZoom: 2.37 }))
   act(() => seam.zoomCb!({ documentId: 'narrow', level: 'fit-width', newZoom: 2.37 }))
@@ -478,8 +442,6 @@ test("fetches no font: its UI is Holi's and the signature faces are bundled", as
 test('fetches no stamp library from the CDN', async () => {
   mount()
   await screen.findByTestId('pdf')
-  // Rubber stamps are disabled, but without this the stamp plugin fetches its
-  // default manifest and stamps from jsDelivr on every open.
   expect(seam.config?.stamp?.manifests).toEqual([])
 })
 
@@ -491,14 +453,12 @@ test('loads the signature faces when the signature panel opens', async () => {
   act(() => seam.sidebarCb!({ sidebarId: 'signature-panel' }))
   await waitFor(() => expect(load).toHaveBeenCalledTimes(4))
   expect(load).toHaveBeenCalledWith('16px "Dancing Script"')
-  // jsdom has no FontFaceSet; do not leave the fake behind for other tests.
   delete (document as { fonts?: unknown }).fonts
 })
 
 test('the signature panel says what placing a signature shares, while it is open', async () => {
   mount()
   await screen.findByTestId('pdf')
-  // The panel as the viewer renders it: a column inside the tagged sidebar.
   const panel = document.createElement('div')
   panel.dataset.sidebarId = 'signature-panel'
   panel.innerHTML = '<div class="min-h-0"><div class="flex-col"><button>Create</button></div></div>'
@@ -529,21 +489,17 @@ test('puts Signatures on the top bar', async () => {
     'make-read-only-button',
     'make-editable-button',
     'search-button',
-    // After the comments button, which this trimmed toolbar does not have.
     'ask-agent-thread-button',
     'ask-agent-pdf-button',
   ])
-  // The commands those buttons name exist before the toolbar asks for them.
   expect(seam.registerCommand.mock.invocationCallOrder[0]).toBeLessThan(
     seam.mergeSchema.mock.invocationCallOrder[0]!,
   )
   expect(seam.config?.icons).toHaveProperty('holi-lock')
-  // The same merge widens the comments panel.
   expect(seam.mergeSchema.mock.calls[0]![0]).toHaveProperty(
     'sidebars.comment-panel.width',
     `${DRAWER_WIDTH.default}px`,
   )
-  // The comment tool moved to the top bar, so the Annotate bar drops it.
   const annotate = partial.toolbars['annotation-toolbar']!.items.find(
     (i) => i.id === 'annotation-tools',
   )!
@@ -563,7 +519,6 @@ test("Add comment on the top bar is the viewer's comment tool, under its own nam
   const add = (seam.registerCommand.mock.calls.map((c) => c[0]) as Cmd[]).find(
     (c) => c.id === 'holi:add-comment',
   )!
-  // Not "Comment": that is the comments panel's button, right beside it.
   expect(add.label).toBe('Add comment')
   expect(add.icon).toBe('message')
   add.action({ state: {}, documentId: 'doc' })
@@ -598,7 +553,6 @@ test('makes every mark read-only, then editable again, from the top bar', async 
   const makeReadOnly = cmd('holi:make-marks-read-only')
   const makeEditable = cmd('holi:make-marks-editable')
 
-  // A highlight and a signature, plus a link that belongs to the document.
   const open = ctx([
     { id: 'h', pageIndex: 0, type: 9, flags: ['print'] },
     { id: 's', pageIndex: 8, type: 13, flags: ['print'] },
@@ -623,15 +577,12 @@ test('makes every mark read-only, then editable again, from the top bar', async 
   makeEditable.action(locked)
   expect(seam.updateAnnotation.mock.calls).toEqual([[0, 'h', { flags: ['print'] }]])
 
-  // Nothing to protect: the button shows, and does nothing.
   expect(makeReadOnly.disabled!(ctx([{ id: 'l', pageIndex: 0, type: 2, flags: [] }]))).toBe(true)
 })
 
 test('asks for a signature alone, never initials as well', async () => {
   mount()
   await screen.findByTestId('pdf')
-  // In signature-and-initials mode Save stays disabled until both are filled,
-  // with nothing saying so.
   expect(seam.config?.signature?.mode).toBe('signature-only')
 })
 
@@ -641,7 +592,6 @@ test('loads the saved signatures, then saves every change to them', async () => 
   await screen.findByTestId('pdf')
   await waitFor(() => expect(seam.loadEntries).toHaveBeenCalledTimes(1))
   expect(seam.loadEntries).toHaveBeenCalledWith([{ deserialized: { id: 's1' } }])
-  // Loading is not a change to save back.
   expect(seam.saveSignatures).not.toHaveBeenCalled()
 
   await waitFor(() => expect(seam.entriesCb).not.toBeNull())
@@ -697,7 +647,6 @@ test('an in-flight save survives hiding and its own mtime suppresses a reload', 
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(seam.read).toHaveBeenCalledTimes(1)
 
-  // A subsequent foreign mtime is not swallowed once the save has settled.
   act(() => store.set(snapshotAtom, snapshotWith('T3')))
   await waitFor(() => expect(seam.read).toHaveBeenCalledTimes(2))
 })
@@ -713,10 +662,7 @@ test('an annotation-save failure is caught without closing the viewer', async ()
   await waitFor(() =>
     expect(log).toHaveBeenCalledWith(`[pdf] could not save marks into ${PATH}:`, error),
   )
-  // The failure is contained by PDF's save path; it is not a buffer flush that
-  // can reject the shell's destructive-close guard.
   expect(screen.getByTestId('pdf')).toBeInTheDocument()
-  // A caught failure does not block closing, and the viewer still releases its URL.
   const url = screen.getByTestId('pdf').getAttribute('data-pdf-src')!
   mounted.unmount()
   expect(URL.revokeObjectURL).toHaveBeenCalledWith(url)
@@ -728,13 +674,11 @@ test('its own write is not a reason to reload; a foreign change is', async () =>
   act(() => seam.annotationCb!())
   await waitFor(() => expect(seam.write).toHaveBeenCalledTimes(1))
 
-  // The snapshot tick our write causes carries the mtime the write returned.
   act(() => store.set(snapshotAtom, snapshotWith('T2')))
   await new Promise((r) => setTimeout(r, 0))
   expect(seam.read).toHaveBeenCalledTimes(1)
   expect(screen.getByTestId('pdf')).toHaveAttribute('data-pdf-src', 'blob:holi/1')
 
-  // A pull or a re-export: different mtime, fetch again, fresh viewer.
   act(() => store.set(snapshotAtom, snapshotWith('T3')))
   await waitFor(() => expect(seam.read).toHaveBeenCalledTimes(2))
   await waitFor(() =>
@@ -756,11 +700,9 @@ test('a recognized keyboard shortcut is executed by the displayed PDF exactly on
   expect(seam.keyboardExecutions).toEqual([{ owner: 'blob:holi/1', id: 'h' }])
   expect(seam.seen).not.toContain('h')
 
-  // From the body (the file tree, say): stopped before the viewer's listener.
   fireEvent.keyDown(document.body, { key: 'h' })
   expect(seam.seen).not.toContain('h')
 
-  // A key the viewer does not bind is never touched.
   fireEvent.keyDown(document.body, { key: 'j', metaKey: true })
   expect(seam.seen).toContain('j+meta')
 })
@@ -768,7 +710,6 @@ test('a recognized keyboard shortcut is executed by the displayed PDF exactly on
 test('opening a PDF focuses it, so ⌘F reaches its search, like a note focuses its editor', async () => {
   mount()
   const host = (await screen.findByTestId('pdf')).parentElement!
-  // Focusable, so a click on a page (not itself focusable) lands here too.
   expect(host).toHaveAttribute('tabindex', '-1')
   await waitFor(() => expect(document.activeElement).toBe(host))
 
@@ -836,11 +777,6 @@ test('two displayed PDFs keep each other’s keyboard shortcuts; hiding one sile
   expect(seam.seen).not.toContain('h')
 })
 
-/**
- * A comment row as the viewer renders one: a one-line field whose value is
- * component state fed by its `input` event, and a send button that is
- * disabled while that state is blank and clears it on send.
- */
 function commentRow() {
   const panel = document.createElement('div')
   panel.dataset.sidebarId = 'comment-panel'
@@ -879,9 +815,6 @@ test('a comment is written in a field that wraps, and sent through the viewer', 
   })
   expect(field.placeholder).toBe('Add comment...')
 
-  // Every keystroke reaches the viewer's own field, so its send button and
-  // its idea of the text stay right. Its field is one line, so a line break
-  // is a space: the comment would lose it anyway.
   fireEvent.change(field, { target: { value: 'one\ntwo' } })
   expect(input.value).toBe('one two')
   expect(field.value).toBe('one two')
@@ -892,7 +825,6 @@ test('a comment is written in a field that wraps, and sent through the viewer', 
   expect(sent).toEqual(['one two'])
   await waitFor(() => expect(field.value).toBe(''))
 
-  // Blank, the viewer's button is disabled and Enter sends nothing.
   fireEvent.keyDown(field, { key: 'Enter' })
   expect(sent).toEqual(['one two'])
 })
@@ -903,12 +835,10 @@ test("focus the viewer gives its comment field goes to Holi's", async () => {
   const { panel, row, input } = commentRow()
   seam.shadow!.append(panel)
   await waitFor(() => expect(row.querySelector('textarea')).not.toBeNull())
-  // Selecting a comment focuses the field under it.
   act(() => input.focus())
   expect(seam.shadow!.activeElement).toBe(row.querySelector('textarea'))
 })
 
-/** A docked sidebar as the viewer renders one on a wide pane. */
 function dockedPanel(id: string, text: string) {
   const panel = document.createElement('div')
   panel.dataset.sidebarId = id
@@ -918,7 +848,6 @@ function dockedPanel(id: string, text: string) {
 }
 
 test('a closing sidebar slides out: a stand-in plays the leave, then goes', async () => {
-  // jsdom runs no animations; the stand-in waits on whatever it is given.
   let finish!: () => void
   const finished = new Promise<void>((resolve) => (finish = resolve))
   Element.prototype.getAnimations = () => [{ finished }] as unknown as Animation[]
@@ -927,7 +856,6 @@ test('a closing sidebar slides out: a stand-in plays the leave, then goes', asyn
     await screen.findByTestId('pdf')
     const panel = dockedPanel('comment-panel', 'Page 9')
     seam.shadow!.append(panel)
-    // The viewer unmounts a closing sidebar in the same render.
     panel.remove()
     const stand = await waitFor(() => {
       const el = seam.shadow!.querySelector('.holi-sidebar-leaving')
@@ -936,7 +864,6 @@ test('a closing sidebar slides out: a stand-in plays the leave, then goes', asyn
     })
     expect(stand.textContent).toBe('Page 9')
     expect(stand.getAttribute('data-sidebar-id')).toBe('comment-panel')
-    // A picture of the panel, not the panel: nothing in it takes input.
     expect(stand.hasAttribute('inert')).toBe(true)
 
     finish()
@@ -966,7 +893,6 @@ test('a sidebar opening where one is still leaving takes its place at once', asy
 test('⌘F puts the caret in the search field, and closing it gives focus back', async () => {
   mount()
   const host = (await screen.findByTestId('pdf')).parentElement!
-  // The panel the viewer renders into its shadow root, tagged by the library.
   const panel = document.createElement('div')
   panel.dataset.sidebarId = 'search-panel'
   const field = document.createElement('input')
@@ -977,9 +903,6 @@ test('⌘F puts the caret in the search field, and closing it gives focus back',
   act(() => seam.sidebarCb!({ sidebarId: 'search-panel' }))
   await waitFor(() => expect(seam.shadow!.activeElement).toBe(field))
 
-  // Closed: the field goes, and focus must not fall to <body>, or the next ⌘F
-  // would be a key from outside the viewer.
-  // Closing reports no sidebar at all.
   panel.remove()
   act(() => seam.sidebarCb!({ sidebarId: '' }))
   await waitFor(() => expect(document.activeElement).toBe(host))
@@ -999,10 +922,8 @@ test('Escape in the search field closes the search, like a find bar', async () =
 
   fireEvent.keyDown(field, { key: 'Escape' })
   expect(seam.execute).toHaveBeenCalledWith('panel:toggle-search')
-  // Consumed: Holi's own Escape handlers do not also act on it.
   expect(holi).not.toHaveBeenCalled()
 
-  // Escape anywhere else in the viewer is not ours to take.
   fireEvent.keyDown(seam.shadow!.host, { key: 'Escape' })
   expect(seam.execute).toHaveBeenCalledTimes(1)
   document.removeEventListener('keydown', holi)
@@ -1011,8 +932,6 @@ test('Escape in the search field closes the search, like a find bar', async () =
 test('a reload after a foreign change does not take focus back', async () => {
   mount()
   const host = (await screen.findByTestId('pdf')).parentElement!
-  // The opening focus is an effect; let it land before moving focus away, or
-  // it can arrive after and look like the reload took focus.
   await waitFor(() => expect(document.activeElement).toBe(host))
   const elsewhere = document.createElement('button')
   document.body.append(elsewhere)
@@ -1095,8 +1014,6 @@ test('a disabled displayed PDF shortcut cannot fall through to another viewer li
   )
   const viewers = await screen.findAllByTestId('pdf')
 
-  // The hidden earlier viewer can undo, but the displayed clean PDF cannot.
-  // The same mismatch can occur between two displayed split members.
   fireEvent.keyDown(viewers[1]!, { key: 'z', metaKey: true })
   expect(seam.keyboardExecutions).toEqual([])
   expect(seam.seen).not.toContain('meta+z')
@@ -1216,27 +1133,19 @@ test('asks the agent about the selected comment, or about the PDF, pasting and n
   expect(thread.label).toBe('Ask agent about this comment')
   expect(pdf.label).toBe('Ask agent about this PDF')
 
-  // Nothing selected: the PDF, comments or not, and never off.
   expect(thread.visible(ctx(stateWith(null)))).toBe(false)
   expect(pdf.visible(ctx(stateWith(null)))).toBe(true)
   expect(pdf.disabled).toBeUndefined()
-  // A comment selected, or a reply in its thread: this comment.
   expect(thread.visible(ctx(stateWith('h')))).toBe(true)
   expect(thread.visible(ctx(stateWith('r')))).toBe(true)
   expect(pdf.visible(ctx(stateWith('h')))).toBe(false)
-  // A link is not a comment.
   expect(thread.visible(ctx(stateWith('l')))).toBe(false)
-  // Replace Text's struck words are grouped under its caret: selecting them
-  // asks about the replacement.
   const replacement = [
     { id: 'c', type: 14, pageIndex: 0, rect: rect(10), contents: '30 days' },
     { id: 's', type: 12, pageIndex: 0, rect: rect(10), inReplyToId: 'c', replyType: 2 },
   ]
   expect(thread.visible(ctx(stateWith('s', replacement)))).toBe(true)
 
-  // The PDF: the instruction, then the file with how many comments it has and
-  // the command that reads them. The comments themselves stay out of an ask
-  // about the document.
   seam.store = stateWith(null)
   act(() => pdf.action(ctx(seam.store)))
   const field = await screen.findByLabelText(/Instructions for the agent/)
@@ -1251,7 +1160,6 @@ test('asks the agent about the selected comment, or about the PDF, pasting and n
     expect(screen.queryByLabelText(/Instructions for the agent/)).not.toBeInTheDocument(),
   )
 
-  // With no comments, just the file.
   seam.store = stateWith(null, [objects[3]!])
   act(() => pdf.action(ctx(seam.store)))
   fireEvent.keyDown(await screen.findByLabelText(/Instructions for the agent/), {
@@ -1264,8 +1172,6 @@ test('asks the agent about the selected comment, or about the PDF, pasting and n
     expect(screen.queryByLabelText(/Instructions for the agent/)).not.toBeInTheDocument(),
   )
 
-  // This comment, with a reply selected: its thread in full, after what was
-  // typed.
   seam.store = stateWith('r')
   act(() => thread.action(ctx(seam.store)))
   const again = await screen.findByLabelText(/Instructions for the agent/)

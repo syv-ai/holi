@@ -51,7 +51,6 @@ async function open(text = markdown, vim = false) {
     }),
     content: text,
     contentType: 'markdown',
-    // jsdom has no caret layout; native checks exercise scrolling and keyboard undo.
     editorProps: { handleScrollToSelection: () => true },
     onUpdate: updates,
   })

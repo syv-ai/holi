@@ -1,10 +1,3 @@
-/**
- * The " copy" naming rule, shared by Duplicate (inside the vault) and the
- * export (outside it). It lives here rather than in the renderer because main
- * needs it too, and the two must agree: a file duplicated in the tree and the
- * same file exported to a folder that already has one should land on the same
- * name.
- */
 import { describe, expect, it } from 'vitest'
 import { freeCopyPath, numberedPath } from '../src/copy-names'
 import { isLocalOnlyPath } from '../src/path-safety'
@@ -29,20 +22,11 @@ describe('freeCopyPath', () => {
     expect(freeCopyPath(taken, 'archive')).toBe('archive copy')
   })
 
-  /**
-   * **Duplicating a personal file must not publish it**.
-   *
-   * Splitting on the last dot alone produced `x.local copy.md`, where `local`
-   * is followed by a space — so the marker stopped matching, `*.local.*`
-   * stopped ignoring it, and the copy was committed. Observed in a real vault:
-   * a duplicated `.holi/memory/x.local.md` was pushed and listed in the shared index.
-   */
   it('keeps a duplicate of a machine-local file machine-local', () => {
     const taken = (p: string) => p === '.holi/memory/roles.local.md'
     const copy = freeCopyPath(taken, '.holi/memory/roles.local.md')
 
     expect(copy).toBe('.holi/memory/roles copy.local.md')
-    // The assertion that actually matters — the name is a means to this.
     expect(isLocalOnlyPath(copy)).toBe(true)
   })
 
@@ -71,9 +55,6 @@ describe('freeCopyPath', () => {
   })
 
   it('only treats a TRAILING .local. as the extension, and stays local anyway', () => {
-    // The marker is mid-name here, so this takes the ordinary branch — and the
-    // file is STILL machine-local, because `.local.` survives in the middle of
-    // the copy's name. The invariant is locality, not where the suffix lands.
     const taken = (p: string) => p === 'notes.local.draft.md'
     const copy = freeCopyPath(taken, 'notes.local.draft.md')
 
@@ -83,8 +64,6 @@ describe('freeCopyPath', () => {
   })
 
   it('treats a dotfile as a name, not an extension', () => {
-    // `.gitignore` is entirely a name: the dot is at index 0, and `dot > 0`
-    // is what keeps it from becoming ' copy.gitignore'.
     const taken = (p: string) => p === '.gitignore'
     expect(freeCopyPath(taken, '.gitignore')).toBe('.gitignore copy')
   })

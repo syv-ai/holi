@@ -1,5 +1,3 @@
-/** Real registry surface, tab wrapper, retention hook and frame; only the
- * platform capability transport is replaced. jsdom cannot execute app code. */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@/test/render'
 import { installFakeHoli, type FakeHoli } from '@/test/fake-holi'

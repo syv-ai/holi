@@ -1,12 +1,3 @@
-/**
- * `apps.call`: what a vault app may ask the vault for, as `AppFrame` forwards
- * it from the frame it mounted.
- *
- * These tests are the security boundary, not a convenience check. The refusal
- * lives in main and is asserted here because the renderer is the process that
- * hosts untrusted app code, and the process rendering untrusted code must not
- * also be the process deciding what it may read.
- */
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -37,7 +28,6 @@ async function rig(
 ) {
   const root = await mkdtemp(join(tmpdir(), 'holi-apps-call-'))
   dirs.push(root)
-  // A real vault carries its seeded files: the agent surface is there to refuse.
   await seedVault(root)
   for (const [rel, text] of Object.entries({
     'inbox.md': '# Inbox\n\nnotes\n',
@@ -115,9 +105,7 @@ async function rig(
     pluginEnabled: async () => true,
     claims: async () => [],
   })
-  // No entry here asks for an app's consent.
   door = host.openAppDoor({ admit: async () => {} }, REMOTE)
-  /** One bridge call, as `AppFrame` makes it for the frame it mounted. */
   const call = async (method: string, params?: unknown, bundle = 'Tracker.app') =>
     (
       await host.dispatch({
@@ -127,7 +115,6 @@ async function rig(
         params: { bundle, method, params, token: 'a'.repeat(48), nonce: 'b'.repeat(48) },
       })
     ).value
-  /** One of Holi's own UI calls, as the renderer's `appsCap` makes it. */
   const ui = async (name: string, params?: unknown) =>
     (
       await host.dispatch({
@@ -240,9 +227,6 @@ describe('apps.call', () => {
   })
 
   it('refuses every file that configures the agent', async () => {
-    // `.claude/hooks/google-send-gate.mjs` IS the mail send gate, so a readable
-    // agent surface is an app reading its way toward the agent's configuration,
-    // and MEMORY.md/USER.local.md are what the user told the assistant privately.
     const { call } = await rig()
     for (const path of [
       'AGENTS.md',
@@ -250,8 +234,6 @@ describe('apps.call', () => {
       'MEMORY.md',
       'USER.local.md',
       '.claude/settings.json',
-      // `.holi/memory/` is MEMORY.md subdivided, and does not become readable by
-      // being spread over more files.
       '.holi/memory/index.md',
       '.holi/memory/shell-quirks.md',
     ]) {
@@ -277,12 +259,8 @@ describe('apps.call', () => {
     const { call } = await rig()
     const paths = ((await call('docs.list')) as { path: string }[]).map((d) => d.path)
     expect(paths).toContain('inbox.md')
-    // Seeded at creation, so their absence here is a filter doing work
-    // rather than a fixture that never had them.
     expect(paths).not.toContain('AGENTS.md')
     expect(paths).not.toContain('MEMORY.md')
-    // The listing, not just the read: an app that cannot open a memory but can
-    // see every memory's path has still been told what the vault remembers.
     expect(paths.some((p) => p.startsWith('.holi/memory/'))).toBe(false)
   })
 
@@ -298,9 +276,6 @@ describe('apps.call', () => {
   })
 
   it('cannot be reached from a frame, nor can the approval', async () => {
-    // The app door's allowlist is what was registered for it: an app that
-    // names `apps.call` cannot call as another app, and one that names
-    // `apps.grant` cannot approve itself.
     const { call, door } = await rig()
     for (const method of [
       'apps.call',
@@ -347,12 +322,10 @@ describe('apps.archive', () => {
       '# Budget\ndescription: What the month cost, by category\narchived: true\n',
     )
     expect(await ui('apps.archived')).toEqual({ bundles: ['Budget.app'] })
-    // Still an app with its description: archiving hides, it does not delete.
     expect(await ui('apps.describe', { bundle: 'Budget.app' })).toEqual({
       description: 'What the month cost, by category',
     })
 
-    // Undo: the key goes, and the file is as it was.
     await ui('apps.archive', { bundle: 'Budget.app', archived: false })
     expect(await readFile(manifest, 'utf8')).toBe(
       '# Budget\ndescription: What the month cost, by category\n',

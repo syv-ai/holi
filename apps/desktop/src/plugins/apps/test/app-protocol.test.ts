@@ -32,7 +32,6 @@ describe('parseAppUrl', () => {
     })
   })
 
-  // The renderer knows the mode in force; main does not. The frame's URL says it.
   it('reads the colour mode off the query, dark when absent or unknown', () => {
     expect(parseAppUrl(`holi-app://${HOST}/index.html?mode=light`)?.mode).toBe('light')
     expect(parseAppUrl(`holi-app://${HOST}/index.html?mode=dark`)?.mode).toBe('dark')
@@ -50,8 +49,6 @@ describe('parseAppUrl', () => {
   })
 
   it('reads a host that arrives upper-cased the same', () => {
-    // Chromium case-folds the host of a `standard:` scheme and Node does not
-    // fold a non-special one; hex means the fold changes nothing either way.
     expect(parseAppUrl(`holi-app://${HOST.toUpperCase()}/index.html`)).toMatchObject({
       bundle: BUNDLE,
     })
@@ -75,8 +72,6 @@ describe('appFileAbsPath', () => {
   })
 
   it('refuses to leave that bundle', () => {
-    // Narrower than holi-vault://, which is the whole point: one app cannot read
-    // another app's files, and no app can read the vault's notes off disk.
     expect(appFileAbsPath(ROOT, BUNDLE, '../../../etc/passwd')).toBeNull()
     expect(appFileAbsPath(ROOT, BUNDLE, '../Other.app/index.html')).toBeNull()
     expect(appFileAbsPath(ROOT, BUNDLE, '/abs')).toBeNull()
@@ -84,11 +79,9 @@ describe('appFileAbsPath', () => {
   })
 
   it('never serves the store: records are reached through the bridge only', () => {
-    // Otherwise `fetch('data/…')` would read past the store's checks.
     expect(appFileAbsPath(ROOT, BUNDLE, 'data/items/a.json')).toBeNull()
     expect(appFileAbsPath(ROOT, BUNDLE, 'data')).toBeNull()
     expect(appFileAbsPath(ROOT, BUNDLE, './data/a.json')).toBeNull()
-    // macOS's filesystem is case-insensitive: these are the same files.
     expect(appFileAbsPath(ROOT, BUNDLE, 'Data/items/a.json')).toBeNull()
     expect(appFileAbsPath(ROOT, BUNDLE, 'DATA/items/a.json')).toBeNull()
     expect(appFileAbsPath(ROOT, BUNDLE, 'database.js')).toBe(`${APP}${sep}database.js`)
@@ -104,9 +97,6 @@ describe('appFileAbsPath', () => {
   })
 
   it('always lands under the one bundle — the containment guarantee', () => {
-    // No `..` case here: vaultRelPath refuses one outright, even an interior
-    // one the shell would resolve. The URL parser has already normalized any
-    // that a real request could carry.
     for (const rel of ['index.html', 'sub/a.js', './index.html', 'sub//deep/a.js']) {
       const out = appFileAbsPath(ROOT, BUNDLE, rel)
       expect(out).not.toBeNull()
@@ -133,8 +123,6 @@ describe('injectAppHead', () => {
   })
 
   it('changes nothing else about the document', () => {
-    // Remove what we added and the app's own bytes must come back exactly. Only
-    // the entry document is ever touched; every other file is served verbatim.
     const src = '<html><head><title>x</title></head><body><p>a &amp; b</p></body></html>'
     expect(injectAppHead(src, HEAD).replace(HEAD, '')).toBe(src)
   })
@@ -142,11 +130,6 @@ describe('injectAppHead', () => {
 
 describe('appHeadHtml', () => {
   it('gives an UNTHEMED vault a full palette', () => {
-    // The defect this exists for: with only the vault's overrides injected, a
-    // vault whose theme.json is `{}` (which is what gets seeded) hands the app
-    // `:root{}`. Every var() then resolves to nothing and the app renders black
-    // text on a transparent page — while every unit test passes. Found in the
-    // running app, not here, which is why the assertion is now here.
     for (const mode of ['light', 'dark'] as const) {
       expect(missingBaseTokens(mode), mode).toEqual([])
       const out = appHeadHtml({}, mode)
@@ -157,9 +140,6 @@ describe('appHeadHtml', () => {
   })
 
   it('declares every colour the palette refers to', () => {
-    // Holi's theme is written on Tailwind's palette, and an app frame has no
-    // Tailwind build: an undeclared `var(--color-neutral-950)` resolves to
-    // nothing, and the app falls back to a white page.
     for (const mode of ['light', 'dark'] as const) {
       const out = appHeadHtml({ primary: 'var(--color-violet-500)' }, mode)
       const declared = new Set([...out.matchAll(/[{;](--[a-z0-9-]+):/g)].map((m) => m[1]))
@@ -171,7 +151,6 @@ describe('appHeadHtml', () => {
 
   it('lets the vault override a base token', () => {
     const out = appHeadHtml({ primary: 'oklch(0.7 0.1 250)' }, 'dark')
-    // Both are present; the vault's comes second, so it is the one that applies.
     expect(out.indexOf('--primary:oklch(0.7 0.1 250)')).toBeGreaterThan(
       out.indexOf(`--primary:${appBaseTokens('dark')['primary']}`),
     )
@@ -188,8 +167,6 @@ describe('appHeadHtml', () => {
   })
 
   it('cannot be escaped by a hostile token value', () => {
-    // resolveTheme already refuses `<`/`>` — this is the second guard, because
-    // the head is built from a block and a caller could hand one over unresolved.
     const out = appHeadHtml({ primary: '</style><script>alert(1)</script>' }, 'dark')
     expect(out).not.toContain('alert(1)</script>')
     expect(out.match(/<style>/g)).toHaveLength(1)
@@ -244,7 +221,6 @@ describe('BRIDGE_JS', () => {
     execute(COMMAND_JS)
     expect(messages).toEqual([])
 
-    // The external classic script registers only after it has been released.
     ;(window.holi as { command: (fn: (input: { text: string }) => unknown) => void }).command(
       (input) => ({ received: input.text }),
     )
@@ -265,8 +241,6 @@ describe('BRIDGE_JS', () => {
   })
 
   it('implements every method on the wire', () => {
-    // The shim is a string, so nothing typechecks it against APP_METHODS. This
-    // is what goes red when a method is added to the wire and not to the shim.
     for (const method of APP_METHODS) {
       expect(BRIDGE_JS).toContain(`'${method}'`)
     }
@@ -282,7 +256,6 @@ describe('BRIDGE_JS', () => {
   })
 
   it('routes a push to its listeners and a reply to its caller', () => {
-    // Run the shim against a minimal fake frame: parent, message events, crypto.
     const handlers: ((e: { source: unknown; data: unknown }) => void)[] = []
     const sent: { id: string; method: string; nonce: string }[] = []
     const nonce = 'document-nonce'
@@ -297,7 +270,6 @@ describe('BRIDGE_JS', () => {
       document: { querySelector: () => ({ content: nonce }) },
       window: win,
       crypto: { randomUUID: () => `id${sent.length}` },
-      // The frame's own, which the shim wraps; never the test runner's.
       console: { error: () => {}, warn: () => {}, info: () => {}, log: () => {} },
       HTMLElement: class {},
       customElements: { get: () => undefined, define: () => {} },
@@ -324,17 +296,12 @@ describe('BRIDGE_JS', () => {
   })
 
   it('does not reach for anything the frame cannot have', () => {
-    // The origin is opaque: localStorage throws, and there is no origin string
-    // to target a postMessage at — which is why '*' is correct here and the
-    // renderer is what verifies identity.
     expect(BRIDGE_JS).not.toContain('localStorage')
     expect(BRIDGE_JS).toContain("'*'")
   })
 })
 
 describe('servableAppFile', () => {
-  // A committed link is content like any other file, so an app's author (or a
-  // pull) can plant one: the protocol must not follow it out of the bundle.
   it('serves a real file and refuses one reached through a symlink', async () => {
     const root = await mkdtemp(join(tmpdir(), 'holi-app-proto-'))
     try {

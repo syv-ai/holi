@@ -1,8 +1,3 @@
-/**
- * The session list's rules: how the slots' rows and the live sessions merge,
- * the state each row shows (working, needs you, done until opened), the
- * search and filter, the groups.
- */
 import { expect, test, vi } from 'vitest'
 import { createStore } from 'jotai'
 import { HistoryIcon, InboxIcon } from 'lucide-react'
@@ -80,13 +75,9 @@ test('a live session carries what its tokens were into its row', () => {
 test('working and needs you are the session own; a finished turn is done until opened', () => {
   expect(rowState(item({ state: 'working' }), seen())).toBe('working')
   expect(rowState(item({ state: 'needs-you' }), seen())).toBe('needs-you')
-  // Ended after it was last opened: done, unread.
   expect(rowState(item({ endedAt: 500 }), seen(0, { 'chat:1': 100 }))).toBe('done')
-  // Opened since: read.
   expect(rowState(item({ endedAt: 500 }), seen(0, { 'chat:1': 900 }))).toBe('idle')
-  // A turn before tracking began is not news.
   expect(rowState(item({ endedAt: 500 }), seen(600))).toBe('idle')
-  // Never ran a turn: nothing to say.
   expect(rowState(item(), seen())).toBe('idle')
 })
 
@@ -134,7 +125,6 @@ test("a live session that is a plugin's run takes the run's row, with the sessio
     title: 'Week kickoff',
     by: { kind: 'holi', name: 'Scout', mascot: 'scout', color: '#ff0000' },
   })
-  // The same session as an automation's run: the Holi's row wins.
   const autoRun = item({ key: 'automations:j1', selection: undefined, jobId: 'j1', title: 'Daily' })
   const gone = item({ key: 'holis:j9', selection: undefined, jobId: 'j9', state: 'needs-you' })
   const merged = mergeSessionItems([holiRun, autoRun, gone, item()], live)
@@ -147,7 +137,6 @@ test("a live session that is a plugin's run takes the run's row, with the sessio
     updatedAt: 2_000,
     by: { name: 'Scout' },
   })
-  // A run whose session is gone is not in flight.
   expect(merged[1]!.state).toBe('idle')
   expect(merged[3]).toMatchObject({ title: 'Free session', state: 'working', jobId: 'j2' })
 })
@@ -202,7 +191,6 @@ test('the filter keeps states, who started it, and archived on request', () => {
     all.filter((r) => rowMatches(r, '', { ...NO_FILTER, ...f }))
   expect(keep({})).toEqual([mine, holis, read, unread])
   expect(keep({ states: ['working', 'needs-you'] })).toEqual([mine, holis])
-  // Done is every finished row, read or not.
   expect(keep({ states: ['done'] })).toEqual([read, unread])
   expect(keep({ source: 'mine' })).toEqual([mine, read, unread])
   expect(keep({ source: 'agents' })).toEqual([holis])

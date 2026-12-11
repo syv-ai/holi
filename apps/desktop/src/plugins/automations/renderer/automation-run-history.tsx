@@ -1,4 +1,3 @@
-/** The automation editor's Runs tab: when each run started and how long it took. */
 import { Clock } from 'lucide-react'
 import type { RunRecord } from './schedules-cap'
 import { EmptyState } from '@/composites/empty-state'
@@ -19,7 +18,6 @@ function duration(from: string, to: string | undefined): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-/** How a run went, in the colour of its state. */
 function RunOutcome({ run }: { run: RunRecord }): React.JSX.Element {
   if (run.outcome === 'failed') return <Badge variant="destructive">Failed</Badge>
   if (run.outcome !== 'started') return <Badge variant="secondary">Skipped</Badge>

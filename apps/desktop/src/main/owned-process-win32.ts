@@ -5,7 +5,6 @@ import { interopSource } from './owned-process-win32-interop-source'
 import { protocolSource } from './owned-process-win32-protocol-source'
 import { producerSource } from './owned-process-win32-source'
 
-// All fragments compile into one class; fixtures run the same entry and producer.
 const source = (broker: string) => `
 using System;
 using System.IO;
@@ -29,7 +28,6 @@ ${broker}`
 
 const bootstraps = new Map<string, string>()
 
-/** Compile embedded source in system PowerShell, with no source or credentials on disk. */
 export function win32Adapter(
   entry: 'Run' | 'RunBroker',
   env: NodeJS.ProcessEnv,
@@ -39,9 +37,6 @@ export function win32Adapter(
   if (!bootstrap) {
     const script = `$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$source=@'\n${source(brokerFixture ? brokerFixture(brokerSource) : brokerSource)}\n'@\nAdd-Type -TypeDefinition $source -ReferencedAssemblies @('System.Web.Extensions','System.Core');exit [HoliOwnedProcess]::${entry}()`
     const compressed = gzipSync(Buffer.from(script)).toString('base64')
-    // This bootstrap consists only of fixed text and the base64 of our own
-    // source. Double encoding as UTF-16/base64 can exceed CreateProcess's
-    // 32767-character limit; no launch data or secrets are interpolated.
     bootstrap = `$b=[Convert]::FromBase64String('${compressed}');$m=[IO.MemoryStream]::new($b);$g=[IO.Compression.GzipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);$r=[IO.StreamReader]::new($g,[Text.Encoding]::UTF8);& ([ScriptBlock]::Create($r.ReadToEnd()))`
     if (!brokerFixture) bootstraps.set(entry, bootstrap)
   }

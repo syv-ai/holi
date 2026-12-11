@@ -4,14 +4,12 @@ import { randomUUID } from 'node:crypto'
 import { JOB_ID } from './listing'
 import { parseDocumentPath } from '../host/document-context'
 
-/** Durable, vault-config-scoped associations for Holi-created Claude jobs. */
 export interface DocumentAssociations {
   get(id: string): string | undefined
   set(id: string, documentPath: string): Promise<void>
   delete(id: string): Promise<void>
 }
 
-// Different activations of the same vault must not lose each other's writes.
 const writes = new Map<string, Promise<void>>()
 
 async function readAssociations(file: string): Promise<Map<string, string>> {

@@ -217,7 +217,6 @@ async function apply(
   await checkpoint(callback, 'file', 'after', journal.operationId, change.path)
 }
 
-/** Owns durable move planning and idempotent recovery; callers serialize it with storage access. */
 export async function recoverMoves(
   adapter: NativeFiles,
   root: string,
@@ -242,9 +241,7 @@ export async function recoverMoves(
       validatedPaths.add(validated)
       foldedPaths.add(folded)
     }
-    // Check move-specific namespace constraints before any pending journal can mutate files.
     for (const change of journal.changes) await adapter.checkMovePath(root, change.path)
-    // Reject journals that omit any currently visible inbound-link file.
     const changedPaths = new Set(journal.changes.map(({ path }) => path))
     for (const entry of await adapter.list(root)) {
       if (
@@ -263,7 +260,6 @@ export async function recoverMoves(
           : rewriteDocumentLinks(currentText, entry.path, journal.from, journal.to)
       if (rewritten.count) throw new Error(`Move recovery omitted backlink at ${entry.path}`)
     }
-    // Check every operation's precondition before any recovery mutation.
     const states = await Promise.all(
       journal.changes.map((change) => adapter.readOptional(root, change.path)),
     )
@@ -353,7 +349,6 @@ export async function moveNote(
   const name = journalName(operationId)
   const journalBytes = utf8Encode(JSON.stringify(journal))
   if (journalBytes.length > maxJournalBytes) throw new Error('Move recovery journal is too large')
-  // Validate the exact serialized evidence before publishing anything recoverMoves cannot accept.
   validateJournal(journalBytes, root, name)
   const checkPreconditions = async () => {
     for (const change of changes) {
@@ -363,13 +358,11 @@ export async function moveNote(
         throw new Error(`Move precondition changed at ${change.path}`)
     }
   }
-  // Enumeration omits symlinks; inspect every path before recording a move.
   await checkPreconditions()
   await checkpoint(callback, 'journal', 'before', operationId)
   await adapter.privatePublish(root, name, journalBytes, null)
   await adapter.privateConfirm(root, name, journalBytes)
   await checkpoint(callback, 'journal', 'after', operationId)
-  // Revalidate the complete plan immediately before mutation.
   await checkPreconditions()
   await recoverMoves(adapter, root, validatePath, callback)
   const movedBytes = await adapter.read(root, target)

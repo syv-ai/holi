@@ -1,9 +1,3 @@
-/**
- * What the wizard collects, and how it becomes the existing create path's
- * draft (`holis.create`) and a habit for the automations' `schedules.save`.
- * The grammar stays the shared package's: the file's parse in main is the last
- * word, and these only shape what is sent.
- */
 import {
   cronOfTrigger,
   HOLI_COLOURS,
@@ -22,23 +16,18 @@ import type { HoliSummary } from '../holis-cap'
 export interface WizardHabit {
   on: boolean
   kind: 'daily' | 'weekdays' | 'weekly'
-  /** 0 Sunday … 6 Saturday, for `weekly`. */
   day: number
-  /** `HH:MM`, this machine's local time. */
   time: string
   prompt: string
 }
 
 export interface WizardDraft {
-  /** Undefined until typed: the name follows the face until then. */
   name?: string
   mascot: HoliMascot
   color: string
   description: string
   soul: string
-  /** Globs, one a line. */
   accepts: string
-  /** `default`, or a Claude Code model alias. */
   model: string
   allow: string[]
   habit: WizardHabit
@@ -51,8 +40,6 @@ export const TIMES = Array.from(
 )
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-/** A new draft: the first face and colour no other Holi has, as main's
- *  create picks them, over whatever the caller started it from. */
 export function initialDraft(
   holis: readonly HoliSummary[],
   from: Partial<HoliDraft> = {},
@@ -82,7 +69,6 @@ function draftName(d: WizardDraft): string {
   return (d.name ?? HOLI_MASCOT_LABELS[d.mascot]).trim()
 }
 
-/** The draft as `holis.create` takes it. */
 export function toHoliDraft(d: WizardDraft): Partial<HoliDraft> {
   const accepts = list(d.accepts)
   return {
@@ -113,7 +99,6 @@ export function nextHabitRun(cron: string, now = new Date()): Date | null {
   }
 }
 
-/** The habit as `schedules.save` takes it, less the Holi it names. */
 export function toHabit(d: WizardDraft): { name: string; crons: string[]; prompt: string } {
   return {
     name: `${draftName(d)} habit`,
@@ -122,7 +107,6 @@ export function toHabit(d: WizardDraft): { name: string; crons: string[]; prompt
   }
 }
 
-/** Why a step cannot be left forward yet, or null. */
 export function stepProblem(step: string, d: WizardDraft): string | null {
   if (step === 'who' && holiSlug(draftName(d)) === '') {
     return 'Give it a name with a letter or a digit in it.'

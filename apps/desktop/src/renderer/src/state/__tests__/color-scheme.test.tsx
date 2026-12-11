@@ -1,11 +1,3 @@
-/**
- * Light, dark, or the OS, and the stamp that makes it real.
- *
- * The resolution itself is `resolveColorMode` in `@holi/shared`, tested there on
- * plain values. What is left is what only a DOM can show: that the attribute is
- * written for BOTH modes, that the OS is re-asked while the app runs, and that
- * the listener is taken down again.
- */
 import { Provider, createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { render, waitFor } from '@/test/render'
@@ -13,9 +5,6 @@ import { useColorScheme } from '../color-scheme'
 import { vaultSettingsAtom } from '../settings'
 import { VAULT_SETTING_DEFAULTS, type ResolvedVaultSettings } from '@holi/shared'
 
-/** A controllable `prefers-color-scheme`. jsdom implements no media queries, and
- *  `test/setup.dom.ts` installs a stub that always answers "no match", which
- *  would silently mean "the OS is light" in every test here. */
 let listeners: ((event: MediaQueryListEvent) => void)[] = []
 let systemDark = false
 
@@ -37,7 +26,6 @@ function installMatchMedia() {
   }))
 }
 
-/** Flip the OS preference and tell whoever is listening. */
 function setSystemDark(next: boolean) {
   systemDark = next
   for (const l of [...listeners]) l({ matches: next } as MediaQueryListEvent)
@@ -54,7 +42,6 @@ function Probe(): null {
   return null
 }
 
-/** Mount the probe with a vault whose settings say `scheme` (or no vault). */
 function mount(scheme?: ResolvedVaultSettings['colorScheme']) {
   const store = createStore()
   if (scheme !== undefined) {
@@ -82,8 +69,6 @@ afterEach(() => {
 })
 
 test('stamps dark explicitly, not by leaving the attribute off', async () => {
-  // Unstamped happens to resolve dark, so "stamp only for light" would work by
-  // accident and leave `color-scheme:` unset with it.
   mount('dark')
   await waitFor(() => expect(stamped()).toBe('dark'))
 })
@@ -106,7 +91,6 @@ test('system follows the OS at mount', async () => {
 })
 
 test('system follows the OS while the app is running', async () => {
-  // Without the listener the app follows the OS only at launch.
   mount('system')
   await waitFor(() => expect(stamped()).toBe('light'))
 
@@ -123,8 +107,6 @@ test('an explicit choice does not move when the OS does', async () => {
 })
 
 test('follows the OS before any vault is open', async () => {
-  // The setting lives in the vault, so the sign-in screen and the ritual have
-  // nothing to read. They should still not be stuck dark.
   systemDark = false
   mount()
   await waitFor(() => expect(stamped()).toBe('light'))

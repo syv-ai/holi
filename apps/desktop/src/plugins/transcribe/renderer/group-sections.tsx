@@ -1,15 +1,3 @@
-/**
- * The minutes as the meeting's topics, stacked oldest first and folded to a
- * row each, so the meeting reads at a glance: above them a strip with one bar
- * per topic, as long as it ran, and the decisions and open questions of every
- * topic in one folded block; then each closed topic (`group-section.tsx`),
- * one open at a time (opening one folds the others, and a bar of the strip
- * scrolls smoothly to its topic) or all at once, and, while the meeting records,
- * the open one last as Now, with what is being said and Summarise now (the
- * next batch to the scribe at once, `meeting.summarise`). While it records the
- * header has Ask the assistant, which changes topics in words. A meeting saved
- * before topics shows the minutes its scribe wrote, as they are.
- */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ChevronRight, SendHorizontal, Sparkles } from 'lucide-react'
 import { useRef, useState } from 'react'
@@ -49,17 +37,13 @@ import { SpeakerBadge } from './speaker-badge'
 import { message, minutesAskedAtom, putTopicsAtom, sendPanelAtom } from './state'
 import { topicName } from './topic-index'
 
-/** How long the scribe is said to be on it, at most, if it writes nothing sooner. */
 const ASKED_MS = 60_000
 
-/** An ask of the assistant still waits on it: nothing new from it since,
- *  and not for longer than `ASKED_MS`. */
 const waiting = (
   asked: { at: number; minutesAt: number | undefined } | null,
   meeting: MeetingState,
   now: number,
 ): boolean => asked !== null && meeting.minutesAt === asked.minutesAt && now - asked.at < ASKED_MS
-/** The open topic's last lines shown under it. */
 const TAIL = 3
 
 interface Gathered {
@@ -67,8 +51,6 @@ interface Gathered {
   topic: string
 }
 
-/** Every topic's items of one kind, each with its topic's name: a joined
- *  group's under the name of the topic it joined. */
 function gather(topics: readonly Topic[], pick: (t: Topic) => readonly string[]): Gathered[] {
   const byId = new Map(topics.map((t) => [t.id, t]))
   return topics.flatMap((t) =>
@@ -101,7 +83,6 @@ function GatheredList({
   )
 }
 
-/** Every topic's decisions and open questions in one block, folded on a click. */
 function Rollup({ topics }: { topics: readonly Topic[] }): React.JSX.Element | null {
   const [open, setOpen] = useState(false)
   const decisions = gather(topics, (t) => t.decisions)
@@ -136,11 +117,6 @@ function Rollup({ topics }: { topics: readonly Topic[] }): React.JSX.Element | n
   )
 }
 
-/**
- * The meeting at a glance: one bar per topic, as wide as it is long, the one
- * being talked about now in the primary colour. A bar opens its topic and
- * brings it into view.
- */
 function TopicStrip({
   topics,
   openIds,
@@ -189,7 +165,6 @@ function TopicStrip({
   )
 }
 
-/** Why Summarise now cannot go yet, and what gets the assistant going. */
 function ScribeNotReady({
   meeting,
   readiness,
@@ -253,7 +228,6 @@ function ScribeNotReady({
   )
 }
 
-/** The topic being talked about now: its last lines, Send and Summarise now. */
 function NowGroup({ meeting, topic }: { meeting: MeetingState; topic: Topic }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const send = useSetAtom(sendPanelAtom)
@@ -346,7 +320,6 @@ export function GroupSections({
   live,
 }: {
   meeting: MeetingState
-  /** The meeting records: the open topic is Now, and the scribe can be asked. */
   live: boolean
 }): React.JSX.Element {
   const now = useDisplayedNow(1000)
@@ -370,7 +343,6 @@ export function GroupSections({
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor),
   )
-  /** `id`'s topic joins `into`'s: one topic, opened where it now sits. */
   const join = async (id: string, into: string) => {
     if (remote === null || id === into) return
     try {
@@ -401,14 +373,12 @@ export function GroupSections({
     setDragging(null)
     if (over !== null && over.id !== active.id) void join(String(active.id), String(over.id))
   }
-  /** Bring a topic into view once the topics it closed have folded. */
   const reveal = (selector: string, block: ScrollLogicalPosition) =>
     requestAnimationFrame(() =>
       list.current?.parentElement
         ?.querySelector(selector)
         ?.scrollIntoView?.({ block, behavior: prefersReducedMotion() ? 'auto' : 'smooth' }),
     )
-  // One topic open at a time: opening one folds the rest (Expand all aside).
   const setOpen = (id: string, on: boolean) => {
     setOpenIds((ids) => {
       if (on) return new Set([id])

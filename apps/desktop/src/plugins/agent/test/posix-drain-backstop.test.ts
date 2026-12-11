@@ -59,8 +59,6 @@ it.each(cases)(
         await refusesInput()
       }
       const rootDrain = new Promise((resolve) => {
-        // Installed after the adapter's raw-exit handler, in the same
-        // event stack. Runtime cannot wait for the public edge to drain.
         run.child!.once('exit', () =>
           resolve({
             draining: run.drain.hit,
@@ -83,7 +81,7 @@ it.each(cases)(
       expect(run.ptyOutput!.path()).toBe('backstop')
       expect(run.publicExit).toEqual({ groupAlive: true, proofDelivered: false })
       expect(run.ptyOutput!.timerPending()).toBe(false)
-      notNativeClosed() // stderr is still inherited even after stdout destruction.
+      notNativeClosed()
       run.aliveAfterExit()
       notProven()
       const first = explicit ?? stop()

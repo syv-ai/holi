@@ -6,7 +6,6 @@ import {
 } from '@holi/shared'
 import { trpc } from '@/lib/trpc'
 
-/** A lease can list and revoke grants regardless of its current compile generation. */
 type Owner = Readonly<{
   id: string
   current: () => boolean
@@ -52,7 +51,6 @@ function attemptCurrent(attempt: DecisionAttempt) {
   )
 }
 
-/** Lists external MDX resources and manages decisions within the current diagnostics lease. */
 export function useMdxResources({
   identity,
   visit,
@@ -67,14 +65,10 @@ export function useMdxResources({
   const [decisionErrors, setDecisionErrors] = useState<DecisionError[]>([])
   const [decisions, setDecisions] = useState<DecisionAttempt[]>([])
   const deciding = useRef(new Map<string, DecisionAttempt>())
-  // Denial dismisses this origin in this view even if an autosave or another
-  // view's event reruns diagnostics. Only an explicit run offers it here again.
   const dismissed = useRef<{ identity: object; origins: Set<string> } | null>(null)
 
   const readResources = useCallback(async (owner: Owner) => {
     if (!owner.current()) return
-    // Grants belong to the lease, even across source edits. Only a read begun
-    // after the current compile can offer approvals for that source generation.
     const generation = owner.compiledGeneration
     const query = ++queryOrder.current
     const current = () => owner.current() && queryOrder.current === query
@@ -92,8 +86,6 @@ export function useMdxResources({
       const complete = result.listError === undefined
       setResources({
         owner,
-        // Even an incomplete response carries the IDs main still accepts for Revoke.
-        // Do not reintroduce an ID main already retired after a saved removal.
         approved: result.approved,
         pending:
           complete &&
@@ -105,7 +97,6 @@ export function useMdxResources({
         loading: false,
         error: result.listError,
       })
-      // Only a complete list confirms removals saved in another split.
       if (!complete) return
       const approvedIds = new Set(result.approved.map(({ id }) => id))
       setDecisionErrors((previous) =>
@@ -127,8 +118,6 @@ export function useMdxResources({
 
   const flushDiagnosticsRefresh = useCallback(
     (owner: Owner) => {
-      // Only resource-triggered refreshes wait for live local decisions. A new
-      // source or compile generation supersedes any deferred refresh.
       if (
         !owner.current() ||
         refreshPending.current?.owner !== owner ||
@@ -153,8 +142,6 @@ export function useMdxResources({
       refreshPending.current = null
       return
     }
-    // Load grants on lease acquisition, then read offers after each completed
-    // compile. Starting another generation by itself only retires old offers.
     if (owner.compiledGeneration === compiledGeneration) void readResources(owner)
   }, [owner, compiledGeneration, readResources])
 
@@ -199,8 +186,6 @@ export function useMdxResources({
           retry: () => void readResources(owner),
         }
       : null
-  // A diagnostic rerun can replace offers; a failure still belongs to the
-  // origin and source that the user reviewed (or to the lease for revocation).
   const errors = decisionErrors.filter(({ attempt }) => decisionErrorCurrent(attempt))
 
   function decisionErrorCurrent(attempt: DecisionAttempt) {
@@ -223,7 +208,6 @@ export function useMdxResources({
       return
     }
     setDecisionErrors((previous) => previous.filter((error) => error.attempt !== attempt))
-    // Obtain a fresh request, never automatically approve a replacement.
     refreshPending.current = { owner: attempt.owner, generation: attempt.owner.generation }
     flushDiagnosticsRefresh(attempt.owner)
     void readResources(attempt.owner)
@@ -267,7 +251,6 @@ export function useMdxResources({
       setDecisions((previous) => previous.filter((item) => item !== attempt))
       if (attemptCurrent(attempt)) {
         flushDiagnosticsRefresh(owner)
-        // For revoke, the push can arrive before persistence has settled.
         void readResources(owner)
       }
     }

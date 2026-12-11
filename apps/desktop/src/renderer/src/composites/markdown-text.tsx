@@ -1,14 +1,3 @@
-/**
- * Markdown shown read-only as formatted text: a release's notes in Settings
- * (docs/features/updates.md), the vault's README on Home
- * (docs/features/nav-menu.md).
- *
- * The text may be someone else's, so it never becomes HTML: `marked`'s lexer
- * reads it into tokens and each token becomes a React element, whose text React
- * escapes. Raw HTML is shown as the text it is. A link is clickable only when
- * it is `http:` or `https:`, and it opens in the browser; any other link is
- * shown as its words. Sizes and colours are inherited from the caller.
- */
 import { Lexer, type Token, type Tokens } from 'marked'
 import { useMemo, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
@@ -16,7 +5,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/cn'
 import { openExternal } from '@/lib/open-external'
 
-/** A link target the browser may be handed: http(s) and nothing else. */
 export function openableUrl(href: string): string | null {
   try {
     const url = new URL(href)
@@ -26,8 +14,6 @@ export function openableUrl(href: string): string | null {
   }
 }
 
-/** Text as tokens. A fresh lexer with its own options, so nothing configured
- *  on the module-level `marked` elsewhere in the bundle changes them. */
 function lex(body: string): Token[] {
   return new Lexer({ gfm: true, breaks: false }).lex(body)
 }
@@ -138,7 +124,6 @@ function Block({ token }: { token: Token }): ReactNode {
         </pre>
       )
     case 'table': {
-      // A table's rows as lines: neither Settings nor Home has room for columns.
       const table = token as Tokens.Table
       return [table.header, ...table.rows].map((row, i) => (
         <p key={i} className="break-words">
@@ -162,7 +147,6 @@ function Block({ token }: { token: Token }): ReactNode {
   }
 }
 
-/** A list item's children: its loose text inline, its nested blocks as blocks. */
 function ListChild({ token }: { token: Token }): ReactNode {
   if (token.type === 'text') return <InlineToken token={token} />
   return <Block token={token} />
@@ -172,8 +156,6 @@ function Blocks({ tokens }: { tokens: readonly Token[] }): ReactNode {
   return tokens.map((token, i) => <Block key={i} token={token} />)
 }
 
-/** Markdown as formatted text: headings, lists, emphasis, code and links. The
- *  wrapper's look is the caller's `className`. */
 export function MarkdownText({
   body,
   className,

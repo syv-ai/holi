@@ -1,15 +1,10 @@
-/** Holi's marks as path data, for the SVG `BrandMark` and the canvas app icon. */
-
-/** One of Holi's marks: its paths in their own box, and how they fill. */
 interface BrandMarkShape {
   width: number
   height: number
   paths: readonly string[]
-  /** The wordmark's counters (the holes in o and h) are cut by even-odd. */
   fillRule: 'nonzero' | 'evenodd'
 }
 
-/** The wordmark, lowercase "holi" (`apps/desktop/assets/holi-logo-new-long.svg`). */
 export const BRAND_WORDMARK: BrandMarkShape = {
   width: 509,
   height: 214,
@@ -20,8 +15,6 @@ export const BRAND_WORDMARK: BrandMarkShape = {
   fillRule: 'evenodd',
 }
 
-/** The mark alone, the "h" (`apps/desktop/assets/holi-logo-new-short.svg`), for
- *  where the wordmark has no room. */
 export const BRAND_MONOGRAM: BrandMarkShape = {
   width: 187,
   height: 216,

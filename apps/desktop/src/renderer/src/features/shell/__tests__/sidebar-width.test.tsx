@@ -61,7 +61,6 @@ class LayoutObserver implements ResizeObserver {
       [...this.targets].map((target) => {
         const contentRect = target.getBoundingClientRect()
         const size = [{ inlineSize: targetWidth(target), blockSize: contentRect.height }]
-        // The fixture uses no borders/padding and a 1:1 device pixel ratio.
         return {
           target,
           contentRect,
@@ -80,12 +79,8 @@ const originalResizeObserver = globalThis.ResizeObserver
 const originalOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')
 const originalOffsetLeft = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetLeft')
 
-/** jsdom has no layout engine; provide the panel-group geometry the installed
- * resizable primitives observe, with a separate border-box size per target. */
 function installLayoutAdapter() {
   globalThis.ResizeObserver = LayoutObserver
-  // The installed separator sorts panels by physical position, including for
-  // keyboard resizing. Keep the group below the title bar's click coordinates.
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this.matches('[data-group]')) return new DOMRect(0, 100, groupWidth, 100)
     if (this.matches('[data-panel], [data-slot="resizable-handle"]')) {
@@ -235,8 +230,6 @@ describe('sidebar width consumer', () => {
 
     const separator = screen.getByRole('separator')
     const startX = separator.getBoundingClientRect().left
-    // jsdom has no PointerEvent constructor; MouseEvent supplies the pointer
-    // coordinates/buttons exercised by the installed resizer's mouse path.
     fireEvent(
       separator,
       new MouseEvent('pointerdown', {
@@ -441,8 +434,6 @@ describe('sidebar width consumer', () => {
     deliverLayout()
 
     const toggle = screen.getByRole('button', { name: 'Collapse sidebar' })
-    // Synchronous public clicks keep both gestures before the settling clock,
-    // without userEvent/RTL's zero-delay async wrapper waiting on fake timers.
     fireEvent.click(toggle)
     fireEvent.click(toggle)
     await act(async () => {

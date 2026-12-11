@@ -206,7 +206,6 @@ async function run() {
         if (op.input.name === 'google.star') {
           const id = String(params.id)
           if (params.off === true && refusedUnstars.has(id)) {
-            // Gmail refused the unstar: preserve its actual starred state.
           } else if (params.off === true) fakeStarred.delete(id)
           else fakeStarred.add(id)
         }
@@ -419,7 +418,6 @@ async function run() {
         ),
       )
       .catch((cause: unknown) => {
-        // A reload can replace the capture surface between recording ticks.
         if (!(cause instanceof Error && cause.message === 'UnknownVizError'))
           rendererErrors.push(`Evidence capture failed: ${String(cause)}`)
       })
@@ -600,8 +598,6 @@ async function run() {
     mark('native-four-click-production-cycle-wraps-through-configured-markers')
     mark('production-mail-list-star-without-opening-or-marking-read')
 
-    // Exercise reader-header annotation recovery after a marker write while
-    // the thread remains open. The write succeeds; only its reconciliation read fails.
     for (const [view, section, id] of [
       ['shell', 'Production app-shell mail', 'thread-unstarred-shell'],
     ] as const) {
@@ -716,8 +712,6 @@ async function run() {
     failAnnotations = 0
     mark('native-shell-list-retry-recovers-refused-unstar-without-replay')
 
-    // Gmail refuses the reader's unstar write. The personal marker
-    // remains absent while the synthetic Gmail summary remains starred.
     for (const [view, section, unstarLabel] of [
       ['shell', 'Production app-shell mail', 'Unstar thread'],
     ] as const) {
@@ -797,8 +791,6 @@ async function run() {
     mark('native-refused-unstar-error-retries-reconciliation-without-replay')
     mark('native-reader-retains-unstar-state-after-refused-gmail-unstar')
 
-    // Hold the second annotation read (the display hook's reload) after the
-    // controller's reconciliation read has completed.
     const burstId = 'thread-unstarred-shell'
     await markersA.set(burstId, null)
     fakeStarred.delete(burstId)

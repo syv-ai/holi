@@ -16,19 +16,12 @@ import { vaultRelPath } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
 
 export interface Template {
-  /** Display name from the manifest. */
   name: string
   description: string
   fields: TemplateField[]
-  /** The manifest's `language`, a language code such as `da` or `en`, passed
-   *  to Typst as `--input lang=…`; absent, the template picks its own. */
   language?: string
-  /** What `parseFields` had to degrade in the manifest (empty = clean). Surfaced
-   *  in the Convert dialog as authoring feedback. */
   warnings: string[]
-  /** Absolute `.holi/document-templates/<slug>/`. */
   dir: string
-  /** The directory name — the stable id passed to `pdf.render`. */
   slug: string
 }
 
@@ -44,8 +37,6 @@ const REPORT_SLUG = 'report'
 const RETIRED_NAME = 'Syv.ai report'
 const RESTORE_STATE = '.holi/state/pdf-report-restore.local.json'
 const RESTORE_CONTENT = '{"migration":"canonical-report-v1"}\n'
-// Exact shipped Report templates before Client was added. Recognizing these
-// versions lets the client-only patch preserve each version's brand and layout.
 const PRE_CLIENT_REPORT_SHA256 = new Set([
   '48643bf402a24b07a24b1c9bfcef183847974b3244ec3b186fccce660c0f19af',
   'ac6d9af8f78a7de66079e0c6c835005c5235516987d661a10b3a280888f636e2',
@@ -90,9 +81,6 @@ export async function listTemplates(vaultRoot: string): Promise<Template[]> {
   return templates.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** Removes exact-name retired templates and restores the canonical seeded Report
- * after its retirement. The exclusive state file records ownership across crashes;
- * seeded files publish without replacing occupants, and the manifest publishes last. */
 export async function migrateTemplates(
   root: string,
   seed: Record<string, string | Uint8Array>,
@@ -118,7 +106,6 @@ export async function migrateTemplates(
       check()
       await link(temp, destination)
     } finally {
-      // Clean up even on cancellation; only this invocation's random temp is removed.
       await unlink(await safe(tempRel)).catch(() => undefined)
     }
   }
@@ -137,9 +124,6 @@ export async function migrateTemplates(
   )
   const reportDir = `${TEMPLATES_REL}/${REPORT_SLUG}`
 
-  // The machine-local journal is created only after observing the retired Report
-  // identity. A matching journal permits recovery only when the directory contains
-  // a subset of exact seeded paths/bytes; it cannot bless custom occupants.
   let restoring = false
   try {
     const state = await readFile(await safe(RESTORE_STATE), 'utf8')
@@ -160,12 +144,10 @@ export async function migrateTemplates(
     if (st.isDirectory() && !st.isSymbolicLink()) {
       for (const child of await readdir(abs)) await removeTree(`${rel}/${child}`)
       check()
-      // Re-check the parent immediately before the destructive operation.
       const currentParent = await safe(parentRel)
       check()
       await rmdir(join(currentParent, leaf))
     } else {
-      // lstat does not follow a leaf symlink; unlink removes only the link.
       const currentParent = await safe(parentRel)
       check()
       await unlink(join(currentParent, leaf))
@@ -196,11 +178,7 @@ export async function migrateTemplates(
       await publish(RESTORE_STATE, Buffer.from(RESTORE_CONTENT))
       restoring = true
     }
-    // Retired templates are intentionally removed as a whole, but only after
-    // their identifying manifest has been validated above.
     const children = await readdir(await safe(dir))
-    // Keep the identifying manifest until every other child has been removed. If
-    // a deletion is interrupted, a retry can still prove this is the retired item.
     children.sort((a, b) => Number(a === 'template.json') - Number(b === 'template.json'))
     for (const child of children) await removeTree(`${dir}/${child}`)
     const retiredPath = await safe(dir)
@@ -210,7 +188,6 @@ export async function migrateTemplates(
 
   if (restoring && seededFiles.length > 0) {
     check()
-    // Complete preflight before creating a directory or publishing any byte.
     const expected = new Map(seededFiles.map(([rel, contents]) => [rel, Buffer.from(contents)]))
     try {
       const actual = await readdir(await safe(reportDir))
@@ -265,8 +242,6 @@ export async function migrateTemplates(
     try {
       const existing = await readFile(path)
       if (existing.equals(bytes)) return
-      // Only the exact stock files from the immediately previous Report version
-      // may be advanced while a restoration journal is active.
       const oldHash =
         rel === reportManifest
           ? PRE_CLIENT_MANIFEST_SHA256
@@ -316,8 +291,6 @@ async function upgradeReport(
     }
   }
 
-  // Add the optional declaration without dropping any user-defined fields,
-  // defaults, or other manifest settings.
   try {
     const manifestPath = await safe(manifestRel)
     const stat = await lstat(manifestPath)
@@ -360,8 +333,6 @@ async function upgradeReport(
   const previous = await readFile(templatePath, 'utf8')
   if (!PRE_CLIENT_REPORT_SHA256.has(createHash('sha256').update(previous).digest('hex'))) return
 
-  // Insert only the Client metadata and cover line. Keep the historical layout,
-  // date handling, outline, and shared _brand imports byte-for-byte otherwise.
   const withClient = previous
     .replace(
       '  let title = meta.at("title", default: none)\n',

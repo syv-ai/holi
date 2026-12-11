@@ -2,8 +2,6 @@ packages:
   - 'apps/*'
   - 'packages/*'
 
-# Install scripts that may run: Electron's binary, esbuild's and node-pty's
-# native builds. Every other package's script stays off.
 allowBuilds:
   electron: true
   esbuild: true
@@ -18,7 +16,6 @@ allowBuilds:
   sharp: false
   unrs-resolver: false
 
-# This exact fork release was reviewed with the deck-renderer migration.
 minimumReleaseAgeExclude:
   - '@syv-ai/pptx-renderer@1.5.0'
 

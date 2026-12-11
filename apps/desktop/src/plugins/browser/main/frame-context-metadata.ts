@@ -25,7 +25,6 @@ const contextKey = (sessionId: string | undefined, contextId: number) =>
 const frameKey = (sessionId: string | undefined, frameId: string) =>
   `${sessionKey(sessionId)}\0${frameId}`
 
-/** Owns the adapter-local context lifecycle and every cache derived from it. */
 export function createFrameContextMetadata() {
   const contexts = new Map<string, FrameContext>()
   const liveContexts = new Map<string, Set<number>>()

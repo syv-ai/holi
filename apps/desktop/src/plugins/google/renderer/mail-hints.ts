@@ -11,7 +11,6 @@ interface MailHintScope {
   scope: () => string
 }
 
-/** The one explicitly owned mail document target source; it never walks frames. */
 export function createMailHintAdapter({
   frame,
   generation,

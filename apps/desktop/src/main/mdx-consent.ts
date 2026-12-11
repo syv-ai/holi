@@ -10,7 +10,6 @@ import { canonicalGitHubRemote } from './mdx-trust'
 
 const VERSION = 2
 
-/** The trusted main caller supplies the canonical vault root, remote and verified account. */
 interface MdxConsentScope {
   origin: string
   root: string
@@ -22,21 +21,13 @@ type Grant = { origin: string; revocationPending?: true }
 
 export interface MdxConsentStore {
   allows(scope: MdxConsentScope): Promise<boolean>
-  /** If storage could not be read, return only captured removals and mark the list incomplete. */
   listGrants(
     owner: Omit<MdxConsentScope, 'origin'>,
   ): Promise<{ grants: Grant[]; complete: boolean }>
-  /** Pass a synchronous lifetime check for a document-bound approval. A retired approval rejects. */
   grant(scope: MdxConsentScope, stillOwned?: () => boolean): Promise<void>
   revoke(scope: MdxConsentScope): Promise<void>
-  /** Synchronously observe an owned approval after durable publication, before queued reads.
-   * Listeners must not throw. Returns an unsubscribe. */
   onSavedApproval(listener: (scope: MdxConsentScope) => void): () => void
-  /** Synchronously observe each saved removal, including retries during drain.
-   * Listeners must not throw. Returns an unsubscribe. */
   onRevocationSaved(listener: (scope: Readonly<MdxConsentScope>) => void): () => void
-  /** After closing admission, wait for accepted operations and retry captured removals.
-   * Reject if any revocation remains unsaved. No current owner is needed to remove an old grant. */
   drain(): Promise<void>
 }
 
@@ -44,10 +35,6 @@ type State = { version: 2; grants: MdxConsentScope[] }
 type Revocation = { scope: MdxConsentScope; write?: Promise<void> }
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-// libuv uses MOVEFILE_REPLACE_EXISTING alone; syncing a regular file on Windows
-// does not confirm its new name, and Node cannot open and flush a directory there.
-// Use the system's write-through move, with no copy/delete fallback. Pass the
-// paths as data, never as PowerShell source.
 async function replaceOnWindows(source: string, target: string) {
   const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
   if (!win32.isAbsolute(systemRoot)) throw new Error('Cannot locate system PowerShell')
@@ -105,8 +92,6 @@ function validScope(value: unknown): value is MdxConsentScope {
     String(Number(accountId)) !== accountId
   )
     return false
-  // Check spelling only: historical clones may be gone or temporarily offline.
-  // The caller verifies the current clone with realpath before using its scope.
   if (windows) {
     if (
       root
@@ -115,7 +100,6 @@ function validScope(value: unknown): value is MdxConsentScope {
         .some((part) => /[ .]$|[\x01-\x1f\x7f<>:"|?*]/.test(part))
     )
       return false
-    // The drive or UNC server/share is the namespace, not a DOS filename.
     const relative = root.slice(win32.parse(root).root.length)
     if (
       relative
@@ -133,7 +117,6 @@ function validScope(value: unknown): value is MdxConsentScope {
   }
 }
 
-/** Machine-local, fail-closed HTTPS grants. Main keeps one store instance per file. */
 export function createMdxConsentStore(file: string): MdxConsentStore {
   let queue = Promise.resolve()
   const denied = new Set<string>()
@@ -198,8 +181,6 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
       return handle
     }
     try {
-      // The profile directory belongs to Electron and must already exist. A
-      // flush here cannot make an unsynced new ancestor directory durable.
       const directory =
         process.platform === 'win32' ? undefined : await open(dirname(file), constants.O_DIRECTORY)
       if (directory) opened.push(directory)
@@ -212,7 +193,6 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
           mayHaveReplaced = true
           await directory.sync()
         } else {
-          // A failed helper can leave the move's result unknown.
           mayHaveReplaced = true
           await replaceOnWindows(path, file)
         }
@@ -223,8 +203,6 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
         approval?.check()
       } catch (error) {
         if (rollback && mayHaveReplaced) {
-          // The same-volume Windows move cannot have installed a copy if its
-          // original name is still present (e.g. PowerShell was unavailable).
           if (
             !directory &&
             (await lstat(temp).then(
@@ -236,8 +214,6 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
           try {
             await replace(rollback)
           } catch (restoreError) {
-            // Even if the directory cannot be committed, invalidate the failed
-            // candidate itself so a reader cannot pick it up after a reopen.
             approval?.unconfirmed()
             try {
               await candidate.truncate(0)
@@ -252,7 +228,6 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
         }
         throw error
       }
-      // Publish within the queue, synchronously with the final ownership check.
       approval?.saved()
     } finally {
       for (const handle of opened) await handle.close().catch(() => undefined)
@@ -298,7 +273,6 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
           if (matches(scope) && !denied.has(key(scope)))
             listed.set(scope.origin, { origin: scope.origin })
         }
-        // Captured removals remain visible and retryable even when the file is unreadable.
         for (const { scope } of revocations.values()) {
           if (matches(scope))
             listed.set(scope.origin, { origin: scope.origin, revocationPending: true })
@@ -317,8 +291,6 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
         if (stillOwned && stillOwned() !== true) throw new Error('MDX consent owner changed')
         if (revocations.has(id)) throw new Error('MDX consent was revoked')
       }
-      // Reject during admission and publication. If a revocation starts after admission,
-      // the serialized write cannot clear its marker before this grant checks it.
       assertCurrent()
       return transact(async () => {
         assertCurrent()
@@ -357,8 +329,6 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
     },
     async drain() {
       await queue
-      // Only retry removals already admitted by main. Retiring a lease, signing out,
-      // or removing a vault does not discard the captured removal or unblock its key.
       const results = await Promise.allSettled(
         [...revocations].map(([id, revocation]) => saveRevocation(id, revocation)),
       )
@@ -372,7 +342,6 @@ export function createMdxConsentStore(file: string): MdxConsentStore {
   }
 }
 
-/** Shared by ordinary quit and Restart to update. Neither may proceed on a failed drain. */
 export async function withMdxConsentQuit(options: {
   consent: Pick<MdxConsentStore, 'drain'>
   pauseAdmission(): void
@@ -390,8 +359,6 @@ export async function withMdxConsentQuit(options: {
       blocked = { error }
       return false
     }
-    // Once irreversible teardown starts, an exception may mean part of the app
-    // is already stopped. Keep admission paused rather than pretending recovery.
     let proceeded: boolean
     try {
       proceeded = await options.proceed()
@@ -399,8 +366,6 @@ export async function withMdxConsentQuit(options: {
       resume = false
       throw error
     }
-    // A successful proceed may already have stopped admission-dependent
-    // services; only an explicit, non-destructive refusal is recoverable.
     resume = !proceeded
     return proceeded
   } finally {

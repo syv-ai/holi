@@ -1,9 +1,3 @@
-/**
- * `holi google api`: main's judgement of a raw call, from its method, path and
- * body alone. The send gate asks before any call that is not a GET; this is the
- * floor under it, so the cases are what may never run, what must stay inside
- * Gmail and Calendar, and which calls reach someone.
- */
 import { describe, expect, it } from 'vitest'
 import { CapabilityError } from '../../../main/plugin-api'
 import { assertCalendarAccess, fenceAnswer, planApiCall } from '../main/passthrough'
@@ -49,7 +43,6 @@ describe('what a raw call is', () => {
     ],
     ['POST', 'calendar/v3/calendars/primary/events/quickAdd?text=x', undefined, 'reaches-others'],
     ['DELETE', 'calendar/v3/calendars/primary/events/e1', undefined, 'reaches-others'],
-    // Unknown and mutating: assumed to reach someone.
     ['POST', 'gmail/v1/users/me/settings/forwardingAddresses', '{}', 'reaches-others'],
   ])('%s %s is %s', (method, path, body, kind) => {
     expect(planApiCall(method, path, body).kind).toBe(kind)
@@ -103,7 +96,6 @@ describe('what a raw call may never do', () => {
 
   it('refuses an unknown method, a GET with a body, and a body that is not JSON', () => {
     expect(refusal(() => planApiCall('TRACE', 'calendar/v3/colors'))).toBe('BAD_REQUEST')
-    // The gate reads the method as written, so `post` never runs as a POST.
     expect(refusal(() => planApiCall('post', 'gmail/v1/users/me/drafts', '{}'))).toBe('BAD_REQUEST')
     expect(refusal(() => planApiCall('GET', 'calendar/v3/colors', '{}'))).toBe('BAD_REQUEST')
     expect(refusal(() => planApiCall('POST', 'gmail/v1/users/me/drafts', 'nope'))).toBe(
@@ -197,8 +189,6 @@ describe("a raw call's answer", () => {
     expect(fenced.attendees[0]!.comment).toMatch(/^<untrusted /)
   })
 
-  // An organizer's shared extended properties are copied to every guest, keys
-  // and all, so nothing under them is plain, whatever its key.
   it('fences everything under extendedProperties, keys included, and unknown keys', () => {
     const fenced = fenceAnswer(
       {

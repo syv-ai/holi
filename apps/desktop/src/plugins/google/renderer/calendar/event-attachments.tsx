@@ -59,8 +59,6 @@ type LocalUploadStatus = {
   message: string | null
 }
 
-// Settings parks Calendar and unmounts the card content. Keep only recovery,
-// not the open picker or its unsubmitted selection, in the window's store.
 const recoveryAtom = atom(new Map<string, Recovery>())
 
 function reconcileAccess(
@@ -74,8 +72,6 @@ function reconcileAccess(
   const relevant = ({ fileId, guest }: AttachEventFilesResult['sharing'][number]) =>
     (!files || files.has(fileId)) && (!guests || guests.has(guest))
   const sharing = result.sharing.filter(relevant)
-  // An incomplete read cannot establish that an uncertain grant failed. Keep
-  // that history separate from current results; main owns the durable barrier.
   const priorSharing: AttachEventFilesResult['sharing'] = []
   if (previous && (!files || !guests)) {
     const earlier = 'priorSharing' in previous ? previous.priorSharing : []
@@ -105,7 +101,6 @@ function reconcileAccess(
 function driveAttachments(attachments: AttachmentList['attachments']): DriveFileChoice[] {
   const files = new Map<string, DriveFileChoice>()
   for (const { fileId, title, mimeType } of attachments) {
-    // Calendar supplies a resolved Drive ID. Do not extract IDs from links.
     if (isDriveFileId(fileId) && mimeType !== DRIVE_SHORTCUT_MIME) {
       files.set(fileId, { id: fileId, name: title })
     }
@@ -113,7 +108,6 @@ function driveAttachments(attachments: AttachmentList['attachments']): DriveFile
   return [...files.values()]
 }
 
-/** The caller keys this section by the vault, account, calendar and event. */
 export function EventAttachments({
   remote,
   target,
@@ -162,8 +156,6 @@ export function EventAttachments({
     const { pending: _pending, ...rest } = current
     store.set(recoveryAtom, (previous) => new Map(previous).set(key, rest))
   }
-  // Guard against a second click or another view of the same event, including
-  // while the original card is hidden and the request is still in flight.
   const canStart = (includeLocalReview = false) =>
     (!recovery?.pending || (includeLocalReview && recovery.pending === 'local-review')) &&
     store.get(recoveryAtom).get(key) === recovery
@@ -217,7 +209,6 @@ export function EventAttachments({
               unconfirmedFiles: previous?.unconfirmedFiles ?? [],
               checkError: previous?.checkError ?? null,
               localStatus: status,
-              // A read that succeeded clears an earlier failed one, and its mark.
               localStatusError: null,
             } as Recovery),
           )
@@ -561,8 +552,6 @@ export function EventAttachments({
     setSnapshot(null)
     setRevision((previous) => previous + 1)
   }
-  // Only a fresh Calendar read can re-enable confirmation after an attempt or
-  // when a connection is refreshed. The outcome itself isn't the live list.
   const read =
     currentAccount &&
     snapshot?.submission === submission &&
@@ -582,8 +571,6 @@ export function EventAttachments({
   const canSubmit = currentAccount && data?.canAttach === true && !recovery?.pending
   const refused = submission?.result.attachmentStatus === 'failed'
   const latest = accessCheck ?? (refused ? null : submission)
-  // Prefer the fresh Calendar set for checks. Without it, recover using IDs
-  // Calendar supplied earlier or IDs the user explicitly submitted for an uncertain write.
   const knownFiles = data ? existingFiles : driveAttachments(latest?.result.attachments ?? [])
   const fallbackFiles =
     data || latest?.result.attachmentsVerified ? unconfirmedFiles : (latest?.files ?? [])
@@ -613,14 +600,11 @@ export function EventAttachments({
     saveRecovery({ submission, accessCheck, unconfirmedFiles, pending: 'submit', checkError })
     let result: AttachEventFilesResult
     try {
-      // A refused preflight returns a definite failure, so users may choose
-      // to confirm again once the event is re-read and still eligible.
       result = await googleCap.attachEventFiles(remote, {
         ...target,
         fileIds: files.map(({ id }) => id),
       })
     } catch (error) {
-      // A rejected call may have lost the reply after sending the write.
       result = {
         attachments: [],
         attachmentStatus: 'unknown',
@@ -635,8 +619,6 @@ export function EventAttachments({
     saveRecovery({
       submission: { files, result },
       accessCheck: null,
-      // A fresh list cannot attribute an attachment to a lost write. Keep
-      // this guard per file across unrelated adds and read-only checks.
       unconfirmedFiles:
         result.calendarWriteStatus === 'unknown'
           ? [...unconfirmedFiles, ...files]
@@ -660,8 +642,6 @@ export function EventAttachments({
         checkError: null,
       })
     } catch (error) {
-      // A Drive refusal leaves Calendar readable. Refresh its list even when
-      // the access call could not return a Calendar snapshot at all.
       saveRecovery({
         submission,
         accessCheck,
@@ -671,11 +651,7 @@ export function EventAttachments({
     }
   }
 
-  // A failed check is a moment, not a state of the event: it goes up as a toast
-  // (docs/ui-system.md, States), and the check control that failed turns
-  // destructive until it next succeeds.
   const checkFiles = checkError && !filesToCheck.length ? checkError.files : filesToCheck
-  // The outcome holds the check control; without one the header does.
   const outcomeShown = submission !== null || (accessCheck !== null && checkError === null)
   useFailureToast('event-attachments-check', checkError?.cause ?? null, {
     fallback: 'Google did not return the guest access result.',
@@ -968,11 +944,6 @@ export function EventAttachments({
   )
 }
 
-/**
- * Raise a failed call as an error toast whose one action is its fix: Open
- * Connections when Google needs consent, else Retry. A second failure with the
- * same text raises it again, so a retry that failed never looks like nothing.
- */
 function useFailureToast(
   name: string,
   error: unknown,

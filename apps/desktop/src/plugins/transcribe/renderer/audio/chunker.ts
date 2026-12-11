@@ -1,47 +1,21 @@
-/**
- * Cuts a live stereo stream into self-contained chunks at pauses, so speech is
- * not split mid-word and each chunk can be transcribed on its own. No DOM: it
- * takes float samples and hands back closed chunks.
- *
- * The stream is judged in 20 ms frames by the louder channel's RMS (a pause is
- * when neither the mic nor the computer's sound has speech). A frame is speech
- * when it is 10 dB above the noise floor, the quietest frame of the last two
- * seconds, so a fan or a hiss raises the bar and a quiet room lowers it.
- *
- * A chunk closes at the first pause of 300 ms once it is `minChunk` long,
- * cutting in the middle of the pause so both chunks keep a little silence
- * around their words. At `maxChunk` it closes anyway, at the quietest frame of
- * its last two seconds. Chunks never overlap. A chunk with no speech in it is
- * dropped rather than sent (speech models invent words in silence); numbering
- * counts only the chunks handed back, while `start` stays true to the clock.
- */
-
 import { FRAME_SECONDS, MARGIN_DB, MAX_THRESHOLD_DB, MIN_THRESHOLD_DB } from '../../shared/speech'
 import { rms, toDb } from './rms'
 
-/** A pause is this many quiet frames in a row (300 ms). */
 const PAUSE_FRAMES = 15
-/** The noise floor is the quietest frame over this many (2 s). */
 const FLOOR_FRAMES = 100
-/** A chunk with less speech than this (100 ms) is silence. */
 const MIN_SPEECH_FRAMES = 5
-/** A forced cut looks back this many frames (2 s) for the quietest place. */
 const SEARCH_FRAMES = 100
-/** The last chunk is dropped when shorter than this. */
 const MIN_FINAL_SECONDS = 0.5
 
 export interface ChunkerOptions {
   sampleRate: number
-  /** Seconds. Defaults 6 and 12. */
   minChunk?: number
   maxChunk?: number
-  /** Each 20 ms frame's RMS (the louder channel), as it is judged. */
   onFrame?: (rms: number) => void
 }
 
 export interface ClosedChunk {
   n: number
-  /** Seconds from the stream's start. */
   start: number
   duration: number
   left: Float32Array
@@ -54,18 +28,15 @@ export class Chunker {
   private readonly minFrames: number
   private readonly maxFrames: number
   private readonly onFrame: ((rms: number) => void) | undefined
-  /** The open chunk's samples; reused for every chunk, so memory stays flat. */
   private readonly left: Float32Array
   private readonly right: Float32Array
   private len = 0
-  /** Complete frames in the open chunk, with each one's loudness and verdict. */
   private frames = 0
   private readonly frameLevel: Float32Array
   private readonly frameSpeech: Uint8Array
   private readonly floorRing = new Float32Array(FLOOR_FRAMES).fill(Infinity)
   private floorAt = 0
   private quietRun = 0
-  /** Samples before the open chunk. */
   private startSample = 0
   private n = 0
   private done = false
@@ -86,7 +57,6 @@ export class Chunker {
     this.frameSpeech = new Uint8Array(this.maxFrames)
   }
 
-  /** Takes the next samples of both channels; returns the chunks that closed. */
   push(left: Float32Array, right: Float32Array): ClosedChunk[] {
     if (left.length !== right.length) throw new Error('channels differ in length')
     if (this.done) throw new Error('the chunker was flushed')
@@ -103,7 +73,6 @@ export class Chunker {
     return out
   }
 
-  /** The open chunk as the last one, unless it is too short or silent. The chunker is spent. */
   flush(): ClosedChunk | undefined {
     if (this.done) return undefined
     this.done = true
@@ -132,7 +101,6 @@ export class Chunker {
     if (this.frames >= this.maxFrames) {
       this.cutAt(this.quietestCut(), out)
     } else if (this.frames >= this.minFrames && this.quietRun >= PAUSE_FRAMES) {
-      // Cut in the pause's middle, leaving the next chunk a little of its silence.
       const carry = Math.min(
         Math.floor(this.quietRun / 2),
         Math.floor(PAUSE_FRAMES / 2),
@@ -142,7 +110,6 @@ export class Chunker {
     }
   }
 
-  /** The frame boundary just after the quietest frame of the last two seconds (the latest, on a tie). */
   private quietestCut(): number {
     const lo = Math.max(this.minFrames, this.frames - SEARCH_FRAMES) - 1
     let best = this.frames - 1
@@ -156,7 +123,6 @@ export class Chunker {
     this.close(cutFrames * this.frameSize, cutFrames, out)
   }
 
-  /** Hands back the first `samples` (the first `frames` complete frames) and keeps the rest open. */
   private close(samples: number, frames: number, out: ClosedChunk[]): void {
     let speech = 0
     for (let f = 0; f < frames; f++) speech += this.frameSpeech[f]!

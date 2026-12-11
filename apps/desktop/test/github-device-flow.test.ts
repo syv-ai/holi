@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { startDeviceFlow } from '../src/main/github/device-flow'
 
-/** A recorded request, in the shape the assertions want to read it. */
 interface Recorded {
   url: string
   method: string
   headers: Record<string, string>
-  /** The form body, already parsed — every request this module makes has one. */
   params: Record<string, string>
 }
 
@@ -15,13 +13,6 @@ interface Scripted {
   body: unknown
 }
 
-/**
- * A scripted `fetch`.
- *
- * Responses are handed out in order; once the script is exhausted the **last
- * entry repeats**, so a test about the expiry deadline does not have to script
- * 180 identical `authorization_pending` replies to reach it.
- */
 function fakeFetch(script: Scripted[]) {
   const requests: Recorded[] = []
   let i = 0
@@ -44,7 +35,6 @@ function fakeFetch(script: Scripted[]) {
   return { fetch, requests }
 }
 
-/** A clock that only moves when the flow sleeps — so an expiry test is instant. */
 function clock(start = 1_000_000) {
   let t = start
   const sleeps: number[] = []
@@ -72,7 +62,6 @@ const GRANT = {
   scope: 'repo,read:user,read:org',
 }
 
-/** HTTP **200** with an `error` field — the shape that makes `res.ok` a trap. */
 const PENDING = { error: 'authorization_pending', error_description: 'Pending user auth' }
 
 const SCOPES = ['repo', 'read:user', 'read:org']
@@ -100,16 +89,12 @@ describe('startDeviceFlow', () => {
     const req = t.requests[0]
     expect(req.url).toBe('https://github.com/login/device/code')
     expect(req.method).toBe('POST')
-    // Without this header GitHub replies form-urlencoded and res.json() throws
-    // on a response that was actually fine.
     expect(req.headers.Accept).toBe('application/json')
     expect(req.params.client_id).toBe('Iv1.test0client0id')
     expect(req.params.scope).toBe('repo read:user read:org')
   })
 
   it('returns the user code and verification uri without polling yet', async () => {
-    // The whole point: the code must be displayable before the grant exists.
-    // A one-shot signIn() could not surface it until it was already spent.
     const t = start([{ body: CODE }])
     const flow = await t.flow
 
@@ -130,7 +115,6 @@ describe('startDeviceFlow', () => {
     expect(await flow.wait()).toEqual({
       kind: 'granted',
       token: GRANT.access_token,
-      // GitHub returns `scope` as one comma-separated string, not an array.
       scopes: ['repo', 'read:user', 'read:org'],
     })
     expect(t.requests).toHaveLength(4)
@@ -143,8 +127,6 @@ describe('startDeviceFlow', () => {
     const t = start([{ body: CODE }, { body: PENDING }, { body: GRANT }])
     await (await t.flow).wait()
 
-    // Seconds on the wire, milliseconds to sleep(). Getting this wrong polls
-    // 1000x too fast and GitHub rate-limits the flow out entirely.
     expect(t.sleeps).toEqual([5000, 5000])
   })
 
@@ -168,7 +150,6 @@ describe('startDeviceFlow', () => {
   })
 
   it('returns denied on access_denied', async () => {
-    // A user pressing Cancel on github.com is a normal outcome, not a throw.
     const t = start([{ body: CODE }, { body: { error: 'access_denied' } }])
     expect(await (await t.flow).wait()).toEqual({ kind: 'denied' })
   })
@@ -179,19 +160,13 @@ describe('startDeviceFlow', () => {
   })
 
   it('returns expired when the deadline passes without a verdict', async () => {
-    // The script's last entry repeats, so this polls until the clock runs out.
-    // A poller with no deadline holds a request loop alive for the life of the
-    // process.
     const t = start([{ body: CODE }, { body: PENDING }])
     expect(await (await t.flow).wait()).toEqual({ kind: 'expired' })
 
-    // 900s at 5s intervals: it stopped rather than looping forever.
     expect(t.requests.length).toBeLessThanOrEqual(181)
   })
 
   it('returns cancelled and stops polling after cancel()', async () => {
-    // The request count is the assertion. A resolved promise over a still-live
-    // loop passes a weaker test, and the live loop is what burns the rate limit.
     const t = start([{ body: CODE }, { body: PENDING }])
     const flow = await t.flow
 
@@ -225,8 +200,6 @@ describe('startDeviceFlow', () => {
   })
 
   it('surfaces a 404 on the device-code endpoint as advice', async () => {
-    // This is what an OAuth app without the device-flow checkbox looks like,
-    // and it reads exactly like a wrong URL.
     const t = start([{ status: 404, body: { message: 'Not Found' } }])
     await expect(t.flow).rejects.toThrow(/device flow/i)
   })

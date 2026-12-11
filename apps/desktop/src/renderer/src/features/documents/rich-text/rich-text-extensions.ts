@@ -11,25 +11,18 @@ import { RichTextActivity } from './rich-text-activity'
 import { editorActivity } from '@/hooks/use-editor-activity'
 
 interface RichTextExtensionOptions {
-  /** Hint on the empty line under the caret. */
   placeholder: string
 }
 
-// Keeps the selection painted while focus sits in a popover field. A click back
-// into the text puts the caret where it lands instead of restoring the range.
 const RichTextSelection = Selection.extend({
   addProseMirrorPlugins() {
     const { editor, options } = this
-    // The painted range, held from a press into the blurred editor until the
-    // press's own selection reaches the state.
     let pressed: EditorState['selection'] | null = null
     let fallback: ReturnType<typeof setTimeout> | undefined
     const release = () => {
       clearTimeout(fallback)
       pressed = null
     }
-    // A swallowed press lets go now; a click that never moves the selection
-    // lets go shortly after.
     const settle = () => {
       if (!editor.isFocused) release()
       else fallback = setTimeout(release, 150)
@@ -48,8 +41,6 @@ const RichTextSelection = Selection.extend({
         props: {
           decorations(state) {
             if (!isRange(state) || editor.view.dragging) return null
-            // Held until the click's caret lands: dropping it redraws, and the
-            // redraw writes the old range back over the click.
             if (editor.isFocused && !pressed?.eq(state.selection)) return null
             return DecorationSet.create(state.doc, [
               Decoration.inline(state.selection.from, state.selection.to, {
@@ -59,7 +50,6 @@ const RichTextSelection = Selection.extend({
           },
           handleDOMEvents: {
             mousedown(view, event) {
-              // A double click's second press keeps the first press's hold.
               if (view.hasFocus()) return false
               release()
               if (!isRange(view.state)) return false
@@ -91,10 +81,8 @@ const RichTextSelection = Selection.extend({
   },
 })
 
-/** The editor preset; call it at module scope (useEditor compares by identity). */
 export function createRichTextExtensions({ placeholder }: RichTextExtensionOptions) {
   return [
-    // v3 StarterKit already carries Link, Underline, list keys and undo history.
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
       link: { openOnClick: false, defaultProtocol: 'https' },

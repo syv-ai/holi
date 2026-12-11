@@ -1,11 +1,3 @@
-/**
- * The agent's turn capabilities.
- *
- * These tests exercise the agent entries over real git repositories, including
- * range resolution and turn-log persistence. The dispatch test also crosses
- * the real capability host and registry for two independently rooted vaults.
- * The tests cover missing file sides and refusal of paths outside the vault.
- */
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { afterAll, describe, expect, it } from 'vitest'
 import { join } from 'node:path'
@@ -26,8 +18,6 @@ import {
 const REMOTE = 'syv-ai/turns'
 afterAll(cleanupFixtures)
 
-/** A real clone, open as far as the entries can tell, whose commit is a plain
- *  `git commit`. */
 async function rig(remote = REMOTE) {
   const root = await makeClone(await makeRemote())
   const table = agentCapabilities({
@@ -48,7 +38,6 @@ async function rig(remote = REMOTE) {
     bundle: null,
     core: { repo: () => openRepo(root), syncState: () => ({}) },
   } as unknown as CapabilityContext
-  /** Run an entry as dispatch does: params read first, then the entry. */
   const run = async <K extends keyof typeof table>(name: K, params: unknown = {}) => {
     const entry = table[name] as {
       params(raw: unknown): unknown
@@ -261,8 +250,6 @@ describe('agent.turnFiles', () => {
   })
 
   it('is empty for a range whose shas are gone, rather than an error', async () => {
-    // A turn record outlives the commits it names. The panel says "this turn's
-    // history is gone"; it must not be handed a throw.
     const { run, root } = await rig()
     const end = (await openRepo(root).head())!
     expect(await run('agent.turnFiles', { base: '0'.repeat(40), end })).toEqual([])
@@ -301,8 +288,6 @@ describe('agent.turnDiff', () => {
   })
 
   it('gives an empty before for a file the turn added', async () => {
-    // The side that does not exist is `''`, so the merge view reads it as a pure
-    // add rather than failing. Same shape as `history.fileDiff`.
     const { run, root } = await rig()
     const repo = openRepo(root)
     const base = (await repo.head())!
@@ -340,7 +325,6 @@ describe('agent.turnDiff', () => {
 
 describe('agent.revert', () => {
   it('writes the resolved text and commits it as a new commit', async () => {
-    // Never a history rewrite, the same rule `history.restore` follows.
     const { run, root } = await rig()
     const repo = openRepo(root)
     await commitFile(root, 'note.md', 'agent wrote this\n')
@@ -369,7 +353,6 @@ describe('agent.revert', () => {
     const { run, root } = await rig()
     const turnEnd = 'title\n\nagent line\n\nend\n'
     await commitFile(root, 'note.md', turnEnd)
-    // The person typed at the top after the turn.
     await writeFile(join(root, 'note.md'), 'title, edited\n\nagent line\n\nend\n', 'utf8')
     await run('agent.revert', {
       path: 'note.md',

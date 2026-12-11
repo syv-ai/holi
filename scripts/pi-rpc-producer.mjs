@@ -127,8 +127,6 @@ function verifyWorkerSettlement(root, identity, bytes, evidence, successful) {
   const receipt = readFinalSettlement(root, identity, leaseRoles, bytes, successful)
   if (!receipt) return false
   const count = receipt.leases.length
-  // This exact working directory is a separate resource, not a prefix scan or
-  // evidence of process absence. Even a valid native proof cannot join it.
   if (lstatSync(join(root, 'worker-tmp', 'probe-work'), { throwIfNoEntry: false })) return false
   if (successful) return receipt.admission === 'leases-settled' && count === leaseRoles.length
   if (evidence.failure.stage === 'native-rpc' && count < 2) return false
@@ -264,9 +262,7 @@ export async function checkPiRpcProducer({
       try {
         if (verifyWorkerSettlement(root, identity, bytes, capturedEvidence, verifiedSuccess))
           unsettled = undefined
-      } catch {
-        // Inaccessible, missing, oversized, or malformed private records are not proof.
-      }
+      } catch {}
     }
     if (
       reportedFailure &&

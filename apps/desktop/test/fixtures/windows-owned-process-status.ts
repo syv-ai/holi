@@ -33,10 +33,10 @@ import {
 } from './windows-owned-process-witness'
 
 export const statusWaitMs = 8_000
-export const statusCaseMs = 110_000 // Setup, operation and independent failure cleanup.
+export const statusCaseMs = 110_000
 const setupMs = 20_000
 const brokerMs = 22_000
-const backstopMs = 45_000 // The tree and inline roots' failure-only watchdogs.
+const backstopMs = 45_000
 const treeScript = fileURLToPath(new URL('./windows-owned-process-tree.cjs', import.meta.url))
 const nodeImage = resolve(process.execPath)
 type Role = 'helper' | 'root' | 'grandchild'
@@ -107,7 +107,6 @@ class StatusProducer {
     const child = (this.child = spawn())
     fixtureChild(child)
     assert(child.stdout && child.stderr, 'missing fixture output streams')
-    // The retained output-failure path may destroy either relay with an error.
     child.stdout.on('error', () => undefined).resume()
     child.stderr.on('error', () => undefined)
     if (!this.options.pauseStderr) child.stderr.resume()
@@ -129,7 +128,6 @@ class StatusProducer {
       expectedImage: this.powershell,
     })
     const root = await this.ready('root', until)
-    // Essential diagnostics identify the production Root even with tracing off.
     await pollFixture(
       () => (this.control?.diagnostics().rootPid === root.pid ? true : undefined),
       until,
@@ -158,7 +156,6 @@ class StatusProducer {
   private async pin(role: Role, request: Parameters<WindowsOwnedProcessWitness['pin']>[0]) {
     const pin = await this.witness.pin(request)
     this.pins.set(role, pin)
-    // Different roles must be different stable identities.
     assert.equal(new Set([...this.pins.values()].map(({ pid }) => pid)).size, this.pins.size)
     if (request.parentPid !== undefined) {
       const parent = [...this.pins.values()].find(({ pid }) => pid === request.parentPid)
@@ -277,8 +274,6 @@ class StatusProducer {
   async drainFailedLaunch() {
     const { child } = this
     if (!child) return
-    // Failure-only backstop, including a fixture not yet verified by the witness.
-    // The witness drains any pinned survivors when its sole cleanup owner closes.
     await withFixtureCleanup(
       async () => {
         const live = () =>
@@ -378,8 +373,6 @@ async function exerciseRegistrationStop(
         audit,
       )
   function startRetainedExec() {
-    // Only inject the private launch adapter. The actual exec output, status and
-    // resource join all run unchanged, including their callback ordering.
     const spawn = vi
       .spyOn(ownedLaunch, 'spawnOwnedLaunch')
       .mockImplementationOnce((plan, options, pid, retain) => {
@@ -574,7 +567,6 @@ async function exerciseRegistrationStop(
   )
 }
 
-/** A deadline is not an ownership rejection, and a new lease is not this launch's. */
 export async function rejectedStatusReceipt(
   child: PrivateManagedOwnedChild,
   original: NonNullable<PrivateManagedOwnedChild['ownedCompletion']>,

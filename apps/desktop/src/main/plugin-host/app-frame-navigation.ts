@@ -11,7 +11,6 @@ const nativeFrameIsAlive = (frame: WebFrameMain): boolean => {
   }
 }
 
-/** Revoke app-document authority at Electron's native navigation start, before commit/scripts. */
 export function trackAppFrameDocuments(input: {
   contents: WebContents
   window: BrowserWindow
@@ -45,8 +44,6 @@ export function trackAppFrameDocuments(input: {
     if (details.frame === null) return
     const frame = details.frame
     const key = frameKey(frame)
-    // Revoke synchronously at navigation start. Never bind a new lease to this
-    // frame after its original document has been replaced.
     if (frameLeases.has(key)) {
       revokeFrame(key)
       return

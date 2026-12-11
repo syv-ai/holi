@@ -3,7 +3,6 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { WebContents } from 'electron'
 
-/** Records only this owned renderer, serially, with one image in memory at a time. */
 export function recordAppHintWindow(contents: WebContents, root: string) {
   const directory = join(root, 'app-hint-frames')
   mkdirSync(directory)
@@ -56,9 +55,6 @@ export function recordAppHintWindow(contents: WebContents, root: string) {
       if (failure) throw failure
       assert(timestamps.length >= 2, 'owned recording produced too few frames')
       const elapsedMs = performance.now() - started
-      // Use each actual capture time, not an assumed frame rate or a stills slideshow.
-      // The first image covers only the initial capture latency; the final repeat
-      // lets the concat demuxer honor the last real frame's measured duration.
       const starts = [0, ...timestamps.slice(1)]
       const manifest = timestamps.flatMap((_, index) => [
         `file '${String(index).padStart(5, '0')}.png'`,

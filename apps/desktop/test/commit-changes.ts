@@ -3,11 +3,6 @@ import { promisify } from 'node:util'
 
 const git = promisify(execFile)
 
-/**
- * `count` commits on top of HEAD, each rewriting `path` with its own number, as
- * one `git fast-import`. Committing them one by one is two process spawns each,
- * which on CI's slow runner took a single test past its time limit.
- */
 export async function commitChanges(cwd: string, path: string, count: number): Promise<void> {
   const out = async (...args: string[]) => (await git('git', args, { cwd })).stdout.trim()
   const branch = await out('symbolic-ref', '--short', 'HEAD')

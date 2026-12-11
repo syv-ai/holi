@@ -13,7 +13,6 @@ function InputGroup({
   size = "default",
   ...props
 }: React.ComponentProps<"div"> & {
-  /** Holi: `wrap` grows with content that wraps, such as a row of chips. */
   size?: "default" | "wrap"
 }) {
   return (
@@ -144,8 +143,6 @@ function InputGroupTextarea({
   size = "default",
   ...props
 }: React.ComponentProps<"textarea"> & {
-  // Holi: `line` starts at one line and grows with its text, for a search
-  // that wraps rather than a field for paragraphs.
   size?: "default" | "line"
 }) {
   return (

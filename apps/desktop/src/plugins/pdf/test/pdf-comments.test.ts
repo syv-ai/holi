@@ -1,9 +1,3 @@
-/**
- * The main reader against real PDFs: one saved by embedpdf the way the viewer
- * saves, and one written the way Acrobat and most editors write (compressed
- * object streams, UTF-16 strings, no `/EPDFCustom`). Both are made by
- * `fixtures/pdf-comments/make-fixtures.cjs`.
- */
 import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -124,8 +118,6 @@ describe('pdfCommentsInVault', () => {
     }
   })
 
-  // `holi pdf comments` is this, through the CLI door: what it prints must be
-  // what the formatters make of the threads, text and JSON alike.
   it('is the registry entry behind holi pdf comments', async () => {
     const ctx = {
       remote: 'o/r',

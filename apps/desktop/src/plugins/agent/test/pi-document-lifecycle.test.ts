@@ -10,8 +10,6 @@ import type { OpenArgs } from '../main/host/terminals'
 import type { SessionSummary } from '../main/claude/listing'
 import { SCRATCHPAD_GUIDANCE } from '../shared/scratchpad-guidance'
 
-// Pi accepts repeated native append options (including file names); preserve
-// their separate values rather than turning a native file option into prose.
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'holi-pi-document-'))
   await mkdir(join(root, 'notes'))

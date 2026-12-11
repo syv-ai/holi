@@ -1,14 +1,3 @@
-/**
- * This machine's agents, as one re-readable registry
- * (docs/features/agent-sessions.md, Harnesses): the three built-in providers,
- * each kept once and reading its preset as it runs, then a basic terminal
- * agent for each harness a person added.
- *
- * The sessions, jobs and capabilities read `providers()` per call, so an edit
- * in Settings reaches the next session without restarting the agent.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import type { JsonFileStore } from '../../../../main/plugin-api'
 import { bindAgentBinEnv, buildAgentEnv } from '../claude/cli'
 import { GENERATION_ENV, SESSION_ENV, VAULT_ROOT_ENV } from '../codex'
@@ -33,12 +22,7 @@ const optsOf = (opts: TerminalOpts): HarnessOpts => ({
   ...(opts.resume === undefined ? {} : { resume: opts.resume }),
 })
 
-/**
- * A harness a person added, as a provider: the core alone. Its CLI runs in a
- * PTY of its own with the vault as cwd, named to its hooks by
- * `HOLI_AGENT_SESSION`; it runs nothing unattended.
- * @public exported for its test
- */
+/** @public */
 export function harnessProvider(
   h: Harness,
   resolve: (bin: string) => string | null = (bin) => resolveHarnessBin(bin),
@@ -49,7 +33,6 @@ export function harnessProvider(
     custom: true,
     notInstalled: notFound(h),
     installed: () => resolve(h.command.bin) !== null,
-    // Nothing of the CLI's own is provisioned: its home stays the person's.
     configure: async ({ root }) => ({ dir: root }),
     refuses: (opts) => harnessRefusal(h, optsOf(opts)),
     unattended: `${h.label} runs only in a terminal you watch. Holis, automations and Create vault app need Claude Code, Codex or Pi as this machine's default agent.`,
@@ -65,18 +48,7 @@ export function harnessProvider(
   }
 }
 
-/**
- * A built-in provider reading its preset as it runs: the name, and for its
- * terminals the arguments before its own and the environment a person set.
- * Which program it runs is its own `resolveBin`, given `presetBin`. Its jobs
- * keep their own arguments, which are its sandbox; Codex reads the
- * preset's environment for its jobs itself.
- *
- * Claude Code takes neither arguments nor environment: its sessions are its
- * background supervisor's, which reads nothing of the preset, so a terminal
- * given them (`claude attach`) would differ from the session it shows.
- * @public exported for its test
- */
+/** @public */
 export function withPreset<P extends AgentProvider>(base: P, current: () => Harness): P {
   const preset = presetOf(base.id)
   const passes = base.id !== 'claude'
@@ -102,7 +74,6 @@ export function withPreset<P extends AgentProvider>(base: P, current: () => Harn
           {
             ...command.env,
             ...h.env,
-            // The session identity belongs to the host, never to a preset.
             ...(base.id === 'codex'
               ? {
                   [SESSION_ENV]: command.env[SESSION_ENV],
@@ -110,8 +81,6 @@ export function withPreset<P extends AgentProvider>(base: P, current: () => Harn
                   [VAULT_ROOT_ENV]: command.env[VAULT_ROOT_ENV],
                 }
               : {}),
-            // A fenced Codex run has its own prepared home; the preset's
-            // CODEX_HOME was used as the source, not the run's destination.
             ...(base.id === 'codex' && opts?.fence !== undefined
               ? { CODEX_HOME: command.env.CODEX_HOME }
               : {}),
@@ -123,8 +92,6 @@ export function withPreset<P extends AgentProvider>(base: P, current: () => Harn
   }
 }
 
-/** Which program a built-in runs: its own lookup while the preset names its
- *  usual program (which honours `HOLI_<AGENT>_BIN`), else the one named. */
 const presetBin =
   (id: HarnessIntegration, current: () => Harness, own: () => string | null) =>
   (): string | null => {
@@ -135,57 +102,36 @@ const presetBin =
 interface HarnessView {
   harness: Harness
   builtIn: boolean
-  /** A preset changed from Holi's. */
   edited: boolean
 }
 
-/** What reading the file left out, for Settings to say. */
 interface HarnessFileStatus {
-  /** Entries that did not read as a harness. */
   ignored: number
-  /** Why the file could not be read at all, or null when it was. */
   unreadable: string | null
 }
 
 export interface HarnessRegistry {
-  /** Stop receiving shared configuration changes and drain this handle's writes. */
   dispose(): Promise<void>
-  /** Observe a change from any activation sharing this owner. */
   subscribe(listener: () => void): () => void
-  /** Every agent, the built-in ones first. */
   providers(): readonly AgentProvider[]
-  /** A harness as it is now, presets included. */
   get(id: string): Harness | undefined
-  /** The program an agent runs, found as its sessions find it (a built-in's
-   *  own lookup, `HOLI_<AGENT>_BIN` included). Null when it is not there. */
   resolve(id: string): string | null
   list(): readonly HarnessView[]
   status(): HarnessFileStatus
-  /** Read the file again: a hand edit, or another window's. */
   reload(): Promise<void>
-  /** Write one harness. `create` refuses an id in use; otherwise the id must
-   *  be one. Throws with what to do. */
   save(h: Harness, create: boolean): Promise<void>
-  /** Remove a harness a person added, or put a preset back. */
   remove(id: string): Promise<void>
-  /** Start the file over, empty, a copy of it kept first. */
   reset(): Promise<void>
 }
 
 export interface HarnessRegistryDeps {
   store: Pick<JsonFileStore<HarnessFile>, 'read' | 'update'>
-  /** Each built-in provider, given its preset as it is now and the program
-   *  it runs (`presetBin`). */
   builtIns: Record<
     HarnessIntegration,
     (current: () => Harness, bin: () => string | null) => AgentProvider
   >
-  /** Each built-in's own lookup of its usual program. Absent: `PATH`. */
   bins?: Partial<Record<HarnessIntegration, () => string | null>>
-  /** A harness a person added, as a provider. */
   custom?: (h: Harness) => AgentProvider
-  /** Keep a copy of the file as it is (`.bad` beside it), before a write
-   *  that would lose what Holi could not read in it. */
   keepBad?: () => Promise<void>
 }
 
@@ -317,9 +263,7 @@ export async function acquireHarnessRegistry(
   }
 }
 
-/** Standalone constructor for isolated registry tests; activations acquire an owner.
- * @public
- */
+/** @public */
 export async function createHarnessRegistry(
   deps: HarnessRegistryDeps,
   owner: HarnessConfigOwner = createConfigOwner(deps),

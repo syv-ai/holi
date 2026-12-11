@@ -1,8 +1,3 @@
-/**
- * What nobody said: timestamp loops, the microphone's echo of the speakers,
- * and short bursts of broadcast cliché, each against lines like the ones a
- * real meeting on laptop speakers gave (the text invented).
- */
 import { describe, expect, it } from 'vitest'
 import { transcribe, type Fetch } from '../main/asr'
 import { compressionRatio, dropHallucinations, isTimestampLoop, similarity } from '../main/junk'
@@ -22,7 +17,6 @@ const kept = (lines: ChunkSegment[], earlier: ChunkSegment[] = []) =>
 const reasons = (lines: ChunkSegment[], earlier: ChunkSegment[] = []) =>
   dropHallucinations(lines, earlier).dropped.map((d) => [d.segment.text, d.reason])
 
-/** A long line of speech on a channel, far from the bursts under test. */
 const talk = (speaker: 'Me' | 'Them', start: number) =>
   line(speaker, start, start + 6, 'Vi skal have kigget på planen for næste uge, synes jeg.')
 

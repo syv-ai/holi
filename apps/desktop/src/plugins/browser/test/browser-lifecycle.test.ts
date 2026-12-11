@@ -1,4 +1,3 @@
-/** The renderer shell and the browser capability table share page identity. */
 import { createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import {
@@ -251,7 +250,6 @@ test('shell close, undo and delayed tabs event reopen the same real capability p
   store.set(openSurfaceAtom, 'browser', 'p1')
   expect(backend.has('p1')).toBe(false)
 
-  // Deliver the delayed event from close only after undo restored the shell id.
   browserEvents.tabs!({ remote, payload: [] }, store)
   await vi.waitFor(() => expect(backend.get('p1')?.url).toBe(address))
   const restored = backend.get('p1')!

@@ -70,7 +70,6 @@ describe('ContextSnapshot', () => {
     expect(ctx.focusedPath).toBe(NOTE_PATH)
     expect(ctx.openPaths).toEqual([NOTE_PATH, OTHER_PATH])
     expect(typeof ctx.updatedAt).toBe('string')
-    // the agent finds tasks/backrefs itself — the writer carries no such fields
     expect(ctx).not.toHaveProperty('relatedTasks')
     expect(ctx).not.toHaveProperty('backrefPaths')
   })

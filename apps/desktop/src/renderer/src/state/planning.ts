@@ -1,15 +1,3 @@
-/**
- * The vault's statuses (docs/features/planning.md): its committed
- * `.holi/statuses.yaml`, the board's columns.
- *
- * Read through main like any vault file and re-read whenever the snapshot
- * says the file changed, so a teammate's edit, the agent's, or one made in
- * the editor reaches the view the way a task edit does. A file that does not
- * exist is the defaults, not an error.
- *
- * Vault-scoped and loaded once from Shell (`usePlanningFiles`): the sidebar's
- * Board count needs the statuses before the planning view is ever opened.
- */
 import {
   DEFAULT_STATUSES,
   isClosedStatus,
@@ -29,8 +17,6 @@ import {
 import { trpc } from '@/lib/trpc'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom, snapshotAtom } from './vaults'
 
-/** A file read through main: not yet, read (with what in it was not
- *  understood), or failed. */
 export type Loadable<T> =
   | { state: 'loading' }
   | { state: 'ready'; value: T; warnings: string[] }
@@ -45,35 +31,28 @@ type StatusesRead = {
   file: Loadable<StatusDef[]>
 }
 const statusesReadAtom = atom<StatusesRead | null>(null)
-/** @public exported for state and sidebar tests. */
+/** @public */
 export const recordStatusesReadAtom = atom(null, (_get, set, read: StatusesRead) =>
   set(statusesReadAtom, read),
 )
 
-/** The vault's statuses, in board order: the defaults until the file is read,
- *  or when it could not be. */
 export const statusesAtom = atom<readonly StatusDef[]>((get) => {
   const file = get(statusesFileAtom)
   return file.state === 'ready' ? file.value : DEFAULT_STATUSES
 })
 
-/** Whether a status is finished, by the vault's own statuses. */
 export const isClosedAtom = atom((get) => {
   const statuses = get(statusesAtom)
   return (status: string) => isClosedStatus(statuses, status)
 })
 
-/** When the statuses file last changed on disk, or null when it is not
- *  there: what a re-read keys on. */
 const statusesStampAtom = atom(
   (get) => get(snapshotAtom).files.find((f) => f.path === STATUSES_FILE)?.updatedAt ?? null,
 )
 
-/** Bumped by Retry, so a failed read is asked again with nothing changed. */
 const retryAtom = atom(0)
 export const retryPlanningFilesAtom = atom(null, (_get, set) => set(retryAtom, (n) => n + 1))
 
-/** The active vault's definitions only after its matching read has settled. */
 export const activeStatusesAtom = atom<readonly StatusDef[] | null>((get) => {
   const remote = get(activeRemoteAtom)
   const revision = get(activeRemoteRevisionValueAtom)
@@ -102,8 +81,6 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** Read the statuses file whenever the vault, or the file, changes. Mounted
- *  once, in the app shell. */
 export function usePlanningFiles(): void {
   const remote = useAtomValue(activeRemoteAtom)
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
@@ -145,22 +122,12 @@ export function usePlanningFiles(): void {
   }, [remote, remoteRevision, stamp, retry, setStatuses, recordStatusesRead])
 }
 
-// ------------------------------------------------------------- view state
-//
-// Kept here rather than in the view, so leaving the Board tab and coming back
-// finds the same layout, search, filter and order. Per session, not per vault:
-// a filter by person still means that person in the next vault.
-
-/** How the view draws the tasks; Stats is the counts over them. */
 export type PlanningLayout = 'board' | 'list' | 'table' | 'stats'
 
 export const planningLayoutAtom = atom<PlanningLayout>('board')
 export const planningFilterAtom = atom<PlanningFilter>(EMPTY_PLANNING_FILTER)
 export const planningSortAtom = atom<PlanningSort>('manual')
 
-// Which columns the board shows is one person's view of the vault, so it is
-// kept on this machine, per vault. What is kept is the statuses hidden, so a
-// status the vault adds later shows until it is hidden.
 const hiddenBoardColumnsAtom = atomWithStorage<Record<string, readonly string[]>>(
   'holi:planning:hiddenColumns',
   {},
@@ -182,9 +149,7 @@ const hiddenBoardColumnsAtom = atomWithStorage<Record<string, readonly string[]>
     setItem(key, value) {
       try {
         localStorage.setItem(key, JSON.stringify(value))
-      } catch {
-        // Storage refused: the choice lasts this session.
-      }
+      } catch {}
     },
     removeItem(key) {
       localStorage.removeItem(key)
@@ -193,14 +158,12 @@ const hiddenBoardColumnsAtom = atomWithStorage<Record<string, readonly string[]>
   { getOnInit: true },
 )
 
-/** The board's columns in the active vault (`boardColumns`). */
 export const boardColumnsAtom = atom((get) => {
   const remote = get(activeRemoteAtom)
   const hidden = remote === null ? [] : (get(hiddenBoardColumnsAtom)[remote] ?? [])
   return boardColumns(get(statusesAtom), hidden)
 })
 
-/** Show or hide one status's column in the active vault. */
 export const toggleBoardColumnAtom = atom(null, (get, set, id: string, shown: boolean) => {
   const remote = get(activeRemoteAtom)
   if (remote === null) return

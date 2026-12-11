@@ -30,8 +30,6 @@ describe('notificationsFor', () => {
     expect(notificationsFor(event(1))[0]!.task).toEqual({ remote: 'o/r', path: 'task.t1.md' })
   })
 
-  // Six toasts is not six times the information — it's a wall you dismiss unread,
-  // which loses all six.
   it('collapses a coalesced batch into a single summary', () => {
     const specs = notificationsFor(event(6, true))
     expect(specs).toHaveLength(1)
@@ -47,13 +45,10 @@ describe('notificationsFor', () => {
     expect(specs[0]!.body).toBe('task 1, task 2, task 3')
   })
 
-  // A summary speaks for several tasks — there is no single one to open.
   it('gives a summary no task', () => {
     expect(notificationsFor(event(6, true))[0]!.task).toBeUndefined()
   })
 
-  // Reminders come from every registered vault; one summary over two would
-  // read as one vault's list.
   it('gives each vault its own summary, and a lone fire its own task', () => {
     const specs = notificationsFor({
       fires: [fire(1, 'o/notes'), fire(2, 'o/notes'), fire(3, 'o/work'), fire(4, 'o/notes')],

@@ -417,7 +417,6 @@ function inspectNative(native) {
   }
 }
 
-/** Accept only complete, independently cross-checked native candidate observations. */
 export function validateInstructionFilesEvidence(value) {
   try {
     if (value?.schema !== schema || value.version !== '0.169.0') return false
@@ -428,7 +427,6 @@ export function validateInstructionFilesEvidence(value) {
   }
 }
 
-/** Retain an exclusive bounded artifact; setup or incomplete observations never establish feasibility. */
 export async function runInstructionFilesHarness({
   output = process.env.HOLI_CODEX_INSTRUCTION_FILES_EVIDENCE ??
     join(tmpdir(), `holi788-evidence-${randomUUID()}.json`),

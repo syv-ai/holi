@@ -10,8 +10,6 @@
 static volatile sig_atomic_t released = 0;
 static void releaseCheckpoint(int signalNumber) { (void)signalNumber; released = 1; }
 
-// Run only against the runner's disposable, offline repositories. All integration
-// and recovery work crosses the same exported interface as the iOS adapter.
 int main(int argc, char **argv) {
   @autoreleasepool {
     if (argc != 3 && argc != 4) return 2;
@@ -50,7 +48,6 @@ int main(int argc, char **argv) {
     if (sigaction(SIGUSR1, &releaseAction, NULL)) return 2;
     __block NSUInteger occurrences = 0;
     HoliGitIntegrationCheckpoint checkpoint = ^(NSString *phase, NSString *path) {
-      // Preserve the original staged interruption used by the recovery contract.
       if ([action isEqual:@"interrupt"] && [phase isEqual:@"staged"]) _exit(86);
       if (!observer || ![phase isEqual:observer[@"phase"]] ||
           (observer[@"path"] && ![path isEqual:observer[@"path"]])) return;
@@ -60,8 +57,6 @@ int main(int argc, char **argv) {
       puts([[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding].UTF8String);
       fflush(stdout);
       if ([observer[@"mode"] isEqual:@"interrupt"]) _exit(86);
-      // Block with the real native leases held. The runner can release this owner
-      // or kill it and await exit before starting a cold recovery process.
       sigset_t blocked, previous;
       sigemptyset(&blocked);
       sigaddset(&blocked, SIGUSR1);
@@ -117,8 +112,6 @@ int main(int argc, char **argv) {
         }
         NSData *bytes = [NSJSONSerialization dataWithJSONObject:expected options:0 error:&error];
         NSString *json = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
-        // Do not open a Snapshot before integrateManaged: it owns recovery/GC
-        // before Snapshot acquisition, including on dirty or rebound roots.
         if ([action isEqual:@"acknowledge"]) {
           NSData *manifest = [NSJSONSerialization dataWithJSONObject:options[@"resultEntries"] ?: @{} options:0 error:&error];
           NSString *entries = [[NSString alloc] initWithData:manifest encoding:NSUTF8StringEncoding];

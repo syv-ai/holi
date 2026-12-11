@@ -1,19 +1,3 @@
-/**
- * Comment threads in the document editor (docs/features/note-comments.md).
- *
- * A thread's anchor is a quote of the file's markdown, which is what the
- * agent quotes and `holi comments` places; the editor holds rich text. The
- * two are joined by marking the ends of a range with private-use characters,
- * which no person types and markdown passes through as text: marked in the
- * editor's document and serialised, they say where a selection is in the
- * markdown (`selectionAnchor`); marked in the markdown and parsed, they say
- * where each thread's passage is in the editor (`placeThreads`). Either way
- * the marks come out again before anything is kept.
- *
- * `DocumentComments` draws the open threads' passages as a tint, the one the
- * panel is on stronger, and reports a press on one. Between placements the
- * tints follow the document's edits.
- */
 import { Extension, type Editor } from '@tiptap/react'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state'
@@ -26,14 +10,10 @@ import {
   type LineRange,
 } from '@holi/shared'
 
-/** The first private-use code point; a range `i` is marked by `BASE + 2i`
- *  at its start and `BASE + 2i + 1` at its end. */
 const BASE = 0xe000
-/** As many ranges as the private-use area holds pairs of marks. */
 const MAX_RANGES = (0xf8ff - BASE + 1) / 2
 const MARKS = /[-]/g
 
-/** A passage's place in the editor's document. */
 export interface PlacedRange {
   id: string
   from: number
@@ -46,13 +26,6 @@ function markdownOf(editor: Editor, doc: PMNode): string | null {
   return manager.serialize(doc.toJSON())
 }
 
-/**
- * Where the editor's selection is in the file it saves: `head` (the
- * frontmatter, kept aside) and the editor's markdown, as `text` and the
- * selection's offsets in it. Null when the selection is empty or its ends
- * cannot be told apart in the markdown (inside something the codec writes as
- * one, an image or a raw HTML block).
- */
 function selectionInFile(
   editor: Editor,
   head: string,
@@ -60,7 +33,6 @@ function selectionInFile(
   const { from, to } = editor.state.selection
   if (from >= to) return null
   const tr = editor.state.tr
-  // The end first, so the start's position still holds.
   tr.insertText(String.fromCharCode(BASE + 1), to)
   tr.insertText(String.fromCharCode(BASE), from)
   const marked = markdownOf(editor, tr.doc)
@@ -69,7 +41,6 @@ function selectionInFile(
   const end = marked.indexOf(String.fromCharCode(BASE + 1))
   if (start === -1 || end === -1 || end < start) return null
   const body = marked.replace(MARKS, '')
-  // Between the marks, less the start's own.
   if (end - 1 <= start) return null
   return {
     text: head + body,
@@ -78,17 +49,11 @@ function selectionInFile(
   }
 }
 
-/** The anchor for the editor's selection, quoted from the file it saves. */
 export function selectionAnchor(editor: Editor, head: string): CommentAnchor | null {
   const at = selectionInFile(editor, head)
   return at === null ? null : anchorAt(at.text, at.from, at.to)
 }
 
-/**
- * The file's lines the selection covers, 1-based and inclusive as `Read`
- * numbers them (docs/features/agent-config.md): a selection that ends at the
- * start of a line does not count that line. Null for a caret.
- */
 export function selectionLines(editor: Editor, head: string): LineRange | null {
   const at = selectionInFile(editor, head)
   if (at === null) return null
@@ -99,32 +64,20 @@ export function selectionLines(editor: Editor, head: string): LineRange | null {
   return { startLine, endLine }
 }
 
-/** Block syntax at a line's start: a mark before it would end the block. */
 const LINE_SYNTAX = /^(?: {0,3}(?:#{1,6} |>\s?|[-*+] (?:\[[ xX]\] )?|\d{1,9}[.)] ))+/
 
-/** Where to put a range's start mark: past the block syntax a line begins
- *  with, so the heading or list item stays one. */
 function startAt(body: string, at: number): number {
   if (at !== 0 && body[at - 1] !== '\n') return at
   const syntax = LINE_SYNTAX.exec(body.slice(at, at + 64))
   return syntax ? at + syntax[0].length : at
 }
 
-/** Where to put a range's end mark: before the line breaks it ends on, so it
- *  never begins the next block. */
 function endAt(body: string, at: number, from: number): number {
   let end = at
   while (end > from && body[end - 1] === '\n') end--
   return end
 }
 
-/**
- * Where each thread's passage is in the editor's document: the threads
- * located in the file (`head` and the editor's markdown, as it saves them),
- * then their ends marked and the markdown parsed again. A thread that is
- * detached, in the frontmatter, or whose ends the parse cannot keep in text
- * is left out.
- */
 export function placeThreads(
   editor: Editor,
   head: string,
@@ -149,7 +102,6 @@ export function placeThreads(
   }
   if (ids.length === 0) return []
 
-  // Last first, so every earlier offset still holds.
   let marked = body
   for (const mark of [...marks].sort((a, b) => b.at - a.at)) {
     marked = marked.slice(0, mark.at) + mark.char + marked.slice(mark.at)
@@ -161,8 +113,6 @@ export function placeThreads(
     return []
   }
 
-  // A mark is one position in the parsed document; the marks before it are
-  // not in the editor's, so each takes away one more.
   const starts = new Map<number, number>()
   const ends = new Map<number, number>()
   let seen = 0
@@ -191,8 +141,6 @@ export function placeThreads(
   })
   return placed
 }
-
-// -------------------------------------------------------------- decorations
 
 interface PendingChangeRange {
   id: string
@@ -232,16 +180,12 @@ function decorate(
   )
 }
 
-/** Show `ranges` (the open threads' passages) and mark `active`. */
 export function setCommentRanges(editor: Editor, meta: CommentsMeta): void {
   if (editor.isDestroyed) return
   editor.view.dispatch(editor.state.tr.setMeta(documentCommentsKey, meta))
 }
 
-/**
- * The threads whose passage covers `pos`, innermost last.
- * @public exported for its test
- */
+/** @public */
 export function threadsAt(state: EditorState, pos: number): string[] {
   const set = documentCommentsKey.getState(state)?.decorations
   if (!set) return []
@@ -322,8 +266,6 @@ export const DocumentComments = Extension.create<{
                 if (ranges.some((mapped) => mapped.id === range.id)) continue
                 const from = tr.mapping.map(range.from, -1)
                 const to = tr.mapping.map(range.to, 1)
-                // Re-anchor only a comment whose passage was replaced at this
-                // insertion point; other deleted content is not this change.
                 if (from > pos || to < pos) continue
                 pendingChangeRanges.push({ id: range.id, from: pos, to: pos })
               }
@@ -351,7 +293,6 @@ export const DocumentComments = Extension.create<{
             const id = ids.at(-1)
             if (id === undefined) return false
             onPress(id)
-            // The caret still lands where it was pressed.
             return false
           },
         },

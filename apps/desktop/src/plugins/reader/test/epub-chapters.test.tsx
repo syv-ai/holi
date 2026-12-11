@@ -1,4 +1,3 @@
-/** A `.test.tsx` so it runs in the jsdom project: pages are built with a real parser. */
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/plugin-api', () => ({ openExternal: vi.fn() }))

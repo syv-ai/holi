@@ -72,8 +72,6 @@ describe('jsonFileStore', () => {
     expect(await readFile(path, 'utf8')).toBe('{\n  "a": 1\n}\n')
   })
 
-  // The race every one of these stores had: two changes at once each read the
-  // file, and the second rename dropped the first's change.
   it('applies concurrent updates one after another, losing none', async () => {
     const store = jsonFileStore(path, record)
     await Promise.all(

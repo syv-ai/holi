@@ -47,8 +47,6 @@ describe('scanBackrefs', () => {
 
 describe('scanBackrefsMany', () => {
   it('counts external inbound links to any target, EXCLUDING links from within the set', async () => {
-    // Deleting the folder {p/a.md, p/b.md} wholesale: a→b inside the set is not
-    // "left dangling", so it must not be reported. outside.md IS an external ref.
     const root = await vault({
       'p/a.md': 'links [[p/b.md]]',
       'p/b.md': 'the other',

@@ -34,41 +34,6 @@ import {
   type DropSlot,
 } from './use-tab-drag'
 
-/**
- * The active strip entry's views side by side, on motion-panels (MIT,
- * Valerii Strilets): one view for a tab, two to four for a split
- * (docs/features/tabs-panes.md, Split view). A horizontal group's one
- * filling panel takes what the sized panels beside it leave, so the layout
- * follows the count:
- *
- * - one view fills;
- * - two: the first fills, the second is sized at the end;
- * - three: sized, filling, sized;
- * - four: sized, filling, sized, sized.
- *
- * **A view never remounts when the layout changes.** Each view renders
- * through a portal into a host element of its own, keyed on its tab key, and
- * whichever slot holds it now adopts that host: a tab made into a split, or
- * a split closing back into a tab, keeps its composer or its document.
- *
- * **Opening and closing fold**, within one split: a member that arrives in a
- * sized slot mounts folded and opens; one that leaves from a sized slot stays
- * as an empty ghost while it folds away. Selecting another entry is not a
- * fold: its views just land. Under reduced motion the library folds at once.
- *
- * **The look.** Members sit edge to edge, square, on `main`'s own ground (no
- * cards, no gutter), parted by a hairline that is the resize handle.
- *
- * **Drops make room.** While a view is dragged (`use-tab-drag.ts`) one
- * transparent catcher lies over the content, and the views slide apart to
- * open a gap where the dragged view would land, its mark and title in it
- * (`slotAt` says where, `insertPreview` how far each slides). Only
- * transforms move, so a heavy view (an editor, a terminal) is never laid
- * out again mid-drag. The drop commits that layout and lands it at once,
- * the gap's share and place being what the drop gives the newcomer. A
- * member's middle third replaces it, and a full split only replaces.
- */
-
 const MIN_MEMBER = 240
 
 type Role = 'start' | 'fill' | 'end' | 'end2'
@@ -80,33 +45,23 @@ function roles(count: number): Role[] {
   return ['start', 'fill', 'end', 'end2']
 }
 
-/** A view as laid out: its tab key and its share of the width. */
 export interface MemberSlot {
   key: string
   share: number
 }
 
-/** A member as laid out: the model's, or a ghost folding away. */
 type Slot = { member: MemberSlot; ghost: boolean }
 
 function percent(share: number): `${number}%` {
   return `${Math.round(share * 10000) / 100}%`
 }
 
-/** The members as the drag found them: their keys and edges, in pixels from
- *  the content's left edge (`slotAt`'s `edges`). */
 interface Geometry {
   keys: string[]
   edges: number[]
 }
 
-/** What a drag over the content shows, for the slot under the pointer. */
 type Preview =
-  /** A gap opens at edge `index`; the members shrink into `spans` and the
-   *  edges between them move by `boundaries`. `fills`
-   *  is the view that will fill the rest when that is not what is there
-   *  now (the tab in front dragged to its own edge splits with its
-   *  neighbour). */
   | {
       kind: 'insert'
       index: number
@@ -116,14 +71,9 @@ type Preview =
       boundaries: number[]
       fills: string | null
     }
-  /** A split's own member moves to edge `index`: a line there, nothing
-   *  slides (the count stays). */
   | { kind: 'move'; index: number; from: number }
-  /** The member at `index` is replaced (or swapped), whole. */
   | { kind: 'replace'; index: number }
 
-/** The house curve for what slides: no bounce, and nothing under reduced
- *  motion. */
 const SLIDE = 'motion-slide motion-reduce:transition-none'
 
 export function SplitView({
@@ -132,11 +82,9 @@ export function SplitView({
   renderMember,
   onShareChange,
 }: {
-  /** The active entry's id: folds play only while it stays the same. */
   entryId: string | null
   members: readonly MemberSlot[]
   renderMember: (key: string) => ReactNode
-  /** A sized member was resized to `share` of the area. */
   onShareChange: (key: string, share: number) => void
 }) {
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
@@ -145,15 +93,9 @@ export function SplitView({
   const setDrag = useSetAtom(tabDragAtom)
   const look = useTabLook()
 
-  /** A drop just committed: its layout lands at once, no fold, no slide
-   *  back, on a group mounted afresh (`landings` is its key), so the
-   *  library sizes every panel at its share rather than animating from the
-   *  old widths (the views keep their hosts, so nothing remounts). */
   const [landing, setLanding] = useState(false)
   const [landings, setLandings] = useState(0)
 
-  // What was laid out last time, to find the members that arrive and leave.
-  // (React's "adjusting state when a prop changes": set during render.)
   const [before, setBefore] = useState({ entryId, members })
   const [entering, setEntering] = useState<ReadonlySet<string>>(new Set())
   const [ghosts, setGhosts] = useState<{ member: MemberSlot; at: number }[]>([])
@@ -161,7 +103,6 @@ export function SplitView({
   if (before.members !== members || before.entryId !== entryId) {
     setBefore({ entryId, members })
     if (before.entryId !== entryId || landing) {
-      // Another entry, or a drop's layout: its views land as they are.
       if (ghosts.length > 0) setGhosts([])
       if (entering.size > 0) setEntering(new Set())
     } else {
@@ -182,14 +123,12 @@ export function SplitView({
     }
   }
 
-  // An arriving member mounts folded, then opens on the next frame.
   useEffect(() => {
     if (entering.size === 0) return
     const frame = requestAnimationFrame(() => setEntering(new Set()))
     return () => cancelAnimationFrame(frame)
   }, [entering])
 
-  // A landing lasts until the new group has sized its panels.
   useEffect(() => {
     if (!landing) return
     let frame = requestAnimationFrame(() => {
@@ -198,8 +137,6 @@ export function SplitView({
     return () => cancelAnimationFrame(frame)
   }, [landing])
 
-  // A ghost goes when its fold ends; a timer stands in should the fold never
-  // report (a member already folded).
   function bury(key: string) {
     setGhosts((g) => g.filter((ghost) => ghost.member.key !== key))
   }
@@ -209,22 +146,14 @@ export function SplitView({
     return () => window.clearTimeout(timer)
   }, [ghosts])
 
-  // ---------------------------------------------------------------- drops
-
   const area = useRef<HTMLDivElement>(null)
-  /** Measured as the drag arrives over the content, kept for the drag: the
-   *  zones never move under the pointer while the views slide. */
   const geometry = useRef<Geometry | null>(null)
-  /** The slot under the pointer, as `kind:index`, and the drop it makes. */
   const under = useRef<{ id: string | null; next: ShellWorkspace | null }>({
     id: null,
     next: null,
   })
   const [preview, setPreview] = useState<Preview | null>(null)
 
-  // A drag over: everything back as it was. A drag whose source went away
-  // mid-drag (a row re-rendered) never reports its end, but the first
-  // pointer move after it does.
   useEffect(() => {
     if (dragging === null) {
       geometry.current = null
@@ -250,15 +179,12 @@ export function SplitView({
     }
   }
 
-  /** The drop a slot makes, and what it shows; null when it changes
-   *  nothing. */
   function plan(
     key: string,
     slot: DropSlot,
     at: Geometry,
   ): { next: ShellWorkspace; show: Preview } | null {
     if (ws.active === null) {
-      // The empty strip's view: whatever is dropped opens there.
       const next = openTab(ws, key)
       return next === ws ? null : { next, show: { kind: 'replace', index: 0 } }
     }
@@ -301,7 +227,6 @@ export function SplitView({
     const slot = slotAt(event.clientX - left, at.edges, full)
     const id = slot === null ? null : `${slot.kind}:${slot.index}`
     if (id !== under.current.id) {
-      // Only a change of slot costs anything: dragover fires constantly.
       const planned = slot === null ? null : plan(dragging, slot, at)
       under.current = { id, next: planned?.next ?? null }
       setPreview(planned?.show ?? null)
@@ -354,8 +279,6 @@ export function SplitView({
     })
   }
 
-  // ---------------------------------------------------------------- layout
-
   const slots: Slot[] = members.map((member) => ({ member, ghost: false }))
   for (const { member, at } of [...ghosts].sort((a, b) => a.at - b.at)) {
     if (members.some((m) => m.key === member.key)) continue
@@ -365,8 +288,6 @@ export function SplitView({
   const count = slots.length
   const maxSize = count === 2 ? '75%' : count === 3 ? '45%' : '35%'
 
-  /** The divider before slot `at`, moving to where the shrunk members
-   *  meet: hidden where the gap opens. */
   function separatorShift(at: number): number | 'hidden' | undefined {
     if (preview?.kind !== 'insert') return undefined
     if (at === preview.index) return 'hidden'
@@ -386,15 +307,10 @@ export function SplitView({
         <LineSeparator key={`sep-${role}`} shift={separatorShift(index)} landing={landing} />,
       )
     }
-    // While a gap opens, the member shrinks into its span of the layout the
-    // drop commits, laid out from its panel (which lets it out of its box
-    // for the drag): a real resize, so it reflows rather than leaving the
-    // screen. The span only changes when the slot under the pointer does.
     const span = ghost ? undefined : spans.get(member.key)
     const body = (
       <div
         data-preview-member={ghost ? undefined : member.key}
-        // Where `holi docs screenshot` finds the tab (`lib/settled-rect.ts`).
         data-tab={ghost ? undefined : member.key}
         style={
           span === undefined
@@ -418,9 +334,6 @@ export function SplitView({
       children.push(
         <Panel
           key="fill"
-          // While a tab is dragged, the box its member is laid out from lets
-          // it out, so a shrunk member can sit where the drop will put it.
-          // The library clips inline, so this has to win over that.
           className={
             dragging !== null ? 'relative min-h-0 min-w-0 overflow-visible!' : 'min-h-0 min-w-0'
           }
@@ -482,15 +395,6 @@ export function SplitView({
   )
 }
 
-/**
- * What a drag over the content draws over the views, taking no pointer: the
- * gap the views slid apart for, holding the dragged view's mark and title on
- * a muted ground inside a dashed hairline; the member a drop would replace,
- * lit as a target with the same label; or, for a member moving inside its
- * split, a line where it would go. The gap stays mounted for the drag, so
- * moving between edges slides it there rather than drawing it anew; it fades
- * in where it first opens.
- */
 function DropPreview({
   preview,
   geometry,
@@ -503,8 +407,6 @@ function DropPreview({
   fills: ReturnType<ReturnType<typeof useTabLook>> | null
 }) {
   const open = preview?.kind === 'insert'
-  // The gap's last place, kept while it fades out, and whether it was open
-  // the render before: one that opens jumps to its place, then slides.
   const [last, setLast] = useState<{ start: number; width: number } | null>(null)
   const [wasOpen, setWasOpen] = useState(false)
   if (open && (last?.start !== preview.gapStart || last.width !== preview.gapWidth)) {
@@ -580,7 +482,6 @@ function DropPreview({
   )
 }
 
-/** A member's place over the views, fading in. */
 function Box({ at, children }: { at: { left: number; width: number }; children: ReactNode }) {
   return (
     <div
@@ -597,7 +498,6 @@ function Box({ at, children }: { at: { left: number; width: number }; children: 
   )
 }
 
-/** A view's mark and title, centred in its place. */
 function DropLabel({
   tab,
   className,
@@ -618,20 +518,6 @@ function DropLabel({
   )
 }
 
-/**
- * The divider between two members: the platform's 1px border line, full
- * height, which is the resize handle. It reaches 4px either side for the
- * pointer, brightens on hover and while dragging, and keeps the library's
- * keyboard (arrows, Shift, Home, End) and its double-click reset.
- */
-function LineSeparator({
-  shift,
-  landing,
-}: {
-  /** While a drag opens a gap: how far it slides with its neighbours, or
-   *  hidden where the gap opens. */
-  shift?: number | 'hidden'
-  landing: boolean
-}) {
+function LineSeparator({ shift, landing }: { shift?: number | 'hidden'; landing: boolean }) {
   return <PanelSeparator variant="line" aria-label="Resize view" shift={shift} landing={landing} />
 }

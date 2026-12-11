@@ -127,7 +127,6 @@ describe('sessions Holi runs', () => {
         },
         {
           id: 'p0123456789ab',
-          // Any harness slug is an agent's id; this is none.
           provider: 'Not an agent!',
           name: 'Bad provider',
           state: 'idle',
@@ -283,7 +282,6 @@ describe('sessions Holi runs', () => {
     expect(t.sessions.sessions()[0]).toMatchObject({ name: 'Tidy the inbox', state: 'working' })
     expect(t.edges).toEqual([`begin:${res.sessionId}`])
 
-    // Its hook says the turn ended.
     t.sessions.noteTurn(res.sessionId, false)
     expect(t.sessions.sessions()[0]?.state).toBe('idle')
     expect(t.edges).toEqual([`begin:${res.sessionId}`, `end:${res.sessionId}`])
@@ -300,11 +298,9 @@ describe('sessions Holi runs', () => {
     term.onOutput?.('\x1b]9;Approve this command?\x07')
     expect(t.sessions.sessions()[0]).toMatchObject({ state: 'needs-you' })
 
-    // Quiet while it waits: the turn is over, the question is not.
     vi.advanceTimersByTime(150)
     expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
 
-    // The answer goes on with the turn.
     term.onInput?.('y')
     expect(t.sessions.sessions()[0]?.state).toBe('working')
   })
@@ -426,7 +422,6 @@ describe('sessions Holi runs', () => {
     await t.sessions.stop(res.sessionId)
     expect(t.closed).toEqual([res.terminalId])
     expect(t.sessions.has(res.sessionId)).toBe(false)
-    // Gone mid-turn: nothing recorded.
     expect(t.edges.at(-1)).toBe(`forget:${res.sessionId}`)
     expect(t.sessions.send(res.sessionId, 'hello', () => true).ok).toBe(false)
   })
@@ -624,7 +619,6 @@ describe('sessions Holi runs', () => {
     const res = await t.sessions.start('codex', { login: true }, () => true)
     if (!res.ok) throw new Error(res.message)
     expect(t.asked[0]?.login).toBe(true)
-    // One sign-in at a time.
     expect(await t.sessions.start('codex', { login: true }, () => true)).toEqual(res)
     t.opened[0]!.onInput?.('/login\r')
     expect(t.sessions.sessions()).toEqual([
@@ -704,7 +698,6 @@ describe('sessions Holi runs', () => {
     if (!res.ok) throw new Error(res.message)
     expect(t.opened[0]?.cwd).toBe('/scratch/abc')
     expect(t.asked[0]?.fence).toEqual({ dir: '/scratch/abc', state: '/scratch/abc.agent' })
-    // Holi's commands reach the vault: none on a fenced session's PATH.
     expect(t.targets[0]?.binDir).toBeNull()
 
     t.sessions.noteTurn(res.sessionId, false)
@@ -715,7 +708,6 @@ describe('sessions Holi runs', () => {
     await vi.waitFor(() =>
       expect(t.edges).toEqual([`begin:${res.sessionId}`, `end:${res.sessionId}`]),
     )
-    // Its row says why its writes did not reach the vault.
     expect(t.sessions.sessions()[0]).toMatchObject({
       outcome: 'failed',
       error,

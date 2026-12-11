@@ -20,9 +20,7 @@ const themeFilesAtom = atom((get) => {
     .join('|')
 })
 
-/** Apply only resolved tokens, removing stale theme-owned vars.
- * @public exported for theme ownership tests
- */
+/** @public */
 export function applyVaultTheme(
   root: HTMLElement,
   block: Record<string, string>,
@@ -34,7 +32,6 @@ export function applyVaultTheme(
   return new Set(Object.keys(vars))
 }
 
-/** Keep the active vault's resolved theme on the root without owning other styles. */
 export function useVaultTheme(): void {
   const remote = useAtomValue(activeRemoteAtom)
   const mode = useAtomValue(activeModeAtom)

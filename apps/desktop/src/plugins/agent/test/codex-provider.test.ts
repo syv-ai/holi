@@ -26,7 +26,6 @@ describe('the Codex provider', () => {
       generation: '0123456789abcdef0123456789abcdef',
     })
     expect(cmd?.bin).toBe('/usr/local/bin/codex')
-    // An approval prompt prints OSC 9, which the terminal reads as needs-you.
     expect(cmd?.args).toEqual(['-c', notifyOverride(), '-c', NOTIFICATIONS_OVERRIDE])
     expect(NOTIFICATIONS_OVERRIDE).toBe('tui.notifications=["approval-requested"]')
     expect(cmd?.env[SESSION_ENV]).toBe('p0123456789ab')
@@ -43,7 +42,6 @@ describe('the Codex provider', () => {
         .terminal(TARGET, { resume: '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51', prompt: 'go on' })
         ?.args.slice(4),
     ).toEqual(['resume', '--', '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51', 'go on'])
-    // Only ever a UUID, never a flag.
     expect(() => codex.terminal(TARGET, { resume: '--yolo' })).toThrow()
   })
 
@@ -69,9 +67,6 @@ describe('the Codex provider', () => {
 
 describe('the Codex turn report', () => {
   it('consumes an attributed Codex notify fixture and ignores additive fields', () => {
-    // Payload keys observed in rust-v0.169.0 legacy_notify.rs:
-    // https://github.com/openai/codex/blob/d32063f96c2dff1dc96af839b3952abb6acfeda4/codex-rs/hooks/src/legacy_notify.rs
-    // The fixture's type and future field are synthetic; payload keys are observed source fields.
     const notifyFixture = {
       type: 'agent-turn-complete',
       'thread-id': '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a51',

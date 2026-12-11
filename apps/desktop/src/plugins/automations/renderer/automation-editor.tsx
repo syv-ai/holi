@@ -1,22 +1,6 @@
 /**
- * One automation, after MonoCode's automation editor (MIT, Copyright (c) 2026
- * Nick; see ../../holis/NOTICE.md), top to bottom:
- *
- * - Its name, with Cancel or Reset, Run now and Create or Save; under it the
- *   Active switch (runs on this machine) and who carries it out (`HoliPicker`).
- * - **Triggers**: each a sentence ("Every weekday at [11:00]"), the time zone
- *   and the next run; Add trigger. A cron no sentence says stays as written.
- *   The events that start it (`on:`) are sentences too ("When a file is
- *   [added] in [inbox/**]"), read and written the way main runs them.
- * - **Instructions**: the prompt, with its model and what it may do without
- *   asking under it.
- * - **Advanced**: the catch-up window for missed runs.
- * - **Run history**, for one that exists.
- *
- * Writing it approves nothing: Active is the approval (`schedules.enable`, at
- * the UI door), sent the fingerprint of what was just written or shown, so it
- * approves exactly that. With a Holi, that covers the Holi's soul and rules
- * too; a change to either reads Changed and waits to be turned on again.
+ * After MonoCode's automation editor (MIT, Copyright (c) 2026 Nick; see
+ * ../../holis/NOTICE.md).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { ChevronDown, Ellipsis, Play, Plus, ShieldCheck } from 'lucide-react'
@@ -61,7 +45,6 @@ const MODELS = [
   { value: 'haiku', label: 'Haiku' },
 ]
 
-/** How late a missed run may still start. Absent in the file: always, once. */
 const CATCH_UP = [
   { value: 'always', label: 'Always, once' },
   { value: '0', label: 'Do not catch up' },
@@ -71,7 +54,6 @@ const CATCH_UP = [
   { value: '1440', label: '24 hours' },
 ]
 
-/** What it may do without asking, one rule a line, in a pill's popover. */
 function AllowPill({
   allow,
   onChange,
@@ -119,15 +101,12 @@ export function AutomationEditor({
   summary,
   initial,
 }: {
-  /** The automation as main reads it; absent for a new one. */
   summary?: ScheduleSummary
   initial: Draft
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const select = useSetAtom(selectAutomationAtom)
   const [draft, setDraft] = useState<Draft>(initial)
-  // Main read it again (a save, a run, a pull): follow it, unless something
-  // is typed over what was there.
   const shown = useRef(initial)
   useEffect(() => {
     if (same(draft, shown.current)) setDraft(initial)
@@ -168,8 +147,6 @@ export function AutomationEditor({
     }
   }
 
-  /** Write the file, then make Active true of it: turning on approves what
-   *  was just written, by the fingerprint main answered with. */
   const save = () =>
     apply(async () => {
       const saved = await schedulesCap.save(remote!, {
@@ -196,8 +173,6 @@ export function AutomationEditor({
       select(saved.path)
     })
 
-  /** The switch on a saved, unchanged automation acts at once; otherwise it
-   *  is part of what Save writes. */
   const toggle = (on: boolean) => {
     set({ active: on })
     if (summary === undefined || dirty) return

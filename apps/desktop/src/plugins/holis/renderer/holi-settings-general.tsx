@@ -1,4 +1,3 @@
-/** The General section of a Holi's settings: face, name, model, what it may do, its documents, removal. */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useState } from 'react'
 import { activeRemoteAtom, appModeAtom, openPathAtom } from '@/plugin-api'
@@ -31,7 +30,6 @@ import {
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Group, Row, LinesField } from './holi-settings-parts'
 
-/** Claude Code's model aliases; anything else stays as the file says. */
 const MODELS = [
   { value: 'default', label: 'Default' },
   { value: 'opus', label: 'Opus' },
@@ -99,7 +97,7 @@ export function General({ holi, onError }: { holi: HoliSummary; onError: (m: str
             >
               {HOLI_COLOURS.map((c) => (
                 <ToggleGroupItem key={c} value={c} aria-label={`Colour ${c}`}>
-                  {/* The Holi's own colour: categorical identity, as data. */}
+                  {}
                   <span
                     className="size-4 rounded-full bg-(--swatch)"
                     style={{ '--swatch': c } as React.CSSProperties}

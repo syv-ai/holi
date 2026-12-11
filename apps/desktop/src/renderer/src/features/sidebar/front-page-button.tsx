@@ -7,11 +7,6 @@ import { useTabLook } from '@/features/shell/tab-look'
 import { frontPageAtom } from '@/state/front-page'
 import { railTooltip } from './rail-tooltip'
 
-/**
- * The footer's first button: the vault's front page (docs/features/home.md)
- * forward where it is open, else in the pane in front; ⌘-click opens it
- * beside. Its tooltip says what the front page is.
- */
 export function FrontPageButton({
   activeId,
   onOpen,

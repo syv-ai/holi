@@ -1,25 +1,3 @@
-/**
- * The Connections section of the settings tab: the Google account behind mail
- * and calendar. The plugin contributes it as a settings section.
- *
- * Connections and account actions are scoped to the open vault. Connecting
- * always requests consent; this section never lists accounts from other vaults.
- *
- * The two-phase shape mirrors `SignIn`: `connect` returns as soon as the
- * browser is open, `awaitConnect` resolves when the grant lands. Nothing here
- * ever sees a token: the renderer is handed an email address and nothing else.
- *
- * **Whether an account is connected lives in `account.ts`, not here**, because
- * the nav menu shows Mail and Agenda on the same answer. Only the flow's
- * transient state is local, and every change here asks main again
- * (`refreshGoogle`) rather than assuming what it produced.
- *
- * Drawn as ReUI's settings-6: the service as a framed row with its mark on
- * the same tile the onboarding's plugin cards use (`IconTile`, `pluginMark`),
- * its state and one action, and what follows from connecting as muted rows
- * inside the same frame. Last, the OAuth client this vault uses for future
- * connections (`OAuthClient`), Holi's or the person's own.
- */
 import { useAtomValue } from 'jotai'
 import { ImageIcon, ShieldCheckIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -57,12 +35,8 @@ import { Switch } from '@/components/ui/switch'
 import { MailMarkersSettings } from './mail-markers-settings'
 import { MailNotificationsSetting } from './mail-notifications-setting'
 
-/** The flow's transient state. "Connected" is deliberately absent: that is the
- *  shared atom's to know. */
 type Phase = { kind: 'idle'; error?: string } | { kind: 'connecting' }
 
-/** What a non-granted outcome should say. Each is a normal thing that happens,
- *  so none of them are phrased as errors. */
 const OUTCOME: Record<string, string> = {
   denied: 'You cancelled the Google consent.',
   timeout: 'The connection timed out. Try again.',
@@ -87,8 +61,6 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [lifecycleError, setLifecycleError] = useState<string | null>(null)
   const [changingAccount, setChangingAccount] = useState(false)
-  /** The vault a connect in flight is for, so unmounting cancels it rather
-   *  than leaving a listener holding a port for the life of the app. */
   const connecting = useRef<string | null>(null)
   const generation = useRef(0)
   const invalidateGeneration = () => {
@@ -124,14 +96,9 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
         if (ownsAttempt()) await googleCap.connect(remote)
       })
       if (!ownsAttempt()) return
-      // Settles when the browser comes back, the person cancels, or the flow
-      // times out: there is no IPC timeout to race.
       const result = await googleCap.awaitConnect(remote)
       if (!ownsAttempt()) return
       if (result.kind === 'granted') {
-        // Re-read what was actually granted: a person can approve Gmail and
-        // decline contacts, which lands here as `granted` with scopes still
-        // missing. The nav menu's items appear when the answer does.
         refreshGoogle()
         setPhase({ kind: 'idle' })
       } else {
@@ -148,7 +115,6 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
     }
   }
 
-  /** Unlink THIS vault. The account and every other vault using it survive. */
   const changeAccount = async (
     change: () => Promise<unknown>,
     showLifecycleError = true,
@@ -178,7 +144,6 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
     }
   }
 
-  /** Unlink THIS vault. The account and every other vault using it survive. */
   const disconnect = async (sub: string) => {
     if (remote === null) return
     await changeAccount(() => googleCap.disconnectVault(remote, { sub }))
@@ -192,13 +157,6 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
 
   const connected = account != null
   const busy = phase.kind === 'connecting' || loading || readError || changingAccount
-  /**
-   * Connected, but on a grant older than the scopes this build needs.
-   *
-   * Its own affordance rather than an error on the feature that fails: the
-   * mailbox still lists, so nobody would guess "reconnect" from a triage
-   * button doing nothing.
-   */
   const needsReconsent = connected && missingScopes.length > 0
   const scopeGaps = new Set(missingScopes.map((scope) => scope.split('/').at(-1)))
   const affectedFeatures = [
@@ -384,7 +342,7 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
             />
           )}
 
-          {/* This vault’s future-consent client; existing grants keep their issuer. */}
+          {}
           <OAuthClient
             key={remote}
             beforeChange={(change) => changeAccount(change, false)}
@@ -397,14 +355,6 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
   )
 }
 
-/**
- * The standing "always load images from this sender" permissions.
- *
- * **Shown because it is revocable, and revocable because it is shown.** Each
- * was agreed to once in a mail reader, possibly months ago; a permission that
- * cannot be seen or withdrawn is not one still being given. Absent entirely
- * when there are none.
- */
 function ImageSenders(): React.JSX.Element {
   const policy = useAlwaysAllowedSenders()
   const settings = useAtomValue(activeVaultSettingsAtom)

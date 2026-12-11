@@ -63,12 +63,8 @@ test('a fresh store restores every tab kind, sticky split metadata and exact str
   expect(restarted.get(shellWorkspaceAtom)).toEqual({ ...saved, closed: [] })
   expect(allTabs(restarted.get(shellWorkspaceAtom))).toEqual(allTabs(saved))
 
-  // No read or subscription first: an early open must extend restoration,
-  // not overwrite it with an initially empty workspace.
   const early = launch()
   early.set(openTabAtom, { kind: 'doc', path: 'Early.md' })
-  // Closing Closed.md selected the first ordinary document. A plain open
-  // belongs immediately after that active entry, not at the strip's end.
   expect(saved.active).toBe(keys[0])
   expect(allTabs(early.get(shellWorkspaceAtom))).toEqual([
     keys[10],
@@ -88,7 +84,6 @@ test('explicit remote updates and A→B→A switches keep each vault isolated ac
   store.set(openTabAtom, { kind: 'doc', path: 'First.md' })
   store.set(activeRemoteAtom, 'demo/second')
   store.set(openTabAtom, { kind: 'doc', path: 'Second.md' })
-  // A plugin finishing work for the now inactive vault names its remote.
   store.set(updateWorkspaceAtom, remote, (ws) => openTab(ws, 'Later.md'))
   expect(allTabs(store.get(shellWorkspaceAtom))).toEqual(['Second.md'])
   store.set(activeRemoteAtom, remote)

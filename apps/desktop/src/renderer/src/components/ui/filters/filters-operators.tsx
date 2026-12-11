@@ -5,10 +5,6 @@ import type {
   FilterValueType,
 } from "@/components/ui/filters/filters-types"
 
-/**
- * Every operator label, keyed by value. Split from `FilterLabels`: operator
- * wording is reworded per domain, chrome copy is translated once per app.
- */
 export type FilterOperatorLabels = Record<string, string>
 
 export const DEFAULT_FILTER_OPERATOR_LABELS: FilterOperatorLabels = {
@@ -39,12 +35,6 @@ export const DEFAULT_FILTER_OPERATOR_LABELS: FilterOperatorLabels = {
   not_empty: "is not empty",
 }
 
-/**
- * Operator catalog per value type: value, arity, inverse, labels resolved at
- * build time so translating one operator never restates the catalog. `arity`
- * of "none" drops the chip's value segment and the wizard's value step, in a
- * consumer's own `operators` array as much as in this catalog.
- */
 const CATALOG: Record<
   FilterValueType,
   { value: string; arity?: FilterOperator["arity"]; inverse?: string }[]
@@ -102,12 +92,6 @@ const CATALOG: Record<
 
 export const DEFAULT_FILTER_VALUE_TYPE: FilterValueType = "text"
 
-/**
- * Builds the operator catalog for one set of labels. Callers memoize on the
- * label object: the old primitive built its equivalent inside
- * `getOperatorsForField`, keyed on a `values` array that was fresh after every
- * filter update, so every miss reallocated four arrays of 27 objects each.
- */
 export function createFilterOperators(
   labels: FilterOperatorLabels
 ): Record<FilterValueType, FilterOperator[]> {
@@ -128,11 +112,6 @@ export const DEFAULT_FILTER_OPERATORS: Record<
   FilterOperator[]
 > = createFilterOperators(DEFAULT_FILTER_OPERATOR_LABELS)
 
-/**
- * The operators for a field: its own `operators` wins, array or function,
- * otherwise the catalog entry for its `type`. No implicit select to multiselect
- * promotion by selection count: that changed the list as the user picked.
- */
 export function resolveFilterOperators<V, O>(
   field: FilterField<V, O>,
   catalog: Record<FilterValueType, FilterOperator[]> = DEFAULT_FILTER_OPERATORS
@@ -168,11 +147,6 @@ export function operatorTakesValue(
   return getFilterArity(operator) !== "none"
 }
 
-/**
- * The operator a field starts with: `defaultOperator` when it names one the
- * field offers, otherwise the first visible operator. Falling back rather than
- * trusting the schema keeps the rule out of a state its own list cannot show.
- */
 export function getDefaultFilterOperator<V, O>(
   field: FilterField<V, O>,
   operators: readonly FilterOperator[]
@@ -185,10 +159,6 @@ export function getDefaultFilterOperator<V, O>(
   return visible[0]?.value ?? operators[0]?.value ?? null
 }
 
-/**
- * Negating a rule: swap to the declared `inverse` so the chip reads "does not
- * contain", else toggle `negated` so Negate still works without an inverse.
- */
 export function negateFilterOperator(
   operator: FilterOperator | undefined,
   operators: readonly FilterOperator[],
@@ -201,10 +171,6 @@ export function negateFilterOperator(
   return { operator: operator?.value ?? null, negated: !negated }
 }
 
-/**
- * Reshapes a value when arity changes: widening "is" to "is any of" keeps what
- * the user picked, narrowing keeps the first of them, `"none"` always drops it.
- */
 export function coerceFilterValue(
   value: unknown,
   from: FilterOperator | undefined,

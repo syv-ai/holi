@@ -128,8 +128,6 @@ describe('vault app open bridge', () => {
         reply: (message) => replies.push(message),
       },
     )
-    // The no-vault error reaches the error continuation, which must recheck
-    // current after its own awaited authorization.
     await Promise.resolve()
     current = false
     authorization.resolve(true)

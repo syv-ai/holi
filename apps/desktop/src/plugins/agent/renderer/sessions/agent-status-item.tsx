@@ -4,13 +4,6 @@ import { appModeAtom, StatusBarItem } from '@/plugin-api'
 import { agentsStatusAtom } from '../state/agents-status'
 import { openSessionRowsAtom } from '../state/session-list'
 
-/**
- * The agent's item in the status bar (docs/features/status-bar.md): how many
- * sessions are working or waiting on you, from the same counts the mode
- * toggle reports, else how many the sidebar's Sessions holds. A live session
- * closed out of Sessions, or never opened there, is not counted: the number
- * is the list's. Nothing while Sessions is empty. A click opens Agents.
- */
 function agentStatusText(
   sessions: number,
   status: { needsYou: number; working: number },

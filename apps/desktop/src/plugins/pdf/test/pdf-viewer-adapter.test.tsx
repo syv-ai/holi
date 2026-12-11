@@ -75,8 +75,6 @@ test('initializes the native viewer once, preserves moves, and disposes real rem
   expect(ref.current!.registry).toBe(lifecycle.registry)
   expect(element.isConnected).toBe(true)
 
-  // Chromium captures this callback at registration and invokes it for a
-  // connected moveBefore, instead of disconnecting/reconnecting the viewer.
   const definition = customElements.get('holi-pdf-container')!
   expect(definition.prototype.connectedMoveCallback).toBeTypeOf('function')
   definition.prototype.connectedMoveCallback.call(element)
@@ -204,8 +202,6 @@ function viewportFixture() {
     resize: () => resized(),
     zoomAndResize: (nextScale: number) => {
       scale = nextScale
-      // Simulate layout's own approximate scroll adjustment before the adapter
-      // settles; preserving the old raw pixels would move this to another page.
       metrics.scrollTop = 2700
       metrics.scrollLeft = 40
       updatePageFromOffset()
@@ -264,7 +260,6 @@ test('restores the last reading position when a move resets metrics before its c
   await waitFor(() => expect(ready).toHaveBeenCalled())
   const element = ref.current!.container!
   act(() => {
-    // Chromium reports connectedMoveCallback after layout has reset the viewer.
     viewport.resetBeforeMove()
     customElements.get('holi-pdf-container')!.prototype.connectedMoveCallback.call(element)
   })
@@ -285,9 +280,7 @@ test('restores the reading position after responsive resize without a connected 
   const mounted = render(<PdfViewerAdapter ref={ref} onReady={ready} />)
   await waitFor(() => expect(ready).toHaveBeenCalled())
   act(() => {
-    // Split layout reuses the host; only a viewport resize is reported.
     viewport.resize()
-    // The remounted search sidebar scrolls to its selected hit afterwards.
     viewport.searchHitScroll()
   })
   await waitFor(() =>
@@ -311,8 +304,6 @@ test('keeps the same page-relative point when responsive layout changes scale', 
   act(() => viewport.zoomAndResize(2))
   await waitFor(() => expect(viewport.scrollTo).toHaveBeenCalled())
 
-  // Page 3 starts at 2 * (500 + 20); retain the original 413.5-point
-  // in-page offset at the current scale instead of restoring old screen pixels.
   expect(viewport.getRectPositionForPage).toHaveBeenCalledWith(
     2,
     { origin: { x: 20, y: 413.5 }, size: { width: 0, height: 0 } },

@@ -1,8 +1,3 @@
-/**
- * A saved link's card: the page's title, site and description from main's
- * preview, opened in the browser on a click; and the claim's Open in Browser
- * opens what the file says now.
- */
 import { render, screen } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'

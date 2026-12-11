@@ -1,40 +1,18 @@
-/**
- * The large-file gate (docs/features/vaults-sync.md).
- *
- * Git history is permanent and replicated to every clone, and push is automatic
- * — so a big binary committed once is published to everyone before anyone
- * reacts, forever. This module keeps oversized files out: `partitionBySize` is
- * the pure decision the autosave loop uses to hold them back, and the pre-commit
- * hook (below) is the same gate for the agent's own direct commits.
- */
-
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { VAULT_SETTING_DEFAULTS, vaultRelPath } from '@holi/shared'
 import { shellJobId, shellReadBridgeEnv } from '../bridge/env-file'
 import { writeAtomic } from './vault-files'
 
-/** The default cap when `.holi/settings/app.yaml` sets no `maxCommittedFileBytes`.
- *  10 MB: notes-vault assets (images, PDFs) sit well under; this catches videos,
- *  datasets, exported binaries. (GitHub warns at 50 / blocks at 100 MB.)
- * @public exported for its test
- */
+/** @public */
 export const DEFAULT_MAX_COMMITTED_FILE_BYTES = VAULT_SETTING_DEFAULTS.maxCommittedFileBytes
 
 export interface HeldBackFile {
   path: string
   bytes: number
-  /** The cap it was held back against, so what reports it names the limit
-   *  that applied rather than re-reading the setting. */
   limit: number
 }
 
-/**
- * Split dirty paths into what to commit vs what to hold back. `sizeOf` returns
- * the working-tree byte size, or `null` for a path with no file — a deletion,
- * which always commits (it shrinks history). Only a file strictly over the
- * threshold is held back. Pure: the async stat happens in the caller.
- */
 export function partitionBySize(
   dirtyPaths: string[],
   sizeOf: (path: string) => number | null,
@@ -53,17 +31,9 @@ export function partitionBySize(
   return { commit, heldBack }
 }
 
-/** What autosave holds back right now, for readers outside Holi: the agent's
- *  prompt hook leaves exactly these paths out of what it says changed
- *  (`user-prompt-submit.mjs`), since a held-back file differs from every turn's
- *  settle commit. Machine state, never synced (`.local.`). Present only while something
- *  is held back.
- * @public exported for its test
- */
+/** @public */
 export const HELD_BACK_FILE = '.holi/state/held-back.local.json'
 
-/** Write `HELD_BACK_FILE` as `{ "paths": [...] }`, sorted, or remove it when
- *  nothing is held back. */
 export async function writeHeldBackFile(root: string, files: HeldBackFile[]): Promise<void> {
   if (files.length === 0) {
     await rm(join(root, HELD_BACK_FILE), { force: true })
@@ -73,19 +43,6 @@ export async function writeHeldBackFile(root: string, files: HeldBackFile[]): Pr
   await writeAtomic(root, vaultRelPath(HELD_BACK_FILE), `${JSON.stringify({ paths })}\n`)
 }
 
-/**
- * Install (or regenerate) the machine-local pre-commit hook that is the same
- * gate for the agent's own commits (and any direct `git`). Holi's selective-add
- * never stages an oversized file so never trips this; the agent commits in the
- * same clone, so it does. Git hooks live in `.git/hooks/` and are not committed,
- * so this is written per clone on open — the resolved limit is baked in, so a
- * `.holi/settings/app.yaml` change re-installs with the new number.
- *
- * Bounded, not a prison: `git commit --no-verify` bypasses it, matching the
- * agent-security stance (guard accidents, don't blocklist git). POSIX `sh`; the
- * line-based read is a backstop (a filename with a newline is not handled), fine
- * because Holi's own commit path uses NUL and this only catches direct-git slips.
- */
 export async function installGitHook(
   root: string,
   threshold: number,

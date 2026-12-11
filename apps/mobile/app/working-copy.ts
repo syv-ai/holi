@@ -41,7 +41,6 @@ export type WorkingCopyChange = {
   staged: boolean
   worktree: boolean
   conflict: boolean
-  /** Opaque native status bits, normalized into the three flags above. */
 }
 
 type WorkingCopyMerge = {
@@ -153,7 +152,6 @@ export type ManagedWorkingCopyIdentity = {
   remote: string
   branch: string
   nativeId: string
-  /** Private recovery locations retained after interrupted acquisitions. */
   retainedAcquisitions?: string[]
 }
 
@@ -171,9 +169,7 @@ export type WorkingCopyRefusal = {
   nativeError?: NativeErrorDetails
 }
 
-/** Semantic native transport seam: implementations own safe preparation and durable identity checks. */
 export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
-  /** Verify the retained identity, then recover integration, moves and acquisition under the root lock. */
   recover(
     root: string,
     expected: { remote: string; branch: string; nativeId?: string },
@@ -222,7 +218,6 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
   ): Promise<void | WorkingCopyRefusal>
 }
 
-/** Native adapter exposes semantic identity and status, never libgit2 constants. */
 export type PreparedWorkingCopyTree = {
   treeOID: string
   parentOID: string
@@ -263,9 +258,7 @@ export interface NativeWorkingCopy {
   recoveryPending(root: string): Promise<boolean>
   canonicalRoot(root: string): Promise<string>
   identity(root: string): Promise<{ remotes: string[]; branch: string | null; attached: boolean }>
-  /** Metadata only: must not read or hash working-tree file contents. */
   candidates(root: string): Promise<Array<{ path: string }>>
-  /** Inspect an authorized path (e.g. detect symlink escape) without running hooks or filters. */
   authorize(root: string, path: VaultRelPath): Promise<boolean>
   status(
     root: string,
@@ -286,7 +279,6 @@ function nonemptyText(value: unknown): value is string {
 function validGitActor(value: unknown): value is string {
   return (
     nonemptyText(value) &&
-    // libgit2 strips these edge characters; don't silently change the requested actor.
     !/^[ ,:;"'\\]|[ ,:;"'\\]$/.test(value) &&
     ![...value].some((character) => {
       const code = character.charCodeAt(0)
@@ -295,7 +287,6 @@ function validGitActor(value: unknown): value is string {
   )
 }
 
-/** Validate an untrusted receipt after decoding it without coercing native values. */
 export function parseWorkingCopyCommitResult(
   value: unknown,
   expectedBranch: string,
@@ -319,9 +310,7 @@ export function parseWorkingCopyCommitResult(
   throw invalid()
 }
 
-/** Commit the complete authorized working tree while holding its canonical-root lock.
- * @public Exercised by the portable working-copy commit tests; native publication is not implemented yet.
- */
+/** @public */
 export async function commitWorkingCopy(
   files: NativeFiles,
   native: Pick<NativeWorkingCopy, 'identity'> & NativeCommitPublication,
@@ -361,7 +350,6 @@ export async function commitWorkingCopy(
   })
 }
 
-/** Prepare a complete native tree after storage recovery, refusing ambiguous or unsafe candidates. */
 export async function prepareWorkingCopyTree(
   files: NativeFiles,
   native: Pick<NativeWorkingCopy, 'identity'> & NativeTreePreparation,
@@ -393,7 +381,6 @@ export async function prepareWorkingCopyTree(
   })
 }
 
-/** Acquires or reopens a managed clone and offers credential-scoped network operations. */
 export function createManagedWorkingCopy(
   native: ManagedWorkingCopyNative,
   vault: { remote: string; root: string; branch: string },
@@ -559,7 +546,6 @@ export function createManagedWorkingCopy(
   }
 }
 
-/** Read-only status for an already-attached managed clone. Never performs storage recovery. */
 export function createWorkingCopy(
   native: NativeWorkingCopy,
   vault: {

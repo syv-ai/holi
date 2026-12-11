@@ -93,7 +93,6 @@ function processIdentity(pid: number): ProcessIdentity | null {
   }
 }
 
-/** Real production hosts, with confinement at their executable seams only. */
 export async function createClaudeTuiContext({
   root,
   bin,
@@ -222,17 +221,12 @@ export async function createClaudeTuiContext({
           await terminals?.joinFailedStarts()
         },
         async () => {
-          // Teardown (especially sessions.leave) may enqueue stop/list commands.
-          // Keep the native supervisor alive until those commands have completed.
           await drainCommandWork(commandWork)
         },
         ...[...native].reverse().map((entry) => async () => {
           entry.receipt = await entry.handle.close()
         }),
         async () => {
-          // Isolated HOME/config paths are an ownership marker even for detached
-          // CLI supervisors that never appeared in a session listing. Never kill
-          // these processes: an uncertain census retains the profile instead.
           const result = execFileSync('/bin/ps', ['-Eww', '-axo', 'pid=,lstart=,command='], {
             encoding: 'utf8',
             timeout: 2000,
@@ -295,7 +289,6 @@ export async function createClaudeTuiContext({
     }
     configDir = await ensureAgentConfigDir(userData, remote, { theme: 'dark' })
     throwIfAborted()
-    // Presentation preferences only: no API-key approval, trust or permission grants.
     await writeFile(
       join(configDir, '.claude.json'),
       JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', autoUpdates: false }),
@@ -462,9 +455,7 @@ export async function createClaudeTuiContext({
             if (args[0] === 'agents' && !error) {
               try {
                 for (const row of parseListing(stdout, vault)) if (row.pid) ownWorker(row.pid)
-              } catch {
-                /* The production listing reader reports malformed output. */
-              }
+              } catch {}
             }
             done(error, stdout, stderr, ownership)
           },

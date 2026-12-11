@@ -1,8 +1,3 @@
-/**
- * Whether an app in front (Mail, Calendar, Meetings) folds the files sidebar
- * to its rail: the vault's machine-local `foldSidebarForApps` (`.holi/settings/app.local.yaml`),
- * read off the settings cache the way `grid-arcade.ts` reads `gridArcade`.
- */
 import { atom } from 'jotai'
 import { VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { vaultSettingsAtom } from './settings'

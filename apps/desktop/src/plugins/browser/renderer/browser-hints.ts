@@ -47,7 +47,6 @@ export function dispatchBrowserHintEvent(remote: string, value: unknown): void {
   for (const listener of listeners.get(idFor(remote, event.tab)) ?? []) listener(event)
 }
 
-/** Bridges page-owned requests to the shell coordinator without treating opaque owner origins as URLs. */
 export function createBrowserHintAdapter(
   context: BrowserHintContext,
 ): AsyncHostHintAdapter & { dispose(): void } {
@@ -146,8 +145,6 @@ export function createBrowserHintAdapter(
         subscription.wire = item.wire
         subscription.origin = event.origin
       }
-      // Main validates the exact native capture; renderer gestures during that
-      // round trip supersede it even before native blur is observed in main.
       const reject = () => retire(-event.request, item)
       const stopChecking = () => {
         window.removeEventListener('pointerdown', reject, true)
@@ -197,7 +194,6 @@ export function createBrowserHintAdapter(
       return
     }
     if (event.type === 'revoke') {
-      // Let the owning coordinator observe this request while its scope is still live.
       if (subscribed && !subscribed[1].cancelled) {
         subscribed[1].cancelled = true
         invalidators.get(subscribed[0])?.()
@@ -317,8 +313,6 @@ export function createBrowserHintAdapter(
       } catch {
         return false
       } finally {
-        // Keep the captured wire alive until settlement; a rotated request must not
-        // prevent cleanup of this one, including when activation rejects.
         retire(request, item)
       }
     },
@@ -389,9 +383,6 @@ export function createBrowserHintAdapter(
       generation++
       for (const controller of controllers.values()) controller.abort()
       controllers.clear()
-      // Unmounting this source can remove the page before its revoke event reaches us.
-      // Retire the latest subscribed request while its coordinator callback is still
-      // registered; unrelated host sessions have no callback here.
       const activeRequest = [...invalidators.keys()]
         .filter((request) => request > 0 && !subscriptionsByRequest.get(request)?.cancelled)
         .sort((a, b) => b - a)[0]

@@ -136,7 +136,6 @@ export async function reconcile(report, adapter) {
             message: `New failing checks for ${provider.name}: ${added.join(', ')}. Report: ${report.runUrl}`,
           }
         : null)
-    // Save evidence before state mutations. A pending alert survives partial writes.
     await adapter.updateIssue(tracked.number, {
       title: `${provider.name} compatibility: ${provider.version}`,
       body: renderBody(normalized, unresolved, pending),
@@ -163,7 +162,6 @@ function parseIssue(issue) {
   const runNumber = Number(issue.body.match(/<!-- holi-harness-run:(\d+) -->/)?.[1] || 0)
   const state = issue.body.match(/<!-- holi-harness-state:([^ ]+) -->/)?.[1]
   if (state) return { runNumber, ...JSON.parse(Buffer.from(state, 'base64').toString('utf8')) }
-  // Old tracking issues have no persisted state; retain their actual mismatch evidence.
   const failures = [...issue.body.matchAll(/^- \*\*(.+?): mismatch\*\*/gm)].map((match) => match[1])
   return { runNumber, failures, pending: null }
 }

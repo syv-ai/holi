@@ -1,13 +1,3 @@
-/**
- * The speech service in the Meetings tab (docs/features/meetings.md): the
- * notice when meetings cannot be transcribed yet, the fix where a meeting
- * waits on its key, and the dialog the header's menu opens to choose the
- * service (syv.ai's, or any that answers `/audio/transcriptions`) and to
- * replace, test or remove its key.
- *
- * The key goes to main and never comes back: the window knows whether one is
- * set and where it came from (this machine or the vault's `.env.local`).
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { KeyRound, TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
@@ -41,11 +31,8 @@ import {
 
 const NOTE = 'Stored encrypted on this Mac, never in the vault or git.'
 
-/** Whether the service is syv.ai's (`url` null). */
 const syv = (s: SpeechService | undefined): boolean => s?.url == null
 
-/** A password field and Save: the key goes to main, then the window asks
- *  again whether one is set. */
 function SpeechKeyForm({
   keyValue,
   setKeyValue,
@@ -116,9 +103,6 @@ function SpeechKeyForm({
   )
 }
 
-/** Above Record while meetings cannot be transcribed yet (syv.ai's service
- *  with no key), unless the meeting shown already says so with its own fix:
- *  Record opens the speech service instead of recording. */
 export function SpeechKeyNotice({ onSetUp }: { onSetUp: () => void }): React.JSX.Element | null {
   const status = useAtomValue(speechKeyAtom)
   const shown = useAtomValue(shownMeetingIdAtom)
@@ -152,7 +136,6 @@ const BLOCKED: Record<MeetingBlock, { title: string; text: string }> = {
   },
 }
 
-/** Under the header of a meeting that waits on its key. */
 export function SpeechKeyBlocked({ reason }: { reason: MeetingBlock }): React.JSX.Element {
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
@@ -183,9 +166,6 @@ const TESTED = {
     'The service could not be reached, or did not answer as a speech service. Check its address and model.',
 } as const
 
-/** syv.ai's service, or another one's address and model, saved together. A
- *  key saved here stays with its service: it goes to the new one only when
- *  the box under the toggle is ticked. */
 type ServiceDraft = { kind: 'syv' | 'other'; url: string; model: string; moveKey: boolean }
 
 function ServiceForm({
@@ -301,9 +281,6 @@ function ServiceForm({
   )
 }
 
-/** The header menu's Speech service: which service, whether a key is set
- *  and where from, never the key, with a field to replace it, a test and,
- *  for this Mac's, Remove. */
 export function SpeechKeyDialog({
   open,
   visible = true,
@@ -324,7 +301,6 @@ export function SpeechKeyDialog({
   const [serviceDraft, setServiceDraft] = useState<ServiceDraft | null>(null)
   const [serviceBusy, setServiceBusy] = useState(false)
   const [serviceError, setServiceError] = useState<string | null>(null)
-  // Asked again each time it opens: the key may have changed elsewhere.
   useEffect(() => {
     if (!open) {
       setKeyDraft('')

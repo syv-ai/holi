@@ -19,10 +19,6 @@ import {
 import { hotkeyLabels } from '@/lib/hotkey'
 import { isMac } from '@/lib/platform'
 
-/**
- * A menu written once and drawn twice: as the tree's right-click menu and as
- * the ⋯ button's dropdown, which is the keyboard's way to the same actions.
- */
 export type MenuAction =
   | {
       kind: 'item'
@@ -120,7 +116,6 @@ export function DropdownMenuActions({ actions }: { actions: MenuAction[] }) {
   })
 }
 
-/** A key spec as it reads on this platform: `⌥⌘C`, or `Ctrl Alt C`. */
 function keyText(spec: string): string {
   const mac = isMac()
   return hotkeyLabels(spec, mac).join(mac ? '' : ' ')

@@ -1,5 +1,3 @@
-// Each isolated Vitest file gets its own mocks, store and cleanup. Import this
-// fixture first so Vitest hoists the tRPC mock before evaluating FileView.
 import {
   emptyVaultSnapshot,
   type MdxDiagnostic,
@@ -202,7 +200,6 @@ export function setup(path: string, claims = false, vimEnabled = false, hints = 
   )
 }
 
-/** Types into the CodeMirror document, the way a keystroke would land. */
 export async function typeInto(text: string) {
   const content = await waitFor(() => {
     const node = document.querySelector<HTMLElement>('.cm-content')

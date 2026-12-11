@@ -62,12 +62,10 @@ function split(ws: ShellWorkspace): ShellSplit {
 
 const isNew = (key: string) => parseTabKey(key)?.kind === 'new'
 
-/** The strip as views: a tab's key, a split's keys. */
 function strip(ws: ShellWorkspace): (string | string[])[] {
   return ws.entries.map((e) => (isSplit(e) ? e.views : e))
 }
 
-/** A, B and C as tabs, A and B then made one split. */
 function pair(): ShellWorkspace {
   return openInSplit(selectEntry(withTabs(A, B, C), A), B)
 }
@@ -441,7 +439,6 @@ describe('closing and reopening', () => {
 
 describe('recency', () => {
   test('the tab in front comes first, then the one before it; a closed one drops out', () => {
-    // As the shell's atom does: every write passes through trackRecent.
     const write = (ws: ShellWorkspace, change: (w: ShellWorkspace) => ShellWorkspace) =>
       trackRecent(change(ws))
     let ws = [A, B, C].reduce((w, key) => write(w, (x) => openTab(x, key)), emptyWorkspace())
@@ -651,8 +648,6 @@ describe('sticky views', () => {
     ws = splitActive(ws)
     expect(isSticky(ws, split(ws).id)).toBe(true)
     ws = replaceWithNew(ws, A)
-    // Moving A to the front established A→B drag order. Replacing its
-    // member keeps A sticky; the now-ordinary split follows both sticky tabs.
     expect(strip(ws).slice(0, 2)).toEqual([A, B])
     expect(isSticky(ws, A)).toBe(true)
     expect(isSticky(ws, B)).toBe(true)

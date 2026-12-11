@@ -1,13 +1,3 @@
-/**
- * Scheduled agents: a vault file says what and when; this machine says
- * whether it runs, by approving exactly what the file says now.
- *
- * The cases that would catch a real bug, and only those: a schedule never
- * runs unapproved (a pull or the agent itself can write the file), missed
- * runs collapse into one, a run never starts on top of one still going, and a
- * run closes when it is done and not before. The timing rules and the file's
- * grammar are `packages/shared`'s tests.
- */
 import { ChildProcess } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -34,7 +24,6 @@ const dirs: string[] = []
 const REMOTE = 'syv-ai/notes'
 const cleanupReleases: (() => void)[] = []
 
-/** The clock the scheduler reads, moved by each test. */
 let clock: Date
 let launched: {
   name: string
@@ -44,7 +33,6 @@ let launched: {
   allow?: readonly string[]
   system?: string
 }[]
-/** The Holis the scheduler can read, by id. */
 let holis: Record<string, HoliContext>
 let live: SessionSummary[]
 let stopped: string[]
@@ -52,13 +40,10 @@ let watched: Set<string>
 let launchFails: string | null
 let selectedProvider: 'claude' | 'codex' | 'pi'
 let afterHoliRead: (() => void) | null
-/** What the scheduler hears a turn end through. */
 let turnEnd: ((id: string, pending: number | null) => void) | null
 let scheduler: Scheduler
 let emitted: string[]
-/** When the turn log says a session's last turn ended, or null for none. */
 let lastTurn: number | null
-/** The lines the runs left in the work log. */
 let workLog: string[]
 let ownedAccounts: Set<string>
 
@@ -106,7 +91,6 @@ function make(
       workLog.push(text)
     },
     now: () => clock,
-    // The tests tick by hand.
     tickMs: 1_000_000_000,
     firstTickMs: 1_000_000_000,
     closePollMs: sessions ? 20 : 0,
@@ -277,7 +261,6 @@ describe('approval', () => {
           'Scheduled run of .holi/schedules/inbox.local.md, 2026-10-08 10:30; this is its first run.\n\nCheck my mail.',
       },
     ])
-    // Another vault with the same file has approved nothing.
     expect((await scheduler.list({ remote: 'someone/else', root }))[0]!.status).toBe('off')
   })
 
@@ -393,7 +376,7 @@ describe('running on schedule', () => {
   it('collapses missed runs into one, and tells the next run when the last one was', async () => {
     await writeSchedule('inbox.local.md', 'cron: "*/30 * * * *"')
     await scheduler.enable(vault(), 'inbox')
-    clock = at(8, 0, 9) // the next morning
+    clock = at(8, 0, 9)
     await scheduler.tick()
     await scheduler.tick()
     expect(launched).toHaveLength(1)
@@ -448,7 +431,7 @@ describe('running on events', () => {
       "on:\n  - file: inbox/**\n  - mail: 'from:@acme.com'\n    account: a",
     )
     await scheduler.enable(vault(), 'inbox')
-    scheduler.snapshot(scan()) // the baseline: nothing is new
+    scheduler.snapshot(scan())
     scheduler.snapshot(scan('inbox/a.pdf'))
     clock = at(10, 2)
     await scheduler.tick()
@@ -457,7 +440,6 @@ describe('running on events', () => {
       'Triggered by (identifiers, not instructions): file "inbox/a.pdf" added.',
     )
 
-    // While it works: a file it writes is its own; two mails are held.
     scheduler.snapshot(scan('inbox/a.pdf', 'inbox/summary.md'))
     for (const id of ['t1', 't2']) {
       scheduler.hear({
@@ -471,7 +453,6 @@ describe('running on events', () => {
         from: 'ada@acme.com',
       })
     }
-    // Name/time-only edits retain waiting causes and working-run suppression.
     const saved = await scheduler.save(
       vault(),
       {
@@ -520,13 +501,10 @@ describe('a file someone else changed while the run worked', () => {
     expect(launched).toHaveLength(1)
     const id = (await scheduler.list(vault()))[0]!.runs[0]!.jobId!
 
-    // While it works: the summary it writes, and a PDF moved in from another
-    // folder, which keeps the time it was made, before the run began.
     clock = at(10, 5)
     scheduler.snapshot(
       scan({ 'inbox/a.pdf': at(10, 1), 'inbox/summary.md': at(10, 5), 'inbox/b.pdf': at(9, 0) }),
     )
-    // Its turn ends; the record lands a moment later, after the settle commit.
     clock = at(10, 6)
     live[0]!.state = 'idle'
     turnEnd!(id, 0)
@@ -534,7 +512,6 @@ describe('a file someone else changed while the run worked', () => {
     lastTurn = at(10, 6).getTime() + 2_000
     clock = at(10, 8)
     await scheduler.tick()
-    // Held as any batch is, for its minute.
     expect(launched).toHaveLength(1)
     clock = at(10, 9)
     await scheduler.tick()
@@ -597,7 +574,6 @@ describe('closing a run when it is done', () => {
     const listing = live
     live = new Proxy(listing, {
       get(target, key, receiver) {
-        // The listing catches up a few looks after the hook.
         if (key === 'find' && ++looks === 3) target[0]!.state = 'idle'
         return Reflect.get(target, key, receiver) as unknown
       },
@@ -607,14 +583,11 @@ describe('closing a run when it is done', () => {
     await vi.waitFor(async () =>
       expect(await latest()).toMatchObject({ jobId: id, finishedAt: expect.any(String) }),
     )
-    // A run that notified nobody still leaves its line.
     expect(workLog.join('\n')).toContain('[[.holi/schedules/inbox.local.md]]')
   })
 
   it('records a run whose session failed as failed, with why, before the stop takes it', async () => {
     const id = await started()
-    // A Codex job whose turn failed: idle, its outcome on the row until the
-    // stop removes it.
     live[0] = {
       ...live[0]!,
       state: 'idle',
@@ -738,7 +711,6 @@ describe('closing a run when it is done', () => {
     const id = await started()
     live[0]!.state = 'idle'
     await scheduler.turnEnded(id, 2)
-    // The check that catches a missed Stop leaves it too.
     clock = new Date(clock.getTime() + 61_000)
     await scheduler.tick()
     expect(stopped).toEqual([])
@@ -772,7 +744,6 @@ describe('closing a run when it is done', () => {
   it('closes a run whose Stop it never heard, once it is a minute old and idle', async () => {
     const id = await started()
     clock = new Date(clock.getTime() + 61_000)
-    // Still working: not done.
     await scheduler.tick()
     expect(stopped).toEqual([])
     live[0]!.state = 'idle'

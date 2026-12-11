@@ -17,10 +17,8 @@ type Uncertain = {
   recoveryError?: string
 }
 
-/** Catch-up startup belongs to the vault, not any one mounted Mail surface. */
 type MailCatchUpState =
   | { kind: 'pending'; id: symbol }
-  // A clean error survives Mail remount, but not a stale vault selection.
   | { kind: 'failed'; id: symbol; revision: number; error: string }
   | Uncertain
 
@@ -32,7 +30,6 @@ export const mailCatchUpByVaultAtom = atom<ReadonlyMap<string, MailCatchUpState>
 
 export function beginMailCatchUp(store: Store, remote: string): symbol | null {
   const current = store.get(mailCatchUpByVaultAtom).get(remote)
-  // A clean failure is explicitly consumed by the next attempt, never by a remount.
   if (current !== undefined && current.kind !== 'failed') return null
   const id = Symbol(remote)
   const next = new Map(store.get(mailCatchUpByVaultAtom))
@@ -71,8 +68,6 @@ export function reportMailCatchUpRecoveryError(
   store.set(mailCatchUpByVaultAtom, next)
 }
 
-/** Only a successful stop of this admission's known session is cleanup proof.
- * A listing miss, opening a terminal, or an unknown id is never proof. */
 export async function confirmMailCatchUpCleanup(
   store: Store,
   remote: string,
@@ -115,8 +110,6 @@ export async function confirmMailCatchUpCleanup(
     if (result.ok) settled.delete(remote)
     else settled.set(remote, { ...latest, confirmation: undefined, recoveryError: result.message })
   } else {
-    // The confirmation was not consumed in its context. Keep the admission;
-    // a fresh explicit stop can confirm it when the person returns.
     settled.set(remote, { ...latest, confirmation: undefined })
   }
   store.set(mailCatchUpByVaultAtom, settled)

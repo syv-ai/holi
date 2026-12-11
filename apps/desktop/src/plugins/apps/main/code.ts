@@ -1,8 +1,3 @@
-/**
- * The code generations of apps used in this vault. The vault snapshot prunes
- * node_modules; consent and this scanner deliberately do not. Only apps whose
- * grants have been checked are watched or healed, never every bundle on disk.
- */
 import { relative, join, sep } from 'node:path'
 import { watch } from 'chokidar'
 import { isAppPrivatePath } from '@holi/shared'
@@ -21,8 +16,6 @@ export function createAppCode(root: string, changed: (bundle: string, codeHash: 
     const watcher = watch(dir, {
       ignoreInitial: true,
       followSymlinks: false,
-      // Exactly the hash's root-level exclusions, including their subtrees.
-      // No generic vault ignore policy: dependencies and hidden code count.
       ignored: (abs) => {
         const rel = relative(dir, abs).split(sep).join('/')
         return rel !== '' && isAppPrivatePath(rel)
@@ -38,8 +31,6 @@ export function createAppCode(root: string, changed: (bundle: string, codeHash: 
       const run = async () => {
         await ready
         if (closed) throw new Error('app code scanner closed')
-        // A write during an async hash invalidates that result. Serialize
-        // scans as well, so an older completion can never publish over a new one.
         let next: string
         let scanned: number
         do {
@@ -80,7 +71,6 @@ export function createAppCode(root: string, changed: (bundle: string, codeHash: 
   }
 
   return {
-    /** The same fresh hash used by consent, enrolling this exact bundle. */
     read(_root: string, bundle: string): Promise<string> {
       if (closed) return Promise.reject(new Error('app code scanner closed'))
       let tracked = bundles.get(bundle)
@@ -90,7 +80,6 @@ export function createAppCode(root: string, changed: (bundle: string, codeHash: 
       }
       return tracked.read()
     },
-    /** Existing vault scans heal dropped watcher events, only for used apps. */
     async scan(): Promise<void> {
       await Promise.all([...bundles.values()].map((bundle) => bundle.read()))
     },

@@ -3,9 +3,6 @@ import { cn } from '@/lib/cn'
 
 import { HIGHLIGHT_COLORS } from './rich-text-highlight'
 
-/** Document typography from host tokens, scoped to .tiptap so getHTML() stays
- * class free and floating menus mounted beside the text stay unstyled. Every
- * look but the text's size, which the page and the field each set. */
 const RICH_TEXT_BLOCKS = cn(
   '[&_.tiptap]:flex-1 [&_.tiptap]:break-words [&_.tiptap]:outline-none',
   '[&_.tiptap>*+*]:mt-3',
@@ -25,16 +22,13 @@ const RICH_TEXT_BLOCKS = cn(
   HIGHLIGHT_COLORS.map((color) => color.mark),
   '[&_.tiptap_.selection]:bg-primary/15',
   '[&_.tiptap_.ProseMirror-selectednode]:outline-ring/50 [&_.tiptap_.ProseMirror-selectednode]:outline-2',
-  // Core paints the gap cursor black in an unlayered sheet, hence the !.
   '[&_.ProseMirror-gapcursor]:after:border-t-foreground!',
   '[&_.tiptap_.is-empty]:before:text-muted-foreground [&_.tiptap_.is-empty]:before:pointer-events-none [&_.tiptap_.is-empty]:before:float-start [&_.tiptap_.is-empty]:before:h-0',
 )
 
-/** A note's text on its page. */
 export const RICH_TEXT_PROSE = cn(
   'text-foreground flex min-h-full flex-col text-base',
   RICH_TEXT_BLOCKS,
 )
 
-/** The same text at a form field's size (`NoteField`). */
 export const RICH_TEXT_FIELD_PROSE = cn('type-body flex flex-col', RICH_TEXT_BLOCKS)

@@ -1,4 +1,3 @@
-/** The sign-out question, which keeps a body of its own. */
 import { useSetAtom } from 'jotai'
 import { useEffect, useId, useState } from 'react'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
@@ -16,7 +15,6 @@ export function SignOutConfirm({
 }) {
   const signOut = useSetAtom(signOutAtom)
   const [deleteClones, setDeleteClones] = useState(false)
-  /** Vaults holding commits GitHub does not have yet, asked when it opens. */
   const [unpushed, setUnpushed] = useState<{ remote: string; ahead: number }[]>([])
   const id = useId()
 

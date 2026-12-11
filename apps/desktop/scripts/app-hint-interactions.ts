@@ -3,7 +3,6 @@ import { execFile } from 'node:child_process'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { app, BrowserWindow, type WebContents } from 'electron'
-/** Drive the actual host shortcut, adapter and overlay while AppFrame owns its opaque guest. */
 export async function runAppHintInteractions(
   contents: WebContents,
   captureFixture: (filename: string) => Promise<void>,
@@ -95,7 +94,6 @@ export async function runAppHintInteractions(
       'native input lost its owned guest focus',
     )
     if (process.platform === 'darwin') {
-      // Never dispatch globally: a focus race must not type into another actor's window.
       await promisify(execFile)(
         '/usr/bin/osascript',
         [

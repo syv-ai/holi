@@ -1,4 +1,3 @@
-/** Native pointer controls shared by the external-resource acceptance drivers. */
 export function createMdxNativeResourceControls(page, { waitFor, untilDeadline, clickPointerAt }) {
   const trigger = 'MDX resources'
   const button = (label, at = null) =>
@@ -22,7 +21,6 @@ export function createMdxNativeResourceControls(page, { waitFor, untilDeadline, 
         await clickAt(label, point, deadline)
         return
       } catch (error) {
-        // This guard fails before mousePressed: no mutation has happened to repeat.
         if (error?.code !== 'NATIVE_TARGET_MOVED') throw error
       }
     }
@@ -33,7 +31,6 @@ export function createMdxNativeResourceControls(page, { waitFor, untilDeadline, 
       const state = await waitFor(
         async () => {
           if (await read(() => button(expected))) return { ready: true }
-          // Mutations may close the panel or leave it open while state refreshes.
           const open = await read(() =>
             page.evaluate(`Array.from(document.querySelectorAll('button')).some(item =>
           (item.getAttribute('aria-label') || item.textContent.trim()) === ${JSON.stringify(trigger)} &&

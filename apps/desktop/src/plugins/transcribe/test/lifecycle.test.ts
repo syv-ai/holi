@@ -188,8 +188,6 @@ it.each(['stop', 'stopAll', 'settings', 'snapshot', 'joined-stop', 'joined-setti
       expect(stored.meeting.phase).not.toBe('recording')
       expect(registry.has('meeting.chunk', vault.remote)).toBe(false)
     } finally {
-      // If an assertion fails, release the real recording drain without waiting
-      // for its production deadline; no recording or timer outlives this test.
       releaseHandoff()
       await vi.advanceTimersByTimeAsync(15_000)
       await stopping?.catch(() => {})

@@ -19,7 +19,7 @@ describe('toggleInline (toggle-aware wrap/unwrap)', () => {
   })
 
   it('unwraps when the selection is already surrounded', () => {
-    const s = state('**hello** world', 2, 7) // selection = hello
+    const s = state('**hello** world', 2, 7)
     const next = apply(s, toggleInline(s, '**'))
     expect(next.doc.toString()).toBe('hello world')
   })

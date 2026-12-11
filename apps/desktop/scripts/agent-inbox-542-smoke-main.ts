@@ -22,7 +22,6 @@ const backendSpawns: string[] = []
 const frames: { file: string; timestamp: number }[] = []
 const mark = (name: string) => checks.push(name)
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-// This clock is the smoke driver's timeout, never a render-time UI value.
 const waitFor = async (win: BrowserWindow, expression: string) => {
   const deadline = Date.now() + 12_000
   while (Date.now() < deadline) {
@@ -153,8 +152,6 @@ async function run() {
     backendSpawns.push(name)
     throw new Error(`Unexpected backend spawn: ${name}`)
   }
-  // The production agent.open policy, with controlled existing processes only.
-  // All process-creating adapters fail closed; no provider binary is launched.
   const open = agentCapabilities({
     liveRemote: () => active?.remote ?? null,
     presentationLease: () => {
@@ -238,8 +235,6 @@ async function run() {
     if (op.path === 'settings.read') return { ...VAULT_SETTING_DEFAULTS, warnings: [] }
     if (op.path === 'cap.names') return []
     assert.equal(op.path, 'cap.run')
-    // Unmounting a departed vault can detach after main has opened the next.
-    // Production treats that as a harmless miss, not a renderer rejection.
     if (name === 'agent.detach') return { ok: true }
     if (name === 'agent.open') return open.run({ remote } as never, open.params(params))
     assert.equal(remote, active?.remote, `read capability ${name} must target opened backend vault`)
@@ -364,8 +359,6 @@ async function run() {
     await clickRow(row.name)
     await assertSession(row.id, terminalId)
     mark(`${row.provider}:production-inbox-row-canonical-session-tab-and-visible-xterm-focus`)
-    // Cursor-position query is decoded by the real xterm after the marker.
-    // Its PTY reply proves bytes traversed the production pty-data handler.
     const sentBefore = (await state()).sent.length
     contexts.get(remoteA)!.emit(remoteA, 'pty-data', {
       id: terminalId,
@@ -433,8 +426,6 @@ async function run() {
   assert.equal(contexts.has(remoteA), false)
   await capture('other-vault-before-banner.png')
   const crossOpStart = operations.length
-  // This is the callback admitted by production host.notify during A's OLD
-  // activation, not a replacement callback manufactured while B is selected.
   callbacks.get('Pi review')!()
   await waitFor(
     win,

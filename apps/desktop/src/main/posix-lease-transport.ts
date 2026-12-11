@@ -15,8 +15,6 @@ import { join, resolve } from 'node:path'
 
 export const leaseEnvironment = { PATH: '/usr/bin:/bin', LC_ALL: 'C' }
 
-/** Own both named and inherited FIFO lifetimes. A read does bounded work:
- * undefined is not ready, null is EOF on this read (not a lifetime proof). */
 export function openLeaseTransport(
   parent: string | undefined,
   inherited: boolean,
@@ -65,7 +63,6 @@ export function openLeaseTransport(
     })
     report = open(reportPath, constants.O_RDONLY)
     result = open(execPath, constants.O_RDONLY)
-    // Paired nonblocking descriptors are portable, unlike FIFO O_RDWR.
     const reader = open(controlPath, constants.O_RDONLY)
     control = open(controlPath, constants.O_WRONLY)
     if (inherited) {
@@ -100,7 +97,6 @@ export function openLeaseTransport(
     directory,
     mapped,
     dropMapped() {
-      // A failure closing one descriptor must not strand the other copies.
       let failure: unknown
       for (const fd of mapped) {
         try {

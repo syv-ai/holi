@@ -34,7 +34,6 @@ static BOOL HNGTreeDecision(NSString *path, NSInteger (^policy)(NSString *), BOO
 @implementation HNGTreeCapture
 @end
 static NSData *HNGTreeRead(int rootFD, NSString *path, NSDictionary *identity, NSUInteger *total, NSError **error);
-// Each scan owns its open directory description; dup would share the caller's offset.
 static BOOL HNGTreeInventory(int fd, NSString *prefix, NSMutableDictionary *records, HNGTreeCapture *capture, NSUInteger depth, NSError **error) {
   if (depth > 64) return HNGTreeFail(error, @"Working tree exceeds depth limit");
   struct stat directoryBefore, directoryAfter;
@@ -222,7 +221,6 @@ NSSet<NSString *> *HNGLooseObjects(NSString *snapshot) {
   }
   return names;
 }
-// These are private, bounded snapshots; omit only object bytes, which preparation may add.
 static NSDictionary *HNGTreeMetadata(NSString *snapshot) {
   NSString *git = [snapshot stringByAppendingPathComponent:@".git"];
   NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
@@ -276,8 +274,6 @@ BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gi
     if (mkdirat(objectsFD, directory.UTF8String, 0700) && errno != EEXIST) { ok = HNGTreeFail(error, @"Cannot create object directory"); break; }
     int target = openat(objectsFD, directory.UTF8String, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (target < 0) { ok = HNGTreeFail(error, @"Unsafe object directory"); break; }
-    // Exclusive rename publishes a complete immutable object without replacing
-    // another name or leaving a multiply-linked object after interruption.
     NSString *temporary = [@"holi-tree-" stringByAppendingString:NSUUID.UUID.UUIDString];
     int output = openat(target, temporary.UTF8String, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0444);
     if (output < 0) ok = HNGTreeFail(error, @"Cannot create owned object temporary");

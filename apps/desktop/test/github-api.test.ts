@@ -14,7 +14,6 @@ interface Scripted {
   headers?: Record<string, string>
 }
 
-/** A scripted `fetch`. Responses are handed out in order; the last one repeats. */
 function fakeFetch(script: Scripted[]) {
   const requests: Recorded[] = []
   let i = 0
@@ -77,14 +76,10 @@ describe('GitHubApi requests', () => {
     const h = t.requests[0].headers
     expect(h.Authorization).toBe(`Bearer ${TOKEN}`)
     expect(h.Accept).toBe('application/vnd.github+json')
-    // Pinning the version is what stops a future default from quietly
-    // reshaping a response under us.
     expect(h['X-GitHub-Api-Version']).toBe('2022-11-28')
   })
 
   it('sends no Authorization header when signed out', async () => {
-    // The request still goes out. A 401 is then the thing that reports it,
-    // in one place, rather than two code paths that both mean "signed out".
     const t = api([{ body: VIEWER }], { token: () => null })
     await t.client.viewer()
 
@@ -110,8 +105,6 @@ describe('GitHubApi requests', () => {
   })
 
   it('reads the token lazily on every request', async () => {
-    // This is what makes a sign-out take effect on the next call rather than
-    // the next restart — the same reason GitDeps.token is a getter.
     let current: string | null = 'gho_first'
     const t = api([{ body: VIEWER }], { token: () => current })
 
@@ -131,8 +124,6 @@ describe('GitHubApi.viewer', () => {
     expect(await t.client.viewer()).toEqual({
       accountId: 583231,
       login: 'nthomsencph',
-      // GitHub really does send `null` here, and the string "null" in a UI is
-      // the classic tell that nobody checked.
       name: undefined,
       avatarUrl: 'https://avatars.githubusercontent.com/u/583231?v=4',
     })
@@ -154,15 +145,10 @@ describe('GitHubApi.repos', () => {
     expect(url.pathname).toBe('/user/repos')
     expect(url.searchParams.get('per_page')).toBe('100')
     expect(url.searchParams.get('sort')).toBe('pushed')
-    // Stated rather than left to the default: this is the one line that makes
-    // org-owned vaults appear in the picker, and a changed default would
-    // remove them silently.
     expect(url.searchParams.get('affiliation')).toBe('owner,collaborator,organization_member')
   })
 
   it('follows the Link header to the next page', async () => {
-    // A user with more than 100 repos otherwise loses the tail — and the vault
-    // they are hunting for is disproportionately likely to be in it.
     const t = api([
       {
         body: [repo({ full_name: 'nthomsencph/one' })],
@@ -180,8 +166,6 @@ describe('GitHubApi.repos', () => {
   })
 
   it('maps owner kind from the owner type', async () => {
-    // Both must work: this is the grouping the picker uses, and real vaults
-    // live under personal accounts *and* orgs.
     const t = api([
       {
         body: [
@@ -207,7 +191,7 @@ describe('GitHubApi.repos', () => {
         body: [
           repo({ full_name: 'a/vault', topics: [HOLI_VAULT_TOPIC, 'notes'] }),
           repo({ full_name: 'a/code', topics: ['typescript'] }),
-          repo({ full_name: 'a/bare' }), // no topics field at all
+          repo({ full_name: 'a/bare' }),
         ],
       },
     ])
@@ -219,7 +203,6 @@ describe('GitHubApi.repos', () => {
   })
 
   it('carries canPush from permissions.push', async () => {
-    // A repo you cannot push to would become a vault that cannot publish.
     const t = api([
       {
         body: [
@@ -281,10 +264,6 @@ describe('GitHubApi.collaborators', () => {
   })
 
   it('takes the highest permission from the permissions object', async () => {
-    // Read from `permissions`, not `role_name`. The object is a fixed set of
-    // booleans; role_name is a vocabulary GitHub can extend with custom org
-    // roles, and an unrecognised string there has no safe default — guessing
-    // high grants access we cannot verify, guessing low hides real admins.
     const t = api([
       {
         body: [
@@ -328,8 +307,6 @@ describe('GitHubApi.collaborators', () => {
   })
 
   it('rejects a remote that is not owner/repo', async () => {
-    // The value goes into a URL path. This reuses the shared isRemote
-    // rather than a second validator that could drift from it.
     const t = api([{ body: [] }])
     await expect(t.client.collaborators('../../etc/passwd')).rejects.toThrow(/owner\/repo/)
     expect(t.requests).toHaveLength(0)
@@ -338,10 +315,6 @@ describe('GitHubApi.collaborators', () => {
 
 describe('GitHubApi.repo', () => {
   it('returns a single repo with its visibility', async () => {
-    // The members panel needs this and cannot get it from repos() without
-    // listing every repo the user has to read one field. A vault silently
-    // becoming public is the highest-severity thing that can happen to it, and
-    // nothing else in the product would show it.
     const t = api([{ body: repo({ visibility: 'public', private: false }) }])
 
     const r = await t.client.repo('nthomsencph/notes')
@@ -358,7 +331,6 @@ describe('GitHubApi.repo', () => {
 
 describe('GitHubApi.orgs', () => {
   it("lists the viewer's orgs", async () => {
-    // The only thing `read:org` was requested for: the New vault owner picker.
     const t = api([
       { body: [{ login: 'syv-ai', avatar_url: 'https://avatars.githubusercontent.com/u/9?v=4' }] },
     ])
@@ -384,9 +356,6 @@ describe('GitHubApi.createRepo', () => {
   })
 
   it('is private with no way for a caller to ask otherwise', async () => {
-    // Not a default the caller may override. A vault created public is the
-    // highest-severity thing that can happen to it, and the type is what
-    // makes it unsayable.
     const t = api([{ status: 201, body: repo() }])
     await t.client.createRepo({ name: 'vault', owner: 'syv-ai' })
     expect(t.requests[0].body).toMatchObject({ private: true })
@@ -400,8 +369,6 @@ describe('GitHubApi.createRepo', () => {
   })
 
   it('surfaces a name collision as an error naming the repo', async () => {
-    // "already exists" is something the user can fix themselves, but only if
-    // they are told which name collided.
     const t = api([
       {
         status: 422,
@@ -450,8 +417,6 @@ describe('GitHubApi errors', () => {
   })
 
   it('classifies a plain 403 as forbidden and does NOT call onUnauthorized', async () => {
-    // The sharpest assertion in this file. A 403 is a repo you cannot read —
-    // signing someone out for clicking one is a bug that looks like a feature.
     const onUnauthorized = vi.fn()
     const t = api([{ status: 403, body: { message: 'Must have admin rights' } }], {
       onUnauthorized,
@@ -465,7 +430,6 @@ describe('GitHubApi errors', () => {
   })
 
   it('classifies 403 with no remaining rate limit as rate-limited', async () => {
-    // Checked *before* the permission reading, because both are 403s.
     const t = api([
       {
         status: 403,
@@ -483,8 +447,6 @@ describe('GitHubApi errors', () => {
   })
 
   it('classifies 403 with X-GitHub-SSO as saml-required and extracts the url', async () => {
-    // "403 Forbidden" is not actionable. "Authorize this token for your org",
-    // with the link, is.
     const sso = 'required; url=https://github.com/orgs/syv-ai/sso?authorization_request=AB4CkQ'
     const t = api([
       {
@@ -511,7 +473,6 @@ describe('GitHubApi errors', () => {
   })
 
   it('never puts the token in the error', async () => {
-    // An error may carry a response body. It must never carry request headers.
     const t = api([{ status: 500, body: { message: 'Server Error' } }])
 
     const err = await t.client.viewer().catch((e: GitHubApiError) => e)

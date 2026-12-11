@@ -1,9 +1,3 @@
-/**
- * The minutes as code renders them from the groups and tasks: the title,
- * date and participants, then the decisions, action points (tasks and the
- * to-dos taken on) and open questions, then the discussion by topic; a draft
- * while it records or a topic is unwritten, and in the meeting's language.
- */
 import { describe, expect, it } from 'vitest'
 import type { Card, MeetingState, Segment, Topic } from '../shared/meeting'
 import { minutesLanguage, renderMinutes } from '../main/minutes'
@@ -36,7 +30,6 @@ const task = (over: Partial<Card> & Pick<Card, 'id' | 'title'>): Card => ({
   ...over,
 })
 
-/** 4 November 2026, 10:00 to 10:45 on this machine's clock. */
 const STARTED = new Date(2026, 10, 4, 10, 0).getTime()
 const ENDED = new Date(2026, 10, 4, 10, 45).getTime()
 

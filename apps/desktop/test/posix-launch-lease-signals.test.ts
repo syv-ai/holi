@@ -46,8 +46,6 @@ vi.mock('../src/main/posix-lease-transport', () => ({
         wire.report += 'GO\n'
       } else if (frame[0] === 70) {
         wire.report += `SIGNAL ${frame[1]}\n`
-        // Model an immediately readable native receipt and an exec/lifecycle
-        // poll queued before the sending wait's async continuation resumes.
         queueMicrotask(() => wire.collectSignal!())
       } else if (command === 'T') {
         wire.report += 'TERM\nKILL\n'

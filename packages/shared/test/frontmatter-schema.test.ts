@@ -9,7 +9,6 @@ import {
 } from '../src/frontmatter-schema'
 import { editYamlMapping } from '../src/yaml-document'
 
-/** A stand-in claim's fields: one required, one plain, one hidden. */
 const CLAIMED: readonly FieldSpec[] = [
   { key: 'state', kind: { kind: 'enum', options: ['open', 'shut'] }, required: true },
   { key: 'when', kind: { kind: 'stamp' } },
@@ -42,14 +41,11 @@ describe('frontmatterSchema', () => {
   })
 
   test('a note has tags, and no title or created date', () => {
-    // `created` is the file's first commit, shown read-only, never a field.
     const schema = frontmatterSchema('notes/meeting.md')!
     expect(schema.map((f) => f.key)).toEqual(['tags'])
   })
 
   test('the agent surface has no schema at all, so it shows YAML', () => {
-    // Null is "show the raw text", not "no keys". A skill's frontmatter is a
-    // typed interface with a schema of its own and AGENTS.md is prompt text.
     expect(frontmatterSchema('AGENTS.md')).toBeNull()
     expect(frontmatterSchema('.claude/skills/theme/SKILL.md')).toBeNull()
     expect(frontmatterSchema('CLAUDE.md')).toBeNull()
@@ -66,7 +62,6 @@ describe('frontmatterRows', () => {
   const schema = CLAIMED
 
   test('shows every schema row whether the file has it or not', () => {
-    // A field you can fill in without knowing its name.
     expect(frontmatterRows(schema, ['state']).map((f) => f.key)).toEqual(['state', 'when'])
   })
 
@@ -89,15 +84,12 @@ describe('editYamlMapping', () => {
   })
 
   test('undefined deletes the key rather than writing a null', () => {
-    // A cleared field leaves no `due: null` behind: absent means not set.
     expect(editYamlMapping('status: todo\ndue: 2026-08-25\n', { due: undefined })).toBe(
       'status: todo\n',
     )
   })
 
   test('clearing the last key leaves nothing, not a literal {}', () => {
-    // `yaml` has to spell "a map with no pairs" somehow. The file does not, and
-    // `{}` between the fences is a thing nobody typed, kept forever.
     expect(editYamlMapping('status: todo\n', { status: undefined })).toBe('')
   })
 
@@ -115,7 +107,6 @@ describe('editYamlMapping', () => {
   })
 
   test('returns the text unchanged when there is nothing to edit into', () => {
-    // Broken YAML is the editor's to fix as text; a write must not eat it.
     const broken = 'status: "unterminated\n'
     expect(editYamlMapping(broken, { status: 'todo' })).toBe(broken)
     expect(editYamlMapping('- a list\n- not a map\n', { status: 'todo' })).toBe(
@@ -148,7 +139,6 @@ test('a key the block already has, a schema key, or YAML syntax is not addable',
   const schema = CLAIMED
   expect(addableKey(' source ', [], schema)).toBe('source')
   expect(addableKey('title', ['title'], schema)).toBeNull()
-  // Schema keys have their own rows; a hidden one is not a back door.
   expect(addableKey('when', [], schema)).toBeNull()
   expect(addableKey('rank', [], schema)).toBeNull()
   for (const bad of ['', 'a: b', '#x', '- x', '"x"']) expect(addableKey(bad, [], schema)).toBeNull()

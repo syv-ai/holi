@@ -2,17 +2,9 @@ import { useAtom } from 'jotai'
 import { atomWithStorage } from 'jotai/utils'
 import { useCallback } from 'react'
 
-/** A react-resizable-panels layout: panel id → flexGrow weight. */
 type PanelLayout = Record<string, number>
 
-/**
- * Layouts for panel groups, persisted as one flat `{ [groupId]: layout }` map
- * under a single localStorage key.
- *
- * Mail and the agenda are account-wide singletons, so filing their split
- * under a vault would make the same panes remember different widths per vault.
- * @public exported for its test
- */
+/** @public */
 export const globalPanelLayoutsAtom = atomWithStorage<Record<string, PanelLayout>>(
   'holi:panelLayouts:global',
   {},
@@ -20,7 +12,6 @@ export const globalPanelLayoutsAtom = atomWithStorage<Record<string, PanelLayout
   { getOnInit: true },
 )
 
-/** Whether this machine enables Vim keys in code, plain text, mail bodies and browser fields. */
 export const vimCodeEditingAtom = atomWithStorage<boolean>(
   'holi:vimCodeEditing',
   false,
@@ -43,21 +34,11 @@ export const vimCodeEditingAtom = atomWithStorage<boolean>(
   { getOnInit: true },
 )
 
-/** What a `ResizablePanelGroup` needs to restore and record its layout. */
 export interface PanelLayoutBinding {
   defaultLayout: PanelLayout | undefined
   onLayoutChanged: (layout: PanelLayout, meta: { isUserInteraction: boolean }) => void
 }
 
-/**
- * The same binding for a group that belongs to the account rather than to a
- * vault (see `globalPanelLayoutsAtom`).
- *
- * The `isUserInteraction` guard is not optional: mounting
- * a group, or opening a sibling panel anywhere in it, makes the library recompute
- * every size and report it with `isUserInteraction: false`. Saving that overwrites
- * the width the user actually dragged.
- */
 export function useGlobalPanelLayout(groupId: string): PanelLayoutBinding {
   const [map, setMap] = useAtom(globalPanelLayoutsAtom)
   const onLayoutChanged = useCallback(

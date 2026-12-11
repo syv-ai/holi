@@ -1,7 +1,3 @@
-/**
- * `agent.launch`'s params: what a plugin built on the agent may start a
- * session with, and the door it is reached through.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { agentCapabilities } from '../main/host/capabilities'
 import {

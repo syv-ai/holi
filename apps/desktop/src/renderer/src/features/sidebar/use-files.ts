@@ -13,8 +13,6 @@ import {
   vaultNavigationKeyAtom,
 } from '@/state/vaults'
 
-/** `base`, then `base 2`, `base 3`… (`numberedPath`): the first name the
- *  folder does not hold. */
 export function freeName(
   taken: ReadonlySet<string>,
   parent: string,
@@ -27,11 +25,6 @@ export function freeName(
   }
 }
 
-/**
- * The paths the tree shows, and every path it can act on: documents, other
- * files and claimed files (tasks only while "show task files" is on), minus
- * dot paths unless "show hidden files" is on.
- */
 export function useFiles() {
   const snapshot = useAtomValue(snapshotAtom)
   const remote = useAtomValue(activeRemoteAtom)
@@ -87,8 +80,6 @@ export function useFiles() {
     ],
     [snapshot, showTasks],
   )
-  // Everything a rename or a new name must not collide with, or must carry
-  // along: task files too, shown or not.
   const allPaths = useMemo(
     () => [
       ...snapshot.docs.map((doc) => doc.path),
@@ -100,8 +91,6 @@ export function useFiles() {
     ],
     [snapshot],
   )
-  // Memoised: the tree rebuilds whenever these change identity, and a
-  // rebuild re-renders this component.
   const paths = useMemo(() => docPaths.filter(visible), [docPaths, visible])
   const dirs = useMemo(() => snapshot.dirs.filter(visible), [snapshot.dirs, visible])
 
@@ -123,7 +112,6 @@ export function useFiles() {
   }
 }
 
-/** The one way a failed vault action is reported: what failed, and what to do. */
 export async function attempt(what: string, action: () => Promise<void>) {
   try {
     await action()
@@ -132,7 +120,6 @@ export async function attempt(what: string, action: () => Promise<void>) {
   }
 }
 
-/** A new, uniquely named note at the vault's root, for New document and +. */
 export function useNewDocument(onCreated: (path: string) => void) {
   const { taken } = useFiles()
   const createNote = useSetAtom(createNoteAtom)

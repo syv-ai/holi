@@ -1,80 +1,36 @@
-/**
- * The fresh shell's tabs and split views (docs/features/tabs-panes.md), as
- * pure functions over a `ShellWorkspace`, after Arc's: **one strip** of
- * entries, one of them active. An entry is either a single view (a tab key,
- * `state/tab-descriptor.ts`) or a **split**: one strip entry holding two to
- * four views side by side, one of them focused. Selecting a split shows its
- * members side by side; selecting any other entry shows that view alone, the
- * split staying in the strip as its own entry.
- *
- * **A view is open once**, as an entry or as one member of one split: every
- * opener selects it where it is, and putting a view into a split takes it
- * out of its old place. Two editors on one document would race two
- * autosaves.
- *
- * Every function returns the same workspace when it changes nothing, so a
- * caller (a drop target asking whether to take a drop) can tell a no-op.
- */
 import { parseTabKey, tabForPath, tabKey } from './tab-descriptor'
 
-/**
- * A directory that is one document, as the tabs need it: the surface its
- * tabs are, by path, and the entry file whose move or delete says where the
- * directory went (`PathClaim.folder`).
- */
 export interface FolderSurface {
   surface: string
   entry: string
   match(path: string): boolean
 }
 
-/**
- * A directory that is one document, as the tabs need it: the surface its
- * tabs are, by path, and the entry file whose move or delete says where the
- * directory went (`PathClaim.folder`).
- */
 export interface FolderSurface {
   surface: string
   entry: string
   match(path: string): boolean
 }
 
-/** Up to four views in a split: a session beside a document beside the
- *  board beside an app, each still wide enough to use on a laptop. */
 export const MAX_SPLIT = 4
 
-/** A split view: one strip entry, its members side by side. */
 export interface ShellSplit {
-  /** `holi:split:<n>`: a `holi:` key no tab kind parses, so it never meets
-   *  a tab key (`tabKey` only writes kinds it knows). */
   id: string
-  /** Its members' tab keys, left to right; two to four. */
   views: string[]
-  /** Each member's share of the width, 0 to 1, summing to 1. */
   shares: number[]
-  /** The focused member's key: where "open" lands, what ⌘W closes. */
   focused: string
 }
 
-/** A strip entry: one view by its tab key, or a split. */
 export type ShellEntry = string | ShellSplit
 
-/** What Reopen closed tab brings back: a tab, or a split as a split. */
 type ClosedEntry = string | { views: string[]; shares: number[] }
 
 export interface ShellWorkspace {
-  /** The strip, in order. */
   entries: ShellEntry[]
-  /** The active entry's id (`entryId`), or null with nothing open. */
   active: string | null
-  /** Closed entries, last closed last, for Reopen closed tab. */
   closed: ClosedEntry[]
-  /** The last number handed out, to New tabs and to splits. */
   seq: number
-  /** Sticky view keys: entries holding any of them lead the strip. */
   sticky: string[]
-  /** Entry ids, the active one first and then each by when it was last
-   *  active; only open entries. Kept by `trackRecent`, never by hand. */
   recent: string[]
 }
 
@@ -82,18 +38,14 @@ export function emptyWorkspace(): ShellWorkspace {
   return { entries: [], active: null, closed: [], seq: 0, recent: [], sticky: [] }
 }
 
-// ------------------------------------------------------------------ reading
-
 export function isSplit(entry: ShellEntry | null | undefined): entry is ShellSplit {
   return typeof entry === 'object' && entry !== null
 }
 
-/** An entry's id: a single view's key, a split's own id. */
 export function entryId(entry: ShellEntry): string {
   return isSplit(entry) ? entry.id : entry
 }
 
-/** The views an entry holds. */
 export function entryViews(entry: ShellEntry): string[] {
   return isSplit(entry) ? entry.views : [entry]
 }
@@ -103,43 +55,33 @@ export function activeEntry(ws: ShellWorkspace): ShellEntry | null {
   return ws.entries.find((e) => entryId(e) === ws.active) ?? null
 }
 
-/** The active entry when it is a split, else null. */
 export function activeSplit(ws: ShellWorkspace): ShellSplit | null {
   const entry = activeEntry(ws)
   return isSplit(entry) ? entry : null
 }
 
-/** The view in front: the active single entry, or the active split's
- *  focused member. What the sidebar marks and the keys act on. */
 export function focusedTab(ws: ShellWorkspace): string | null {
   const entry = activeEntry(ws)
   if (entry === null) return null
   return isSplit(entry) ? entry.focused : entry
 }
 
-/** The entry holding `key`, as itself or as a member, or null. */
 export function entryOf(ws: ShellWorkspace, key: string): ShellEntry | null {
   return ws.entries.find((e) => entryViews(e).includes(key)) ?? null
 }
 
-/** Whether a dragged identity is still represented: either a view key or
- *  the id of the strip entry that owns it. */
 export function tabIsOpen(ws: ShellWorkspace, key: string): boolean {
   return entryIds(ws).includes(key) || entryOf(ws, key) !== null
 }
 
-/** Every open view, entry by entry. */
 export function allTabs(ws: ShellWorkspace): string[] {
   return ws.entries.flatMap(entryViews)
 }
 
-/** The strip's entry ids, in order. */
 export function entryIds(ws: ShellWorkspace): string[] {
   return ws.entries.map(entryId)
 }
 
-/** The strip's entry ids, most recently active first (the tab switcher's
- *  order); any never active yet follow in strip order. */
 export function entriesByRecency(ws: ShellWorkspace): string[] {
   const ids = entryIds(ws)
   return [
@@ -148,13 +90,6 @@ export function entriesByRecency(ws: ShellWorkspace): string[] {
   ]
 }
 
-/**
- * `ws` with `recent` brought up to date: the active entry to the front, and
- * entries no longer open dropped. The one place recency is kept: every write
- * of the workspace passes through it (`shellWorkspaceAtom`), so whatever
- * changed the active entry is recorded. The same workspace when nothing
- * changed.
- */
 export function trackRecent(ws: ShellWorkspace): ShellWorkspace {
   const open = new Set(entryIds(ws))
   const recent = [
@@ -168,8 +103,6 @@ export function trackRecent(ws: ShellWorkspace): ShellWorkspace {
 function isNewKey(key: string | null): boolean {
   return key !== null && parseTabKey(key)?.kind === 'new'
 }
-
-// ------------------------------------------------------------------ helpers
 
 function indexOfEntry(ws: ShellWorkspace, id: string): number {
   return ws.entries.findIndex((e) => entryId(e) === id)
@@ -193,9 +126,6 @@ function replaceEntryAt(ws: ShellWorkspace, at: number, entry: ShellEntry): Shel
   return ws.entries.map((e, i) => (i === at ? entry : e))
 }
 
-/** A split without `key`: its share goes to the neighbour before it (else
- *  after), its focus to the member after it (else before). A split left
- *  with one view is that view's tab. */
 function splitWithout(split: ShellSplit, key: string): ShellEntry {
   const at = split.views.indexOf(key)
   if (at === -1) return split
@@ -208,11 +138,6 @@ function splitWithout(split: ShellSplit, key: string): ShellEntry {
   return { ...split, views, shares: normalise(shares), focused }
 }
 
-/**
- * The workspace with `key` taken out of wherever it is (its own entry, or a
- * split's member), with nothing pushed to Reopen. A split left with one view
- * becomes that view's tab, in place; the active entry follows.
- */
 function detach(ws: ShellWorkspace, key: string): ShellWorkspace {
   const at = ws.entries.findIndex((e) => entryViews(e).includes(key))
   if (at === -1) return ws
@@ -229,8 +154,6 @@ function detach(ws: ShellWorkspace, key: string): ShellWorkspace {
   return { ...ws, entries, active }
 }
 
-/** Insert `entry` at strip `index` (clamped), making it active unless
- *  `select` is false. */
 function insertEntry(
   ws: ShellWorkspace,
   entry: ShellEntry,
@@ -243,18 +166,11 @@ function insertEntry(
   return orderSticky(inserted)
 }
 
-/** Where a new entry goes: after the active one, else at the end. */
 function afterActive(ws: ShellWorkspace): number {
   const at = ws.active === null ? -1 : indexOfEntry(ws, ws.active)
   return at === -1 ? ws.entries.length : at + 1
 }
 
-/**
- * The split `splitId` with its member `member` replaced by `key`, focused
- * and active. The view replaced keeps a tab of its own right after the
- * split, so nothing is lost, unless `drop` says it is a blank to give up (a
- * New tab). `key` must not be open anywhere (detach it first).
- */
 function replaceIn(
   ws: ShellWorkspace,
   splitId: string,
@@ -277,13 +193,6 @@ function replaceIn(
     : insertEntry(out, member, at + 1, false)
 }
 
-/**
- * `key` (not open anywhere) beside the active entry: with a single tab, the
- * two make a split in the tab's place; on a split with room it joins on
- * `side` of `beside` (of the whole split without it); on a full split it
- * takes the place of `beside` (else the focused member), which gets a tab of
- * its own. Focused either way. With nothing open it is a tab.
- */
 function addToActive(
   ws: ShellWorkspace,
   key: string,
@@ -302,14 +211,6 @@ function addToActive(
   return insertMember(ws, key, index)
 }
 
-/**
- * `key` (not open anywhere) into the active entry at member `index` (0 to
- * its count), focused: a single tab and it make a split in the tab's place,
- * a split with room takes it there. The newcomer takes an even share of the
- * width, `1 / (count + 1)`, and the others keep their proportions, which is
- * the gap the drag preview opens (`split-view.tsx`). The caller checks for
- * room.
- */
 function insertMember(ws: ShellWorkspace, key: string, index: number): ShellWorkspace {
   const entry = activeEntry(ws)
   if (entry === null) return insertEntry(ws, key, ws.entries.length)
@@ -340,27 +241,10 @@ function insertMember(ws: ShellWorkspace, key: string, index: number): ShellWork
   return orderSticky({ ...ws, entries: replaceEntryAt(ws, at, split), active: entry.id })
 }
 
-/** Whether `key` names a view (a tab key), not a split's id or junk: what a
- *  drop takes, whether it is open already or comes from the sidebar. */
 export function isViewKey(key: string): boolean {
   return parseTabKey(key) !== null
 }
 
-// ------------------------------------------------------------------ opening
-
-/**
- * Open a view, or select it where it is (its tab, or its split with it
- * focused). Not open yet:
- *
- * - from a blank (`replaces`, a New tab by default) it takes that blank's
- *   place, as in a browser, the blank a tab or a split's focused member;
- * - else it is a new tab after the active entry. A split is never changed
- *   by a plain open: a click in the sidebar while one is up must not swap
- *   out half of it. Joining one is its own gesture (`openInSplit`, a drop).
- */
-/** Pair an open document with a session in a dedicated left/right split.
- *  The document's strip position anchors the pair; removing either key from
- *  its former entry preserves that entry's remaining views and metadata. */
 export function pairDocumentSession(
   ws: ShellWorkspace,
   documentKey: string,
@@ -404,15 +288,12 @@ export function openTab(
   return insertEntry(ws, key, afterActive(ws))
 }
 
-/** A New tab of its own at the strip's end, selected (⌘T, +). */
 export function openNewTab(ws: ShellWorkspace): ShellWorkspace {
   const seq = ws.seq + 1
   const key = tabKey({ kind: 'new', n: seq })
   return insertEntry({ ...ws, seq }, key, ws.entries.length)
 }
 
-/** Select an entry by its id. A member's key selects its split, focused
- *  on it. */
 export function selectEntry(ws: ShellWorkspace, id: string): ShellWorkspace {
   if (indexOfEntry(ws, id) === -1) {
     const holder = entryOf(ws, id)
@@ -421,7 +302,6 @@ export function selectEntry(ws: ShellWorkspace, id: string): ShellWorkspace {
   return ws.active === id ? ws : { ...ws, active: id }
 }
 
-/** Select a split with `key` its focused member, as a click in it does. */
 export function focusMember(ws: ShellWorkspace, splitId: string, key: string): ShellWorkspace {
   const at = indexOfEntry(ws, splitId)
   const split = ws.entries[at]
@@ -434,8 +314,6 @@ export function focusMember(ws: ShellWorkspace, splitId: string, key: string): S
   }
 }
 
-/** The active split's member `step` places from the focused one, wrapping.
- *  Nothing without an active split. */
 export function stepMember(ws: ShellWorkspace, step: number): ShellWorkspace {
   const split = activeSplit(ws)
   if (split === null) return ws
@@ -444,13 +322,6 @@ export function stepMember(ws: ShellWorkspace, step: number): ShellWorkspace {
   return focusMember(ws, split.id, split.views[(((at + step) % n) + n) % n]!)
 }
 
-// ------------------------------------------------------------------ closing
-
-/**
- * Close a view wherever it is. Its own tab goes, the active one handing over
- * to the entry after it, else before; a split's member goes from its split,
- * and a split left with one view turns back into that view's tab.
- */
 export function closeTab(ws: ShellWorkspace, key: string, explicit = false): ShellWorkspace {
   if (entryOf(ws, key) === null || (ws.sticky.includes(key) && !explicit)) return ws
   return orderSticky({
@@ -460,8 +331,6 @@ export function closeTab(ws: ShellWorkspace, key: string, explicit = false): She
   })
 }
 
-/** Whether an entry (or individual member) is sticky. A split is sticky
- *  when any of its views is sticky. */
 export function isSticky(ws: ShellWorkspace, key: string): boolean {
   const entry = ws.entries.find((e) => entryId(e) === key)
   return entry === undefined
@@ -469,8 +338,6 @@ export function isSticky(ws: ShellWorkspace, key: string): boolean {
     : entryViews(entry).some((view) => ws.sticky.includes(view))
 }
 
-/** Set one view, or every member when `key` is a split's id. Newly sticky
- *  entries join the end of the sticky group; unstuck entries lead normals. */
 export function setSticky(ws: ShellWorkspace, key: string, sticky: boolean): ShellWorkspace {
   const entry = ws.entries.find((e) => entryId(e) === key) ?? entryOf(ws, key)
   if (entry === null) return ws
@@ -478,8 +345,6 @@ export function setSticky(ws: ShellWorkspace, key: string, sticky: boolean): She
   if (members.every((member) => ws.sticky.includes(member) === sticky)) return ws
   const remaining = ws.sticky.filter((member) => !members.includes(member))
   const next = { ...ws, sticky: sticky ? [...remaining, ...members] : remaining }
-  // Reposition only when the entry changes groups; editing a member of an
-  // already sticky split must not disturb its drag order.
   if (isSticky(ws, entryId(entry)) !== isSticky(next, entryId(entry))) {
     next.entries = ws.entries.filter((e) => e !== entry)
     const boundary = next.entries.filter((e) => isSticky(next, entryId(e))).length
@@ -488,9 +353,6 @@ export function setSticky(ws: ShellWorkspace, key: string, sticky: boolean): She
   return orderSticky(next)
 }
 
-/** Stable partition, never a ranking by metadata order: drag order wins
- *  within each group. Call after a completed layout change, not detach,
- *  whose removed view may be on its way into another entry. */
 function orderSticky(ws: ShellWorkspace): ShellWorkspace {
   const open = new Set(allTabs(ws))
   const sticky = ws.sticky.filter((key) => open.has(key))
@@ -506,8 +368,6 @@ function closedOf(entry: ShellEntry): ClosedEntry {
   return isSplit(entry) ? { views: [...entry.views], shares: [...entry.shares] } : entry
 }
 
-/** Close a whole entry: a tab, or a split with every member (reopened as
- *  the split it was). */
 export function closeEntry(ws: ShellWorkspace, id: string, explicit = false): ShellWorkspace {
   const at = indexOfEntry(ws, id)
   if (at === -1) return closeTab(ws, id, explicit)
@@ -554,15 +414,12 @@ function closeWhere(
   }
 }
 
-/** Close every entry but `id`, which comes forward. */
 export function closeOtherTabs(ws: ShellWorkspace, id: string): ShellWorkspace {
   const at = indexOfEntry(ws, id)
   if (at === -1) return ws
   return closeWhere(ws, (i) => i === at, id)
 }
 
-/** Close the entries after `id`; `id` comes forward when the active one
- *  went with them. */
 export function closeTabsToRight(ws: ShellWorkspace, id: string): ShellWorkspace {
   const at = indexOfEntry(ws, id)
   if (at === -1) return ws
@@ -570,16 +427,10 @@ export function closeTabsToRight(ws: ShellWorkspace, id: string): ShellWorkspace
   return closeWhere(ws, (i) => i <= at, kept ? ws.active : id)
 }
 
-/** Close every entry. */
 export function closeAllTabs(ws: ShellWorkspace): ShellWorkspace {
   return closeWhere(ws, () => false, null)
 }
 
-/**
- * The last closed entry, open again after the active one: a tab as a tab, a
- * split as a split of those of its views not open elsewhere by now (a tab
- * when only one is left). Closed New tabs are not worth it.
- */
 export function reopenClosed(ws: ShellWorkspace): ShellWorkspace {
   const closed = [...ws.closed]
   for (;;) {
@@ -610,13 +461,6 @@ export function reopenClosed(ws: ShellWorkspace): ShellWorkspace {
   }
 }
 
-// ------------------------------------------------------------------ splits
-
-/**
- * Split view (⌘\): the active tab and a New tab on its right, focused, one
- * split in the tab's place. On a split with room, a New tab joins it at the
- * end. At `MAX_SPLIT`, or with nothing open, nothing happens.
- */
 export function splitActive(ws: ShellWorkspace): ShellWorkspace {
   const entry = activeEntry(ws)
   if (entry === null) return ws
@@ -625,20 +469,12 @@ export function splitActive(ws: ShellWorkspace): ShellWorkspace {
   return addToActive({ ...ws, seq }, tabKey({ kind: 'new', n: seq }), 'right')
 }
 
-/**
- * Open in split view (a tab's menu, `openTabAtom`'s `beside`): `key` beside
- * the active entry, taken out of wherever it was (its own tab goes). On the
- * active tab itself it is ⌘\ (that tab and a New tab); a view not open yet
- * joins the same way.
- */
 export function openInSplit(ws: ShellWorkspace, key: string, preserve?: string): ShellWorkspace {
   const entry = activeEntry(ws)
   if (entry === null) return insertEntry(ws, key, ws.entries.length)
   if (entryViews(entry).includes(key)) {
     return isSplit(entry) ? focusMember(ws, entry.id, key) : splitActive(ws)
   }
-  // A board opens tasks beside itself. If the split is full, replace another
-  // member rather than the board that initiated the open.
   if (
     preserve !== undefined &&
     isSplit(entry) &&
@@ -648,12 +484,9 @@ export function openInSplit(ws: ShellWorkspace, key: string, preserve?: string):
     const replace = entry.views.find((view) => view !== preserve)
     if (replace !== undefined) return replaceIn(detach(ws, key), entry.id, replace, key)
   }
-  // `key` is not in the active entry, so taking it out leaves that alone.
   return addToActive(detach(ws, key), key, 'right')
 }
 
-/** Separate a split: every member back to a tab of its own, in place, the
- *  focused one active. */
 export function separate(ws: ShellWorkspace, splitId: string): ShellWorkspace {
   const at = indexOfEntry(ws, splitId)
   const split = ws.entries[at]
@@ -663,11 +496,6 @@ export function separate(ws: ShellWorkspace, splitId: string): ShellWorkspace {
   return orderSticky({ ...ws, entries, active })
 }
 
-/**
- * Move out of split: a member becomes a tab of its own, right after the
- * split or at strip `index` (its header dragged to the strip), and comes
- * forward. A 2-split it leaves turns back into a tab.
- */
 export function moveOut(ws: ShellWorkspace, key: string, index?: number): ShellWorkspace {
   const holder = entryOf(ws, key)
   if (!isSplit(holder)) return ws
@@ -675,8 +503,6 @@ export function moveOut(ws: ShellWorkspace, key: string, index?: number): ShellW
   return insertEntry(detach(ws, key), key, index ?? at + 1)
 }
 
-/** Replace with…: the member's place goes to a New tab, focused; the view
- *  it held keeps a tab of its own. */
 export function replaceWithNew(ws: ShellWorkspace, member: string): ShellWorkspace {
   const holder = entryOf(ws, member)
   if (!isSplit(holder) || isNewKey(member)) return ws
@@ -685,10 +511,7 @@ export function replaceWithNew(ws: ShellWorkspace, member: string): ShellWorkspa
   return replaceIn({ ...ws, seq }, holder.id, member, blank)
 }
 
-/** Move an entry to strip position `index` (0 to the count: before the
- *  entry there now).
- * @public exported for its test
- */
+/** @public */
 export function moveEntry(ws: ShellWorkspace, id: string, index: number): ShellWorkspace {
   const from = indexOfEntry(ws, id)
   if (from === -1) return ws
@@ -700,12 +523,6 @@ export function moveEntry(ws: ShellWorkspace, id: string, index: number): ShellW
   return ordered.entries.every((entry, i) => entry === ws.entries[i]) ? ws : ordered
 }
 
-/**
- * A drop on the strip at `index`: an entry dragged along the strip moves
- * there; a split member's header dragged to the strip leaves its split for a
- * tab of its own there; a view not open yet (dragged from the sidebar) opens
- * as a tab there, selected.
- */
 export function dropOnStrip(ws: ShellWorkspace, dragged: string, index: number): ShellWorkspace {
   if (indexOfEntry(ws, dragged) !== -1) return moveEntry(ws, dragged, index)
   if (entryOf(ws, dragged) === null) {
@@ -714,8 +531,6 @@ export function dropOnStrip(ws: ShellWorkspace, dragged: string, index: number):
   return moveOut(ws, dragged, index)
 }
 
-/** Combine the dragged view (or whole split entry) with an explicit strip
- *  target. Unlike dropTab, this does not depend on which entry is active. */
 export function combineOnStrip(
   ws: ShellWorkspace,
   dragged: string,
@@ -745,8 +560,6 @@ export function combineOnStrip(
     return ws
   }
 
-  // A split pill moves as a group; a member dragged from within a split
-  // keeps the existing member-level semantics and leaves its siblings behind.
   let entries = ws.entries
   if (sourceIndex !== -1) {
     entries = entries.filter((_, index) => index !== sourceIndex)
@@ -767,28 +580,8 @@ export function combineOnStrip(
   return orderSticky({ ...ws, entries, active: id, seq })
 }
 
-/** Where a view dropped on the content goes: beside the view under it, or
- *  in its place. */
 export type DropZone = 'left' | 'right' | 'center'
 
-/**
- * A view dragged onto the content (docs/features/tabs-panes.md, Making a
- * split), over `target`, the active tab or one member of the active split:
- *
- * - on an edge it splits with it there, taken out of where it was; at
- *   `MAX_SPLIT` the edge replaces instead;
- * - in a member's middle it replaces that member, which gets a tab of its
- *   own (within one split, the two swap); a single tab's middle takes
- *   nothing;
- * - the tab in front dropped on its own edge splits there with its
- *   neighbour in the strip (the tab before it, else after it), or with a
- *   New tab when it is the only one: the gesture of dragging a tab beside
- *   what is open.
- *
- * A view not open yet (dragged from the sidebar) lands the same way. A drop
- * that would change nothing (a view onto itself, a split's id) is the same
- * workspace, which is how a drop target tells whether to take it.
- */
 export function dropTab(
   ws: ShellWorkspace,
   key: string,
@@ -826,8 +619,6 @@ export function dropTab(
   return addToActive(out, key, zone, target)
 }
 
-/** The active tab `key` dropped on its own `side`: beside its neighbour in
- *  the strip, else beside a New tab. */
 function splitOwn(ws: ShellWorkspace, key: string, side: 'left' | 'right'): ShellWorkspace {
   const at = indexOfEntry(ws, key)
   const near = [ws.entries[at - 1], ws.entries[at + 1]].find((e) => e !== undefined && !isSplit(e))
@@ -852,22 +643,6 @@ function splitOwn(ws: ShellWorkspace, key: string, side: 'left' | 'right'): Shel
   }
 }
 
-/**
- * A view dropped between two members of the active entry, or on one of its
- * outer edges (the drag preview's gap, `split-view.tsx`): `index` is the
- * member it lands before, 0 to the count. It is taken out of wherever it
- * was, or opens there when it was not open (dragged from the sidebar), and
- * takes an even share, the others keeping their proportions; focused.
- *
- * - The tab in front dropped on its own edge splits there with its
- *   neighbour, as `dropTab` does.
- * - A member of the active split moves to that place, its share with it.
- * - A full split (`MAX_SPLIT`) takes no insertion: the caller replaces a
- *   member instead (`dropTab` in its middle).
- * - With nothing open it opens as a tab.
- *
- * A drop that would change nothing is the same workspace.
- */
 export function insertIntoActive(ws: ShellWorkspace, key: string, index: number): ShellWorkspace {
   if (!isViewKey(key)) return ws
   const entry = activeEntry(ws)
@@ -890,11 +665,9 @@ export function insertIntoActive(ws: ShellWorkspace, key: string, index: number)
     return orderSticky({ ...ws, entries: replaceEntryAt(ws, at, split), active: entry.id })
   }
   if (entry.views.length >= MAX_SPLIT) return ws
-  // `key` is not in the active split, so taking it out leaves that alone.
   return insertMember(detach(ws, key), key, index)
 }
 
-/** A split's shares, in member order, normalised to sum to 1. */
 export function setShares(ws: ShellWorkspace, splitId: string, shares: number[]): ShellWorkspace {
   const at = indexOfEntry(ws, splitId)
   const split = ws.entries[at]
@@ -906,13 +679,6 @@ export function setShares(ws: ShellWorkspace, splitId: string, shares: number[])
   return { ...ws, entries: replaceEntryAt(ws, at, { ...split, shares: next }) }
 }
 
-// ------------------------------------------------------------------ files
-
-/** A moved document's tab follows it to its new path: as a tab, inside a
- *  split, in front, and in Reopen. So does a folder document's (a vault app,
- *  a plugin's deck): the moves name files, so it follows its entry file, and
- *  only to a directory its claim still matches. A file dragged out of an
- *  expanded folder document is not the document moving. */
 export function retargetTabs(
   ws: ShellWorkspace,
   moves: readonly { from: string; to: string }[],
@@ -920,7 +686,6 @@ export function retargetTabs(
 ): ShellWorkspace {
   const to = new Map(moves.map((m) => [tabKey(tabForPath(m.from)), tabKey(tabForPath(m.to))]))
   const paths = new Map(moves.map((m) => [m.from, m.to]))
-  /** Where the folder document at `path`, opened in `surface`, went. */
   const folderTo = (surface: string, path: string): string | null => {
     const folder = folders.find((f) => f.surface === surface)
     if (folder === undefined) return null
@@ -959,8 +724,6 @@ export function retargetTabs(
   }
 }
 
-/** Close the views `gone` says are gone (a deleted file, a removed
- *  session), wherever they are, without offering them to Reopen. */
 export function closeTabsWhere(ws: ShellWorkspace, gone: (key: string) => boolean): ShellWorkspace {
   return orderSticky(allTabs(ws).filter(gone).reduce(detach, ws))
 }

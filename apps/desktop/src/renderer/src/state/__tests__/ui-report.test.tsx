@@ -1,10 +1,4 @@
 import { emptyWorkspace } from '@/state/shell-workspace'
-/**
- * What the agent is told the person looks at: the focused note, the lines
- * selected in it once the selection holds still, and nothing of another
- * note's selection or of the vault before. In a split, typing to the agent
- * keeps the note beside it.
- */
 import { createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { shellWorkspaceAtom } from '../shell-tabs'
@@ -32,7 +26,6 @@ function setup() {
   return { store, off }
 }
 
-/** The strip as `entries`, with `active` in front. */
 function show(store: ReturnType<typeof createStore>, entries: ShellEntry[], active: string) {
   store.set(shellWorkspaceAtom, { ...emptyWorkspace(), entries, active, seq: 1 })
 }

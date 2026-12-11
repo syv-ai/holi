@@ -30,7 +30,6 @@ import { EmptyState } from '@/composites/empty-state'
 import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 
-/** The live table, grouped, filtered by label, group or key name. */
 function shortcutSections(
   live: ReadonlySet<string>,
   query: string,
@@ -49,7 +48,6 @@ function shortcutSections(
   })
 }
 
-/** A line's keys in words for its accessible name: `⇧ ⌘ T or …`. */
 function keysName(line: ShortcutLine, mac: boolean): string {
   if (line.gesture !== undefined) return line.gesture
   return line.specs.map((spec) => hotkeyLabels(spec, mac).join(' ')).join(' or ')
@@ -65,7 +63,6 @@ function Keys({ specs, mac }: { specs: string[]; mac: boolean }) {
             {index > 0 ? <span className="type-caption">or</span> : null}
             <KbdGroup>
               {labels.map((label) => (
-                // The selected row is bg-muted, as a cap is: lift the cap.
                 <Kbd key={label} className="group-data-selected/command-item:bg-background">
                   {label}
                 </Kbd>
@@ -78,12 +75,6 @@ function Keys({ specs, mac }: { specs: string[]; mac: boolean }) {
   )
 }
 
-/**
- * Every shortcut that works right now, from the same table the keys run
- * from (`lib/shortcuts.ts`), and a command list over it: the arrows move,
- * Enter runs the row through the handler its key runs (`runShortcutAtom`).
- * Opened from the profile menu, `?` or ⌘/.
- */
 export function ShortcutsDialog() {
   const [open, setOpen] = useAtom(shortcutsDialogOpenAtom)
   const live = useAtomValue(liveShortcutIdsAtom)
@@ -91,9 +82,7 @@ export function ShortcutsDialog() {
   const [query, setQuery] = useState('')
   const vim = useVimField('shortcuts-search', query)
   const searchRef = useRef<HTMLInputElement | null>(null)
-  /** Where focus was when the dialog opened, to hand it back before a run. */
   const returnFocus = useRef<HTMLElement | null>(null)
-  /** The row chosen, run once the dialog has closed. */
   const pending = useRef<string | null>(null)
   const mac = isMac()
 
@@ -113,17 +102,12 @@ export function ShortcutsDialog() {
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         onOpenAutoFocus={(event) => {
-          // Still the element focused before the dialog took focus.
           returnFocus.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null
           event.preventDefault()
           searchRef.current?.focus()
         }}
         onCloseAutoFocus={(event) => {
-          // Radix would focus a trigger, and this dialog has none (it opens
-          // from keys and the profile menu): hand focus back to where it
-          // was, then run the chosen row, so whatever the action focuses
-          // (a new tab, the terminal) keeps it.
           event.preventDefault()
           const back = returnFocus.current
           returnFocus.current = null
@@ -141,8 +125,7 @@ export function ShortcutsDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        {/* Filtered by `shortcutSections`, not cmdk's fuzzy match, so a
-            search means the same thing it always has. */}
+        {}
         <Command shouldFilter={false} label="Search keyboard shortcuts">
           <CommandInput
             ref={searchRef}
@@ -162,7 +145,6 @@ export function ShortcutsDialog() {
                     key={line.label}
                     value={`${group}: ${line.label}`}
                     aria-label={`${line.label}, ${keysName(line, mac)}`}
-                    // A gesture or a line only shown: skipped by the arrows.
                     disabled={line.run === undefined}
                     onSelect={() => {
                       if (line.run !== undefined) choose(line.run)
@@ -173,8 +155,6 @@ export function ShortcutsDialog() {
                       {line.gesture === undefined ? (
                         <Keys specs={line.specs} mac={mac} />
                       ) : (
-                        // A gesture (Split view's drags): its words, where a
-                        // key's caps would be.
                         line.gesture
                       )}
                     </CommandShortcut>

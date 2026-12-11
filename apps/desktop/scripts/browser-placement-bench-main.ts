@@ -379,8 +379,6 @@ async function run(): Promise<void> {
       const trial = `rep-${repetition + 1}`
       const start = performance.now()
       const deadline = start + seconds * 1000
-      // Electron's first app.getAppMetrics() CPU observation is a zero baseline. Prime it
-      // after trial setup so the first measured interval cannot include setup or warmup.
       await sample(trial, scenario.name, false)
       const sampler = createTrialSampling({
         condition: { focused: true, visible: true, minimized: false },

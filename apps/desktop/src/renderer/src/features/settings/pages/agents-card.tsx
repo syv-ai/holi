@@ -1,14 +1,3 @@
-/**
- * Settings, General, Agents: this machine's agent harnesses
- * (docs/features/agent-sessions.md, Harnesses), the agent's to keep and to
- * check (`agent.harnesses` and the rest, UI door only). A row per agent with
- * Make default, Test, and Edit; one a person added can be removed, and an
- * edited built-in put back as Holi has it. The default is `agentProvider` in
- * `app.local.yaml`; one naming an agent since removed is said, never quietly
- * replaced. Making one the default that runs nothing unattended asks
- * first. A file Holi could not read, or entries in it that it left out, are
- * said with a way forward.
- */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAtomValue } from 'jotai'
 import { VAULT_SETTING_DEFAULTS } from '@holi/shared'
@@ -42,17 +31,14 @@ import { useVaultSettings } from '../use-vault-settings'
 import { HarnessDialog, type HarnessRecord } from './harness-dialog'
 import { useSettingsVisible } from '../settings-visibility'
 
-/** Mirrors `HarnessSummary` in the agent's main/harness/capabilities.ts. */
 interface HarnessSummary {
   harness: HarnessRecord
   builtIn: boolean
   edited: boolean
   path: string | null
-  /** Why Holis, automations and Create vault app cannot run on it. */
   unattended: string | null
 }
 
-/** Mirrors `HarnessListing` there. */
 interface HarnessListing {
   agents: readonly HarnessSummary[]
   file: string
@@ -67,7 +53,6 @@ type ListState =
   | { kind: 'error'; message: string }
   | { kind: 'ready'; listing: HarnessListing }
 
-/** A question before an agent becomes the default. */
 interface DefaultAsk {
   id: string
   title: string
@@ -75,7 +60,6 @@ interface DefaultAsk {
   confirmLabel: string
 }
 
-/** What each built-in agent is, beside its row. */
 const BUILT_IN_ABOUT: Readonly<Record<string, string>> = {
   claude: "Anthropic's agent. Its sessions keep running in the background.",
   codex:
@@ -90,7 +74,6 @@ async function agentCall<T>(remote: string, name: string, params: unknown): Prom
   return (await trpc.cap.run.mutate({ remote, name, paramsJson: JSON.stringify(params) })) as T
 }
 
-/** The command a harness runs, as one line to read (never to run). */
 const commandLine = (h: HarnessRecord): string => [h.command.bin, ...h.command.args].join(' ')
 
 function AgentActionsMenu({
@@ -135,8 +118,6 @@ export function AgentsCard() {
     request.current++
     testRequest.current++
   }
-  // Hiding suspends the current draft; an explicit close or a different
-  // agent gives the dialog a fresh form through its key.
   const [editing, setEditing] = useState<{
     harness: HarnessRecord | null
     open: boolean
@@ -146,8 +127,6 @@ export function AgentsCard() {
     setEditing((e) => ({
       harness,
       open: true,
-      // Reopening the same suspended draft preserves its form state. A new
-      // target always starts with a fresh form.
       n: !e.open && e.harness?.id === harness?.id ? e.n : e.n + 1,
     }))
   const closeEditor = (): void => setEditing((e) => ({ ...e, open: false, n: e.n + 1 }))
@@ -202,8 +181,6 @@ export function AgentsCard() {
 
   const makeDefault = (v: HarnessSummary): void => {
     const id = v.harness.id
-    // The default is what Holis, automations and Create vault app run on:
-    // one that runs nothing unattended fails them, which is said each time.
     if (v.unattended !== null) {
       setAsking({
         id,

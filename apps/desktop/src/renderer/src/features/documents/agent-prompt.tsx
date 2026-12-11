@@ -1,7 +1,3 @@
-/**
- * The agent's two surfaces in a document: the prompt that opens on an empty
- * line (Space) or over a selection, and the status pill that says what a run is doing, with Stop.
- */
 import { useState } from 'react'
 import { useEditorActivity } from '@/hooks/use-editor-activity'
 import { useAtomValue, useSetAtom } from 'jotai'
@@ -25,9 +21,6 @@ import { activeRemoteAtom } from '@/state/vaults'
 import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 
-/** Where the person types what the agent should do: on the line they opened
- *  it from, or for a selection from the format bubble's Ask AI. Enter sends,
- *  Shift+Enter breaks the line, Escape closes. */
 export function AgentPrompt({
   initial = '',
   task = 'write or change this document',
@@ -38,14 +31,10 @@ export function AgentPrompt({
   onValueChange,
   submitLabel,
 }: {
-  /** Written in already, for the person to send or change: an app
-   *  command's instruction. */
   value?: string
   onValueChange?: (value: string) => void
   submitLabel?: string
   initial?: string
-  /** What the agent is asked to do, above the field after "Ask <agent> to"
-   *  ("Ask AI to" until the agent's name is known). */
   task?: string
   placeholder?: string
   onSubmit: (request: string) => void
@@ -63,7 +52,6 @@ export function AgentPrompt({
   }
 
   return (
-    // Solid, over the glass: the input group's own fill is translucent.
     <InputGroup className="bg-popover dark:bg-popover">
       <InputGroupAddon align="block-start">
         <InputGroupText className="text-primary">
@@ -117,9 +105,6 @@ const WORKING: Record<AgentRun['kind'], string> = {
   'vault-app': 'Creating the vault app',
 }
 
-/** What a run is doing, at the foot of the document. Stop ends it; a run
- *  waiting on a permission, and a vault app's at any time, can be opened in
- *  Agents. */
 export function AgentStatus({
   run,
   onStop,
@@ -134,8 +119,6 @@ export function AgentStatus({
   const showSession = useSetAtom(showAgentSessionAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const firstRun = useSetAtom(claudeFirstRunAtom)
-  /** Claude Code refuses a background session in a folder it was never
-   *  asked to trust: the fix is its own prompt, in a terminal. */
   const untrusted = run.status === 'failed' && /not trusted/i.test(run.message ?? '')
   const live = run.status === 'starting' || run.status === 'working' || run.status === 'needs-you'
 
@@ -171,7 +154,7 @@ export function AgentStatus({
           <span className="text-muted-foreground"> · {run.label}</span>
         ) : null}
       </span>
-      {/* A vault app's session is there to be watched and added to. */}
+      {}
       {live &&
       run.sessionId !== null &&
       (run.status === 'needs-you' || run.kind === 'vault-app') ? (

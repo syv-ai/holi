@@ -109,7 +109,6 @@ describe('parseAppManifest dangerously-allow', () => {
 })
 
 describe('appManifestText', () => {
-  // Every key is written out; the blank ones must read as unused.
   it('reads back as the manifest it describes', () => {
     expect(parseAppManifest(appManifestText())).toEqual({})
     expect(parseAppManifest(appManifestText('Says: "hi"'))).toEqual({ description: 'Says: "hi"' })

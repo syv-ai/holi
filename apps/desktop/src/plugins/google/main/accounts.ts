@@ -1,19 +1,6 @@
 import { createHash } from 'node:crypto'
 import { googleConnectionId } from './connection-id'
 import { VaultAccountLinkError } from './vault-accounts'
-/**
- * Who Holi is connected to at Google, and which vault uses whom.
- *
- * This is the owner. It holds the accounts map (**the only thing that does**),
- * hands out one `GoogleSession` per account, and resolves a vault to the session
- * it should use.
- *
- * **`connect` is here rather than on a session**, and that is forced: a connect
- * creates an account whose `sub` is unknown until the grant comes back, so it
- * cannot belong to an object identified by its `sub`.
- *
- * **No `electron` import**, like every file in `google/` except `electron.ts`.
- */
 import { GoogleSession, type AccountRef, type GoogleAccount, GOOGLE_SCOPES } from './session'
 import { startLoopbackFlow, type Listen, type LoopbackFlow } from './loopback-flow'
 import {
@@ -27,32 +14,20 @@ import type { VaultAccountsStore } from './vault-accounts'
 
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 
-/** What the settings picker needs: enough to name an account, no tokens. */
 interface ConnectedAccount extends GoogleAccount {
   sub: string
 }
 
-/**
- * A vault's Google connection as Holi knows it without asking Google: a grant
- * Google refuses is dropped at the next call that meets it, and each vault
- * that used it is remembered as needing a reconnect, as is one still linked to
- * an account that is gone.
- */
 type GoogleConnectionState = 'connected' | 'missing-scope' | 'needs-reconnect' | 'not-connected'
 
-/** One vault's connection, for its own agent: its account alone, never
- *  another vault's name or account, and no tokens. */
 export interface GoogleAccountsOverview {
   remote: string
   state: GoogleConnectionState
-  /** The account this vault uses, while it is connected. */
   accounts: Array<ConnectedAccount & { missingScopes: string[] }>
   defaultSub: string | null
   account:
     | (ConnectedAccount & {
         missingScopes: string[]
-        /** How many vaults on this machine besides this one use it. A count,
-         *  never their names: vaults are isolated. */
         otherVaults: number
       })
     | null
@@ -66,40 +41,27 @@ type GoogleAccountBinding = {
 }
 
 export interface GoogleAccountsManager {
-  /** Only connections explicitly owned by this vault. */
   list(remote: string): ConnectedAccount[]
   legacyConnection(
     remote: string,
     connectionId?: string,
   ): { accountSub: string; connectionId: string } | null
-  /** The session this vault should use, or null when it has never connected
-   *  or the account it named is gone. Never throws: "not connected" is a
-   *  state the UI already renders. */
   sessionFor(remote: string, connectionId?: string): Promise<GoogleSession | null>
   sessionForSub(sub: string): GoogleSession | null
   bindingFor(remote: string, connectionId?: string): Promise<GoogleAccountBinding | null>
-  /** Full consent, then store the account **and** link it to `remote`. */
   connect(remote: string): Promise<LoopbackFlow>
   cancelConnect(remote: string): void
-  /** Validate an existing owned choice. New ownership requires native consent. */
   link(remote: string, sub: string): Promise<void>
-  /** Forget this vault's choice. Emphatically not a disconnect. */
   unlinkVault(remote: string, connectionId?: string): Promise<void>
-  /** This vault's connection and its state, the one place that works it out. */
   overview(remote: string): Promise<GoogleAccountsOverview>
-  /** Remove only this connection; revoke a physical grant only after its last owner leaves. */
   removeAccount(remote: string, sub: string): Promise<void>
-  /** Fires for a connect, a removal, and a dead grant, naming the account that
-   *  changed so a cache can be scoped to it. Null when nothing is connected. */
   onChange(
     cb: (
       sub: string | null,
       reason: 'connected' | 'expired' | 'removed' | 'unlinked',
     ) => void | Promise<void>,
   ): () => void
-  /** The client in use and where it came from. The secret stays in main. */
   client(remote: string): Promise<{ id: string; source: GoogleClientSource }>
-  /** Set this vault's future-connect client, or null for environment/shipped. */
   setClient(remote: string, own: GoogleClient | null): Promise<void>
 }
 
@@ -108,10 +70,7 @@ export interface GoogleAccountsDeps {
   vaults: VaultAccountsStore
   listen: Listen
   openBrowser: (url: string) => Promise<void>
-  /** This machine's own client, if the person set one. Without a store
-   *  there is no own client and `setClient` refuses. */
   clients?: GoogleClientStore
-  /** The environment `resolveClient` reads. Defaults to `process.env`. */
   env?: NodeJS.ProcessEnv
   fetch?: typeof globalThis.fetch
   now?: () => number
@@ -120,7 +79,6 @@ export interface GoogleAccountsDeps {
 export async function createGoogleAccounts(
   deps: GoogleAccountsDeps,
 ): Promise<GoogleAccountsManager> {
-  /** The one copy. Sessions reach it through their `AccountRef`, never directly. */
   let accounts: GoogleAccounts = await deps.store.read()
   const revocationFences = await deps.store.readRevocationFences()
   const subjectDigest = (subject: string) => createHash('sha256').update(subject).digest('hex')
@@ -151,11 +109,7 @@ export async function createGoogleAccounts(
     accountEpochs.set(sub, next)
     return next
   }
-  /** Bumped by every client change, so a consent that began under the old
-   *  client knows its grant is not this machine's to keep. */
   const clientEpochs = new Map<string, number>()
-  /** A client change in progress: a connect waits it out rather than starting
-   *  under a client about to be replaced. Never rejects. */
   let switching: Promise<void> | null = null
   const own: GoogleClient | null = (await deps.clients?.read()) ?? null
   const vaultClients = new Map<string, GoogleClient | null>()
@@ -189,8 +143,6 @@ export async function createGoogleAccounts(
     writes = write.catch(() => undefined)
     return write
   }
-  // Legacy records belong to the effective client at startup, even if a later
-  // default change fails. Pin them durably before that default can change.
   const legacyClient = resolveClient(own, deps.env)
   const grantClient = (auth: StoredGoogleAuth) => auth.client ?? legacyClient
   const issuingClient = (auth: StoredGoogleAuth, remote: string) =>
@@ -274,7 +226,6 @@ export async function createGoogleAccounts(
       await deps.store.write(next)
       accounts = next
     })
-  // A newer consent owns its token before its queued disk write has landed.
   const pendingGrants = new Map<
     string,
     { refreshToken: string; clientId: string; subject: string; epoch: number; owner: symbol }
@@ -287,11 +238,7 @@ export async function createGoogleAccounts(
     for (;;) {
       let later: Promise<void> | undefined
       await serialize(async () => {
-        // A later exchange may have issued tokens before its response arrived.
-        // Re-check at admission, then wait outside the token-write hold.
         if (connecting !== null && connecting.id !== owner) {
-          // Google revocation is project-wide, so drain every other in-flight
-          // exchange, regardless of its OAuth client id.
           later = connecting.settled
           return
         }
@@ -313,8 +260,6 @@ export async function createGoogleAccounts(
     }
   }
 
-  /** A session's window onto its own row. Writes go through here so the map has
-   *  exactly one writer even while several sessions are refreshing. */
   const refFor = (sub: string): AccountRef => {
     const grantEpoch = accountEpoch(sub)
     return {
@@ -371,7 +316,6 @@ export async function createGoogleAccounts(
     sessions.delete(sub)
   }
 
-  /** One physical session per issuing client and Google subject owns token refresh. */
   const physicalSession = (sub: string): GoogleSession | null => {
     if (!usable(accounts[sub])) return null
     let session = sessions.get(sub)
@@ -504,7 +448,6 @@ export async function createGoogleAccounts(
         startingVaultEpoch !== (vaultEpochs.get(remote) ?? 0)
       )
         throw new Error('Google consent was cancelled before it started')
-      // Consent is machine-wide: the newest requester owns the one active flow.
       cancelFlow()
       const startingAccountEpochs = new Map(accountEpochs)
       if (deps.clients && !(await deps.clients.hasVault(remote)))
@@ -596,9 +539,6 @@ export async function createGoogleAccounts(
             const mappings = await deps.vaults.all()
             const base = { ...accounts }
             for (const [oldGrant, oldAuth] of quarantined) {
-              // Quarantined consent can have a different connection id when
-              // the replacement uses another OAuth client. Retire all its
-              // durable mappings before any replacement authorization publishes.
               for (const [owner, selected] of Object.entries(mappings)) {
                 const oldClient = issuingClient(oldAuth, owner)
                 for (const member of selected.accounts) {
@@ -652,9 +592,6 @@ export async function createGoogleAccounts(
                 [sub]: { ...next[sub]!, pendingConsent: undefined },
               }
               await deps.store.write(published)
-              // Cancellation/removal can arrive while the final encrypted write
-              // is pending. Do not expose it unless the reservation still owns
-              // both the vault and grant epochs after persistence completes.
               if (stale()) return
               accounts = published
               connections.set(connectionId, { remote, grant: sub, id: connectionId })
@@ -663,8 +600,6 @@ export async function createGoogleAccounts(
               accepted = true
             } catch (error) {
               if (error instanceof VaultAccountLinkError && !error.rollbackProven) {
-                // The vault mapping may still authorize this staged row after
-                // restart. Keep the durable quarantine and suppress revocation.
                 accounts = next
                 advanceAccountEpoch(sub)
                 sessions.delete(sub)
@@ -677,9 +612,6 @@ export async function createGoogleAccounts(
                   await undoLink?.()
                   await deps.store.write(accounts)
                 } catch (error) {
-                  // The staged grant remains durably quarantined. Never let
-                  // startup or another vault expose it, and never revoke an
-                  // outcome whose rollback could not be proven.
                   accounts = next
                   advanceAccountEpoch(sub)
                   sessions.delete(sub)
@@ -707,9 +639,6 @@ export async function createGoogleAccounts(
           if (connecting?.id === reservation.id) connecting = null
           flow.cancel()
         },
-        // Wrapped: the tokens are persisted AND the vault is linked before this
-        // resolves, so a caller that re-renders on resolution cannot beat the
-        // write and show "not connected" for a tick.
         wait: () => completion,
       }
       if (connecting?.id === reservation.id)
@@ -826,8 +755,6 @@ export async function createGoogleAccounts(
       const epoch = clientEpochs.get(remote) ?? 0
       clientEpochs.set(remote, epoch + 1)
       if (connecting?.remote === remote) cancelFlow()
-      // Reserve the replacement's place before cold vault-client reads can
-      // complete out of invocation order.
       const change = (switching ?? Promise.resolve()).then(async () => {
         await ensureVaultClient(remote)
         return serialize(async () => {
@@ -838,8 +765,6 @@ export async function createGoogleAccounts(
               { ...auth, client: grantClient(auth) },
             ]),
           )
-          // Pin legacy provenance independently: even a rejected default save
-          // must not reinterpret an old grant using a later startup default.
           const selectedSub = new Set(
             [...connections.values()]
               .filter((connection) => connection.remote === remote)
@@ -880,8 +805,6 @@ export async function createGoogleAccounts(
     active?.cancel()
   }
 
-  /** Revoking needs only the token, so it works whatever the client. A failed
-   *  revoke is swallowed: see `removeAccount`. */
   async function revoke(refreshToken: string): Promise<boolean> {
     const previous = revoking
     let definitive = false
@@ -902,10 +825,7 @@ export async function createGoogleAccounts(
             typeof refusal === 'object' &&
             (refusal as { error?: unknown }).error === 'invalid_token'
         }
-      } catch {
-        // No response means Google may have accepted the request. Keep the
-        // credential-free fence until a later explicit cleanup resolves it.
-      }
+      } catch {}
     })
     revoking = request.catch(() => undefined)
     await revoking
@@ -914,8 +834,6 @@ export async function createGoogleAccounts(
 
   async function revokeAccount(auth: StoredGoogleAuth): Promise<void> {
     const sub = googleConnectionId('$grant', grantClient(auth).id, auth.sub)
-    // A Google subject may have grants issued by multiple clients. Removing
-    // one vault must not revoke while any live or pending owner still uses it.
     const otherOwner =
       [...connections.values()].some(
         (connection) => connection.grant !== sub && accounts[connection.grant]?.sub === auth.sub,
@@ -937,8 +855,6 @@ export async function createGoogleAccounts(
   }
 
   async function removeAccount(sub: string): Promise<void> {
-    // Local authority and linked vault access are retired before marker I/O or
-    // network revocation can fail; retrying removal must remain possible.
     advanceAccountEpoch(sub)
     const auth = accounts[sub]
     await dropAccount(sub)

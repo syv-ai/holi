@@ -1,26 +1,11 @@
-/**
- * The community plugins installed on this machine (docs/features/community-plugins.md).
- *
- * One install per plugin id, in `userData/plugins/`: a release's repository in
- * `<id>/<commit>/`, the plugin's code its folder there, or a developer's own
- * folder used in place. Never in a
- * vault: a plugin's `node_modules` would be scanned by the watcher, and the
- * `.local.` rule cannot keep a folder of code off the vault's history.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { join } from 'node:path'
 import { isPluginPath, parsePluginManifest, type PluginManifest } from '@holi/shared'
 import { jsonFileStore } from '../../../main/plugin-api'
 
-/** Where an install's code came from. */
 type InstallSource =
-  /** `path` is where in `repo` the plugin is, `isPluginPath`. */
   | { kind: 'release'; repo: string; path: string; tag: string; commit: string }
-  /** A folder the person works on: used in place, never fetched or pinned. */
   | { kind: 'dev'; folder: string }
 
-/** How the manifest's `setup` went for this install. */
 type SetupState = 'none' | 'ok' | 'failed'
 
 export interface Install {
@@ -33,19 +18,14 @@ export interface Install {
 export interface InstallStore {
   list(): Promise<Install[]>
   get(id: string): Promise<Install | null>
-  /** Record `install`, replacing any install of the same id. */
   put(install: Install): Promise<void>
   setSetup(id: string, setup: SetupState): Promise<void>
   remove(id: string): Promise<Install | null>
-  /** Where an install's code is: the plugin's own folder. */
   codeDir(install: Pick<Install, 'id' | 'source'>): string
-  /** The folder a release of `id` at `commit` is unpacked into. */
   releaseDir(id: string, commit: string): string
-  /** Where setup's output for the install of `id` is kept. */
   setupLog(id: string): string
 }
 
-/** `userData/plugins`, given `userData`. */
 export const pluginsDir = (userData: string): string => join(userData, 'plugins')
 
 function parseInstalls(raw: unknown): Install[] {

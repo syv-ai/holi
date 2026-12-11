@@ -41,7 +41,6 @@ export class KeychainError extends Error {
 
 function storageError(error: unknown, operation: KeychainOperation, fallback: string): Error {
   const details = KeychainError.diagnostic(error)
-  // Do not carry any adapter-provided message, cause or stack across the seam.
   return details?.operation === operation
     ? new KeychainError(operation, details.status)
     : new Error(fallback)
@@ -49,12 +48,9 @@ function storageError(error: unknown, operation: KeychainOperation, fallback: st
 
 type Authorization = DeviceAuthorization & { wait(): Promise<void> }
 
-// Holi manages one GitHub credential slot. Rebuilding its adapter must not reset
-// authorization state: a stale handle could otherwise write after sign-out.
 let generation = 0
 let active: (() => void) | undefined
 
-/** Opens a handle to the app's single GitHub credential slot. */
 export function createGitHubCredentials(store: CredentialStore) {
   return {
     readToken(): string | null {
@@ -76,7 +72,7 @@ export function createGitHubCredentials(store: CredentialStore) {
         try {
           externalSignal?.removeEventListener('abort', cancel)
         } catch {
-          // A caller's signal adapter cannot veto local revocation or hide a storage failure.
+          void 0
         }
       }
       const cancel = () => {
@@ -84,8 +80,6 @@ export function createGitHubCredentials(store: CredentialStore) {
         controller.abort()
         cleanup()
       }
-      // Abort listeners run synchronously and may authorize again. Publish the
-      // replacement before notifying them and leave any newer owner untouched.
       const previous = active
       active = cancel
       previous?.()

@@ -1,8 +1,3 @@
-/**
- * A vault app's glyph: a rounded square with `</>` cut out of it, from
- * svgrepo.com (#525813). Filled with `currentColor` rather than a type colour,
- * so it takes the tree row's tint as the chevron does.
- */
 export function AppIcon({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

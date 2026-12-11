@@ -1,4 +1,3 @@
-/** A `.test.tsx` so it runs in the jsdom project: the frame is mounted. */
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { atom } from 'jotai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/plugin-api', () => ({ openExternal: vi.fn(), activeModeAtom: atom('light') }))
 const { InertFrame } = await import('../renderer/inert-frame-host')
 
-/** A draw that settles when the test says so. */
 function pending() {
   let settle!: { resolve: () => void; reject: (err: Error) => void }
   const draw = vi.fn(() => new Promise<void>((resolve, reject) => (settle = { resolve, reject })))

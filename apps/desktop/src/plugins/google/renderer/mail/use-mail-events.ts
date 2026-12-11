@@ -9,18 +9,11 @@ export type MailEvent = Awaited<ReturnType<typeof googleCap.mailEvents>>['events
 interface MailEventsState {
   events: MailEvent[]
   bindingRevision: string | null
-  /** The first read has answered, either way. */
   settled: boolean
   reading: boolean
   readError: string | null
 }
 
-/**
- * The events a thread's calendar files carry that are not an invitation to
- * the person (docs/features/google.md, Mail). Its parent keys it by vault,
- * account, thread and thread generation, so one mount is one reader opening;
- * a result that lands after the opening is gone is dropped.
- */
 export function useMailEvents({
   remote,
   threadId,
@@ -68,7 +61,6 @@ export function useMailEvents({
     void read()
   }, [read])
 
-  /** Rejects with the reason; the card keeps its own failed state. */
   const add = async (uid: string) => {
     const { bindingRevision } = state
     if (bindingRevision === null) return
@@ -87,8 +79,6 @@ export function useMailEvents({
       }))
   }
 
-  /** Open a link of the person's own copy, once main confirms the account is
-   *  still the one the card was read for. */
   const open = async (url: string) => {
     const { bindingRevision } = state
     if (bindingRevision === null) return

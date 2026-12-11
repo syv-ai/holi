@@ -3,7 +3,6 @@ import type { HostHintAdapter, HostHintTarget } from '@/lib/host-hints'
 
 type LinkTarget = { link: ILink; x: number; y: number; text: string; revision: number }
 
-/** Owns request-local link recognition, visibility geometry, and terminal freshness. */
 export function createTerminalHintAdapter({
   term,
   mount,

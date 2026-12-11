@@ -1,14 +1,3 @@
-/**
- * The document's menu, after the rich-text block's page actions: the page's
- * layout (full width, small text), a Holi link to the document
- * (docs/features/holi-links.md) and Copy as Markdown or HTML, Set as front page, then Start
- * session with this context and Create vault app. Copy Holi link and Create
- * vault app are the actions a note's row menu in the file tree has too, drawn
- * from one definition (`NOTE_ACTIONS`).
- * Narrow panes offer the heading-link action here because the block gutter is
- * not laid out there; wider panes keep it beside the heading.
- * A copy confirms in place on its item; only a failure toasts.
- */
 import type { Editor } from '@tiptap/react'
 import { MoreHorizontalIcon } from 'lucide-react'
 
@@ -37,7 +26,6 @@ import { useCopied } from './use-copied'
 
 const { copyLink: COPY_LINK, createVaultApp: CREATE_VAULT_APP } = NOTE_ACTIONS
 
-/** What the upgrade trades, said where it is offered. */
 const MDX_EXPLAINED =
   'MDX is Markdown that can also hold components and code. The note becomes a .mdx source file, edited as text with its syntax checked. Downgrade to Markdown brings it back while it uses nothing only MDX reads.'
 
@@ -45,26 +33,16 @@ type CopyFormat = 'markdown' | 'html' | 'link' | 'heading-link'
 
 export interface DocumentActionsProps {
   editor: Editor | null
-  /** The document's vault path: what Set as front page keeps. */
   path: string
-  /** The file as it is saved: Copy as Markdown copies this, frontmatter and all. */
   markdown: () => string
   fullWidth: boolean
   smallText: boolean
   onFullWidthChange: (fullWidth: boolean) => void
   onSmallTextChange: (smallText: boolean) => void
-  /** Null while an agent run is already going, there is no agent, this
-   *  machine's agent is not yet known, or the note cannot have an app. */
   onCreateVaultApp: (() => void) | null
-  /** A new agent session with this document as its context; null when no
-   *  agent can start one. */
   onStartSession?: (() => void) | null
-  /** Explicitly move an eligible Markdown note to its inert `.mdx` source editor. */
   onUpgradeToMdx?: (() => void) | null
-  /** The document's Holi link; null for a file a teammate could not open
-   *  (a local file). */
   holiLink?: (() => string) | null
-  /** The current heading's Holi link; null for an unlinkable document. */
   headingLink?: (() => string | null) | null
   compact?: boolean
 }
@@ -133,7 +111,6 @@ export function DocumentActions({
             </DropdownMenuItem>
           ) : null}
           {holiLink ? (
-            // Stays open, so the swap to Copied is seen where it was clicked.
             <DropdownMenuItem
               onSelect={(event) => event.preventDefault()}
               disabled={!editor}

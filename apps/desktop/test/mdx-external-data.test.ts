@@ -495,7 +495,6 @@ describe('fetchMdxExternalData', () => {
       network.routes.respond = (_, res) => {
         if (contentType === undefined) res.removeHeader('Content-Type')
         else res.setHeader('Content-Type', contentType)
-        // Keep the body open: a reader would stall here, not receive an unsupported-format error.
         res.write('42 /* private-body-secret */')
       }
       const error = await fetchText({

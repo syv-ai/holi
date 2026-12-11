@@ -1,10 +1,6 @@
 /**
- * A session card (docs/features/agent-sessions.md, The Agents view), after
- * MonoCode's `Sidebar.tsx` session card (MIT, Copyright (c) 2026 Nick; see
- * NOTICE.md): the provider's mark and the model with the age on the right, the
- * title, then where it runs. "A state worth noticing takes the time's place":
- * working spins, needs you is a badge and pins the row to the top, done shows
- * a success-coloured check until the row is read, the open row's too.
+ * After MonoCode's `Sidebar.tsx` session card (MIT, Copyright (c) 2026 Nick; see
+ * NOTICE.md).
  */
 import { CheckIcon, CircleAlertIcon, ZapIcon } from 'lucide-react'
 import type { ComponentProps } from 'react'
@@ -18,7 +14,6 @@ import { cn } from '@/plugin-api'
 import { DEFAULT_HOLI_COLOUR, relativeAge } from '@holi/shared'
 import { modelLabel, tokensLabel, type SessionRow } from '../state/session-list'
 
-/** The state or the age, right-aligned on the card's first line. */
 function CardStatus({
   row,
   now,
@@ -75,8 +70,6 @@ function CardStatus({
   )
 }
 
-/** The mark on the first line: the Holi's face when one ran it, the
- *  automation's bolt, else the provider's. */
 function CardMark({ row }: { row: SessionRow }): React.JSX.Element {
   const by = row.item.by
   if (by?.kind === 'holi' && by.mascot !== undefined) {
@@ -114,8 +107,6 @@ function stateWords(row: SessionRow): string {
   }
 }
 
-/** What a row selects as a tab of its own, if it can be one: its slot's
- *  selection, or a live session of the agent's. */
 export function rowSelection(
   item: SessionRow['item'],
   isLive: boolean,
@@ -128,7 +119,6 @@ export function rowSelection(
   )
 }
 
-/** The tab a row drags as, or null for one that opens none. */
 export function tabOf(
   item: SessionRow['item'],
   live: readonly { id: string }[],
@@ -138,11 +128,6 @@ export function tabOf(
   return selection === undefined ? null : { kind: 'session', ...selection }
 }
 
-/**
- * A session in two lines: the title with the state or age on the right, then
- * who ran it (the mark and the model) and where. The title is the only line
- * in the foreground; the vault is left out, since every card is in this one.
- */
 export function SessionCard({
   row,
   now,
@@ -186,7 +171,6 @@ export function SessionCard({
       onFocus={onFocus}
       className={cn(
         'group h-auto w-full min-w-0 justify-start text-start font-normal whitespace-normal',
-        // The sidebar's one fill scale, as the rows above and in Documents.
         'hover:bg-foreground/5',
         current && 'bg-foreground/10 hover:bg-foreground/12',
       )}

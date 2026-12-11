@@ -1,8 +1,3 @@
-/**
- * Every method the frame's bridge may call and main answers is a capability
- * that opens the app door, in core or in a plugin of this build: one left out
- * would be a call that an app makes and nothing answers.
- */
 import { expect, it } from 'vitest'
 import { APP_METHODS, RENDERER_METHODS } from '../src/plugins/apps/shared/bridge'
 import { agentCapabilities, AGENT_NAMESPACES } from '../src/plugins/agent/main/host/capabilities'

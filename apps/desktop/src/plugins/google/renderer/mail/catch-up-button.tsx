@@ -11,12 +11,8 @@ import { cn } from '@/plugin-api'
 
 export interface CatchUpControl {
   pending: boolean
-  /** Why the last catch-up did not start; the icon stays destructive until
-   *  the next one does. The toast saying so is raised by the shell. */
   error: string | null
-  /** False while a session from an earlier attempt may still be running. */
   retryable: boolean
-  /** That session is known, so it can be opened or stopped from here. */
   recovery: boolean
   cleanupPending: boolean
   cleanupFailed: boolean
@@ -25,13 +21,6 @@ export interface CatchUpControl {
   stopSurvivor: () => void
 }
 
-/**
- * The header's Catch me up. A failure turns its icon destructive with the
- * reason in its tooltip, rather than a line printed above the list
- * (docs/ui-system.md, States); clicking it again retries. When the last
- * attempt may have left a session running, it opens a menu to open or stop
- * that session instead of starting another.
- */
 export function CatchUpButton({ control, visible }: { control: CatchUpControl; visible: boolean }) {
   const { pending, error, retryable, recovery, cleanupPending, cleanupFailed } = control
   const icon = (

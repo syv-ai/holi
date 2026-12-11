@@ -3,7 +3,6 @@ import {
   type ProcessGroupSupervision,
 } from '../../../main/plugin-api'
 
-/** A failed proof belongs to its original probe even after later cleanup. */
 export class AgentProbeCleanupError extends Error {
   readonly lease: UnconfirmedOwnedProgramError['lease']
   constructor(
@@ -18,7 +17,6 @@ export class AgentProbeCleanupError extends Error {
 
 export type AgentProbeOwner = ReturnType<typeof createAgentProbeOwner>
 
-/** One activation owns admission, cancellation and the original cleanup failures. */
 export function createAgentProbeOwner(activationSignal: AbortSignal) {
   const pending = new Set<Promise<unknown>>()
   const controllers = new Set<AbortController>()
@@ -44,7 +42,6 @@ export function createAgentProbeOwner(activationSignal: AbortSignal) {
         rejectWork = reject
       })
       pending.add(work)
-      // Observe and register before setup can throw or re-enter stop.
       void work.then(
         () => {
           pending.delete(work)
@@ -72,7 +69,6 @@ export function createAgentProbeOwner(activationSignal: AbortSignal) {
       if (stopping) return stopping
       let resolveStop!: () => void
       let rejectStop!: (reason: unknown) => void
-      // Close admission before abort handlers can re-enter either method.
       stopping = new Promise<void>((resolve, reject) => {
         resolveStop = resolve
         rejectStop = reject

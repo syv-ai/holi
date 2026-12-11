@@ -1,12 +1,3 @@
-/**
- * Making a PDF's marks read-only, as pure rules.
- *
- * A whole-document toggle on the viewer's top bar. It sets or clears the PDF
- * `readOnly` annotation flag (ISO 32000), which the viewer honours by making an
- * annotation unselectable and other readers honour too, on every mark, comment
- * and signature. Anyone may do either; new marks stay editable until the next
- * toggle. No record of its own: the flags are the state.
- */
 import { describe, expect, it } from 'vitest'
 import {
   MAKE_EDITABLE,
@@ -22,8 +13,6 @@ const mark = (type: number, flags: string[] = ['print']) => ({ type, flags })
 
 describe('isLockable', () => {
   it('covers marks, comments and signatures, not the document structure', () => {
-    // PdfAnnotationSubtype: TEXT 1, LINK 2, FREETEXT 3, HIGHLIGHT 9, STAMP 13,
-    // INK 15, POPUP 16, WIDGET 20.
     for (const t of [1, 3, 9, 13, 15]) expect(isLockable(t)).toBe(true)
     for (const t of [2, 16, 20]) expect(isLockable(t)).toBe(false)
   })

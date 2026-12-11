@@ -27,7 +27,6 @@ function checked<T>(operation: (error: interop.Reference<NSError>) => T): T {
 
 const bridge = () => HoliNativeFiles.alloc().init()
 
-/** Byte-path operations: paths never pass through NSString filesystem conversion. */
 export const nativeIO = {
   canonical(path: string): string {
     const result = checked((error) => bridge().canonicalPathError(nativePath(path), error))

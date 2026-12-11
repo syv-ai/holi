@@ -8,7 +8,6 @@ export const reviewedCodexTuiRelease = Object.freeze({
   version: '0.166.0',
 })
 
-/** Bind an owned npm installation to its exact launcher and native platform payload. */
 export function verifyCodexTuiProvenance(
   installation,
   { platform = process.platform, arch = process.arch } = {},

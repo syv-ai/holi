@@ -3,7 +3,6 @@ import { SparklesIcon } from 'lucide-react'
 import type { RichTextSlashItem } from './rich-text/rich-text-slash-menu'
 import { onEmptyLine } from './agent-trigger'
 
-/** "/ai": the same prompt Space opens, for those who reach for the slash. */
 export function askAiSlashItem(open: (pos: number) => void, agent = 'AI'): RichTextSlashItem {
   return {
     id: 'ask-ai',

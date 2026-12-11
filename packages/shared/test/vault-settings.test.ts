@@ -16,7 +16,6 @@ import {
   splitAnswersByTarget,
 } from '../src/vault-settings'
 
-/** The committed file, as JSON text. */
 const committed = (value: unknown): string => JSON.stringify(value)
 
 describe('VAULT_SETTING_DEFAULTS', () => {
@@ -33,15 +32,10 @@ describe('VAULT_SETTING_DEFAULTS', () => {
       relink: true,
       'normalize-md': true,
       'shrink-images': true,
-      // On for relink's reason: it only ever rewrites a file it generated
-      // and that says so on its first line.
       'memory-index': true,
     })
   })
 
-  // The main process keeps its own DEFAULT_MAX_COMMITTED_FILE_BYTES in
-  // `vault/large-files.ts`. Two constants that must agree and silently don't is
-  // exactly the drift folding the readers into this resolver could introduce.
   it('caps a committed file at the same 10 MB main does', () => {
     expect(VAULT_SETTING_DEFAULTS.maxCommittedFileBytes).toBe(10 * 1024 * 1024)
   })
@@ -118,7 +112,6 @@ describe('resolveAppSettings — absent and empty files', () => {
   })
 
   it('never returns the shared defaults object itself', () => {
-    // A caller mutating what it got back must not rewrite every later resolve.
     const a = resolveAppSettings(null, null)
     const b = resolveAppSettings(null, null)
     expect(a.hooks).not.toBe(b.hooks)
@@ -147,10 +140,6 @@ describe('resolveAppSettings — the committed file', () => {
   })
 
   it('ignores unknown top-level keys silently', () => {
-    // `settings.local.json` legitimately carries siblings this resolver knows
-    // nothing about — `reminders` is written there by the delivery watermark
-    // (main/reminders/delivered-log.ts). Warning about them would fire on every
-    // launch of every vault that has ever fired a reminder.
     const s = resolveAppSettings(null, committed({ reminders: { 'a.md': '2026-08-22T09:00' } }))
     expect(s.warnings).toEqual([])
     expect(s).not.toHaveProperty('reminders')
@@ -164,13 +153,11 @@ describe('resolveAppSettings — the local override', () => {
       committed({ colorScheme: 'dark' }),
     )
     expect(s.colorScheme).toBe('dark')
-    // Inherited, not wiped out by a one-key local file.
     expect(s.editorFont).toBe('serif')
     expect(s.dailyNotes).toBe(false)
   })
 
   it('merges hooks per transform rather than replacing the block', () => {
-    // A local file naming one transform must not silently disable the others.
     const s = resolveAppSettings(
       committed({
         hooks: {
@@ -204,7 +191,6 @@ describe('resolveAppSettings — malformed input never throws', () => {
   it('ignores a corrupt file and still applies the other one', () => {
     const s = resolveAppSettings('{ not json', committed({ colorScheme: 'light' }))
     expect(s.colorScheme).toBe('light')
-    // The corrupt committed file contributes nothing, not an exception.
     expect(s.dailyNotes).toBe(true)
   })
 
@@ -257,9 +243,6 @@ describe('resolveAppSettings — malformed input never throws', () => {
 })
 
 describe('VAULT_SETTING_DESCRIPTORS', () => {
-  // The list is what the onboarding act renders AND what the seed writes. Both
-  // read it, so a row that is wrong here is wrong in two places at once.
-
   it('describes a setting the resolver actually answers', () => {
     for (const d of VAULT_SETTING_DESCRIPTORS) {
       expect(VAULT_SETTING_DEFAULTS).toHaveProperty(d.key)
@@ -273,9 +256,6 @@ describe('VAULT_SETTING_DESCRIPTORS', () => {
   })
 
   it('tells the user where every setting lives afterwards', () => {
-    // Carried as data so a row structurally cannot ship without one — a step
-    // that changes something and does not say where to change it later is a
-    // dead end for the person who wants to change their mind.
     for (const d of VAULT_SETTING_DESCRIPTORS) {
       expect(d.whereToChange.length).toBeGreaterThan(0)
       expect(d.label.length).toBeGreaterThan(0)
@@ -290,10 +270,6 @@ describe('VAULT_SETTING_DESCRIPTORS', () => {
   })
 
   it('writes to the vault only what changes its content or sync, everything personal locally', () => {
-    // Personal by default: a teammate's committed choice flipping your app to
-    // light mode, taking your Space key or changing your editor is exactly the
-    // failure the `.local` layer exists to prevent. The vault may still commit
-    // a default by hand.
     const committed = {
       agentInbox: false,
       agentHistory: false,
@@ -325,9 +301,6 @@ describe('VAULT_SETTING_DESCRIPTORS', () => {
   })
 
   it('gives the file-size cap a row without seeding it', () => {
-    // The distinction the row rests on: a pane is one person choosing for one
-    // vault, where the SEED would freeze a number into every vault and make
-    // raising the default later reach none of them.
     const cap = VAULT_SETTING_DESCRIPTORS.find((d) => d.key === 'maxCommittedFileBytes')!
     expect(cap).toBeDefined()
     expect(cap.askedAtBirth).toBe(false)
@@ -336,8 +309,6 @@ describe('VAULT_SETTING_DESCRIPTORS', () => {
   })
 
   it('offers the cap in bytes, with the current default among the options', () => {
-    // A choice whose options exclude the value in force renders as nothing
-    // selected, which reads as a broken row.
     const cap = VAULT_SETTING_DESCRIPTORS.find((d) => d.key === 'maxCommittedFileBytes')!
     const values = cap.control.kind === 'choice' ? cap.control.options.map((o) => o.value) : []
     expect(values).toEqual([5 * 1024 * 1024, 10 * 1024 * 1024, 25 * 1024 * 1024, 100 * 1024 * 1024])
@@ -376,9 +347,6 @@ describe('seedSettings', () => {
   })
 
   it('still declares every transform the hooks expect', () => {
-    // The seed used to be a hand-written literal. If a descriptor drops a
-    // transform, the seed silently stops declaring it and the vault inherits a
-    // default it never stated.
     expect(seedSettings('committed').hooks).toEqual({
       relink: true,
       'normalize-md': true,
@@ -392,15 +360,10 @@ describe('seedSettings', () => {
   })
 
   it('seeds nothing the onboarding step does not ask about', () => {
-    // `maxCommittedFileBytes` has no descriptor on purpose: freezing it into
-    // every vault would mean raising the default later never reaches the vaults
-    // that already exist.
     expect(seedSettings('committed')).not.toHaveProperty('maxCommittedFileBytes')
   })
 
   it('round-trips through the resolver to exactly the defaults', () => {
-    // The strongest statement the seed can make: a freshly seeded vault behaves
-    // identically to one with no settings files at all.
     const resolved = resolveAppSettings(
       JSON.stringify(seedSettings('committed')),
       JSON.stringify(seedSettings('local')),
@@ -413,10 +376,6 @@ describe('seedSettings', () => {
 })
 
 describe('parseSettingsPatch — the write-side trust boundary', () => {
-  // A read RESOLVES: every key answered, defaults filled in. A write must not
-  // do that — writing a full object would stamp defaults over keys the user
-  // never touched. So a patch carries only what was actually answered.
-
   it('keeps the keys it was given and invents none', () => {
     const { patch } = parseSettingsPatch(JSON.stringify({ dailyNotes: false }), CORE_TRANSFORMS)
     expect(patch).toEqual({ dailyNotes: false })
@@ -444,10 +403,6 @@ describe('parseSettingsPatch — the write-side trust boundary', () => {
   })
 
   it('drops keys it does not own', () => {
-    // Asymmetric with the read on purpose. A read TOLERATES siblings it does
-    // not own — `reminders` lives in the local file and must survive. A write
-    // must not be able to CREATE one: that would make this procedure a way for
-    // the renderer to put arbitrary JSON into a committed, synced file.
     const { patch } = parseSettingsPatch(
       JSON.stringify({ dailyNotes: true, reminders: { 'a.md': 'x' }, nonsense: 1 }),
       CORE_TRANSFORMS,
@@ -479,8 +434,6 @@ describe('parseSettingsPatch — the write-side trust boundary', () => {
   )
 
   it('accepts everything the seed writes', () => {
-    // The step sends back what the descriptors offered, so a patch of the
-    // defaults must survive the boundary intact or the step cannot save.
     expect(
       parseSettingsPatch(JSON.stringify(seedSettings('committed')), CORE_TRANSFORMS).patch,
     ).toEqual(seedSettings('committed'))
@@ -511,16 +464,12 @@ describe('splitAnswersByTarget', () => {
   })
 
   it('drops an answer no descriptor claims', () => {
-    // The step can only answer what it asked. Anything else reaching the write
-    // would be a key the user was never shown.
     const { committed, local } = splitAnswersByTarget({ nonsense: 1, reminders: {} })
     expect(committed).toEqual({})
     expect(local).toEqual({})
   })
 
   it('splits by the descriptors, not by a list written out here', () => {
-    // The extensibility claim, checked rather than hoped for: every descriptor
-    // reaches one of the two buckets, whatever the list grows to.
     const answers = Object.fromEntries(VAULT_SETTING_DESCRIPTORS.map((d) => [d.key, d.default]))
     const { committed, local } = splitAnswersByTarget(answers)
     expect(Object.keys(committed).length + Object.keys(local).length).toBe(
@@ -529,9 +478,6 @@ describe('splitAnswersByTarget', () => {
   })
 
   it('produces exactly what the seed wrote, when nothing was changed', () => {
-    // Clicking straight through must be a no-op, not a second opinion. The
-    // RITUAL's list: a setting the ritual never asked about is not an answer it
-    // could have changed, and the seed does not write one.
     const answers = Object.fromEntries(RITUAL_SETTING_DESCRIPTORS.map((d) => [d.key, d.default]))
     const { committed, local } = splitAnswersByTarget(answers)
     expect(committed).toEqual(seedSettings('committed'))
@@ -550,7 +496,6 @@ describe('resolveColorMode', () => {
   })
 
   it('follows the OS when the vault says system', () => {
-    // Not a third look: a deferral, and the OS answer changes while the app runs.
     expect(resolveColorMode('system', true)).toBe('dark')
     expect(resolveColorMode('system', false)).toBe('light')
   })
@@ -567,15 +512,9 @@ describe('editorFont', () => {
       committed({ editorFont: 'mono' }),
     )
     expect(s.editorFont).toBe('mono')
-    // The key it stayed quiet about is still the vault's.
     expect(s.colorScheme).toBe('light')
   })
 
-  /**
-   * The reason the value is a name and not a font-family string: the committed
-   * file is written by whoever wrote the vault, so anything that is not one of
-   * three known words must not reach the renderer.
-   */
   it('refuses a CSS string from a collaborator, and says so', () => {
     const s = resolveAppSettings(committed({ editorFont: "'X'; background: url(y)" }), null)
     expect(s.editorFont).toBe(VAULT_SETTING_DEFAULTS.editorFont)
@@ -590,9 +529,6 @@ describe('editorFont', () => {
     }
   })
 
-  /** No onboarding row, so a new vault is born without the key and inherits the
-   *  default — which is what makes adding the setting invisible to a vault that
-   *  never asked for it. */
   it('is not seeded into either file', () => {
     expect(seedSettings('committed')).not.toHaveProperty('editorFont')
     expect(seedSettings('local')).not.toHaveProperty('editorFont')
@@ -600,11 +536,6 @@ describe('editorFont', () => {
 })
 
 describe('the schema is the only declaration', () => {
-  // The whole point of collapsing four hand-written lists into one. Before this,
-  // the reader and the writer were separate passes per key that had already
-  // drifted into wording the same refusal two different ways — so a value the
-  // file could hold and the pane could not write was one edit away at any time.
-
   it('accepts every value it offers, on both the read and the write', () => {
     for (const setting of VAULT_SETTINGS) {
       if (
@@ -628,8 +559,6 @@ describe('the schema is the only declaration', () => {
   })
 
   it('refuses on write whatever it drops on read', () => {
-    // Values chosen to be wrong for every kind at once, so this stays true of a
-    // setting added later without the test naming it.
     for (const bad of [null, [], 'nonsense', 42.5, { kind: 'nowhere' }]) {
       for (const setting of VAULT_SETTINGS) {
         const file = committed({ [setting.key]: bad })
@@ -676,9 +605,6 @@ describe('the schema is the only declaration', () => {
   })
 
   it('hands out a default nobody can mutate for the next reader', () => {
-    // The defaults object is frozen and shared; `hooks` is an
-    // object, so a caller that edited what it was handed would change every
-    // later read of a vault that says nothing.
     const first = resolveAppSettings(null, null)
     ;(first.hooks as Record<string, boolean>).relink = false
     expect(resolveAppSettings(null, null).hooks.relink).toBe(true)

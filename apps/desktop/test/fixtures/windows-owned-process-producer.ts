@@ -30,9 +30,6 @@ const nodeImage = resolve(process.execPath)
 
 type NativeRecord<T extends OwnedProcessMessage['type']> = Extract<OwnedProcessMessage, { type: T }>
 
-// Exercise the real Windows PowerShell producer. Only the parent commands are raw;
-// the helper's transcript must pass the normal authenticated decoder through EOF.
-// Callers that start without a witness still own cleanup, even before opening the pipe.
 export function startRawProducer({
   parentPid = process.pid,
   rootExitGate,
@@ -72,16 +69,12 @@ export function startRawProducer({
   child.stdin.on('error', () => undefined)
   let stderr = ''
   if (missingExecutable) {
-    // Retain enough to verify one bounded line, but never log the raw output.
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
       stderr += chunk.slice(0, 1025 - stderr.length)
     })
   } else child.stderr.resume()
-  // Stdout is readiness only; authenticated records come from the private pipe.
   let stdout = ''
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
-  // The retained Root exits on a private gate so the witness holds both handles
-  // before READY. The grandchild inherits neither relay pipe and outlives the Root.
   const root = retain
     ? `const fs=require('node:fs');const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)',process.argv[1]],{stdio:'ignore',detached:true,windowsHide:true});c.once('spawn',()=>{console.log('root-ready:'+process.pid+'\\ngrandchild-ready:'+c.pid);c.unref();setInterval(()=>{if(fs.existsSync(${JSON.stringify(rootExitGate)}))process.exit(0)},20)})`
     : 'console.log("root-ready:"+process.pid);setInterval(()=>{},1000)'
@@ -171,7 +164,7 @@ export function startRawProducer({
       finishWire()
     })
     socket.once('close', () => {
-      if (!socketEof) finishWire() // Includes the deliberate local EOF case.
+      if (!socketEof) finishWire()
       socketClose.settle({ value: undefined })
     })
   }

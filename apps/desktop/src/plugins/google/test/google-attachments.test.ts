@@ -1,9 +1,3 @@
-/**
- * `holi google send|draft|reply --attach <path>`: vault files on the agent's
- * mail. At the seam: what reaches the message for a body and its files, and
- * which paths never leave the machine. A real vault folder on disk, a fake
- * data layer in place of Gmail.
- */
 import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,7 +14,6 @@ import { buildRfc822 } from '../main/mime'
 let root: string
 let outside: string
 
-/** Every file the test writes, as the snapshot lists it. */
 const FILES = [
   'proposals/q2.pdf',
   'Møde referat.docx',
@@ -54,7 +47,6 @@ afterEach(async () => {
   await rm(outside, { recursive: true, force: true })
 })
 
-/** The CLI door over this vault, recording what reached the data layer. */
 function rig() {
   const sent: ComposeWrite[] = []
   const data = {
@@ -120,8 +112,6 @@ describe('a mail with vault files attached', () => {
     expect(raw).toContain(Buffer.from('Attached.').toString('base64'))
     expect(unfolded).toContain('Content-Type: application/pdf; name="q2.pdf"')
     expect(raw).toContain(Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]).toString('base64'))
-    // RFC 2231 continuation carries the Unicode name without an overlong
-    // folded header; parser round-trip coverage lives in google-mime.test.ts.
     expect(unfolded).toContain(
       "Content-Disposition: attachment; filename*0*=UTF-8''M%C3%B8de%20referat.docx",
     )

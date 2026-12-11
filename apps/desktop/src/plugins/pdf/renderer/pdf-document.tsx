@@ -1,36 +1,3 @@
-/**
- * A vault PDF in a pane, through embedpdf's ready-made viewer. The one
- * module that imports embedpdf, loaded lazily by `PdfViewer` so the main chunk
- * never pays for the viewer, its worker or the PDFium wasm.
- *
- * - **Bytes.** `files.read` brings the file over IPC and it becomes a blob URL.
- *   A renderer `fetch` of `holi-vault://` fails on CORS (see `main/router.ts`
- *   above `files`).
- * - **Marks are saved into the file** after a quiet timer, via the export
- *   plugin and `files.write`. The returned mtime is remembered so the snapshot
- *   tick it causes is not taken for a foreign edit; any other mtime refetches
- *   the bytes (skipped while a save is pending).
- * - **Its keys reach it only from itself.** The commands plugin listens on
- *   `document` and would take `h`, the arrows or ⌘= from the file tree. The
- *   guard below is a layout effect, which React runs before any child's
- *   effect, so it can `stopImmediatePropagation` a key that did not start
- *   inside the viewer. A disabled command (print on ⌘P) is not claimed, so
- *   Holi's palette still opens. A page is not focusable, so the host is
- *   (`tabIndex={-1}`); closing a sidebar hands focus back to it rather than
- *   letting it fall to `<body>`.
- * - **Theme.** `pdfViewerTheme` speaks in `var(--token)` strings that cross the
- *   shadow boundary; a mode flip goes through `setTheme`, not a remount. The
- *   blank-page white is overridden by a `<style>` in the shadow root, a sibling
- *   of Preact's render so a re-render leaves it alone.
- * - **It arrives once, whole.** The viewer's loading stages are not
- *   configurable, so it is laid out invisible and fades in when the first
- *   page image loads, with a timer so an error or password prompt still shows.
- * - **Signatures outlive the PDF**: loaded from main (`userData`, never
- *   a vault) and saved on every change. Signature only: with initials too, Save
- *   stays disabled until both are filled, with no hint why.
- * - **It opens at 150%, or fit-width if narrower** (`openingZoomCap`), both
- *   before the first paint.
- */
 import { atom, useAtomValue } from 'jotai'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -46,9 +13,6 @@ import {
 } from '@embedpdf/react-pdf-viewer'
 import pdfiumWasmUrl from '@embedpdf/pdfium/pdfium.wasm?url'
 import { PdfViewerAdapter as PDFViewer } from './pdf-viewer-adapter'
-// The typed-signature faces, bundled so the viewer never fetches them from
-// Google Fonts (`PDF_FONTS`). Here, in the lazy chunk, so the main one never
-// carries them; a face's file loads only when a signature is typed in it.
 import '@fontsource/caveat/400.css'
 import '@fontsource/dancing-script/400.css'
 import '@fontsource/great-vibes/400.css'
@@ -110,37 +74,25 @@ import {
 } from '@/plugin-api'
 import { pdfCap, readPdf, writePdf } from './pdf-cap'
 
-/** Read in place of the agent's targets while there is no agent. */
 const NO_TARGETS = atom<AskTargets>({ sessions: [], default: 'new' })
 
-/** How long the marks have to be quiet before the file is rewritten. A file
- *  write the autosave commit then picks up, not a commit itself. */
 const SAVE_QUIET_MS = 1000
 
-/** How long the viewer may stay invisible waiting for a page. Measured opens
- *  paint the first page in about 300 ms; this only matters when none comes. */
 const REVEAL_AFTER_MS = 1500
 
-/** The search panel's field, found by the `data-sidebar-id` the library tags
- *  each sidebar with rather than by its placeholder, which is translated. */
 const SEARCH_FIELD = `[data-sidebar-id="search-panel"]:not(.${PDF_SIDEBAR_LEAVING}) input[type="text"]`
 
-/** The Signatures panel's column: header, then the list, which scrolls. The
- *  note is portalled in after them, so it stays in view as the list grows. */
 const SIGNATURE_PANEL_COLUMN = `[data-sidebar-id="signature-panel"]:not(.${PDF_SIDEBAR_LEAVING}) > .min-h-0 > .flex-col`
 
-/** The comments panel, whose one-line fields `PdfCommentField` stands in for. */
 const COMMENT_PANEL = `[data-sidebar-id="comment-panel"]:not(.${PDF_SIDEBAR_LEAVING})`
 const displayedPdfHosts = new Set<HTMLElement>()
 
-/** A comment row the viewer rendered: its field and, beside it, its send button. */
 interface CommentRow {
   row: Element
   input: HTMLInputElement
   send: HTMLButtonElement
 }
 
-/** Each comment row in the panel, in order; none while it is closed. */
 function commentRowsIn(root: ShadowRoot): CommentRow[] {
   const panel = root.querySelector(COMMENT_PANEL)
   if (panel === null) return []
@@ -151,7 +103,6 @@ function commentRowsIn(root: ShadowRoot): CommentRow[] {
   })
 }
 
-/** A stable key per row element, so a portal keeps its field as rows come and go. */
 const rowKeys = new WeakMap<Element, string>()
 let nextRowKey = 0
 function rowKey(row: Element): string {
@@ -163,11 +114,6 @@ function rowKey(row: Element): string {
   return key
 }
 
-/**
- * The slices of the viewer's plugins this file touches, typed structurally.
- * The plugin packages are transitive dependencies of the snippet, so their
- * types are not importable here, and these methods are all that is used.
- */
 interface Task<T> {
   toPromise(): Promise<T>
 }
@@ -206,8 +152,6 @@ interface ViewerPlugins {
     registerCommand(command: ViewerCommand): void
   }
 }
-/** A command as the viewer's commands plugin takes one, as far as Holi uses it:
- *  the dynamic fields are handed the viewer's store and the document. */
 interface CommandContext {
   state: unknown
   documentId: string
@@ -222,12 +166,6 @@ interface ViewerCommand {
   active?(context: CommandContext): boolean
 }
 
-/**
- * A theme token's colour as a hex, for what the viewer writes into a PDF,
- * where a token means nothing; null when it cannot be resolved. The computed
- * colour is `rgb()` for a hex or `rgb()` theme and itself for `oklch()` and
- * the like, which a canvas then converts by painting one pixel.
- */
 function themeHex(token: string): string | null {
   const probe = document.createElement('span')
   probe.style.color = `var(--${token})`
@@ -268,37 +206,21 @@ export function PdfDocument({
   const remote = useAtomValue(activeRemoteAtom)
   const mode = useAtomValue(activeModeAtom)
   const snapshot = useAtomValue(snapshotAtom)
-  // Marks and comments are signed with the GitHub login, the identity Holi
-  // shows everywhere else, rather than the viewer's default "Guest". Read at
-  // mount, like the rest of the config; signed out, `App` renders only the
-  // sign-in screen, so a pane never exists without a session.
   const author = useAtomValue(sessionAtom)?.login
   const fileUpdatedAt = snapshot.files.find((f) => f.path === path)?.updatedAt ?? null
 
   const [src, setSrc] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // Bumped to fetch the bytes again; the viewer is keyed on the URL, so a new
-  // URL is a fresh viewer over the new document.
   const [generation, setGeneration] = useState(0)
-  /** The `src` whose viewer has painted a page (or given up waiting for one).
-   *  Keyed on the URL, so a reload after a foreign change arrives again too. */
   const [revealedSrc, setRevealedSrc] = useState<string | null>(null)
-  /** The open Signatures panel's column, where `PDF_SIGNATURE_NOTE` is
-   *  portalled; null while the panel is closed. */
   const [signatureColumn, setSignatureColumn] = useState<Element | null>(null)
-  /** The comment rows Holi's field is portalled into (`PdfCommentField`). */
   const [commentRows, setCommentRows] = useState<CommentRow[]>([])
-  /** An open Ask agent popover: where its button is, and what it asks
-   *  about, one thread by its mark's id or every thread. */
   const [ask, setAsk] = useState<{
     anchor: DOMRect
     documentId: string
     threadId: string | null
-    /** The label of the button that opened it, for a screen reader. */
     label: string
   } | null>(null)
-  // Ask agent shows only while a plugin provides an agent. The viewer's
-  // commands read it through the ref, since they are registered once.
   const agent = useAgentService()
   const agentRef = useRef(agent)
   agentRef.current = agent
@@ -309,12 +231,8 @@ export function PdfDocument({
   activityRef.current = { visible, focused }
   const viewerRef = useRef<PDFViewerRef>(null)
   const registryRef = useRef<PluginRegistry | null>(null)
-  /** The mtime of the last state this viewer knows the file to be in: what the
-   *  snapshot said at first sight, then what each of our writes produced. */
   const knownMtimeRef = useRef<string | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  /** Focus is taken once, when the PDF opens; a reload after a foreign change
-   *  (an agent's re-export, say) must not pull it out of wherever you are. */
   const tookFocusRef = useRef(false)
   const savePendingRef = useRef(false)
 
@@ -339,8 +257,6 @@ export function PdfDocument({
     readPdf(remote, path).then(
       (bytes) => {
         if (cancelled) return
-        // tRPC's inferred output for a `Uint8Array` is a JSON-shaped stand-in;
-        // structured clone delivered the real thing (see `files.read`).
         const part = bytes as unknown as Uint8Array<ArrayBuffer>
         url = URL.createObjectURL(new Blob([part], { type: 'application/pdf' }))
         setError(null)
@@ -356,9 +272,6 @@ export function PdfDocument({
     }
   }, [remote, path, generation])
 
-  // A foreign change to the file on disk. The first sighting is the baseline;
-  // our own write's mtime is stored by `save` before the snapshot carrying it
-  // can arrive, so it matches and nothing happens.
   useEffect(() => {
     if (fileUpdatedAt === null) return
     if (knownMtimeRef.current === null) {
@@ -397,8 +310,6 @@ export function PdfDocument({
     }, quietMs)
   }, [save, quietMs])
 
-  // A tab closed inside the quiet window still gets its marks written: the
-  // timer is dropped and the save runs at once, while the registry is alive.
   useEffect(() => {
     return () => {
       if (saveTimerRef.current === null) return
@@ -408,10 +319,6 @@ export function PdfDocument({
     }
   }, [save])
 
-  // Per container, as the wrapper creates it: in development StrictMode builds
-  // and discards one before the one that stays, so a ref read from an effect
-  // can be the discarded one. `load` does not bubble, but it does travel the
-  // capture phase, so one listener on the shadow root hears every page image.
   const onInit = useCallback(
     (container: HTMLElement) => {
       const root = container.shadowRoot
@@ -419,9 +326,6 @@ export function PdfDocument({
       const style = document.createElement('style')
       style.textContent = PDF_SHADOW_CSS
       root.append(style)
-      // Escape in the search field closes the search, and is consumed so no
-      // Holi Escape handler acts on it as well. The viewer has no binding of
-      // its own for it.
       root.addEventListener('keydown', (event) => {
         if (!(event instanceof KeyboardEvent) || event.key !== 'Escape') return
         if (!(event.target instanceof Element) || !event.target.matches(SEARCH_FIELD)) return
@@ -431,12 +335,6 @@ export function PdfDocument({
         event.stopPropagation()
         commands.execute('panel:toggle-search')
       })
-      // The root is watched for two things. A sidebar the viewer unmounts is
-      // put back as a stand-in that slides out (`pdf-sidebar-leave.ts`); the
-      // callback runs before the next paint, so the panel is never seen gone.
-      // And comment rows: pages repaint through the root constantly, so rows
-      // are looked for once per frame at most, and state changes only when
-      // they did.
       let pendingFrame = false
       new MutationObserver((records) => {
         playSidebarLeaves(records)
@@ -467,14 +365,7 @@ export function PdfDocument({
     (registry: PluginRegistry) => {
       registryRef.current = registry
       provided(registry, 'annotation')?.onAnnotationEvent(scheduleSave)
-      // The read-only toggle (`pdf-read-only.ts`): two commands, one per
-      // direction, each computed from the annotations in the viewer's store so
-      // the button follows every change without Holi keeping any state.
       const annotation = provided(registry, 'annotation')
-      // The viewer marks in its red by default; Holi's marks are the theme's
-      // primary colour, resolved once as the viewer opens, and offered in the
-      // style picker. Once: a colour chosen there is a tool default too, and
-      // is not overwritten later.
       const primary = themeHex('primary')
       if (annotation !== null && primary !== null) {
         for (const { toolId, patch } of themedToolDefaults(annotation.getTools(), primary)) {
@@ -524,9 +415,6 @@ export function PdfDocument({
         })
       }
 
-      // The viewer's comment tool on the top bar, as "Add comment" (the
-      // viewer calls it "Comment", like the comments panel's button). It is
-      // the viewer's command underneath: the same tool, toggled the same way.
       if (commands !== null) {
         commands.registerCommand({
           id: ADD_COMMENT,
@@ -539,10 +427,6 @@ export function PdfDocument({
         })
       }
 
-      // Ask agent: about the selected comment's thread, or with none
-      // selected about the PDF itself. Two commands whose `visible` swaps, like
-      // the read-only pair, because a command's label is fixed. Each opens
-      // Holi's popover under its own button, found by the toolbar CSS's id.
       if (commands !== null) {
         const selected = ({ state, documentId }: CommandContext) =>
           threadOf(threadsInViewer(state, documentId), selectedAnnotationId(state, documentId))
@@ -586,10 +470,6 @@ export function PdfDocument({
       }
 
       const ui = provided(registry, 'ui')
-      // Signatures, Add comment and the read-only toggle on the top bar,
-      // merged after the commands exist so the buttons can
-      // resolve them; the comment tool off the Annotate bar; and the wider
-      // comments panel.
       if (ui != null) {
         const { toolbars } = ui.getSchema()
         const mainToolbar = toolbars['main-toolbar']
@@ -606,13 +486,7 @@ export function PdfDocument({
           sidebars: PDF_SIDEBAR_WIDTHS,
         })
       }
-      // A sidebar opening or closing. Closing reports an empty `sidebarId`, and
-      // whatever held focus in the panel is gone with it; after the render,
-      // focus goes to the search field if that is what opened, or back to the
-      // host if it fell to <body>.
       ui?.onSidebarChanged((event) => {
-        // Before a signature can be typed, so its canvas never draws one in a
-        // fallback face (`PDF_SIGNATURE_FONT_FAMILIES`). Local files, cheap.
         if (event.sidebarId === 'signature-panel' && 'fonts' in document) {
           for (const family of PDF_SIGNATURE_FONT_FAMILIES) {
             document.fonts.load(`16px "${family}"`).catch(() => {})
@@ -620,8 +494,6 @@ export function PdfDocument({
         }
         requestAnimationFrame(() => {
           const root = viewerRef.current?.container?.shadowRoot
-          // Asked on every change, whichever side moved: the Signatures panel
-          // docks left and search right, so either can open or close alone.
           setSignatureColumn(root?.querySelector(SIGNATURE_PANEL_COLUMN) ?? null)
           const field =
             event.sidebarId === 'search-panel'
@@ -634,8 +506,6 @@ export function PdfDocument({
       })
       const signatures = provided(registry, 'signature')
       if (signatures !== null && remote !== null) {
-        // Subscribed only once the saved list is in, so loading it is never
-        // taken for a change and written straight back.
         void pdfCap
           .signatures(remote)
           .then((json) => {
@@ -671,13 +541,8 @@ export function PdfDocument({
       if (host === null) return
       const path = event.composedPath()
       const owner = [...displayedPdfHosts].find((shown) => path.includes(shown))
-      // A different viewer owns this key. Leave target handlers and unrelated
-      // capture listeners alone, then fence this viewer's native document
-      // listener in the bubble phase if it could act on the shortcut.
       if (owner !== undefined && owner !== host && event.eventPhase === Event.CAPTURING_PHASE)
         return
-      // Unowned keys must reach the other view's target handlers first. The
-      // bubbling guard still precedes this viewer's native document listener.
       if (owner === undefined && event.eventPhase === Event.CAPTURING_PHASE) return
 
       const target = path[0]
@@ -704,8 +569,6 @@ export function PdfDocument({
         commands.execute(command.id, undefined, 'keyboard')
       }
     }
-    // A later-opened PDF's guard must run before an earlier viewer's native
-    // document listener, irrespective of the order their effects registered.
     document.addEventListener('keydown', guard, true)
     document.addEventListener('keydown', guard)
     return () => {
@@ -724,7 +587,6 @@ export function PdfDocument({
     hostRef.current?.focus({ preventScroll: true })
   }, [src, visible, focused])
 
-  // The fallback: a viewer that never paints a page still arrives.
   useEffect(() => {
     if (src === null) return
     const timer = setTimeout(() => setRevealedSrc(src), revealAfterMs)
@@ -752,7 +614,6 @@ export function PdfDocument({
           }}
         />
       ) : src === null ? (
-        // The bytes are on their way: a page's shape where the page will be.
         <div
           role="status"
           aria-label="Loading PDF"
@@ -773,19 +634,11 @@ export function PdfDocument({
           onReady={onReady}
           config={{
             src,
-            // Absolute on purpose: a root-relative URL resolved against the
-            // engine worker's `blob:` base hangs on "Loading PDF…".
             wasmUrl: new URL(pdfiumWasmUrl, window.location.href).href,
             worker: true,
-            // No CDN fonts: the vault's PDFs embed theirs, and the app is offline-first.
             fontFallback: null,
-            // Nor Google Fonts for its own UI or signatures: Holi's font, and
-            // the script faces bundled above.
             fonts: PDF_FONTS,
-            // Holi's lock glyphs for the read-only toggle.
             icons: PDF_ICONS,
-            // Rubber stamps are disabled, but without this the plugin still
-            // fetches its default manifest and stamps from jsDelivr on open.
             stamp: { manifests: [] },
             tabBar: 'never',
             zoom: { defaultZoomLevel: ZoomMode.FitWidth },
@@ -810,14 +663,10 @@ export function PdfDocument({
             if (ask === null || registry === null)
               return { ok: false, message: 'The PDF is closed.' }
             const state = registry.getStore().getState()
-            // Nothing selected: the PDF and its comment count, not the comments
-            // themselves; the agent reads them when the ask is about them.
             if (ask.threadId === null) {
               const count = threadsInViewer(state, ask.documentId).length
               return agent.ask({ text: askPrompt(instruction, pdfAskHeader(path, count)), target })
             }
-            // Read now, from the viewer's store, so a mark made a moment ago is
-            // in the ask before its save.
             const threads = (
               await threadsForAsk(
                 state,

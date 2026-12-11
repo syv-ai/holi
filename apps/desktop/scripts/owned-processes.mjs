@@ -94,8 +94,6 @@ export function createOwnedProcesses({ spawn = nodeSpawn, signal, onChange = () 
     if (!pid) return
     try {
       if (process.platform === 'win32') {
-        // Stop the tree while its leader still exists: killing the PID first
-        // loses taskkill's ability to find descendants (and can strand pipes).
         if (record.child.exitCode !== null || record.child.signalCode !== null) return
         const result = spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'], {
           stdio: 'pipe',

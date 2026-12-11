@@ -1,4 +1,3 @@
-/** GitHub release updates for packaged Holi (docs/features/updates.md). */
 import { join } from 'node:path'
 import { app, powerMonitor } from 'electron'
 import { autoUpdater, type ProgressInfo, type UpdateInfo } from 'electron-updater'
@@ -19,13 +18,9 @@ const FIRST_CHECK_DELAY_MS = 10 * 1000
 
 export interface Updater {
   status(): UpdateStatus
-  /** A person's "Check now". */
   check(): Promise<UpdateStatus>
-  /** Retry a download that failed. */
   download(): Promise<UpdateStatus>
-  /** Quit and install the downloaded update after the normal quit teardown. */
   installOnQuit(): Promise<boolean>
-  /** Quit and install the downloaded update after explicit restart confirmation. */
   install(): Promise<boolean>
   setEnabled(enabled: boolean): Promise<UpdateStatus>
   setChannel(channel: UpdateChannel): Promise<UpdateStatus>
@@ -34,12 +29,7 @@ export interface Updater {
 
 export function createUpdater(deps: {
   send: (status: UpdateStatus) => void
-  /** Before the app quits to install: what a quit through ⌘Q runs too, its
-   *  confirm included. False when the person kept the app open. */
   beforeInstall: () => Promise<boolean>
-  /** The installer refused after the teardown already ran (a deb's cancelled
-   *  password prompt, a failed dpkg): Holi can no longer go on, so it says why
-   *  and finishes the exit. */
   installFailed: (message: string) => void
 }): Updater {
   const prefs = jsonFileStore(join(app.getPath('userData'), 'updates.json'), parseUpdatePrefs)
@@ -80,8 +70,6 @@ export function createUpdater(deps: {
         if (!result) return
         cancellationToken = result.cancellationToken ?? null
         if (runGeneration !== generation) cancellationToken?.cancel()
-        // checkForUpdates resolves before electron-updater's auto-download.
-        // Drain the download before a channel switch starts its new check.
         await result.downloadPromise
       } catch (err) {
         if (runGeneration === generation) {
@@ -99,12 +87,6 @@ export function createUpdater(deps: {
   }
   const background = (): void => void run('background')
 
-  /**
-   * Hand over to the installer. A deb installs through pkexec synchronously
-   * inside `quitAndInstall`, which on failure emits `error` and returns without
-   * quitting; that error, caught while the call runs, is the install's. True
-   * when the installer took over the quit.
-   */
   const quitAndInstall = (): boolean => {
     if (installHandoff) return true
     let failure: Error | null = null
@@ -130,7 +112,6 @@ export function createUpdater(deps: {
   }
 
   if (status.supported) {
-    // Squirrel cannot unstage ZIPs; install only the selected one after quit teardown.
     autoUpdater.autoInstallOnAppQuit = false
     autoUpdater.logger = {
       info: (m: unknown) => console.log('[updates]', m),
@@ -149,8 +130,6 @@ export function createUpdater(deps: {
     )
     autoUpdater.on('error', (err: Error) => {
       apply({ type: 'error', message: err.message })
-      // macOS stages the update after quitAndInstall returns. Its native error
-      // is the only signal that this asynchronous handoff did not take over.
       if (installHandoff && !installCallActive) {
         installHandoff = false
         installing = false
@@ -158,8 +137,6 @@ export function createUpdater(deps: {
       }
     })
 
-    // A laptop shut for a week notices on the way back, not hours later;
-    // `shouldCheck` holds both to the cooldown.
     interval = setInterval(background, CHECK_INTERVAL_MS)
     firstCheck = setTimeout(background, FIRST_CHECK_DELAY_MS)
     app.on('browser-window-focus', background)
@@ -204,8 +181,6 @@ export function createUpdater(deps: {
     async installOnQuit() {
       if (!status.supported || status.state !== 'ready' || installChannel !== status.channel)
         return false
-      // Lock before draining: feed events can announce another ready update
-      // while an earlier check is still settling.
       installing = true
       await initialization
       await channelQueue
@@ -215,29 +190,21 @@ export function createUpdater(deps: {
         installing = false
         return false
       }
-      // macOS returns before native staging finishes. A synchronous installer
-      // failure opens a notice that owns the eventual quit, so keep terminal
-      // ownership with that notice rather than falling through to app.quit.
       quitAndInstall()
       return true
     },
     async install() {
       if (!status.supported || installing || status.state !== 'ready') return false
-      // Freeze feed activity and drain any check/download before teardown. A
-      // replacement download can remove the ready installer before it finishes.
       installing = true
       try {
         await channelQueue
         await drainOperations()
         if (switching || status.state !== 'ready' || installChannel !== status.channel) return false
 
-        // The person clicked "Restart to update": that is the confirmation.
-        // Flush, commit and push first, as on any quit.
         let go: boolean
         try {
           go = await deps.beforeInstall()
         } catch (err) {
-          // A rejected shared quit preflight never authorizes installation.
           console.error('[updates] quit preflight failed; install cancelled:', err)
           go = false
         }
@@ -264,8 +231,6 @@ export function createUpdater(deps: {
       if (firstCheck !== null) clearTimeout(firstCheck)
       app.removeListener('browser-window-focus', background)
       powerMonitor.removeListener('resume', background)
-      // The updater's own listeners stay for a downloaded update's explicit
-      // quit-and-install path.
     },
   }
 
@@ -283,8 +248,6 @@ export function createUpdater(deps: {
     try {
       await prefs.update((current) => ({ ...current, channel }))
     } catch (err) {
-      // The old operation was invalidated before persisting. Drain it and
-      // clear its transient state so a failed write cannot strand checking.
       await operation
       if (status.state === 'checking' || status.state === 'downloading') {
         installChannel = null

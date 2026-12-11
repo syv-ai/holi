@@ -64,8 +64,6 @@ const integration = compileHost('native-integration-contract.m', 'working-copy-i
 const acquisition = compileHost('native-acquisition-contract.m', 'working-copy-acquisition-host')
 const result = spawnSync(
   'pnpm',
-  // A case can run several real Git/native processes; the five-second unit default
-  // is too short on hosted Intel. The complete job still has a ten-minute deadline.
   [
     'exec',
     'vitest',

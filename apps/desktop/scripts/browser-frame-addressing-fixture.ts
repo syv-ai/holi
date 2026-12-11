@@ -25,7 +25,6 @@ export async function waitForFixtureFrames(
   throw new Error(`fixture iframe tree did not settle at ${count} frames`)
 }
 
-/** Independently maps a native handle to its embedding element through postMessage source identity. */
 export async function fixtureEmbeddingId(frame: WebFrameMain): Promise<string> {
   const parent = frame.parent
   if (!parent) throw new Error('fixture frame has no embedding parent')
@@ -34,7 +33,6 @@ export async function fixtureEmbeddingId(frame: WebFrameMain): Promise<string> {
   const encodedKey = JSON.stringify(key)
   const encodedToken = JSON.stringify(token)
   try {
-    // executeJavaScript resolves after this synchronous setup has installed the listener.
     await parent.executeJavaScript(`(() => {
       const state = { receive: null, timer: null, promise: null }
       state.promise = new Promise((resolve, reject) => {
@@ -67,8 +65,6 @@ export async function fixtureEmbeddingId(frame: WebFrameMain): Promise<string> {
         window.removeEventListener('message', state.receive)
         delete window[${encodedKey}]
       })()`)
-    } catch {
-      // Navigation can destroy the parent execution context before cleanup runs.
-    }
+    } catch {}
   }
 }

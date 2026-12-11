@@ -8,7 +8,6 @@ import {
   type WorkingCopyRefusal,
 } from './working-copy'
 
-/** Shared native error translation, including durable recovery evidence. */
 export class NativeGitFailure extends Error {
   readonly refusal: WorkingCopyRefusal
   constructor(code: string, message: string, details: Partial<WorkingCopyRefusal> = {}) {
@@ -92,13 +91,10 @@ function text(value: unknown): string {
   throw new Error('Invalid native metadata string')
 }
 
-/** Convert Foundation metadata explicitly before applying the shared committed-tree policy. */
 export function authorizeCommittedTree(plan: NSDictionary<string, NSObject>): void {
   try {
     const history = plan.objectForKey('trees')
     const groups = history == null ? null : array(history)
-    // A publication range can be empty. Each nonempty group is a complete tree,
-    // not a union of paths: directory/file changes between commits are valid.
     for (let index = 0; index < (groups?.count ?? 1); index++) {
       const tree = groups ? dictionary(groups.objectAtIndex(index)) : plan
       const entries = array(tree.objectForKey('entries'))
@@ -176,7 +172,6 @@ function authorizeIntegration(plan: NSDictionary<string, NSObject>): NSArray<str
   return authorized
 }
 
-/** Keep JS exceptions inside the synchronous block; propagate denials after native unwinds. */
 function withAuthorization<T>(
   operation: (authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null) => T,
 ): T {
@@ -194,7 +189,6 @@ function withAuthorization<T>(
     return result
   } catch (error) {
     if (!rejection) throw error
-    // Recovery failures still carry their stable refusal and native ownership evidence.
     if (error instanceof NativeGitFailure && error.refusal.recoveryNeeded) {
       error.cause = rejection
       throw error
@@ -212,7 +206,6 @@ export function integrateNativeWorkingCopy(
   checkpoint?: (phase: string, path: string) => void,
   metadata?: WorkingCopyCommitMetadata,
 ): void {
-  // Retained-acquisition locations are not part of the native identity contract.
   const expected = JSON.stringify({
     remote: identity.remote,
     branch: identity.branch,
@@ -255,7 +248,6 @@ export function recoverNativeIntegration(
     })
 }
 
-/** Metadata-only probe: false with NSError is never an all-clear. */
 export function nativeIntegrationRecoveryPending(root: string): boolean {
   return checkedNativeGit((error) =>
     HoliNativeGit.alloc().init().integrationRecoveryPendingError(root, error),

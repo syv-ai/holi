@@ -235,7 +235,6 @@ ipcMain.on('holi-smoke:theme', (_event, theme: 'light' | 'dark') => {
   )
 })
 ipcMain.handle('holi:openExternal', (_event, value: string) => {
-  // Harness-only allowlist; production main/ipc.ts validation is not exercised.
   const parsed = new URL(value)
   if (parsed.protocol !== 'https:' || parsed.hostname !== 'example.com')
     throw new Error('unexpected external URL')

@@ -1,9 +1,3 @@
-/**
- * A vault's Google account is its own.
- *
- * An account connected on this machine is not an account *this vault uses*.
- * A vault sees only its own opaque Google subject and email; connecting requires consent.
- */
 import {
   act,
   fireEvent,
@@ -22,8 +16,6 @@ import { activeRemoteAtom, loadVaultSettingsAtom, registerBuffer } from '@/plugi
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
 
-/** A fresh jotai store per test: the google atoms are module level, so one
- *  case's answer would otherwise still be held when the next one renders. */
 const render = async (visible = true) => {
   const store = createStore()
   store.set(activeRemoteAtom, 'syv-ai/vault')
@@ -36,7 +28,6 @@ const render = async (visible = true) => {
   return { ...result, store }
 }
 
-/** A complete google.status transport response, including vault membership. */
 function statusResult(value: {
   account: { email: string } | null
   currentSub: string | null
@@ -68,7 +59,6 @@ const setMailMarkerPreferences = vi.fn()
 const settingsRead = vi.fn()
 let allImages = false
 
-/** Google's capabilities, by name, through the UI door. */
 const google: Record<string, (params: unknown, remote?: string) => unknown> = {
   'google.status': () => status(),
   'google.disconnectVault': (p) => disconnectVault(p),
@@ -120,9 +110,6 @@ afterEach(() => vi.useRealTimers())
 beforeEach(() => {
   vi.clearAllMocks()
   status.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
-  // Resolved, not bare: the component chains `.catch` on every mutation, and an
-  // undefined return there is an unhandled rejection that still lets the
-  // assertion pass.
   disconnectVault.mockResolvedValue({ ok: true })
   chooseAccountMock.mockReset().mockResolvedValue({ ok: true })
   client.mockResolvedValue({ id: 'holi.apps.googleusercontent.com', source: 'shipped' })
@@ -414,8 +401,6 @@ describe('ConnectionsSection', () => {
   })
 
   it('unlinks the vault rather than revoking the account', async () => {
-    // The two are different acts and the panel must not conflate them: another
-    // vault may be using this account.
     status.mockResolvedValue(
       statusResult({
         account: { email: 'ada@syv.ai' },

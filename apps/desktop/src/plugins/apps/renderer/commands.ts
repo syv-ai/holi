@@ -1,16 +1,3 @@
-/**
- * Apps' slash commands in the notes editor (docs/features/vault-apps.md).
- *
- * Which there are: every finished app's `commands:`, read by main from the
- * manifests and read again when one of them changes in the snapshot. How one
- * runs: a hidden frame on its app's own `holi-app:` origin, sandboxed like the
- * app's tab (`allow-scripts`, never `allow-same-origin`), answering its bridge
- * calls as the tab does (`bridge-host.ts`), and removed once it answers,
- * times out, or its vault is left. Never in a note no app may read
- * (`isAppFencedPath`) or write (`isAppWritablePath`). What went wrong goes to
- * the app's log, which is where the agent that wrote the command looks; the
- * note is left as it was.
- */
 import { atom } from 'jotai'
 import { appBundleOf, isAppFencedPath, isAppWritablePath } from '@holi/shared'
 import {
@@ -34,21 +21,16 @@ import { appPathsAtom } from './apps'
 import { appsCap } from './apps-cap'
 import { hostBridgeMessage, openTarget } from './bridge-host'
 
-/** One command an app declares, as main reads it. */
 interface AppCommand {
   bundle: string
   name: string
   description?: string
 }
 
-/** The commands the slash menu lists while the apps plugin runs. */
 export const appSlashCommandsAtom = atom<readonly SlashCommand[]>([])
 
-/** Bumped by main's `commands-changed`: the vault's `apps.commands` is
- *  answering, so the list is read again. */
 export const commandsChangedAtom = atom(0)
 
-/** Changes when an app is finished, removed, or its manifest is edited. */
 const manifestsSignatureAtom = atom((get) => {
   const apps = new Set(get(appPathsAtom))
   return get(snapshotAtom)
@@ -60,10 +42,6 @@ const manifestsSignatureAtom = atom((get) => {
     .join('\n')
 })
 
-/**
- * Run `command` of `bundle` on `input` in a hidden frame and answer what it
- * returned, unchecked. Rejects when it failed, threw or took too long.
- */
 function runInFrame(
   store: PluginStore,
   remote: string,
@@ -111,7 +89,6 @@ function runInFrame(
         done()
         return
       }
-      // Main batches log entries for one second; retain authority beyond that flush.
       cleanupFallback = setTimeout(done, 5_000)
       void appsCap
         .log(remote, {
@@ -228,8 +205,6 @@ function runInFrame(
   })
 }
 
-/** Run an app's command and turn its answer into what the editor applies;
- *  `open` is done here, as the app's own `holi.open` would. */
 async function runAppCommand(
   store: PluginStore,
   remote: string,
@@ -239,9 +214,6 @@ async function runAppCommand(
   isCurrent: () => boolean = () => true,
 ): Promise<SlashResult> {
   try {
-    // The editor does not offer it there; refused here as well, because what
-    // the frame is given is the note's text, and what it answers is written
-    // into the note.
     if (isAppFencedPath(input.path)) throw new Error(`no app may read ${input.path}`)
     if (!isAppWritablePath(input.path)) throw new Error(`no app may write ${input.path}`)
     const action = (await runInFrame(
@@ -266,13 +238,6 @@ async function runAppCommand(
   }
 }
 
-/**
- * While `remote` is open: keep `appSlashCommandsAtom` to the vault's apps'
- * commands, read again whenever a finished app's manifest changes, and when
- * main says `apps.commands` answers (it starts the vault's plugins alongside
- * the renderer, so the first read can come too early). Leaving the vault
- * removes its commands' frames.
- */
 export function followAppCommands(remote: string, store: PluginStore): () => void {
   let live = true
   let asked = 0
@@ -289,8 +254,6 @@ export function followAppCommands(remote: string, store: PluginStore): () => voi
             name: command.name,
             ...(command.description === undefined ? {} : { detail: command.description }),
             meta: appName(command.bundle),
-            // Given the note's text, and may write into it: only in a note an
-            // app may both read and write (docs/features/vault-apps.md).
             offeredIn: (path) => !isAppFencedPath(path) && isAppWritablePath(path),
             run: (input, isCurrent) =>
               runAppCommand(store, remote, command, input, inFlight, isCurrent),

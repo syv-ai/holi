@@ -1,4 +1,4 @@
-# 0017: Lease opt-in community sidebar servers from vault activation
+# 0019: Lease opt-in community sidebar servers from vault activation
 
 - Status: Accepted
 - Date: 2026-12-11

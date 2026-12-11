@@ -1,25 +1,3 @@
-/**
- * A markdown document, open in ReUI's rich-text editor (`rich-text-editor-2`)
- * and saved back to the file as markdown (`markdown.ts`).
- *
- * The file stays the source of truth. Typing saves after a pause; a change on
- * disk (a pull, the agent) is read back in unless there are local edits not
- * yet saved, which win and are written over it.
- *
- * The agent is part of the page: Space on an empty line asks it to write
- * there, the format bubble's Ask AI rewrites a selection, and the menu's
- * Create vault app makes a vault app of the document beside it, and opens it
- * when it is done if the document is still in front. While a run edits
- * the document the page is locked (nothing in it can be pressed) and the
- * status pill at its foot says what it is doing and offers Stop.
- *
- * A note's comment threads sit in a panel beside the text, their passages
- * tinted in it (`document-comments.ts`): the format bubble's Comment, or
- * ⌘⌥M, starts one on the selection. A task's properties sit above the text or
- * in a panel beside it, as the person's `propertiesLayout` says; the header's
- * toggle flips it. Any other document's frontmatter sits above the text in the
- * same place (`document-frontmatter.tsx`), saved with the body.
- */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
@@ -168,19 +146,11 @@ function isTaskPath(path: string): boolean {
   return /(?:^|\/)task\.[^/]+\.md$/.test(path)
 }
 
-// How long typing has to pause before the file is written.
 const SAVE_DELAY_MS = 600
 
-// The block drop line, as the rich-text block draws it.
 const DROP_LINE =
   '[&_.prosemirror-dropcursor-block]:text-primary [&_.prosemirror-dropcursor-block]:h-0.5! [&_.prosemirror-dropcursor-block]:rounded-full'
 
-/**
- * When a task's properties may sit in a sidebar: only while the view is wide
- * enough to keep a readable text column beside it, a wider view when the
- * comments panel is open too. Below that the sidebar is hidden and the
- * inline properties show instead.
- */
 const SIDEBAR_FITS = {
   alone: { sidebar: 'hidden @4xl/document:flex', inline: '@4xl/document:hidden' },
   besideComments: { sidebar: 'hidden @7xl/document:flex', inline: '@7xl/document:hidden' },
@@ -199,13 +169,9 @@ export function DocumentView({
   focused = visible,
 }: {
   path: string
-  /** Open a vault path in a tab: a linked note, or a finished artifact. */
   onOpen: (path: string) => void
-  /** The document moved (a task given another project): follow it. */
   onMoved?: (from: string, to: string) => void
-  /** Whether the shell displays this retained view. */
   visible?: boolean
-  /** Whether it owns keyboard focus and may publish active UI state. */
   focused?: boolean
 }) {
   const activity = useDocumentActivity(visible, visible && focused)
@@ -253,8 +219,6 @@ export function DocumentView({
     }
   }, [remote, path, attempt, identity])
 
-  // Effects run after paint. Do not briefly mount the previous path's ready
-  // buffer while the request for a newly selected document is starting.
   if (load.identity !== identity || load.kind === 'loading') return <DocumentSkeleton />
   if (load.kind === 'error' || remote === null)
     return (
@@ -378,7 +342,6 @@ function DocumentEditor({
     promptBox.hidden = !focused
   }, [promptBox, focused])
   const pageRef = useRef<HTMLDivElement>(null)
-  /** The page's scroller, whose place a tab switch keeps. */
   const scrollerRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<HTMLDivElement>(null)
   const [compactView, setCompactView] = useState(false)
@@ -392,20 +355,16 @@ function DocumentEditor({
     return () => observer.disconnect()
   }, [])
   const head = useRef(initial.head)
-  /** The head as last set, for the frontmatter block to draw. */
   const [headText, setHeadText] = useState(initial.head)
-  /** The frontmatter changed: on disk, or by the block. */
   function setHead(next: string) {
     head.current = next
     setHeadText(next)
   }
-  /** The file as last read or written: what a change on disk is compared to. */
   const lastText = useRef(initial.text)
   const saveTimer = useRef<number | undefined>(undefined)
   const dirty = useRef(false)
   const bodyDirty = useRef(false)
   const metadataDirty = useRef(false)
-  /** Writes are serialized so each one compares against the prior completed write. */
   const writing = useRef<Promise<void>>(Promise.resolve())
   const reloadPending = useRef<Promise<void>>(Promise.resolve())
   const reloadGeneration = useRef(0)
@@ -427,8 +386,6 @@ function DocumentEditor({
   const focusedRef = useRef(focused)
   focusedRef.current = focused
 
-  // Callbacks the extensions hold, read through refs so the extensions are
-  // made once per document.
   const handlers = useRef({
     openLink: (_target: string) => undefined as void,
     trigger: (_pos: number, _instruction?: string) => undefined as void,
@@ -559,9 +516,6 @@ function DocumentEditor({
         lockedRef.current
       )
         return false
-      // The editor canonicalizes Markdown (notably tables) while parsing it.
-      // Compare through that same pipeline, and check metadata independently:
-      // a partially accepted reload is not proof of the complete document.
       const captured = splitDocument(text)
       const manager = editor.markdown
       if (!manager || differsBeyondTidy(captured.head, head.current, path)) return false
@@ -615,10 +569,8 @@ function DocumentEditor({
   useSelectionReport(editor, path, head, focused)
 
   const claims = useAtomValue(claimsAtom)
-  /** The latest claims, for `save` and the reload, which outlive the render that made them. */
   const claimsRef = useRef(claims)
   claimsRef.current = claims
-  /** What the first claim on this path draws above it: a link's card. */
   const Banner = claims.find((claim) => claim.banner !== undefined && claim.match(path))?.banner
   useDocumentPosition({ editor, remote, path, scrollerRef, markdown, active: focused })
 
@@ -667,12 +619,10 @@ function DocumentEditor({
     )
   }
 
-  /** The document as it would be saved. */
   function markdown(): string {
     return editor ? joinDocument(head.current, editor.getMarkdown()) : lastText.current
   }
 
-  /** Write pending body and metadata after queued reloads have settled. */
   function save(editHead?: (head: string) => string): Promise<void> {
     if (discardRequested.current) {
       if (
@@ -684,8 +634,6 @@ function DocumentEditor({
     }
     window.clearTimeout(saveTimer.current)
     saveTimer.current = undefined
-    // Capture a dirty body while the editor is alive. Metadata-only changes
-    // must use the body after any pending disk reload has been applied.
     const capturedBodyDirty = bodyDirty.current
     const body = editor ? editor.getMarkdown() : splitDocument(lastText.current).body
     const hasPendingWork = dirty.current || metadataDirty.current || editHead !== undefined
@@ -738,8 +686,6 @@ function DocumentEditor({
   }
 
   async function write(text: string, captured = false): Promise<void> {
-    // Differing only by what the commit tidies away is nothing to save:
-    // writing it would just be tidied again.
     if (
       (!dirty.current && !captured) ||
       !differsBeyondTidy(lastText.current, text, path, claimsRef.current)
@@ -868,9 +814,7 @@ function DocumentEditor({
       try {
         await requestReload()
         if (dirty.current) await saveRef.current()
-      } catch {
-        // requestReload owns the error state and only its current read may set it.
-      }
+      } catch {}
       return
     }
     await saveRef.current().catch(() => undefined)
@@ -939,13 +883,9 @@ function DocumentEditor({
     return true
   }
 
-  /** The latest `save`, for the flush, which outlives the render that made it. */
   const saveRef = useRef(save)
   saveRef.current = save
 
-  // A rename, move, delete, branch switch, vault switch or quit writes what
-  // is pending first, to the path it was typed at; after that the unmount
-  // below has nothing left to write.
   useEffect(
     () =>
       registerBuffer(
@@ -967,21 +907,15 @@ function DocumentEditor({
     [editor, applyEditorEditability, remote, path],
   )
 
-  // Leaving the document writes what is pending, and leaves what it showed
-  // for its tab to be compared to (`doc-changes.ts`).
   useEffect(() => {
     if (visible) return
     const pending = dirty.current
     const live = editor !== null && !editor.isDestroyed
     sawText(remote, path, pending && live ? markdown() : lastText.current)
     if (pending) void save().catch(() => undefined)
-    // Saving is an existing leave-view behavior; a retained editor remains
-    // mounted, so visibility replaces its former unmount transition.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible])
 
-  // A close or vault disposal still unmounts the editor and needs the same
-  // final save that ordinary tabs used to get from unmounting on every leave.
   useEffect(
     () => () => {
       const pending = dirty.current
@@ -993,22 +927,18 @@ function DocumentEditor({
     [editor],
   )
 
-  // A change on disk comes back in, unless local edits are still pending.
   useEffect(() => {
     if (!editor || mtime === undefined) return
     void requestReload((text) => {
       try {
         reconcileReload(text)
       } catch {
-        // Keep the last-known snapshot so a later disk update can retry.
         setSaveState('error')
       }
     }).catch(() => undefined)
-    // Reload when the observed file version changes, including body-only edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshToken, editor])
 
-  // A run that edits the document locks it; done, the lock lifts.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
     applyEditorEditability(
@@ -1022,14 +952,10 @@ function DocumentEditor({
     )
   }, [applyEditorEditability, editor, locked, upgradePending, visible, focused, vimEnabled])
 
-  // A finished edit clears its pill on its own. A finished vault app opens
-  // when the document is still the tab in front and was never left while it
-  // ran; otherwise it waits on the pill's Open.
   useEffect(() => {
     const run = agent.run
     if (!focused || !activity.focused || !run || run.status !== 'done') return
     if (run.kind === 'vault-app') {
-      // A partial copy stays on the pill until the person has seen what was left out.
       if (run.away || run.opened || run.appPath === undefined || run.message !== undefined) return
       if (tabPath(focusedTab(store.get(shellWorkspaceAtom))) !== path) return
       agent.markOpened()
@@ -1038,19 +964,11 @@ function DocumentEditor({
     }
     const timer = window.setTimeout(agent.dismiss, 1500)
     return () => window.clearTimeout(timer)
-    // `onOpen` is the shell's, new each render; the run is what changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agent.run, agent.dismiss, path, store, focused, activity])
 
-  /**
-   * The whole page takes a press. Below the last line it starts a new one
-   * (reusing an empty last line); beside the text it puts the caret on the
-   * nearest line. Presses on the text itself are the editor's.
-   */
   function pressPage(event: React.MouseEvent<HTMLDivElement>) {
     if (!editor || !editor.isEditable || event.button !== 0) return
-    // Only the bare page: the scroller, the page box, or the inset around the
-    // text. Bubbles, the gutter and the prompt sit in the page too.
     const target = event.target
     if (
       target !== event.currentTarget &&
@@ -1105,11 +1023,7 @@ function DocumentEditor({
     setDoneError(null)
     try {
       await saveRef.current()
-      // A clean buffer may not write at all. Check the serialized header only
-      // after the queued save so validation sees the latest task text.
       parseTaskFile(markdown(), path)
-      // A vault switch or any workspace change while the write was pending
-      // makes the original close stale. Never act on the newly active workspace.
       if (
         !currentVisit() ||
         store.get(activeRemoteAtom) !== remoteAtStart ||
@@ -1142,7 +1056,6 @@ function DocumentEditor({
     const mod = apple ? event.metaKey : event.ctrlKey
     const key = event.key.toLowerCase()
     if (mod && event.altKey && !event.shiftKey && event.code === 'KeyM') {
-      // ⌘⌥M, as in other editors: comment on the selection.
       event.preventDefault()
       void commentOnSelection()
     } else if (isFindKey(event)) {
@@ -1207,8 +1120,6 @@ function DocumentEditor({
   const startConversation = useSetAtom(startConversationAtom)
   const startSession = useSetAtom(startSessionWithFilesAtom)
 
-  /** A new agent session beside the document, the passage in its input as
-   *  context, for the person to ask about it. */
   async function startChat(passage: string) {
     const res = await startConversation({
       text: '',
@@ -1302,13 +1213,12 @@ function DocumentEditor({
         inert={!visible}
         onKeyDown={handleViewKeyDown}
       >
-        {/* Locked while a run edits the document: nothing in it answers. */}
+        {}
         <div
           inert={locked || batchSubmitting || upgradePending}
           className="flex min-h-0 flex-1 flex-col"
         >
-          {/* On the page's own ground, a hairline under it; the text scrolls
-              beneath the line, not under the header. */}
+          {}
           <DocumentHeader
             editor={editor}
             visible={visible && focused}
@@ -1342,7 +1252,6 @@ function DocumentEditor({
             properties={
               hasProperties
                 ? {
-                    // Nothing to flip until the settings are read.
                     disabled: !settingsRead,
                     sidebar: propertiesLayout === 'sidebar',
                     onSidebarChange: (sidebar) =>
@@ -1403,8 +1312,7 @@ function DocumentEditor({
                 className="relative min-h-0 min-w-0 flex-1 overflow-y-auto"
                 onMouseDown={pressPage}
               >
-                {/* The find bar floats at the page's top right, over the text,
-                and stays there as it scrolls. */}
+                {}
                 {editor && find ? (
                   <div
                     hidden={!focused}
@@ -1416,7 +1324,7 @@ function DocumentEditor({
                     <DocumentFindBar editor={editor} request={find} onClose={() => setFind(null)} />
                   </div>
                 ) : null}
-                {/* A plugin's card for the file it claims, a link's page. */}
+                {}
                 {Banner !== undefined ? (
                   <div
                     className={cn(
@@ -1427,10 +1335,7 @@ function DocumentEditor({
                     <Banner path={path} />
                   </div>
                 ) : null}
-                {/* A task's properties, on the body's column; nothing for a note.
-                  In a sidebar only when the view has room for it beside the
-                  text (and the comments, when they are open): narrower, they
-                  stay here whatever the setting says. */}
+                {}
                 <TaskProperties
                   path={path}
                   layout="inline"
@@ -1442,8 +1347,7 @@ function DocumentEditor({
                     propertiesLayout === 'sidebar' && sidebarFits.inline,
                   )}
                 />
-                {/* Any other document's frontmatter, in the same place; a file
-                  whose claim draws its own card above it (a link) has its own. */}
+                {}
                 {!hasProperties && Banner === undefined ? (
                   <DocumentFrontmatter
                     path={path}

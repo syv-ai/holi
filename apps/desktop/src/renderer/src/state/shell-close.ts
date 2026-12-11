@@ -1,4 +1,3 @@
-/** Whole-entry close decisions for the shell's user-initiated close actions. */
 import type { createStore } from 'jotai'
 import { saveBeforeClosing, type BufferScope } from '@/lib/buffer-registry'
 import { tabPath } from './tab-descriptor'
@@ -29,7 +28,6 @@ export interface EntryCloseIntent {
   request: EntryCloseRequest
 }
 
-/** Save before closing only the unchanged workspace the person approved. */
 export async function saveEntryClose(
   store: ReturnType<typeof createStore>,
   intent: EntryCloseIntent,
@@ -57,9 +55,7 @@ export async function saveEntryClose(
   )
 }
 
-/** The workspace resulting from the requested whole-entry close.
- * @public Kept for reducer tests.
- */
+/** @public */
 export function applyEntryClose(ws: ShellWorkspace, request: EntryCloseRequest): ShellWorkspace {
   switch (request.kind) {
     case 'entry':
@@ -75,7 +71,6 @@ export function applyEntryClose(ws: ShellWorkspace, request: EntryCloseRequest):
   }
 }
 
-/** Whether the request removes at least one split entry. */
 export function closesSplit(ws: ShellWorkspace, request: EntryCloseRequest): boolean {
   const remaining = new Set(applyEntryClose(ws, request).entries.map(entryId))
   return (
@@ -84,9 +79,7 @@ export function closesSplit(ws: ShellWorkspace, request: EntryCloseRequest): boo
   )
 }
 
-/** Confirmation is valid only for the unchanged workspace captured at request time.
- * @public Kept for reducer tests.
- */
+/** @public */
 export function confirmEntryClose(
   current: ShellWorkspace,
   captured: ShellWorkspace,

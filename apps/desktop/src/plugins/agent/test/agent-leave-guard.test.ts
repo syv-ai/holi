@@ -1,7 +1,3 @@
-/**
- * What the agent says leaving the vault costs: the sessions that are in the
- * way, in one accurate sentence.
- */
 import { createStore } from 'jotai'
 import { expect, test } from 'vitest'
 import {
@@ -36,8 +32,6 @@ test('says what a session waiting on you is waiting for you to do', () => {
 })
 
 test('counts rather than lists when there are several', () => {
-  // Three names in a sentence is a list to read, and the sidebar is already
-  // showing them.
   const said = guard([
     session({ id: 'a', name: 'Fix the merge' }),
     session({ id: 'b', name: 'Notes', state: 'needs-you' }),

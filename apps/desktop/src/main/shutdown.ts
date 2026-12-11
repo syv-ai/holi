@@ -1,5 +1,3 @@
-/** Run the app's irreversible shutdown steps in order. A failed drain stops the
- * sequence so the updater, vault and bridge remain available for a retry. */
 export async function drainShutdown(steps: {
   stopBackground(): Promise<void>
   stopPlugins(): Promise<void>
@@ -18,8 +16,6 @@ export async function drainShutdown(steps: {
   await steps.closeBridge()
 }
 
-/** Offline sync is best-effort after required local drains; own the budget timer
- * and observe even a rejection arriving after that budget has elapsed. */
 export async function settleVaultForQuit(
   vault: {
     commitNow(): Promise<unknown>

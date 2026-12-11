@@ -2,9 +2,6 @@ import type { BrowserWindow, WebContents, WebFrameMain, WebRequest } from 'elect
 
 const frameId = (frame: WebFrameMain): string => String(frame.frameTreeNodeId)
 
-/** Correlates Chromium's native frame requester with protocol.handle's Request.
- * Electron 43's protocol Request omits identity; ambiguous URL matches fail closed.
- */
 export type NativeRequestWindows = ((request: Request) => BrowserWindow | null) & {
   frameForRequest(request: Request): string | null
 }

@@ -1,6 +1,3 @@
-/**
- * Screenshots live in the OS temp directory, owner-only, and prune themselves.
- */
 import { lstat, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

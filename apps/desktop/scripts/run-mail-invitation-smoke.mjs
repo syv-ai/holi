@@ -1,6 +1,3 @@
-// Native evidence (macOS or a Linux display):
-// node apps/desktop/scripts/run-mail-invitation-smoke.mjs --evidence-dir=/absolute/new-directory
-// Compile without launching Electron: add --build-only (no evidence directory needed).
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
@@ -33,7 +30,6 @@ const ipc = 'holi-invitation-fixture'
 const require = createRequire(import.meta.url)
 
 async function buildFixture(root) {
-  // We never build the primary app's `out`. A worktree may link it to a live app.
   for (const path of [join(desktop, 'out'), join(desktop, '../../out')]) {
     const output = await lstat(path).catch((error) => {
       if (error.code !== 'ENOENT') throw error
@@ -118,8 +114,6 @@ async function verifyScratch(root, nonce) {
 }
 
 async function installedElectron() {
-  // `require('electron')` can start an unbounded implicit download on a fresh
-  // worktree. Require a local install before starting the offline run instead.
   const packageRoot = dirname(require.resolve('electron'))
   const binary = process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron'
   const path = join(packageRoot, 'dist', binary)
@@ -177,7 +171,6 @@ async function runFixture() {
       const output = resolve(outputArg)
       assert(output !== root && !output.startsWith(`${root}${sep}`))
       const realParent = await realpath(dirname(output))
-      // Require a new destination; never clear or overwrite a prior run.
       const destination = join(realParent, basename(output))
       await mkdir(destination, { mode: 0o700 })
       evidence = destination

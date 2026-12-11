@@ -22,14 +22,12 @@ import { foundationModelsAvailability } from './foundation-models.ios'
 import { createIOSAcceptanceMailbox } from './ios-acceptance-loop.ios'
 import type { IOSAcceptanceCommand, IOSAcceptanceRequest } from './ios-acceptance-protocol'
 
-// Foundation must encode the original spelling, not normalize NFC/NFD for us.
 function nativeUtf8(text: string): Uint8Array {
   const data = NSString.stringWithString(text).dataUsingEncoding(NSUTF8StringEncoding)
   if (!data) throw new Error('Foundation could not encode UTF-8')
   return new Uint8Array(interop.bufferFromData(data))
 }
 
-/** The only iOS adapter: launch identity, native encoding and sandbox evidence. */
 export async function checkCompatibility(context?: {
   runId: string
   command: IOSAcceptanceCommand

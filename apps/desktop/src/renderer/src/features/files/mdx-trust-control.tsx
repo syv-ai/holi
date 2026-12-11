@@ -16,7 +16,6 @@ import { trpc } from '@/lib/trpc'
 import { sessionAtom } from '@/state/session'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom, openedRemoteAtom } from '@/state/vaults'
 
-// Every source view in this renderer refreshes after a vault-wide change.
 const trustRevisionAtom = atom(0)
 type TrustStatus = Awaited<ReturnType<typeof trpc.mdxTrust.status.query>>
 type Load =
@@ -31,7 +30,6 @@ type Props = {
   onTrustContextChange?: (context: string | null, trusted: boolean) => void
 }
 
-/** Explicit account/vault consent; source editing never depends on approval. */
 export function MdxTrustControl({ remote, path, visible, focused, onTrustContextChange }: Props) {
   const store = useStore()
   const activeRemote = useAtomValue(activeRemoteAtom)
@@ -131,8 +129,6 @@ export function MdxTrustControl({ remote, path, visible, focused, onTrustContext
     } catch (cause) {
       if (current()) setFailure({ owner, message: errorMessage(cause) })
     } finally {
-      // A committed change is vault-wide even if its originating source view
-      // lost focus, changed paths or unmounted while the request was pending.
       refresh((value) => value + 1)
       if (request.current === pendingRequest) {
         request.current = null

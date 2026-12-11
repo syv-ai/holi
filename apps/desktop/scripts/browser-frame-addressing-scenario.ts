@@ -5,7 +5,6 @@ import {
   type FrameCapture,
 } from '../src/plugins/browser/main/frame-addressing'
 
-/** Private fixture owner for one adapter generation and only that generation's leases. */
 export class FrameAddressingScenario {
   private adapter: ReturnType<typeof createFrameAddressing>
   private leases = new WeakSet<FrameAddress>()

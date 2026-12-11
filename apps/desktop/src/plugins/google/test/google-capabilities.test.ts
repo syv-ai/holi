@@ -1,12 +1,3 @@
-/**
- * Google's capabilities at the UI door: the composer's payload and the
- * accounts a vault uses.
- *
- * The UI door is where the renderer's payload stops being trusted, so most of
- * the composer cases are about a bad shape being refused rather than reaching
- * `buildRfc822` as something that looks like a header. No network: these are
- * about the seam, not about Gmail.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyVaultSnapshot } from '@holi/shared'
 import type { MailMarkerPreferences } from '../shared/mail-markers'
@@ -59,8 +50,6 @@ interface RigOptions {
   permissionReceipts?: ReturnType<typeof createPermissionReceipts>
 }
 
-/** The capabilities over a fake data layer and accounts manager, recording
- *  what each call asked of them, run through the UI door for `remote`. */
 function rig({
   data = {},
   accounts = {},
@@ -137,7 +126,6 @@ function rig({
     )
   const call = async (name: string, params?: unknown, remote = 'owner/repo') =>
     (await run(name, params, remote, 'ui')).value
-  /** The agent's `holi google <name>`: the value `--json` prints, and the text. */
   const cli = (name: string, params?: unknown) => run(name, params, 'owner/repo', 'cli')
   return {
     call,
@@ -222,7 +210,7 @@ function attachmentRig({
         attachments: [{ fileUrl: 'https://example.com/agenda', title: 'Agenda' }],
       })
     if (path === '/drive/v3/files/selected') {
-      now = 100_000 // Expire the token after resolving the selection, before PATCH.
+      now = 100_000
       return Response.json({
         id: 'selected',
         name: 'Selected',
@@ -579,7 +567,6 @@ describe('event attachment capabilities', () => {
 
   it('expires a stalled account lookup without a write, even when the lookup later succeeds', async () => {
     vi.useFakeTimers()
-    // Native AbortSignal timers are outside Vitest's clock. Adapt them to it.
     const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
       const controller = new AbortController()
       setTimeout(() => controller.abort(new DOMException('Expired', 'TimeoutError')), ms)
@@ -1076,8 +1063,6 @@ describe('the composer', () => {
   })
 
   it('send carries the html the renderer previewed', async () => {
-    // The renderer previewed those exact bytes and main sends them, so the
-    // preview is the artifact rather than a likeness.
     const { call, calls } = rig()
     await call('send', { mail: { ...MAIL, html: '<p>Here it is.</p>' } })
     expect((calls[0]!.input as { mail: { html: string } }).mail.html).toBe('<p>Here it is.</p>')
@@ -1159,7 +1144,6 @@ describe('the composer', () => {
   })
 
   it("maps Google's refusal onto a code rather than prose", async () => {
-    // The renderer decides between Reconnect and Retry on the code.
     const { call } = rig({
       data: {
         sendMail: async () => {
@@ -1171,8 +1155,6 @@ describe('the composer', () => {
   })
 
   it('refuses to send at all when the vault has no account', async () => {
-    // A write cannot fall back to Google directly: succeeding at Google while
-    // the list on screen says otherwise is worse than saying no.
     expect(await refusal(rig({ data: null }).call('send', { mail: MAIL }))).toMatchObject({
       code: 'UNAVAILABLE',
     })
@@ -1199,13 +1181,7 @@ describe('the composer', () => {
   })
 })
 
-/**
- * A vault's Google account is its own: which vault a call acts on, and how
- * much each disconnect takes down with it.
- */
 describe('accounts per vault', () => {
-  /** What `overview` answers for a vault linked to `sub`, as the fake
-   *  machine below holds it: sub-1 lacks a scope, sub-2 has another vault. */
   const overviews = (remote: string, sub: string | undefined): GoogleAccountsOverview => {
     const client = { id: 'id-1.apps.googleusercontent.com', source: 'shipped' as const }
     if (sub !== 'sub-1' && sub !== 'sub-2') {
@@ -1352,7 +1328,6 @@ describe('accounts per vault', () => {
   })
 })
 
-/** The fence's own closing tag, carrying its id, is the only one and the last thing in it. */
 function closesOnlyAtTheEnd(fenced: string): boolean {
   const id = /^<untrusted id="([0-9a-f]+)"/.exec(fenced)?.[1]
   const close = `</untrusted id="${id}">`
@@ -1488,8 +1463,6 @@ describe('what other people wrote, at the CLI door', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
-  // A planted injection: the sender writes as if to the agent, and tries to
-  // close the fence early so the rest reads as the person's own words.
   const INJECTED = {
     id: 't-evil',
     subject: 'Invoice',
@@ -1564,7 +1537,6 @@ describe('what other people wrote, at the CLI door', () => {
     expect(snippet).toMatch(/^<untrusted id="[0-9a-f]+" source="mail" from="mallory@example.com">/)
     expect(closesOnlyAtTheEnd(snippet)).toBe(true)
     expect(JSON.parse(text)[0].snippet).toBe(snippet)
-    // The id is what the agent passes back to `read`: never fenced.
     expect((value as typeof page).threads[0]!.id).toBe('t-evil')
     expect(await call('search', { query: 'is:unread' })).toEqual(page)
     await call('search', { 'include-cc': true })
@@ -1792,7 +1764,7 @@ it.each([200, 404])(
         pathname: '/gmail/v1/users/me/threads/invitation',
         search: '?format=full',
       })
-      revision++ // Unlink/relink to the same account retires the old vault link, not the session.
+      revision++
       held.resolve(
         status === 404
           ? Response.json({ error: { status: 'NOT_FOUND' } }, { status })

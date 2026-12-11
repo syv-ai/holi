@@ -1,8 +1,3 @@
-/**
- * Split tabs in the shell (docs/features/tabs-panes.md): one strip in the
- * title band holds every tab, a split view being one pill of it; ⌘\\, a
- * tab's menu and a drag make a split; its members carry thin headers.
- */
 import { useEffect, useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { undo } from '@codemirror/commands'
@@ -76,9 +71,6 @@ const SETTINGS: ResolvedVaultSettings = {
   warnings: [],
 }
 
-// Every other call the shell makes answers nothing, and never rejects. Two
-// levels deep, `trpc.<router>.<procedure>`, and nothing for a symbol, so
-// nothing walking the mock can recurse forever.
 vi.mock('@/lib/trpc', () => {
   const answer = (name: string): unknown =>
     name === 'notes.graph'
@@ -117,16 +109,12 @@ vi.mock('@/lib/trpc', () => {
   return { trpc }
 })
 
-// jsdom lays nothing out, and the resizable panels answer a zero width with
-// a resize, forever: plain boxes stand in for them.
 vi.mock('@/components/ui/resizable', () => ({
   ResizablePanelGroup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ResizablePanel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   ResizableHandle: () => <div />,
 }))
 
-// The files sidebar's tree does not settle in jsdom; what matters here is
-// only whether it or Settings' nav holds the sidebar.
 vi.mock('@/features/history/file-history-button', () => ({
   FileHistoryButton: () => null,
 }))
@@ -138,8 +126,6 @@ vi.mock('@/features/sidebar/app-sidebar', () => ({
 
 const { AppShell } = await import('@/features/shell/app-shell')
 
-// jsdom measures nothing, so motion-panels' observers have nothing to
-// watch: plain boxes stand in for its group and panels.
 vi.mock('@/components/ui/motion-panels', () => ({
   PanelGroup: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   Panel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -182,7 +168,6 @@ function mount(
   return store
 }
 
-/** The views in front. */
 function views(): HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>('[data-pane]')).filter(
     (pane) => pane.closest('[data-retained-parking]') === null && pane.closest('[inert]') === null,
@@ -221,12 +206,9 @@ test('scratchpad actions wait for the active vault to finish opening', async () 
   const store = mount()
   act(() => store.set(openedRemoteAtom, 'mara/notes'))
 
-  // Switch while A's snapshot is still loaded, before B's open completes.
   act(() => {
     store.set(activeRemoteAtom, 'other/vault')
     store.set(openedRemoteAtom, null)
-    // The previously registered shell shortcut can fire before React commits
-    // the rerender that removes its callback; it must still reject stale A.
     fireEvent.keyDown(window, { key: 's', altKey: true, ctrlKey: true })
   })
   expect(store.get(shellWorkspaceAtom).entries).toHaveLength(0)
@@ -240,8 +222,6 @@ test('scratchpad actions wait for the active vault to finish opening', async () 
   await userEvent.keyboard('{Escape}')
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
-  // Once B's open completes, the palette action appears and opens the normal
-  // document tab. Repeating the shortcut selects that same tab.
   act(() => store.set(openedRemoteAtom, 'other/vault'))
   fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
   await screen.findByRole('combobox')
@@ -352,11 +332,9 @@ test('⌘\\\\ makes a split of the tab and a New tab: one pill, two views', asyn
   const ws = store.get(shellWorkspaceAtom)
   expect(ws.entries).toHaveLength(2)
   expect(isSplit(ws.entries[1])).toBe(true)
-  // Both tabs stay in the one strip: A as a tab, the split as a pill.
   const strip = within(stripOf())
   expect(strip.getByRole('tab', { name: 'A' })).toBeTruthy()
   expect(strip.getByRole('tab', { name: 'Split view: B, New tab' })).toBeTruthy()
-  // No member has a header of its own or holds tabs: the pill does.
   expect(document.querySelectorAll('[data-slot=pane-header]')).toHaveLength(0)
   expect(within(views()[0]!).queryByRole('tab')).toBeNull()
   expect(within(views()[1]!).queryByRole('tab')).toBeNull()
@@ -507,8 +485,6 @@ test('parked surface focus returns to the shell after a control or iframe takes 
   const iframe = document.createElement('iframe')
   control.closest('[data-pane-host]')!.append(iframe)
   away()
-  // A remote frame signals window blur, not a bubbling focusin. Suppress
-  // jsdom's local focus events while allowing activeElement to really change.
   const stopLocalFocus = (event: Event) => event.stopImmediatePropagation()
   window.addEventListener('focus', stopLocalFocus, true)
   window.addEventListener('focusin', stopLocalFocus, true)
@@ -521,8 +497,6 @@ test('parked surface focus returns to the shell after a control or iframe takes 
     expect(document.activeElement).toBe(outside)
     expect(outsideFocus).toHaveBeenCalledWith({ preventScroll: true })
     outsideFocus.mockClear()
-    // A background remote frame can change focus without either parent
-    // focus signal. The parked-host watcher must catch that too.
     iframe.focus()
     await waitFor(() => expect(document.activeElement).toBe(outside))
     expect(outsideFocus).toHaveBeenCalledWith({ preventScroll: true })
@@ -572,8 +546,6 @@ test('programmatically parking a focused surface releases focus and visible memb
   await act(async () => first.focus())
   expect(document.activeElement).toBe(first)
   const bodyFocus = vi.spyOn(document.body, 'focus')
-  // Native moves retain focus silently. Suppress jsdom/React's local
-  // focus signals so release cannot rely on a fresh focusin or window blur.
   const stopLocalFocus = (event: Event) => event.stopImmediatePropagation()
   window.addEventListener('focus', stopLocalFocus, true)
   window.addEventListener('focusin', stopLocalFocus, true)
@@ -850,7 +822,6 @@ test('the visited Planning board retains its view and unfinished dialog across t
   act(() => store.set(shellWorkspaceAtom, (ws) => closeTab(ws, board)))
   act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, board)))
   expect(await screen.findByRole('textbox', { name: 'Search tasks' })).not.toBe(view)
-  // The shared Planning filter atoms intentionally outlive a tab instance.
   expect(screen.getByRole('textbox', { name: 'Search tasks' })).toHaveValue('retain this search')
 })
 
@@ -938,8 +909,6 @@ test('parked retained surfaces preserve their viewport size and restore responsi
   expect(parking.style.display).toBe('')
   expect(parking.className).toContain('invisible')
   expect(parking.className).toContain('pointer-events-none')
-  // Fixing dimensions and making a host inert dirties layout. Settle that
-  // layout before moving it, both into parking and back to the visible slot.
   expect(measureHost).toHaveBeenCalledTimes(2)
   expect(measured).toHaveBeenLastCalledWith(expect.any(HTMLElement), '640px', '480px', true)
   expect(measured.mock.calls.at(-1)![0]).not.toBe(parking)
@@ -998,8 +967,6 @@ test('the same surface id in another vault gets a fresh instance', async () => {
   expect(first.isConnected).toBe(false)
   expect(screen.queryByRole('textbox', { name: 'State one' })).toBeNull()
   expect(f.acquired).toHaveBeenCalledTimes(1)
-  // The destination's open and settings complete separately. Neither an
-  // early tab request nor the old vault's settings may bypass readiness.
   act(() => {
     f.store.set(snapshotAtom, emptyVaultSnapshot())
     f.store.set(openedRemoteAtom, 'mara/other')
@@ -1024,13 +991,11 @@ test('surfaces without keepMounted retain their existing unmount-on-leave behavi
   expect(await screen.findByRole('textbox', { name: 'State one' })).not.toBe(first)
 })
 
-/** A drag event at `x`: jsdom's drag events carry no pointer position. */
 function at(event: Event, x: number): Event {
   Object.defineProperty(event, 'clientX', { value: x })
   return event
 }
 
-/** A drag's data, as jsdom has none. */
 function transfer(): DataTransfer {
   const data = new Map<string, string>()
   return {
@@ -1044,8 +1009,6 @@ function transfer(): DataTransfer {
   } as unknown as DataTransfer
 }
 
-/** jsdom lays nothing out: every box is 1000px wide from the left edge, so
- *  one view's edges are 0 and 1000. */
 function layOut() {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
     left: 0,
@@ -1083,7 +1046,6 @@ test("dragging a strip tab onto the view's right part opens a gap there, and the
   const target = await catcher()
   fireEvent(target, at(createEvent.dragOver(target, { dataTransfer }), 900))
   await waitFor(() => expect(target.dataset.dropSlot).toBe('insert:1'))
-  // The view in front shrinks to the left half; the gap names the tab.
   const body = document.querySelector<HTMLElement>('[data-preview-member]')!
   expect([
     body.style.getPropertyValue('--span-left'),
@@ -1091,7 +1053,6 @@ test("dragging a strip tab onto the view's right part opens a gap there, and the
   ]).toEqual(['0px', '500px'])
   const gap = document.querySelector<HTMLElement>('[data-drop-gap]')!
   expect(gap.textContent).toContain('A')
-  // Across to the left part: the gap moves there, the view the right half.
   fireEvent(target, at(createEvent.dragOver(target, { dataTransfer }), 100))
   await waitFor(() => expect(target.dataset.dropSlot).toBe('insert:0'))
   expect([
@@ -1104,7 +1065,6 @@ test("dragging a strip tab onto the view's right part opens a gap there, and the
   const ws = store.get(shellWorkspaceAtom)
   expect(activeSplit(ws)?.views).toEqual(['B.md', 'A.md'])
   expect(ws.entries).toHaveLength(1)
-  // The drag is over: no catcher left over the views.
   await waitFor(() => expect(document.querySelector('[data-drop-target]')).toBeNull())
   expect(store.get(tabDragAtom)).toBeNull()
   vi.restoreAllMocks()
@@ -1178,9 +1138,6 @@ test('vault-app descriptors retain the registered app view through the real tab 
   expect(await screen.findByRole('textbox', { name: 'State One.app' })).not.toBe(one)
 })
 
-/** Real session descriptors reach this adapter through TabView's Agents mode,
- * not the unrelated keepMounted surface seam. State belongs to each mounted
- * view, just as a terminal's unsent input and viewport belong to its instance. */
 function sessionFixture(
   keepsSelectionMounted: AgentsMode['keepsSelectionMounted'] = ({ owner }) => owner === 'agent',
   documentPath = 'A.md',
@@ -1233,8 +1190,6 @@ test('an Ask returns to its retained session host and closing releases it', asyn
   const input = await screen.findByRole('textbox', { name: 'Session agent:session-one' })
   const instance = input.dataset.instance
 
-  // The PDF Ask lands on the session selection, which the shell turns into
-  // the one canonical session tab instead of a second agent surface.
   f.away()
   expect(input.isConnected).toBe(true)
   expect(input.closest('[inert]')).not.toBeNull()
@@ -1256,8 +1211,6 @@ test('session retention: document and session switches preserve connected DOM an
   fireEvent.change(first, { target: { value: 'unsent input and viewport state' } })
 
   f.away()
-  // Assert connection before looking for it again: a replacement with restored
-  // text is not the original live terminal document.
   expect(first.isConnected).toBe(true)
   expect(first.closest('[inert]')).not.toBeNull()
   expect(first).toHaveAttribute('data-visible', 'false')

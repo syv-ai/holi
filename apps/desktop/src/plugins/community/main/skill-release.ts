@@ -94,10 +94,7 @@ export function createGitReader(root: string, signal?: AbortSignal): GitReader {
   }
 }
 
-/**
- * Kept accessible for portable filesystem-mode tests.
- * @public
- */
+/** @public */
 export function gitModeMatches(
   mode: string,
   filesystemMode: number,
@@ -230,7 +227,6 @@ export function makeAuthenticatedBlobReader(
   }
 }
 
-/** Read-only verification of a private snapshot against immutable Git objects. */
 export async function validateSkillSnapshot(
   root: string,
   commit: string,
@@ -299,7 +295,6 @@ export async function validateSkillSnapshot(
     const prefix = [sourcePath, skill].filter(Boolean).join('/')
     const expectedFiles = new Map<string, { bytes: Buffer; mode: number }>()
     const expectedDirs = new Set<string>()
-    // Resolve path links asynchronously while preserving the virtual output path.
     const resolveLink = async (linkPath: string, seen: Set<string>): Promise<string> => {
       if (!cleanPath(linkPath)) throw new Error('invalid skill symlink path')
       const parts = linkPath.split('/')
@@ -420,7 +415,6 @@ export async function validateSkillSnapshot(
   return authenticated
 }
 
-/** Read pins strictly: a malformed or symlink pin cannot hide a competing claim. */
 export async function assertNoCompetingSkillClaims(
   vaultRoot: string,
   id: string,
@@ -517,7 +511,6 @@ export async function assertManifestPinned(
     throw new Error('manifest differs from pinned Git object')
 }
 
-/** Authenticate the release checkout and return exact Git-backed guide snapshots. */
 export async function prepareAuthenticatedRelease(input: {
   root: string
   commit: string

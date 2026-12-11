@@ -1,10 +1,3 @@
-/**
- * The wizard's rail of steps: ReUI's `onboarding-2` block's sidebar stepper
- * (`OnboardingStepper`), installed with the shadcn CLI and kept as it ships,
- * on the ReUI Stepper (`@/components/ui/stepper`). Only its type moved up to the house
- * floor (`text-xs`, `text-nav`) and its steps are the wizard's. A step is a
- * button while it may be visited: one already reached, or one that explains.
- */
 import { Check } from 'lucide-react'
 import {
   Stepper,
@@ -22,7 +15,6 @@ export interface RailStep {
   blurb: string
 }
 
-// Shared so the indicator reads the same in every state, as the block has it.
 const INDICATOR_CLASSNAME =
   'bg-foreground text-background ring-border/60 data-[state=active]:bg-foreground data-[state=active]:text-background data-[state=inactive]:bg-muted-foreground/8 data-[state=inactive]:text-muted-foreground data-[state=inactive]:ring-muted-foreground/12 data-[state=completed]:bg-success dark:bg-foreground dark:text-background dark:ring-border/70 dark:data-[state=active]:bg-foreground dark:data-[state=active]:text-background dark:data-[state=inactive]:bg-muted-foreground/14 dark:data-[state=inactive]:text-muted-foreground dark:data-[state=inactive]:ring-muted-foreground/12 text-xs data-[state=completed]:text-white'
 
@@ -38,9 +30,7 @@ export function WizardRail({
   onStepChange,
 }: {
   steps: readonly RailStep[]
-  /** 1-based, as the Stepper counts. */
   current: number
-  /** Whether a step may be visited now. */
   reached: (step: number) => boolean
   onStepChange: (step: number) => void
 }): React.JSX.Element {

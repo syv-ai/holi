@@ -1,7 +1,3 @@
-/**
- * Convert to PDF: a render that brought everything out closes the dialog;
- * one that could not (an image, a diagram) says what, and closes on Done.
- */
 import { render, screen } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'

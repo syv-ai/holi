@@ -1,15 +1,5 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
-/**
- * The composer.
- *
- * The tests that matter here are about *drafts that should not exist* and
- * *drafts that should not fork*: both surface later in Gmail as half-written
- * messages the user does not remember making.
- *
- * The body editor is exercised through its real CodeMirror contenteditable so
- * its document/history survive the composer busy-state transitions.
- */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Toaster } from 'sonner'
@@ -29,7 +19,6 @@ const send = vi.fn()
 const discardDraft = vi.fn()
 const draftQuery = vi.fn()
 
-// CodeMirror measures its selection; jsdom has no layout engine.
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 Range.prototype.getClientRects ??= () =>
   ({
@@ -38,7 +27,6 @@ Range.prototype.getClientRects ??= () =>
     [Symbol.iterator]: [][Symbol.iterator],
   }) as unknown as DOMRectList
 
-/** Google's capabilities, by name, through the UI door. */
 const google: Record<string, (params: unknown) => unknown> = {
   'google.status': () => ({
     account: { email: 'ada@syv.ai' },
@@ -73,7 +61,6 @@ vi.mock('@/lib/trpc', () => ({
   },
 }))
 
-/** The composer's own mail-image store reads preferences over IPC. */
 vi.mock('../renderer/mail-images', () => ({
   useRemoteContent: () => ({ allowed: false, allow: () => {} }),
 }))
@@ -131,14 +118,10 @@ const saveState = (): string => screen.getByTestId('save-state').textContent ?? 
 
 beforeEach(async () => {
   vi.clearAllMocks()
-  // A failure is a toast with its fix (Retry, Reconnect) as its button.
   render(<Toaster />)
   saveDraft.mockResolvedValue({ id: 'd-1' })
   send.mockResolvedValue({ id: 'm-9' })
   discardDraft.mockResolvedValue(undefined)
-  // `shouldAdvanceTime` is what makes `userEvent` usable alongside fake timers:
-  // userEvent awaits a real-time tick between keystrokes, which a frozen clock
-  // never delivers, and every interaction test deadlocks instead of failing.
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })
 
@@ -246,8 +229,6 @@ describe('composer focus', () => {
 
 describe('the pristine guard', () => {
   it('creates no draft when the composer is opened and closed untouched', async () => {
-    // A reply composer opens pre-filled with a quote, so "has content" is not
-    // the same question as "the user wrote something".
     const { onClose } = await mount()
 
     await vi.advanceTimersByTimeAsync(10_000)
@@ -261,8 +242,6 @@ describe('the pristine guard', () => {
     const user = setup()
     const { onClose } = await mount()
 
-    // Focus has to be inside the composer: Escape is handled on the section, so
-    // an inline composer does not swallow the key for the reader around it.
     await user.click(subjectField())
     await user.keyboard('{Escape}')
 
@@ -533,8 +512,6 @@ describe('autosave', () => {
   })
 
   it('creates exactly one draft, never two', async () => {
-    // The fork. Without single-flight, a second edit landing while the create
-    // is in flight creates a SECOND draft, because `draftId` is not known yet.
     const user = setup()
     let resolve: ((value: { id: string }) => void) | undefined
     saveDraft.mockImplementationOnce(
@@ -549,7 +526,6 @@ describe('autosave', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(saveDraft).toHaveBeenCalledTimes(1)
 
-    // A further edit while the create is still in flight.
     await user.type(subjectField(), 'b')
     await vi.advanceTimersByTimeAsync(2000)
     expect(saveDraft).toHaveBeenCalledTimes(1)
@@ -557,13 +533,10 @@ describe('autosave', () => {
     resolve?.({ id: 'd-1' })
 
     await waitFor(() => expect(saveDraft).toHaveBeenCalledTimes(2))
-    // And the second call UPDATES the draft the first one created.
     expect(saveDraft.mock.calls[1]![0]).toMatchObject({ draftId: 'd-1' })
   })
 
   it('does not lose an edit made while a save was in flight', async () => {
-    // The subtle half of single-flight: marking the draft clean when the
-    // request returns would skip the queued save for text typed *during* it.
     const user = setup()
     let resolve: ((value: { id: string }) => void) | undefined
     saveDraft.mockImplementationOnce(
@@ -610,12 +583,6 @@ describe('autosave', () => {
     expect(saveDraft.mock.calls[0]![0]).toMatchObject({ threadId: 't1' })
   })
 
-  /**
-   * The thread a continued draft belongs to comes from the draft, not from the
-   * intent: `continueDraft` opens every draft as `new`. Without it every
-   * autosave rebuilds the draft with no `In-Reply-To`, moving a reply out of
-   * its conversation.
-   */
   it('keeps a continued draft in the thread it belongs to', async () => {
     const user = setup()
     draftQuery.mockResolvedValue({
@@ -782,8 +749,6 @@ describe('sending', () => {
   })
 
   it('asks once before sending without a subject, then sends', async () => {
-    // A new message, not a reply: `composeFrom` prefixes a reply with `Re:`, so
-    // a reply can never actually reach Send with an empty subject.
     const user = setup()
     await mount({ intent: { kind: 'new' } })
     await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
@@ -801,8 +766,6 @@ describe('sending', () => {
     const user = setup()
     await mount({ intent: { kind: 'new' }, sendAs: [] })
     await user.type(screen.getByRole('combobox', { name: /to/i }), 'bo@example.com{Enter}')
-    // A subject, so the empty-SUBJECT confirmation does not intercept the
-    // empty BODY this test is about.
     await user.type(subjectField(), 'Quick one')
 
     await user.click(screen.getByRole('button', { name: 'Send' }))
@@ -821,11 +784,6 @@ describe('sending', () => {
     expect(saveDraft).toHaveBeenCalled()
   })
 
-  /**
-   * Send racing the autosave. If Send does not await the in-flight save chain,
-   * it goes out with `draftId` still unknown, main takes the compose branch,
-   * and the user gets a sent message AND an orphan draft.
-   */
   it('waits for an in-flight save, so the send is of the draft rather than a second message', async () => {
     const user = setup()
     let resolve: ((value: { id: string }) => void) | undefined
@@ -839,12 +797,12 @@ describe('sending', () => {
 
     await user.type(subjectField(), 'a')
     await vi.advanceTimersByTimeAsync(2000)
-    expect(saveDraft).toHaveBeenCalledTimes(1) // the create is on the wire
+    expect(saveDraft).toHaveBeenCalledTimes(1)
 
-    await user.type(subjectField(), 'b') // dirty again, mid-flight
+    await user.type(subjectField(), 'b')
     const clicked = user.click(screen.getByRole('button', { name: 'Send' }))
     await vi.advanceTimersByTimeAsync(0)
-    expect(send).not.toHaveBeenCalled() // still waiting on the save
+    expect(send).not.toHaveBeenCalled()
 
     resolve?.({ id: 'd-1' })
     await clicked
@@ -867,7 +825,6 @@ describe('sending', () => {
   })
 
   it('offers Retry for a rate limit, but never retries by itself', async () => {
-    // The failure mode of a send is a duplicate arriving at a real person.
     const user = setup()
     send.mockRejectedValue(
       Object.assign(new Error('slow down'), { data: { code: 'TOO_MANY_REQUESTS' } }),
@@ -935,7 +892,6 @@ describe('an existing draft with Bcc recipients', () => {
 
 describe('a draft written outside Holi', () => {
   it('converts it, says so, and leaves it editable', async () => {
-    // No draft is ever read-only.
     draftQuery.mockResolvedValue({
       draftId: 'd-7',
       threadId: null,
@@ -955,7 +911,6 @@ describe('a draft written outside Holi', () => {
   })
 
   it('shows the loaded body in the editor', async () => {
-    // The body arrives after the editor has mounted, so the editor has to take it.
     draftQuery.mockResolvedValue({
       draftId: 'd-7',
       threadId: null,
@@ -976,8 +931,6 @@ describe('a draft written outside Holi', () => {
   })
 
   it('does not save a loaded draft back over itself before it is touched', async () => {
-    // Loading is not an edit: saving would replace a foreign draft's original
-    // formatting before the user did anything.
     draftQuery.mockResolvedValue({
       draftId: 'd-7',
       threadId: null,
@@ -996,11 +949,6 @@ describe('a draft written outside Holi', () => {
     expect(saveDraft).not.toHaveBeenCalled()
   })
 
-  /**
-   * A draft with no `text/html` part at all, as a plain-text client writes.
-   * `html` and `markdown` are both null, so converting the html would open blank
-   * and the first keystroke would autosave that over the user's message.
-   */
   it('opens a plain-text foreign draft with its text, not blank', async () => {
     const user = setup()
     draftQuery.mockResolvedValue({
@@ -1084,10 +1032,6 @@ describe('discarding', () => {
     })
   })
 
-  /**
-   * A failed discard leaves the draft in Gmail, so the composer must stay open
-   * and show the failure rather than close as if the draft were gone.
-   */
   it('refuses to leave while discard is in flight', async () => {
     const user = setup()
     const handle = createRef<MailComposerHandle>()
@@ -1129,21 +1073,17 @@ describe('discarding', () => {
   })
 
   it('does not save the draft it just deleted back into existence', async () => {
-    // After a discard the unmount save would be a `create` for the message the
-    // user just threw away.
     const user = setup()
     const { onDiscarded, unmount } = await mount()
     await user.type(subjectField(), 'a')
     await vi.advanceTimersByTimeAsync(2000)
     await waitFor(() => expect(saveState()).toBe('Saved'))
-    await user.type(subjectField(), 'b') // dirty again
+    await user.type(subjectField(), 'b')
 
     await user.click(screen.getByRole('button', { name: 'Discard' }))
     await user.click(screen.getByRole('button', { name: 'Discard draft' }))
     await waitFor(() => expect(onDiscarded).toHaveBeenCalled())
 
-    // The parent removes the composer once it hears back — which is what runs
-    // the unmount save.
     saveDraft.mockClear()
     unmount()
     await vi.advanceTimersByTimeAsync(10_000)

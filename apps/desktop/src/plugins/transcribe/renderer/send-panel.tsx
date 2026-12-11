@@ -1,15 +1,3 @@
-/**
- * Send a topic, or one of the scribe's suggestions in it, to an agent: the main
- * action of the Meetings tab. A panel from the right shows the topic's title
- * and summary, asks what should be done (prefilled from a suggestion),
- * whether it is a feature or a to-do, and offers what else in the meeting
- * the ask is about: the five best-matching stretches outside the topic
- * (`meeting.related`, BM25), each unticked until the person ticks it,
- * re-asked as they type. Send makes the task with the topic's lines (and a
- * suggestion's), plus the ticked ones (`meeting.task.create`), and sends it
- * to the vault's agent or a Holi (`meeting.build`), so the brief carries every one of
- * those lines. Like the task panel it leaves the meeting usable beside it.
- */
 import type { PickableHoli } from '@holi/shared'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -47,7 +35,6 @@ import { SendButton } from './send-button'
 import { message, putCardAtom, sendPanelAtom } from './state'
 import { topicName } from './topic-index'
 
-/** How long typing rests before the related lines are asked again. */
 const RELATED_DEBOUNCE_MS = 300
 
 const keyOf = (r: Related): number => r.lines[0]!
@@ -66,7 +53,6 @@ type SendPanelState = SendDraft & { identity: string | null; session: object }
 type RelatedState =
   { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'done'; windows: Related[] }
 
-/** The related stretches for `query`, asked again as it changes, after a rest. */
 function useRelated(meetingId: string, query: string, exclude: readonly number[]) {
   const remote = useAtomValue(activeRemoteAtom)
   const [state, setState] = useState<RelatedState>({ kind: 'loading' })
@@ -161,8 +147,6 @@ function SendForm({
           ...picked.flatMap((w) => w.lines),
         ]),
       ].sort((a, b) => a - b)
-      // A retry after a send that failed makes the task again from the form
-      // as it is now, in place of the one made then.
       const card = await meetingCap['task.create'](remote, {
         meetingId: meeting.id,
         lines,
@@ -181,7 +165,6 @@ function SendForm({
         cardId: card.id,
         target,
       })
-      // Main's card, not one made here: it has the task.
       put(meeting.id, sent.card)
       const to =
         target.kind === 'holi' ? (holis.find((h) => h.id === target.id)?.name ?? target.id) : agent
@@ -275,7 +258,6 @@ function SendForm({
   )
 }
 
-/** The panel, open while a topic of `meeting` is being sent. */
 export function SendPanel({
   meeting,
   holis,
@@ -291,10 +273,8 @@ export function SendPanel({
     open?.suggestionId === undefined
       ? undefined
       : found?.suggestions.find((s) => s.id === open.suggestionId)
-  // A joined topic goes whole: every group's lines and words.
   const topic =
     found === undefined || open?.suggestionId !== undefined ? found : asOne(meeting.topics, found)
-  // A suggestion goes with its own group's lines, one stretch.
   const stretches =
     topic === found ? 1 : meeting.topics.filter((t) => (t.joinedTo ?? t.id) === topic?.id).length
   const title = suggestion?.title ?? (topic === undefined ? '' : topicName(topic))
@@ -354,8 +334,6 @@ export function SendPanel({
       {topic !== undefined && (
         <SheetContent
           side="right"
-          // The stock sheet's own width rule is `data-[side=right]:sm:max-w-sm`;
-          // only the same variant outranks it.
           className={cn(
             'data-[side=right]:sm:max-w-xl',
             !displayed && 'invisible pointer-events-none',
@@ -365,12 +343,11 @@ export function SendPanel({
           onCloseAutoFocus={(event) => {
             if (!displayed) event.preventDefault()
           }}
-          // Beside the meeting, not over it.
           onInteractOutside={(e) => e.preventDefault()}
         >
           <SheetHeader>
             <SheetTitle>
-              {/* Clear of the close button in the corner. */}
+              {}
               <span className="block truncate pe-8">Send: {title}</span>
             </SheetTitle>
             <SheetDescription>

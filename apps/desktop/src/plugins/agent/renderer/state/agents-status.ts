@@ -1,9 +1,3 @@
-/**
- * What the mode toggle reports from either mode (docs/features/sidebar.md):
- * everything waiting on the person, and everything working. Live sessions,
- * and what other plugins add through their slots (a Holi's report that asked
- * for the person).
- */
 import { atom } from 'jotai'
 import { activeVaultSettingsAtom, agentsSlotsAtom, type AgentsStatus } from '@/plugin-api'
 import { inboxAtom } from './inbox'
@@ -25,9 +19,6 @@ export const agentsStatusAtom = atom((get): AgentsStatus => {
   return { needsYou, working }
 })
 
-/** What the Inbox holds: the sessions waiting on the person, the inbox's
- *  unread entries (less a waiting session's own "needs you", counted once),
- *  and what the slots count as needing them. */
 export const inboxCountAtom = atom((get): number => {
   if (!get(activeVaultSettingsAtom)?.agentInbox) return 0
   const waiting = new Set(

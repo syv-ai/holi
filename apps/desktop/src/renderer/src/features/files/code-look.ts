@@ -1,19 +1,3 @@
-/**
- * The code editor dressed as ReUI's code block, so a file reads the same
- * whether it is being read or typed in.
- *
- * **Colours from the block's own highlighter.** `highlightCode` (Shiki, the
- * GitHub light and dark themes, the grammars the block knows, Vue and
- * Svelte among them) tokenizes the document a moment after typing pauses,
- * and each token becomes a mark carrying the block's two colour variables,
- * `--cb-c` and `--cb-cd`; the theme picks one by Holi's light or dark. While
- * a pass is out, the last colours map through the edits, so typing never
- * flashes to plain. A file past `HIGHLIGHT_LIMIT` stays plain, as in the
- * block.
- *
- * **The block's measures.** 13px mono on 24px lines, the numbers muted in
- * a gutter as wide as the block's, on the page's own ground.
- */
 import { StateEffect, StateField, type Extension } from '@codemirror/state'
 import {
   Decoration,
@@ -27,9 +11,7 @@ import { highlightCode } from '@/components/ui/code-block/code-block-highlight'
 
 import { codeLanguage } from '@/editor/languages'
 
-/** Past this, the editor stays plain rather than tokenizing a lockfile. */
 const HIGHLIGHT_LIMIT = 300_000
-/** How long typing must pause before the colours are worked out again. */
 const PASS_DELAY_MS = 120
 
 const setColours = StateEffect.define<DecorationSet>()
@@ -91,7 +73,6 @@ function shikiPlugin(language: string) {
           language,
           instanceKey: 'file-editor',
         }).catch(() => null)
-        // A newer pass, or an edit since this one began, wins.
         if (lines === null || pass !== this.pass) return
         if (this.view.state.doc !== doc) return
 
@@ -144,14 +125,12 @@ const LOOK = EditorView.theme({
     color: 'var(--foreground)',
   },
   '.cm-activeLine': { backgroundColor: 'transparent' },
-  // Over the plain stack's own token colours, whichever span is outermost.
   '.cm-shiki, .cm-shiki span': { color: 'var(--cb-c, inherit)' },
   ":root[data-theme='dark'] & .cm-shiki, :root[data-theme='dark'] & .cm-shiki span": {
     color: 'var(--cb-cd, inherit)',
   },
 })
 
-/** The block's colours and measures for the file at `path`. */
 export function codeLook(path: string): Extension[] {
   const language = codeLanguage(path)
   return [LOOK, ...(language ? [colours, shikiPlugin(language)] : [])]

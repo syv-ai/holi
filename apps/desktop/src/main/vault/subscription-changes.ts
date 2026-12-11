@@ -80,16 +80,10 @@ export async function subscriptionChanges(args: {
         isNonContentPath(path)
       )
         continue
-      // exactPath rejects an existing symlink/case alias, while still allowing
-      // deleted historical paths through the closest existing ancestor.
       if ((await exactPath(args.root, path)) !== null) safeChanges.push(change)
-    } catch {
-      // Invalid historical names are not emitted.
-    }
+    } catch {}
   }
 
-  // The last async observation is the saved scope. Everything after it is
-  // synchronous, including provenance reads and the repository publication guard.
   const finalScope = await args.currentScope().catch(() => null)
   const publishableChanges = safeChanges.filter(
     ({ path }) => exactPathSync(args.root, path) !== null,

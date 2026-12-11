@@ -1,8 +1,3 @@
-/**
- * The Agents mode's shared seams (docs/features/sidebar.md): what is selected
- * in it, and what plugins other than its provider add to it. Core holds both
- * so the provider and the plugins adding to it never import each other.
- */
 import { atom } from 'jotai'
 import { toast } from 'sonner'
 import type {
@@ -18,8 +13,6 @@ import { captureDocumentSessionAtom } from './shell-tabs'
 import { navigationEpochAtom } from './navigation'
 import type { AskResult } from './plugin-types'
 
-/** What the Agents mode shows: a row of `owner`'s (a plugin id), by its own
- *  id. Null shows the provider's default. */
 export interface AgentsSelection {
   owner: string
   id: string
@@ -27,8 +20,6 @@ export interface AgentsSelection {
 
 export const agentsSelectionAtom = atom<AgentsSelection | null>(null)
 
-/** The running plugins' additions, each with its plugin's id, by `order`
- *  (then list order). */
 export const documentSessionAvailableAtom = atom((get) =>
   get(runningPluginsAtom).some(
     (plugin) => plugin.documentSession !== undefined && get(plugin.documentSession.available),
@@ -173,14 +164,10 @@ export const agentsSlotsAtom = atom((get): readonly (AgentsSlot & { plugin: stri
     .map(({ slot }) => slot),
 )
 
-/** Whether a running slot can start a conversation (`AgentsSlot.start`). */
 export const canStartConversationAtom = atom((get) =>
   get(agentsSlotsAtom).some((slot) => slot.start !== undefined),
 )
 
-/** Start a conversation with `text` as its first message, through the first
- *  slot that can; its selection opens the tab. Given as a `ConversationStart`,
- *  it can carry context (an app) and open beside what is in front. */
 export const startConversationAtom = atom(
   null,
   (
@@ -195,15 +182,10 @@ export const startConversationAtom = atom(
   },
 )
 
-/** The file tree's, a document's and a tab's menu item for
- *  `startSessionWithFilesAtom`, for `count` files. */
 export function startSessionLabel(count: number): string {
   return count > 1 ? 'Start session with these files' : 'Start session with this context'
 }
 
-/** A new session, in a tab that comes forward, that starts with `files` as
- *  its context and asks the person what to do with them: no further click.
- *  A failure says so in a toast. */
 export const startSessionWithFilesAtom = atom(
   null,
   async (get, set, files: readonly ContextFile[]): Promise<void> => {
@@ -211,8 +193,6 @@ export const startSessionWithFilesAtom = atom(
     const remote = get(activeRemoteAtom)
     try {
       await withSavedBuffers(async () => {
-        // A vault switch can happen while flushing. Never route the captured
-        // file paths through the newly active vault's agent.
         if (get(activeRemoteAtom) !== remote) return
         try {
           const res = await set(startConversationAtom, {
@@ -232,8 +212,6 @@ export const startSessionWithFilesAtom = atom(
   },
 )
 
-/** Start a session through the Agents mode's `newSession`. False when the
- *  mode has none, for the caller to open the mode's home instead. */
 export const newAgentSessionAtom = atom(null, (get, set, beside?: boolean): boolean => {
   const start = get(runningPluginsAtom).find((p) => p.agentsMode !== undefined)?.agentsMode
     ?.newSession
@@ -242,8 +220,6 @@ export const newAgentSessionAtom = atom(null, (get, set, beside?: boolean): bool
   return true
 })
 
-/** Show the Agents mode's sessions overview (`overview`, ⌘J). False when the
- *  mode has none. */
 export const showAgentsOverviewAtom = atom(null, (get, set): boolean => {
   const show = get(runningPluginsAtom).find((p) => p.agentsMode !== undefined)?.agentsMode?.overview
   if (show === undefined) return false

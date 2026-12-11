@@ -75,14 +75,11 @@ describe('renameNote', () => {
   })
 
   it("takes the note's comment threads along, merging with any left at the destination", async () => {
-    // At the move, not at the commit: a rename then an edit before the commit
-    // no longer reads as a rename to git, and the threads would stay behind.
     const thread = (id: string) =>
       `{"threads":{"${id}":{"anchor":{"quote":"x","prefix":"","suffix":"","line":1},"comments":{}}}}\n`
     const root = await vault({
       'old.md': 'the body',
       '.holi/comments/old.md.json': thread('mine'),
-      // The threads of a note deleted at `new.md` earlier, kept.
       '.holi/comments/new.md.json': thread('kept'),
     })
     await renameNote(root, 'old.md', 'new.md')

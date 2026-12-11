@@ -68,17 +68,11 @@ const DEFAULT_INTERACTIONS: EventCalendarInteractions = {
 
 const EMPTY_SELECTION: EventCalendarSelection = { eventKeys: [], slot: null }
 
-// resolveSettings runs on every render, so a freshly allocated default would
-// bust the view memos keyed on it (the month grid rebuilds its 42 zoned day
-// starts whenever weekendDays changes identity). Shared, never mutated.
 const DEFAULT_WEEKEND_DAYS: number[] = [0, 6]
 const EMPTY_RESOURCES: EventCalendarResource[] = []
 const DEFAULT_EVENT_PRIORITY = (event: CalendarEvent<never>) =>
   event.priority ?? 0
 
-// Priority-aware default order, cached on the resolver identity: eventOrder is
-// part of the index cache key, so a fresh closure per render would rebuild the
-// whole index on every render.
 const priorityOrderCache = new WeakMap<object, unknown>()
 type EventOrder<TData> = (
   a: EventCalendarOccurrence<TData>,
@@ -89,8 +83,6 @@ function priorityEventOrder<TData>(
 ): EventOrder<TData> {
   const cached = priorityOrderCache.get(getEventPriority)
   if (cached) return cached as EventOrder<TData>
-  // higher priority packs and orders first; ties fall through to the
-  // start/duration/key default
   const order: EventOrder<TData> = (a, b) =>
     getEventPriority(b.event) - getEventPriority(a.event) ||
     defaultEventOrder(a, b)
@@ -111,13 +103,6 @@ interface EventCalendarCallbacks<TData = unknown> {
     update: EventCalendarProposedUpdate<TData>
   ) => EventCalendarUpdateResult
   canDropEvent?: (update: EventCalendarProposedUpdate<TData>) => boolean
-  /**
-   * A move/resize was attempted on an event that cannot be dragged (readOnly,
-   * per-event draggable/resizable false, or the interaction is off). Fires once
-   * per gesture when the pointer crosses the activation threshold; the calendar
-   * shows a not-allowed cursor for the duration but never picks the message -
-   * broadcast it here so the consumer can surface a custom one.
-   */
   onDragBlocked?: (
     occurrence: EventCalendarOccurrence<TData>,
     info: {
@@ -173,7 +158,6 @@ interface UseEventCalendarStateOptions<
   fixedWeeks?: boolean
   showOutsideDays?: boolean
   i18n?: EventCalendarI18nOverrides
-  /** Bookable resources for the resource view. */
   resources?: EventCalendarResource[]
   getEventPriority?: (event: CalendarEvent<TData>) => number
   eventOrder?: (
@@ -185,12 +169,7 @@ interface UseEventCalendarStateOptions<
     range: EventCalendarDateRange,
     ctx: { timeZone: string }
   ) => Array<{ start: Date; end: Date }> | null
-  /**
-   * Weekday numbers (0 = Sunday) treated as the weekend by the "weekends"
-   * view toggle. @default [0, 6]
-   */
   weekendDays?: number[]
-  /** Pointer-gesture tuning (activation distances, touch delay, autoscroll). */
   activation?: Partial<EventCalendarActivationConfig>
 }
 
@@ -203,11 +182,6 @@ interface EventCalendarActivationConfig {
   autoScrollMaxStepPx: number
 }
 
-/**
- * Resolved configuration: every UseEventCalendarStateOptions field except the
- * controlled/uncontrolled state pairs, with defaults applied and i18n merged.
- * Read via ref semantics - callback identity changes never re-render the grid.
- */
 interface EventCalendarSettings<
   TData = unknown,
 > extends EventCalendarCallbacks<TData> {
@@ -270,13 +244,10 @@ interface EventCalendarApi<TData = unknown> {
   setViewSettings(patch: EventCalendarViewSettings): void
   getVisibleRange(): EventCalendarDateRange
   getActiveRange(): EventCalendarDateRange
-  /** TZDate in the calendar's display time zone. */
   toZoned(date: Date): Date
-  /** number = minutes from the zoned day start; no-op outside time-grid views. */
   scrollToTime(time: Date | number): void
 }
 
-/** Cross-file plumbing for sibling view/interaction modules; not public API. */
 interface EventCalendarInternals<TData = unknown> {
   getIndex(): EventCalendarIndex<TData>
   setDrag(drag: EventCalendarDragState<TData> | null): void
@@ -287,7 +258,6 @@ interface EventCalendarInternals<TData = unknown> {
     extraPatch?: Partial<CalendarEvent<TData>>
   ): boolean
   getSettingsVersion(): number
-  /** The rendered calendar root element, or null before mount. */
   getRootEl(): HTMLElement | null
   setRootEl(el: HTMLElement | null): void
 }
@@ -304,7 +274,6 @@ function resolveSettings<TData>(
   options: UseEventCalendarStateOptions<TData>
 ): EventCalendarSettings<TData> {
   const {
-    // strip state pairs; the rest flows into settings
     events: _e,
     defaultEvents: _de,
     view: _v,
@@ -330,11 +299,8 @@ function resolveSettings<TData>(
     timeZone:
       options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     locale: options.locale,
-    // locale-first default: a de/fr locale gets Monday weeks without also
-    // having to set weekStartsOn; an explicit weekStartsOn always wins
     weekStartsOn:
       options.weekStartsOn ?? options.locale?.options?.weekStartsOn ?? 0,
-    // the resource view only makes sense with resources configured
     views:
       options.views ?? (options.resources?.length ? ALL_VIEWS : BASE_VIEWS),
     dayStartHour: options.dayStartHour ?? 0,
@@ -410,12 +376,6 @@ function createEventCalendarStore<TData>(
     getOccurrences: EventCalendarSettings<TData>["getOccurrences"]
     index: EventCalendarIndex<TData>
   } | null = null
-  // Second single-entry cache, for api.getOccurrences(range) outside the
-  // visible range: that branch builds a throwaway index, so without it every
-  // call hands back brand new occurrence OBJECTS and the identity-based
-  // isEqual in useEventCalendarOccurrences can never settle - an unstable
-  // getSnapshot is a hard render loop under useSyncExternalStore, not a slow
-  // render.
   let rangeCache: {
     events: CalendarEvent<TData>[]
     rangeKey: string
@@ -426,15 +386,9 @@ function createEventCalendarStore<TData>(
     occurrences: EventCalendarOccurrence<TData>[]
   } | null = null
   let scrollHandler: ((time: Date | number) => void) | null = null
-  // The rendered calendar root element, registered by the <EventCalendar> host.
-  // The drag engine falls back to it to find day cells when a gesture starts
-  // from a portaled surface (e.g. a chip inside the "+N more" popover), whose
-  // DOM ancestors do not include the calendar.
   let rootEl: HTMLElement | null = null
   let lastEmittedRangeKey: string | null = null
 
-  // Controlled interactions merge, cached on input identity: rebuilding the
-  // merged object per snapshot would break Object.is for selector hooks.
   let interactionsCache: {
     input: Partial<EventCalendarInteractions>
     merged: EventCalendarInteractions
@@ -537,10 +491,6 @@ function createEventCalendarStore<TData>(
     if (!controlled) notify()
   }
 
-  // An occurrence key encodes the start instant (id::startISO), so committing a
-  // move re-keys the occurrence and a selection holding the old key would point
-  // at nothing. Remapped in the same commit and emitted BEFORE the events write
-  // so a controlled consumer applies the two in a consistent order.
   const remapSelectionKey = (
     id: EventCalendarEventId,
     oldKey: string,
@@ -558,10 +508,6 @@ function createEventCalendarStore<TData>(
     })
   }
 
-  // extraPatch: non-timing fields committed in the SAME write. Two sequential
-  // setField("events") calls break controlled mode - the second one re-reads
-  // the still-stale controlled array and its onEventsChange payload silently
-  // reverts the timing change the first one emitted.
   const applyProposedUpdate = (
     update: EventCalendarProposedUpdate<TData>,
     extraPatch?: Partial<CalendarEvent<TData>>
@@ -577,9 +523,6 @@ function createEventCalendarStore<TData>(
           }
         : { start: update.start, end: update.end, allDay: update.allDay }
     if (update.resourceId !== undefined) adjusted.resourceId = update.resourceId
-    // the STORED event holds the pre-commit start, which is what the live
-    // occurrence key was built from (update.event already carries the proposal
-    // when the call comes from api.updateEvent)
     const stored = getState().events.find(
       (event) => event.id === update.event.id
     )
@@ -690,8 +633,6 @@ function createEventCalendarStore<TData>(
         patch.end !== undefined ||
         patch.allDay !== undefined
       if (timingChanged && settings.onEventUpdate) {
-        // single write: the non-timing rest rides along as extraPatch so
-        // controlled mode sees one consistent onEventsChange payload
         const rest = { ...patch }
         delete rest.start
         delete rest.end
@@ -924,11 +865,6 @@ function createEventCalendarStore<TData>(
   }
 }
 
-/**
- * Headless root hook - the full calendar engine without any markup.
- * Pass the returned instance to <EventCalendar calendar={instance}> or drive
- * fully custom UI from instance.getState()/subscribe/api.
- */
 function useEventCalendarState<TData = unknown>(
   options: UseEventCalendarStateOptions<TData> = {}
 ): EventCalendarInstance<TData> {
@@ -944,7 +880,6 @@ function useEventCalendarState<TData = unknown>(
   })
   useEffect(() => {
     store.emitRangeIfChanged()
-    // mount-only: onRangeChange fires once for the initial range
   }, [])
   return store.instance
 }
@@ -952,7 +887,6 @@ function useEventCalendarState<TData = unknown>(
 const EventCalendarContext =
   createContext<EventCalendarInstance<any> | null>(null)
 
-/** The stable calendar instance; throws outside <EventCalendar>. */
 function useEventCalendar<TData = unknown>(): EventCalendarInstance<TData> {
   const instance = useContext(EventCalendarContext)
   if (!instance) {
@@ -966,7 +900,6 @@ interface UseEventCalendarSelectorOptions<TData, TSelected> {
   isEqual?: (a: TSelected, b: TSelected) => boolean
 }
 
-/** Fine-grained subscription with equality memoization (Object.is default). */
 function useEventCalendarSelector<TData = unknown, TSelected = unknown>(
   selector: (state: EventCalendarState<TData>) => TSelected,
   options?: UseEventCalendarSelectorOptions<TData, TSelected>
@@ -1000,7 +933,6 @@ function useEventCalendarSelector<TData = unknown, TSelected = unknown>(
 function useEventCalendarView(): {
   view: CalendarView
   dayCount: number
-  /** The resolved `views` option from settings. */
   availableViews: CalendarView[]
   setView: (view: CalendarView, opts?: { dayCount?: number }) => void
 } {
@@ -1016,13 +948,6 @@ function useEventCalendarView(): {
   }
 }
 
-/**
- * isToday is a wall-clock read, so no store write ever invalidates it and a
- * calendar left open overnight keeps highlighting yesterday. One timer per
- * display zone, armed for the next zoned midnight and re-armed on fire, wakes
- * every day-scoped hook exactly when the answer changes; an interval would
- * tick thousands of times a day to catch one transition.
- */
 const midnightTicker = (() => {
   const zones = new Map<
     string,
@@ -1068,11 +993,6 @@ const midnightTicker = (() => {
   }
 })()
 
-/**
- * Today's day key in `timeZone`, re-rendering the caller at the next midnight.
- * The clock is read in the snapshot, never in render: React Compiler caches a
- * render-time `new Date()`, so the wake-up re-rendered yesterday's answer.
- */
 function useTodayKey(timeZone: string): string {
   const subscribe = useCallback(
     (listener: () => void) => midnightTicker.subscribe(timeZone, listener),
@@ -1087,7 +1007,6 @@ function useTodayKey(timeZone: string): string {
 
 function useEventCalendarNavigation(): {
   date: Date
-  /** i18n.functions.formatTitle output for the current view. */
   title: string
   visibleRange: EventCalendarDateRange
   activeRange: EventCalendarDateRange
@@ -1095,7 +1014,6 @@ function useEventCalendarNavigation(): {
   prev: () => void
   today: () => void
   goTo: (date: Date) => void
-  /** True when the anchor period contains now in the display time zone. */
   isToday: boolean
 } {
   const instance = useEventCalendar()
@@ -1115,8 +1033,6 @@ function useEventCalendarNavigation(): {
     }
   )
   useEventCalendarSettingsVersion(instance)
-  // The key only wakes this hook at midnight. The range test reads the clock
-  // in a selector, which runs on every render whether compiled or not.
   useTodayKey(settings.timeZone)
   const isToday = useEventCalendarSelector((state) => {
     const now = new Date()
@@ -1165,7 +1081,6 @@ function useEventCalendarInteractions(): {
   return { interactions, setInteractions: instance.api.setInteractions }
 }
 
-/** Expanded, sorted occurrences; defaults to the visible range. */
 function useEventCalendarOccurrences<TData = unknown>(
   range?: EventCalendarDateRange
 ): EventCalendarOccurrence<TData>[] {
@@ -1174,10 +1089,6 @@ function useEventCalendarOccurrences<TData = unknown>(
     () => instance.api.getOccurrences(range),
     {
       calendar: instance,
-      // element identity, not keys: keys encode id+start only, so an end-only
-      // resize or a title/color/data edit would never invalidate a key-based
-      // memo. The index rebuilds occurrence objects precisely when events
-      // change, so identity is the correct (and cheapest) change signal.
       isEqual: (a, b) =>
         a === b || (a.length === b.length && a.every((occ, i) => occ === b[i])),
     }
@@ -1186,7 +1097,6 @@ function useEventCalendarOccurrences<TData = unknown>(
 
 const EMPTY_BUCKET: EventCalendarDayBucket = { allDay: [], timed: [] }
 
-/** Per-cell subscription: only cells whose segments changed re-render. */
 function useEventCalendarDay<TData = unknown>(
   day: Date
 ): {
@@ -1204,11 +1114,6 @@ function useEventCalendarDay<TData = unknown>(
       (EMPTY_BUCKET as EventCalendarDayBucket<TData>),
     {
       calendar: instance,
-      // Element identity, not a content key: an occurrence key encodes
-      // id+start only, so a title/color/data edit produced an identical key
-      // and this cell kept serving its STALE segments. Buckets come straight
-      // out of the memoized index, which rebuilds precisely when events
-      // change, so identity is both correct and the cheapest signal.
       isEqual: (a, b) =>
         a === b ||
         (a.allDay.length === b.allDay.length &&
@@ -1235,14 +1140,6 @@ function useEventCalendarDay<TData = unknown>(
 
 const EMPTY_BARS: EventCalendarSegment[] = []
 
-/**
- * Per-week-row subscription for the month view: the laned multi-day/all-day
- * bar segments (one per occurrence per row, colStart/colSpan/lane set) that
- * render as continuous cross-day bars. `laneCount` is the row's bar height.
- * Matched by CONTAINMENT - any day inside the row resolves it - so a
- * weekends-hidden month (first visible day Monday) still finds its row;
- * `rowStart` returns the row's TRUE start for colStart/colSpan day math.
- */
 function useEventCalendarWeek<TData = unknown>(
   day: Date
 ): {
@@ -1262,8 +1159,6 @@ function useEventCalendarWeek<TData = unknown>(
       const index = instance.internals.getIndex()
       const match = index.weekRows.find((r) => {
         const startMs = zonedStartOfDay(r.rowStart, timeZone).getTime()
-        // calendar-aware row end: a fixed 168h window would let the first
-        // day AFTER a spring-forward week (167h long) match the wrong row
         const endMs = zonedStartOfDay(
           addDays(toZoned(r.rowStart, timeZone), 7),
           timeZone
@@ -1277,9 +1172,6 @@ function useEventCalendarWeek<TData = unknown>(
     },
     {
       calendar: instance,
-      // Same reasoning as the day bucket above: `bars` is the array held by
-      // the memoized index, so element identity catches content edits that a
-      // key built from id+start could never see.
       isEqual: (a, b) =>
         (a.rowStart?.getTime() ?? 0) === (b.rowStart?.getTime() ?? 0) &&
         (a.bars === b.bars ||
@@ -1291,12 +1183,6 @@ function useEventCalendarWeek<TData = unknown>(
   return { bars: row.bars, laneCount, rowStart: row.rowStart }
 }
 
-/**
- * User view settings (weekends, week numbers, now line, off days, schedule
- * hint) + the effective values after falling back to the root view-config
- * props. Drives the nav submenu; fully controllable from outside via
- * `viewSettings`/`onViewSettingsChange` or api.setViewSettings.
- */
 function useEventCalendarViewSettings(): {
   viewSettings: EventCalendarViewSettings
   setViewSettings: (patch: EventCalendarViewSettings) => void
@@ -1319,7 +1205,6 @@ function useEventCalendarViewSettings(): {
   }
 }
 
-/** Subscribes to settings changes only (version counter, not state). */
 function useEventCalendarSettingsVersion<TData>(
   instance: EventCalendarInstance<TData>
 ): number {
@@ -1330,7 +1215,6 @@ function useEventCalendarSettingsVersion<TData>(
   )
 }
 
-/** Resolved settings incl. merged i18n; re-renders only when settings change. */
 function useEventCalendarSettings<
   TData = unknown,
 >(): EventCalendarSettings<TData> {
@@ -1343,11 +1227,6 @@ const EventCalendarViewContext = createContext<{ view: CalendarView } | null>(
   null
 )
 
-/**
- * Per-element class hooks, cn()-merged AFTER the built-in classes (so tailwind
- * variants and ! overrides win). Metric CSS variables can ride on any parent
- * key, e.g. classNames.timeGrid: "[--ec-gutter-width:4.5rem]".
- */
 interface EventCalendarClassNames {
   nav?: string
   toolbar?: string
@@ -1360,15 +1239,10 @@ interface EventCalendarClassNames {
   allDaySection?: string
   agendaView?: string
   event?: string
-  /** The styled hover tooltip popup (viewConfig.eventTooltip). */
   eventTooltip?: string
   moreIndicator?: string
-  /** The "+N more" popover panel. Control the on-demand scroll cap through
-   *  the CSS variable, e.g. "[--ec-more-max-height:20rem]". */
   morePopover?: string
-  /** "+N more" popover day header row. */
   morePopoverHeader?: string
-  // nav family (reachable without recomposing the default nav)
   navButton?: string
   title?: string
   navTooltip?: string
@@ -1376,7 +1250,6 @@ interface EventCalendarClassNames {
   viewSwitcherLabel?: string
   viewShortcut?: string
   datePickerContent?: string
-  // month view
   monthHeader?: string
   monthDayHeader?: string
   monthBody?: string
@@ -1388,14 +1261,12 @@ interface EventCalendarClassNames {
   monthCellFooter?: string
   monthDayNumber?: string
   dayAddButton?: string
-  // time grid / resource
   timeGridHeader?: string
   timeGutterLabel?: string
   allDayLabel?: string
   allDayCell?: string
   timedChip?: string
   resourceHeader?: string
-  // interaction surfaces (shared by every view)
   dragGhost?: string
   dragCarry?: string
   dragCarryInvalid?: string
@@ -1404,7 +1275,6 @@ interface EventCalendarClassNames {
   slotDraft?: string
   resizeHandle?: string
   resizeGrip?: string
-  // agenda
   noEvents?: string
   agendaDay?: string
   agendaDayHeader?: string
@@ -1427,77 +1297,27 @@ interface EventCalendarRenderEventProps<TData = unknown> {
   isSelected: boolean
 }
 
-/**
- * View-layer configuration: display props and render overrides. These live on
- * <EventCalendar> (and per-view components), never in the headless options.
- */
 interface EventCalendarViewConfig<TData = unknown> {
   scrollToHour: number
   nowIndicator: boolean
-  /**
-   * Grid interval in minutes for the time-based views (day, week, N-days,
-   * time grid): gutter slots and gridlines follow it. Also accepted as a
-   * prop on each view component.
-   */
   interval: number
   maxEventsPerCell: number | "auto"
   showWeekNumbers: boolean
   enableShortcuts: boolean
   shortcutsScope: "focus-within" | "global"
-  /**
-   * "contained" (default): the calendar fills its container and views scroll
-   * internally. "page": content flows with the document, the page scrolls,
-   * and day headers stick below `--ec-sticky-offset` (default 0px).
-   */
   scrollMode: "contained" | "page"
-  /** Stick the default nav to the top while the page scrolls. */
   stickyNav: boolean
-  /**
-   * Custom per-day indication (light background classes work in both themes,
-   * e.g. "bg-amber-500/10"). Applied to month cells, time-grid day columns,
-   * and all-day cells; content stays readable on top of it.
-   */
   dayClassName?: (day: Date) => string | undefined
-  /**
-   * Extra classes for the CURRENT day, appended after the built-in highlight
-   * (primary-tinted background + accent top border) on month cells, time-grid
-   * day columns, and day headers.
-   */
   todayClassName?: string
-  /**
-   * Show a hover "+" add affordance on month cells next to the day number.
-   * It fires the same onSlotClick as clicking the day. Calendar-level config
-   * (consistent affordance, wired to the create flow); use renderMonthCell
-   * when a fully custom cell is needed instead.
-   */
   showDayAddButton: boolean
-  /**
-   * Scroll implementation for every internally scrolling surface (time grid,
-   * agenda, time-grid resources, month "+N more" popover):
-   * "custom" (default, shadcn ScrollArea) or "native" (browser scrollbars
-   * via overflow auto).
-   */
   scrollbars: "custom" | "native"
-  /** Nav button variant; all nav buttons follow it. Default "ghost". */
   navButtonVariant: "ghost" | "outline" | "secondary" | "default"
-  /** Nav button size; icon buttons use the icon twin. Default "sm". */
   navButtonSize: "sm" | "default"
-  /**
-   * Off-day (non-working day) marking. true = weekends with a muted
-   * background; a config object customizes weekdays, explicit dates, a
-   * predicate, and the marker class. Marked cells carry data-off.
-   */
   offDays?: boolean | EventCalendarOffDaysConfig
   classNames?: EventCalendarClassNames
   components?: Partial<Record<CalendarView, ComponentType>>
   renderEvent?: (props: EventCalendarRenderEventProps<TData>) => ReactNode
   renderAgendaEvent?: (props: EventCalendarRenderEventProps<TData>) => ReactNode
-  /**
-   * Content for the styled hover tooltip (viewConfig.eventTooltip). Return a
-   * falsy value (null / undefined, or the `false` a `cond && <node>` yields)
-   * to fall back to the default label (title + time); `label` itself is
-   * undefined when a consumer i18n.formatEventLabel opts out.
-   */
   renderEventTooltip?: (props: {
     occurrence: EventCalendarOccurrence<TData>
     segment: EventCalendarSegment<TData>
@@ -1515,11 +1335,6 @@ interface EventCalendarViewConfig<TData = unknown> {
     overflowCount: number
     defaultContent: ReactNode
   }) => ReactNode
-  /**
-   * Time-grid business-logic layer, rendered pointer-events-none BEHIND event
-   * segments in each day column. Position overlays with
-   * top/height: calc(var(--ec-hour-height) * minutes / 60).
-   */
   renderDayColumnBackground?: (props: {
     day: Date
     boundsStartMin: number
@@ -1545,32 +1360,19 @@ interface EventCalendarViewConfig<TData = unknown> {
     count: number
     segments: EventCalendarSegment<TData>[]
   }) => ReactNode
-  /**
-   * Replaces the ENTIRE body of the built-in "+N more" popover (header +
-   * chip list) while keeping its trigger and positioning; `close` dismisses
-   * it. For a fully custom surface, return false from onMoreClick instead
-   * and open your own UI.
-   */
   renderMoreContent?: (props: {
     day: Date
     segments: EventCalendarSegment<TData>[]
     close: (options?: { restoreFocus?: boolean }) => void
   }) => ReactNode
-  /**
-   * Agenda-only expandable details. When it returns a node for an occurrence,
-   * the agenda row gains an expand/collapse toggle revealing the details
-   * below the chip (the calendar itself never knows the consumer's fields).
-   */
   renderAgendaEventDetails?: (
     occurrence: EventCalendarOccurrence<TData>
   ) => ReactNode
   renderNowIndicator?: (props: { time: Date }) => ReactNode
   renderNoEvents?: () => ReactNode
-  /** Resource column header cell content; default is resource.title. */
   renderResourceHeader?: (props: {
     resource: EventCalendarResource
   }) => ReactNode
-  /** Agenda date gutter (day badge + weekday + collapse toggle). */
   renderAgendaDayHeader?: (props: {
     day: Date
     collapsed: boolean
@@ -1578,7 +1380,6 @@ interface EventCalendarViewConfig<TData = unknown> {
     toggle: () => void
     defaultContent: ReactNode
   }) => ReactNode
-  /** Collapsed agenda day summary row content. */
   renderAgendaDaySummary?: (props: {
     day: Date
     occurrences: EventCalendarOccurrence<TData>[]
@@ -1586,15 +1387,7 @@ interface EventCalendarViewConfig<TData = unknown> {
     expand: () => void
     defaultContent: ReactNode
   }) => ReactNode
-  /**
-   * N-day presets offered by the view switcher when the "days" view is
-   * enabled. @default [5]
-   */
   dayCountPresets: number[]
-  /**
-   * Nav tooltips: false disables them all; an object tunes placement and
-   * timings. @default { side: "bottom", delay: 600, closeDelay: 0, timeout: 300 }
-   */
   navTooltips?:
     | false
     | {
@@ -1603,28 +1396,15 @@ interface EventCalendarViewConfig<TData = unknown> {
         closeDelay?: number
         timeout?: number
       }
-  /**
-   * Styled tooltip on event hover / keyboard focus. `false` (default) keeps
-   * only the native title attribute; `true` shows the standard Tooltip with
-   * the event label; an object also tunes the side and open delay. Content is
-   * overridable with renderEventTooltip. @default false
-   */
   eventTooltip?:
     | boolean
     | {
         side?: "top" | "bottom" | "left" | "right"
         delay?: number
       }
-  /**
-   * Timed events shorter than this render the compact single-row chip layout.
-   * @default 45
-   */
   compactEventMinutes: number
-  /** "+N more" popover alignment against its trigger. @default "start" */
   morePopoverAlign: "start" | "center" | "end"
-  /** Now-indicator refresh cadence in milliseconds. @default 30000 */
   nowIndicatorInterval: number
-  /** Max color dots in a collapsed agenda day summary. @default 6 */
   agendaSummaryMaxDots: number
 }
 
@@ -1660,7 +1440,6 @@ const EventCalendarViewConfigContext = createContext<
   EventCalendarViewConfig<any>
 >(DEFAULT_VIEW_CONFIG)
 
-/** Root-level display props + render overrides, for view components. */
 function useEventCalendarViewConfig<
   TData = unknown,
 >(): EventCalendarViewConfig<TData> {
@@ -1712,7 +1491,6 @@ const VIEW_CONFIG_KEYS: Array<keyof EventCalendarViewConfig> = [
   "agendaSummaryMaxDots",
 ]
 
-/** The rendering view of the nearest view component ("month", "week", ...). */
 function useEventCalendarViewContext(): { view: CalendarView } {
   const ctx = useContext(EventCalendarViewContext)
   if (!ctx) {
@@ -1728,12 +1506,9 @@ interface EventCalendarProps<TData = unknown>
     UseEventCalendarStateOptions<TData>,
     Partial<EventCalendarViewConfig<TData>>,
     Omit<HTMLAttributes<HTMLDivElement>, "children" | "defaultValue"> {
-  /** Adopt a hoisted useEventCalendarState instance; option props are then ignored. */
   calendar?: EventCalendarInstance<TData>
-  /** Imperative escape hatch usable from outside the tree. */
   apiRef?: RefObject<EventCalendarApi<TData> | null>
   asChild?: boolean
-  /** Close calendar-owned overlays while this retained calendar is parked. */
   visible?: boolean
   children?: ReactNode
 }
@@ -1812,10 +1587,6 @@ function splitOptions<TData>(props: Record<string, unknown>): {
   }
 }
 
-/**
- * Root provider + container. Composition contract:
- * <EventCalendar><EventCalendarNav/><EventCalendarToolbar/><EventCalendarContent/></EventCalendar>
- */
 function EventCalendar<TData = unknown>({
   calendar,
   apiRef,
@@ -1843,8 +1614,6 @@ function EventCalendar<TData = unknown>({
     if (apiRef) apiRef.current = instance.api
   }, [apiRef, instance])
 
-  // Register the root element so the drag engine can find day cells even when a
-  // gesture starts from a portaled surface (the "+N more" popover).
   const registerRoot = useCallback(
     (el: HTMLElement | null) => instance.internals.setRootEl(el),
     [instance]
@@ -1859,25 +1628,14 @@ function EventCalendar<TData = unknown>({
           <Comp
             data-slot="event-calendar"
             ref={registerRoot}
-            // text-xs is the calendar-wide default type size; because it sits
-            // before `className`, a consumer can override the whole scale with
-            // e.g. <EventCalendar className="text-sm"> and every inheriting
-            // element follows. Inner elements omit their own text-size so they
-            // cascade from here (the few portaled surfaces - "+N more" popover,
-            // drag carry clone - pin the size explicitly since DOM inheritance
-            // does not cross a portal).
-            // --ec-grid-line is the slot and day gridlines: the theme's
-            // --divider (the seam between panes, which a vault may retint) at
-            // the reduced strength Holi gives its other dimmed edges, so the
-            // grid recedes behind the events. Event chips keep --border.
             className={cn(
               "flex min-h-0 min-w-0 flex-col text-xs [--ec-grid-line:color-mix(in_oklab,var(--color-divider)_60%,transparent)]",
               className
             )}
             {...rest}
           >
-            {/* Slottable keeps the announcer sibling legal when asChild slots
-                the consumer element (Slot.Root allows one non-Slottable child). */}
+            {
+}
             <Slot.Slottable>{children}</Slot.Slottable>
             <div
               data-slot="event-calendar-announcer"

@@ -12,7 +12,6 @@ describe('fenceLanguageId', () => {
   })
 
   it('drops everything after the first word', () => {
-    // The shapes real documents use: a title, a line-highlight range, knitr.
     expect(fenceLanguageId('js title="app.js"')).toBe('js')
     expect(fenceLanguageId('python {1,3}')).toBe('python')
     expect(fenceLanguageId('{r setup}')).toBe('r')

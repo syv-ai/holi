@@ -41,15 +41,10 @@ import { ShortcutKeys } from '@/composites/shortcut-keys'
 import { keepEditorFocus } from './rich-text-toolbar'
 import { PlusIcon, GripVerticalIcon } from 'lucide-react'
 
-// Room between the gutter and the text, and how far below the last row a
-// pointer still counts as on it (the widest gap between blocks is 40px).
 const GUTTER_GAP = 4
 const ROW_REACH = 48
-// Tailwind's sm: below it the gutter is not laid out.
 const SM_QUERY = '(min-width: 40rem)'
 
-/** The block on the row under clientY, probed just inside the text's edge so
- * a pointer over the gutter still finds its row. */
 function blockTargetAtY(view: EditorView, clientY: number) {
   const box = view.dom.getBoundingClientRect()
   if (clientY < box.top || clientY > box.bottom) return null
@@ -61,12 +56,10 @@ function blockTargetAtY(view: EditorView, clientY: number) {
   const block = target ? view.nodeDOM(target.pos) : null
   if (!target || !(block instanceof HTMLElement)) return null
 
-  // Below the last row the probe still lands on it, however far down.
   const bottom = block.getBoundingClientRect().bottom
   return clientY - bottom > ROW_REACH ? null : target
 }
 
-/** Viewport y of the middle of the block's first line. */
 function firstLineCenter(view: EditorView, target: BlockTarget, block: HTMLElement) {
   let line: HTMLElement = block
 
@@ -88,7 +81,6 @@ function firstLineCenter(view: EditorView, target: BlockTarget, block: HTMLEleme
   const style = getComputedStyle(line)
   const lineHeight = parseFloat(style.lineHeight)
 
-  // Table rows, rules and unset line heights center on the box instead.
   if (line.tagName === 'TR' || !(rect.height >= lineHeight)) {
     return rect.top + rect.height / 2
   }
@@ -96,7 +88,6 @@ function firstLineCenter(view: EditorView, target: BlockTarget, block: HTMLEleme
   return rect.top + inset + lineHeight / 2
 }
 
-/** Where the gutter sits in the scroller: left of the row, on its first line. */
 function gutterPoint(
   view: EditorView,
   target: BlockTarget,
@@ -105,7 +96,6 @@ function gutterPoint(
 ) {
   const block = view.nodeDOM(target.pos)
   if (!(block instanceof HTMLElement)) return null
-  // A list item lines up with its own list, so the gutter clears the marker.
   const edge = isListItem(target.node) ? block.parentElement : view.dom
   const left = (edge ?? block).getBoundingClientRect().left
   const box = scroller.getBoundingClientRect()
@@ -118,8 +108,6 @@ function gutterPoint(
   }
 }
 
-/** dragstart on the grip: it sits outside the editor, so ProseMirror's own
- * dragstart never runs and everything it would set is set here. */
 function startBlockDrag(
   view: EditorView,
   target: BlockTarget,
@@ -142,10 +130,8 @@ function startBlockDrag(
     data.setDragImage(block, 0, y)
   }
 
-  // Through a variable: the public type omits node, which the drop reads.
   const dragging = { slice, move: true, node: selection }
   view.dragging = dragging
-  // After the browser snapshots the drag image, so the ghost is not faded.
   window.setTimeout(() => {
     if (!current() || view.isDestroyed || view.dragging !== dragging) return
     const mark = { pos: dragging.node.from, kind: 'drag' } satisfies ActiveBlock
@@ -154,8 +140,6 @@ function startBlockDrag(
   return dragging
 }
 
-/** dragend fires on the grip, never on the editor, so a drop outside the
- * page or Escape would leave the drag state behind without this. */
 function endBlockDrag(view: EditorView, dragging: object | undefined) {
   if (view.isDestroyed) return
   if (dragging && view.dragging === dragging) view.dragging = null
@@ -164,8 +148,6 @@ function endBlockDrag(view: EditorView, dragging: object | undefined) {
   }
 }
 
-// Keeps a press on the grip from opening the menu, so it can start a drag;
-// the menu opens on click instead, which never follows a drag.
 function holdPress(event: SyntheticEvent) {
   event.stopPropagation()
 }
@@ -173,13 +155,8 @@ function holdPress(event: SyntheticEvent) {
 interface RichTextBlockGutterProps {
   editor: Editor
   editable: boolean
-  /** The relative box the gutter is positioned in; it may scroll itself or move
-   *  with a page that its host scrolls. */
   scrollerRef: RefObject<HTMLDivElement | null>
-  /** Tables confirm before they go. */
   onDeleteTable: () => void
-  /** The Holi link to the heading the caret is in, for a heading's menu;
-   *  null for a file a teammate could not open. */
   headingLink?: (() => string | null) | null
 }
 
@@ -216,7 +193,6 @@ export function RichTextBlockGutter({
     const tr = view.state.tr.setMeta(ACTIVE_BLOCK_KEY, mark)
     view.dispatch(selection ? tr.setSelection(selection) : tr)
 
-    // Read after the caret moved in, so each option is checked on this block.
     setTipOpen(false)
     setMenu(readBlockMenu(editor, target))
     setMenuOpen(true)
@@ -236,7 +212,6 @@ export function RichTextBlockGutter({
     followRef.current?.()
   }
 
-  // The editor subscription below opens the menu through the latest handler.
   useEffect(() => {
     openMenuRef.current = openMenu
   })
@@ -257,7 +232,6 @@ export function RichTextBlockGutter({
       setShown(next)
     }
 
-    // Moves the gutter beside the target; force re-measures the same one.
     function place(target: BlockTarget | null, force: boolean) {
       if (!scroller || !gutter) return
       if (!activity.focused || !target || !view.editable) {
@@ -275,7 +249,6 @@ export function RichTextBlockGutter({
       show(true)
     }
 
-    // Held still while the menu is open or a drag runs.
     function follow(force = true) {
       if (menuRef.current || dragRef.current) return
       if (fine.matches) {
@@ -301,14 +274,12 @@ export function RichTextBlockGutter({
       follow()
     }
 
-    // Typing hides the gutter until the pointer moves again.
     function handleKeyDown(event: KeyboardEvent) {
       if (['Alt', 'Control', 'Meta', 'Shift'].includes(event.key)) return
       pointerRef.current = null
       follow()
     }
 
-    // Mod-/: the menu hangs off the grip, which is not laid out below sm.
     function openFromShortcut() {
       const target = selectionBlockTarget(view.state)
       if (!activity.focused || !wide.matches || !target) return false
@@ -317,8 +288,6 @@ export function RichTextBlockGutter({
       return true
     }
 
-    // A press beside a row lands in that row; the kit's inset handler would
-    // send the caret to the end of the page.
     function handleInsetPress(event: MouseEvent) {
       const box = view.dom.getBoundingClientRect()
       const onInset = event.target === scroller || event.target === view.dom.parentElement
@@ -361,7 +330,6 @@ export function RichTextBlockGutter({
     const observer = new ResizeObserver(refresh)
     observer.observe(scroller)
     observer.observe(view.dom)
-    // The gutter is not laid out while hidden, so its width lands on first show.
     observer.observe(gutter)
     scroller.addEventListener('pointermove', handlePointerMove)
     scroller.addEventListener('pointerleave', handlePointerLeave)
@@ -392,9 +360,7 @@ export function RichTextBlockGutter({
     const pos = targetRef.current
     if (pos === null) return
     const row = blockCommand(insertBlockRow(event.altKey ? 'before' : 'after'), pos)
-    // A chain runs every step, so a refused row would type "/" at the caret.
     if (!editor.can().command(row)) return
-    // Typing "/" opens the slash menu there, as on any empty line.
     editor.chain().focus().command(row).insertContent('/').run()
     pointerRef.current = null
     followRef.current?.()
@@ -408,7 +374,6 @@ export function RichTextBlockGutter({
       : undefined
     if (!started) return event.preventDefault()
     dragRef.current = started
-    // Next task: nothing on the drag source changes while the drag starts.
     const current = activity.capture()
     window.setTimeout(() => {
       if (!current()) return

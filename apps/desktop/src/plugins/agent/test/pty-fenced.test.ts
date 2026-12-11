@@ -160,7 +160,6 @@ it.skipIf(process.platform === 'win32')(
     native.preload.mockImplementationOnce(() => {
       throw loadError
     })
-    // A red run must not prepare real receipts, either.
     native.prepare.mockImplementationOnce(() => {
       throw new Error('unexpected launch preparation')
     })
@@ -322,15 +321,13 @@ it.each(['root exit', 'explicit Stop'] as const)(
       await vi.advanceTimersByTimeAsync(1)
       await attached
       t.copyBack.mockImplementationOnce(() => admitted.promise)
-      t.sessions.noteTurn(run.sessionId, false) // Already admitted before the drain edge.
+      t.sessions.noteTurn(run.sessionId, false)
       await vi.waitFor(() => expect(t.copyBack).toHaveBeenCalledOnce())
       t.sessions.noteTurn(run.sessionId, true)
       await vi.advanceTimersByTimeAsync(99)
       if (reason === 'root exit') pty._boundClose = true
       else stopping = t.sessions.stop(run.sessionId)
       void stopping?.catch(() => {})
-      // The natural-exit case crosses the idle deadline without a hook; the
-      // explicit-close case exercises a hook before its deadline.
       if (reason === 'root exit') await vi.advanceTimersByTimeAsync(2)
       t.sessions.noteTurn(run.sessionId, false)
       t.sessions.noteTurn(run.sessionId, true)
@@ -460,7 +457,7 @@ it.skipIf(process.platform === 'win32').each(['open', 'copying'] as const)(
       }
       expect(resume).toHaveBeenCalledOnce()
       expect(ended).not.toHaveBeenCalled()
-      exit({ exitCode: 0 }) // Late output has no caller or success authority.
+      exit({ exitCode: 0 })
       await expect(t.sessions.stop(run.sessionId)).rejects.toBe(cause)
       await expect(t.terminals.closeAll()).rejects.toBe(cause)
       expect(t.release).not.toHaveBeenCalled()
@@ -531,8 +528,6 @@ it.skipIf(process.platform === 'win32')(
       t.sessions.noteTurn(run.sessionId, false)
       t.sessions.noteTurn(run.sessionId, true)
       physical.reject(later)
-      // Let natural settlement run unattended before Stop joins it. Vitest
-      // reports any unhandled rejection from the physical or caller phase.
       await vi.advanceTimersByTimeAsync(1000)
       await expect(t.sessions.stop(run.sessionId)).rejects.toBe(first)
       await expect(t.terminals.closeAll()).rejects.toBe(first)
@@ -552,7 +547,6 @@ it.skipIf(process.platform === 'win32')(
       await t.fenced.leave().catch(() => {})
       vi.useRealTimers()
       diagnostics.mockRestore()
-      // Paired fake PTY and proof; no kernel identity was created.
       await rm(root, { recursive: true, force: true })
     }
   },
@@ -689,7 +683,6 @@ it.each(['copy', 'release'] as const)(
       expect(await readdir(t.scratchRoot)).toHaveLength(2)
       await expect(t.fenced.leave()).rejects.toMatchObject({ errors: [cause] })
     } finally {
-      // This rig has no OS child; only the test owns these directories.
       await rm(root, { recursive: true, force: true })
     }
   },
@@ -757,7 +750,6 @@ it.skipIf(process.platform === 'win32')(
       await vi.advanceTimersByTimeAsync(10_000)
       vi.clearAllTimers()
       vi.useRealTimers()
-      // Paired fake adapter and proof: no operating-system PID work.
       await rm(root, { recursive: true, force: true })
     }
   },
@@ -781,7 +773,6 @@ it
     const reaped = deferred<void>()
     void reaped.promise.catch(() => {})
     native.spawn.mockImplementationOnce((file, args, opts) => {
-      // Use the real named lease and a native detached root, not a fake PID.
       journal = args[4]
       const child = spawn(file, args, {
         cwd: opts.cwd,
@@ -821,7 +812,7 @@ it
       phase === 'held final copy'
         ? { bin: '/bin/sh', args: ['-c', 'printf only-copy > output'] }
         : { bin: '/usr/bin/touch', args: [marker] },
-      10_000, // Let this fixture reach the exit copy, not idle-triggered turn copy.
+      10_000,
     )
     t.copyBack.mockImplementationOnce((dir) => {
       copying.resolve(String(dir))
@@ -838,8 +829,6 @@ it
         await expect(access(join(record, 'caller-settled'))).rejects.toMatchObject({
           code: 'ENOENT',
         })
-        // At a virtual controller death there is no further output/copy/release
-        // progress. Independently recover against exactly that durable state.
         const next = activationOwnership(root, t.vault, new AbortController().signal)!
         expect(() => recoverFencedScratch(next, t.scratchRoot)).toThrow(
           /caller finalization is pending/,
@@ -882,7 +871,6 @@ it
             expect(() => process.kill(p, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
         }
       }
-      // Retain the fixture unless native proof and independent probes agree.
       expect(native.fds.size).toBe(0)
       expect(await readdir(leases)).toEqual([])
       await rm(root, { recursive: true, force: true })
@@ -909,7 +897,6 @@ it.skipIf(process.platform === 'win32').each(['success', 'failure'] as const)(
     })
     const cleanupError = new Error('native fd cleanup failed')
     native.spawn.mockImplementationOnce((file, args, opts) => {
-      // Exercise the real helper/receipt without launching node-pty or Electron.
       const child = spawn(file, args, {
         cwd: opts.cwd,
         env: opts.env,
@@ -920,10 +907,6 @@ it.skipIf(process.platform === 'win32').each(['success', 'failure'] as const)(
       child.once('spawn', () => spawned.resolve(child.pid!))
       child.once('exit', () => reaped.resolve())
       created.resolve()
-      // This case throws after native startup, not while fork/exec is still
-      // pending. The helper unlinks control only after opening both receipt
-      // channels and persisting ROOT. Keep cancellation's short test deadline
-      // out of that startup race (the real adapter has a longer deadline).
       const control = join(args[1]!, 'control')
       const deadline = performance.now() + 5000
       const pause = new Int32Array(new SharedArrayBuffer(4))
@@ -970,12 +953,9 @@ it.skipIf(process.platform === 'win32').each(['success', 'failure'] as const)(
       await t.terminals.closeAll().catch(() => {})
       if (pid !== undefined) {
         await reaped.promise
-        // Verify kernel absence before deleting this test's receipt namespace.
         for (const p of [pid, -pid])
           expect(() => process.kill(p, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }))
       }
-      // Removal by the lease means all of its tracked processes (including
-      // any reaper/anchor it acquired) have kernel absence proof.
       expect(await readdir(leases)).toEqual([])
       await rm(root, { recursive: true, force: true })
       await rm(helper.directory, { recursive: true, force: true })

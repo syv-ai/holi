@@ -15,7 +15,6 @@ import {
 
 const registry = createCapabilityRegistry()
 registry.register(['store'], storeCapabilities())
-// `apps.init`, which the check hook names as the next step.
 registry.register(
   ['apps'],
   appsCapabilities({
@@ -39,7 +38,6 @@ registry.register(
     releaseFrameLease: () => true,
   }),
 )
-// `docs.read`, for the refusal of records read as files.
 registry.register(
   VAULT_NAMESPACES,
   vaultCapabilities({
@@ -77,7 +75,6 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
 })
 
-/** One call as the frame of `Work/Tracker.app` makes it, or as the agent does. */
 function call(method: string, params: Record<string, unknown>, door: Door = 'app') {
   const ctx: CapabilityContext = {
     remote: 'syv-ai/vault',
@@ -241,7 +238,6 @@ describe('the app store', () => {
     ])
   })
 
-  // The hook hands `holi store check` the path as the OS spells it.
   it.runIf(process.platform === 'win32')(
     'checks a file named with Windows separators and any drive-letter case',
     async () => {
@@ -255,7 +251,6 @@ describe('the app store', () => {
     },
   )
 
-  // The check hook tells the agent to run `holi apps init <bundle>` with the bundle as the OS spells it.
   it.runIf(process.platform === 'win32')('inits an app named with backslashes', async () => {
     const result = await call('apps.init', { path: String.raw`Work\New.app` }, 'cli')
     expect(result).toMatchObject({ created: expect.arrayContaining(['Work/New.app/app.yaml']) })
@@ -270,8 +265,6 @@ describe('the app store', () => {
     },
   )
 
-  // `apps.open` and `apps.init` read the bundle through `bundleArg`; the
-  // platform is injected, so both branches run on any OS.
   it('reads a bundle written with backslashes or a drive path as its vault path on Windows', () => {
     const root = String.raw`C:\vault`
     expect(bundleArg(root, String.raw`Work\New.app`, 'win32')).toBe('Work/New.app')
@@ -283,8 +276,6 @@ describe('the app store', () => {
     expect(bundleArg('/vault', '/vault/Work/New.app', 'darwin')).toBe('/vault/Work/New.app')
   })
 
-  // A committed link would otherwise let an app's store write into the agent
-  // surface, or out of the vault altogether.
   it('neither reads nor writes through a symlinked collection', async () => {
     await mkdir(join(root, '.holi/memory'), { recursive: true })
     await writeFile(join(root, '.holi/memory/x.json'), '{"title":"secret"}')

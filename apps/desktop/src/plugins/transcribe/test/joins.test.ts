@@ -1,10 +1,3 @@
-/**
- * Topics a person joins: groups from different parts of the meeting read as
- * one topic, headed by the earliest; the lines stay where they are; the open
- * group cannot join; a merge, a split or a group gone keeps the joins tidy;
- * separating gives each group back; and the minutes write a joined topic
- * once, with every stretch's time.
- */
 import { describe, expect, it } from 'vitest'
 import { CapabilityError } from '../../../main/capabilities/error'
 import { asOne, joinedSets, tidyJoins } from '../shared/joins'
@@ -35,7 +28,6 @@ const topic = (first: number, last: number, title: string, open = false): Topic 
   suggestions: [],
 })
 
-/** Budget 0–1, Export 2–3, Hiring 4–5, Budget again 6–7, Now 8–9. */
 const five = (): Topic[] => [
   topic(0, 1, 'Budget'),
   topic(2, 3, 'Export'),
@@ -58,14 +50,12 @@ const sets = (topics: Topic[]) => joinedSets(topics).map((s) => s.map((t) => t.i
 
 describe('joining topics', () => {
   it('reads groups from different parts as one topic, headed by the earliest', () => {
-    // Dropped either way round, the earlier group heads it.
     const a = joinTopic(five(), 't6', 't0')
     const b = joinTopic(five(), 't0', 't6')
     for (const t of [a, b]) {
       expect(sets(t)).toEqual([['t0', 't6'], ['t2'], ['t4'], ['t8']])
       expect(t.map((x) => x.lines)).toEqual(five().map((x) => x.lines))
     }
-    // A third joins the set, and a set joins a set.
     const c = joinTopic(a, 't4', 't6')
     expect(sets(c)).toEqual([['t0', 't4', 't6'], ['t2'], ['t8']])
     const d = joinTopic(joinTopic(five(), 't4', 't2'), 't2', 't6')
@@ -86,9 +76,7 @@ describe('joining topics', () => {
 
   it('stays tidy through a merge, a split and a group gone', () => {
     const joined = joinTopic(five(), 't6', 't2')
-    // Merging the head into the group before it: the set follows the merged group.
     expect(sets(mergeTopic(joined, segments, 't2'))).toEqual([['t0', 't6'], ['t4'], ['t8']])
-    // A split-off part is a topic of its own.
     expect(sets(tidyJoins(splitTopic(joined, segments, 7)))).toEqual([
       ['t0'],
       ['t2', 't6'],
@@ -96,7 +84,6 @@ describe('joining topics', () => {
       ['t7'],
       ['t8'],
     ])
-    // A join to a group that is gone is dropped.
     expect(sets(tidyJoins(joined.filter((t) => t.id !== 't2')))).toEqual([
       ['t0'],
       ['t4'],

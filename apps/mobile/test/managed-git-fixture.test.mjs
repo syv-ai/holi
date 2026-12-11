@@ -7,7 +7,6 @@ import { get, request as httpsRequest, Agent } from 'node:https'
 import { connect as connectTcp } from 'node:net'
 import { createManagedGitFixture } from '../scripts/managed-git-fixture.mjs'
 
-// Fixture infrastructure coverage only. This is not iOS integration acceptance.
 it('keeps peer history independent and takes the actual authenticated listener offline', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'holi-managed-fixture-'))
   let fixture

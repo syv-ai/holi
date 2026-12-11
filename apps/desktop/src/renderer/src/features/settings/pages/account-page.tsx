@@ -1,4 +1,3 @@
-/** Account: who is signed in on this machine, and signing out. */
 import { useAtomValue } from 'jotai'
 import { useState } from 'react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'

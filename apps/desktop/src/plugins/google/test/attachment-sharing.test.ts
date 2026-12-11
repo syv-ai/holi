@@ -76,8 +76,6 @@ describe('ensureGuestViewers', () => {
       const body = JSON.parse(String(init.body))
       const id = body.emailAddress as string
       notifications.push(id)
-      // Model Drive's lost-update hazard: overlapping writes can each commit
-      // from the same old set and replace each other's changes.
       const prior = [...permissions]
       await delay(5)
       permissions.clear()
@@ -117,7 +115,6 @@ describe('ensureGuestViewers', () => {
       const id = grant.emailAddress as string
       notified.push(id)
       if (lostResponse) {
-        // The client stops waiting, but this POST never returns a verdict.
         lostResponse = false
         durableAtDispatch = (await createPermissionReceipts(userData).read(fileIds[0]!)).pending
         deadline.abort(new DOMException('Expired', 'TimeoutError'))
@@ -131,8 +128,6 @@ describe('ensureGuestViewers', () => {
     ).resolves.toMatchObject({ sharing: [{ guest: firstGuest, status: 'unknown' }] })
     expect(durableAtDispatch).toBe(firstGuest)
 
-    // Each call opens the same profile through a fresh store adapter (no
-    // retained state from the first account).
     const other = setup(handler, 'b')
     const check = () =>
       ensureGuestViewers(other, fileIds, [firstGuest, secondGuest], {
@@ -152,7 +147,6 @@ describe('ensureGuestViewers', () => {
         sharing: [{ guest: firstGuest, status: 'already-accessible' }, blocked],
       })
     }
-    // A later event need not include the original guest for the file to stay blocked.
     await expect(grant([secondGuest])).resolves.toMatchObject({ sharing: [blocked] })
     expect(notified).toEqual([firstGuest])
   })
@@ -264,7 +258,6 @@ describe('ensureGuestViewers', () => {
       release()
       await first
     }
-    // A subsequent check drains the queue behind the cancelled waiter.
     const checked = await ensureGuestViewers(api, ['queued'], ['queued@example.com'], {
       ...share(),
       validateGuest: undefined,

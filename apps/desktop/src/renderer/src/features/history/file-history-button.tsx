@@ -9,12 +9,6 @@ import { HistoryDialog } from './history-dialog'
 import { commitAge } from './commit-format'
 import { authorFor, useFileAuthors, useFileHistory } from './use-file-history'
 
-/**
- * A file header's History: an icon button that opens the commits dialog,
- * its tooltip saying when the file last changed and by whom (`2 minutes ago
- * by ada`). The same for a document and for code. A local file with no
- * commits shows Local instead.
- */
 export function FileHistoryButton({ path, visible = true }: { path: string; visible?: boolean }) {
   const { history, retry } = useFileHistory(path)
   const authors = useFileAuthors(path)
@@ -26,8 +20,6 @@ export function FileHistoryButton({ path, visible = true }: { path: string; visi
     if (!visible) setOpen(false)
   }, [visible])
 
-  // A file git ignores has no history to show unless it was committed before
-  // it was ignored: it says where it lives instead.
   if (unsynced && latest === undefined) {
     return <span className="type-caption shrink-0 px-1">Local</span>
   }
@@ -58,8 +50,6 @@ export function FileHistoryButton({ path, visible = true }: { path: string; visi
   )
 }
 
-/** The same commits dialog on its own, for whatever names a path's history
- *  without a file header: a vault app's approval opens its bundle's. */
 export function FileHistoryDialog({
   path,
   open,
@@ -69,11 +59,8 @@ export function FileHistoryDialog({
   path: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** The commit to open on, as `HistoryDialog`'s `sha`. */
   sha?: string
 }) {
-  // Asks git and GitHub only while open: the dialog stays mounted for its
-  // close animation, and a closed one wants nothing.
   const { history, retry } = useFileHistory(path, open)
   const authors = useFileAuthors(path, open)
   return (

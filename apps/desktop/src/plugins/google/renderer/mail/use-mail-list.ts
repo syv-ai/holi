@@ -17,9 +17,6 @@ type List =
   | { kind: 'disconnected' }
   | { kind: 'error'; message: string }
 
-/** Owns a mounted Mail list: incremental reads, continuation, counts and optimistic
- * writes share one lifetime. Searches remain manual; hidden owners accept no results.
- * Marker operations use the same write seam, retaining their own overlay/error UI. */
 export function useMailList({
   remote,
   account,
@@ -51,7 +48,6 @@ export function useMailList({
   const enabled = visible && documentVisible
   const activation = useMemo(
     () => ({ categories: false }),
-    // Counts activation survives query changes, not changes of actor.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [remote, account, remoteRevision, accountRevision],
   )
@@ -94,7 +90,6 @@ export function useMailList({
       resetting: false,
       writes: 0,
       reconcile: false,
-      // Failed removals and Undo must revalidate IDs no longer in the displayed slice.
       restorationIds: new Set<string>(),
       undoToasts: new Set<string | number>(),
       cursor: undefined as NonNullable<Page['uiList']>['cursor'] | undefined,
@@ -287,7 +282,6 @@ export function useMailList({
           owner.list.nextPageToken === null)
       )
         return
-      // Only the physical read that owns this slot may release it, even after a write.
       if (owner.pendingRead !== null) {
         if (kind === 'manual' || kind === 'initial') owner.reconcile = true
         return
@@ -522,9 +516,7 @@ export function useMailList({
                   !owner.recovery
                 )
                   owner.buffer = { ...base, page: next }
-              } catch {
-                /* Background lookahead is opportunistic; the next click retries. */
-              }
+              } catch {}
             })()
             owner.prefetch = job
             void job.finally(() => {
@@ -721,7 +713,6 @@ export function useMailList({
       if (!active() || ids.length === 0) return
       const subject = ids.length === 1 ? 'Thread' : `${ids.length} threads`
       const id = toast(kind === 'archive' ? `${subject} archived` : `${subject} moved to Trash`, {
-        // This is the Undo toast lifetime, not an animation duration.
         duration: Infinity,
         closeButton: true,
         onDismiss: (item) => {

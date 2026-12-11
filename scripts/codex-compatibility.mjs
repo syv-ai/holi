@@ -101,7 +101,6 @@ export async function runCompatibility(version, { npm = 'npm', timeout = 10_000 
           'resume',
           '--help',
         ],
-        // Parent exec options are parsed before resume, but omitted from resume's help.
         ['--json', '--skip-git-repo-check', '-c', '-m', 'resume'],
       ],
       [

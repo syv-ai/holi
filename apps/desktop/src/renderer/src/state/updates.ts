@@ -2,21 +2,13 @@ import { atom, type createStore } from 'jotai'
 import type { UpdateStatus } from '../../../main/updates/state'
 import { trpc } from '@/lib/trpc'
 
-/**
- * Updating Holi itself (docs/features/updates.md). `null` until main first
- * answers. Main pushes the whole status on every change, so this is a mirror,
- * never a cache to reconcile.
- */
 export const updateStatusAtom = atom<UpdateStatus | null>(null)
 
 type JotaiStore = ReturnType<typeof createStore>
 
-/** Mirror the updater's status for the app's lifetime: asked once, then
- *  pushed. Established where the store is made, like the vault's pushes. */
 export function subscribeToUpdates(store: JotaiStore): () => void {
   const off = window.holi.updates.onStatus((status) => store.set(updateStatusAtom, status))
   void trpc.updates.status.query().then((status) => {
-    // A push that landed first is newer than this answer.
     if (store.get(updateStatusAtom) === null) store.set(updateStatusAtom, status)
   })
   return off
@@ -40,7 +32,6 @@ export const setUpdateChannelAtom = atom(null, async (_get, set, channel: 'stabl
   set(updateStatusAtom, await trpc.updates.setChannel.mutate({ channel }))
 })
 
-/** One line on where the updater has got to, for Settings. */
 export function updateHeadline(status: UpdateStatus | null): string {
   if (status === null) return 'Loading…'
   if (!status.supported) return 'Updates arrive only in the installed app'

@@ -4,7 +4,6 @@ import { useShellShortcuts, type ShellActions } from '@/features/shell/use-shell
 
 const NO_APPS: ShellActions['apps'] = []
 
-/** The shell's real keyboard handling around a plugin view, without unrelated shell effects. */
 export function ShellShortcutHost({
   children,
   ...actions

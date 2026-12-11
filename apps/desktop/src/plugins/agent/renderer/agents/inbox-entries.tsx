@@ -1,10 +1,3 @@
-/**
- * What the agent told the person (docs/features/agent-inbox.md): each
- * `holi agent notify`, each session that needed them, each teammate's
- * mention, newest first. A row opens its note or session; its X dismisses
- * it. Being shown reads everything in it, which clears the count, while the
- * rows that were unread keep their mark as long as the Inbox is open.
- */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -19,7 +12,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/composites/icon-button'
 
-/** Today's time alone, an earlier day's date with it. */
 function when(iso: string): string {
   const at = new Date(iso)
   const time = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -70,12 +62,8 @@ function Row({ entry, unread }: { entry: InboxEntry; unread: boolean }): React.J
 export function InboxEntries(): React.JSX.Element | null {
   const { entries, unread } = useAtomValue(inboxAtom)
   const markSeen = useSetAtom(markInboxSeenAtom)
-  // The entries that were unread when they came into view, by id, so a
-  // dismissed row does not pass its mark to the next.
   const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set())
 
-  // What arrives while the Inbox is shown is seen as it arrives. The unread
-  // ones are the newest: the list is newest first.
   useEffect(() => {
     if (unread === 0) return
     const arrived = entries.slice(0, unread).map((e) => e.id)

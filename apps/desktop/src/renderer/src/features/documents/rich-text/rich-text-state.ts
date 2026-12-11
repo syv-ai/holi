@@ -29,11 +29,8 @@ export interface RichTextSnapshot {
   link: string | null
   canUndo: boolean
   canRedo: boolean
-  /** Code blocks refuse marks and inline code excludes the rest, so they step aside. */
   canFormat: boolean
-  /** Inline code stays toggleable while active, so it can be turned off. */
   canCode: boolean
-  /** A heading is refused inside list and task items. */
   canHeading: boolean
 }
 
@@ -100,8 +97,6 @@ function readSnapshot(editor: Editor | null): RichTextSnapshot {
   }
 }
 
-// Tiptap's snapshot keeps a null editor until the first transaction after mount,
-// so every selector falls back to the instance it was handed.
 export function useRichTextSelector<T>(
   editor: Editor | null,
   select: (editor: Editor | null) => T,
@@ -112,7 +107,6 @@ export function useRichTextSelector<T>(
   }) as T
 }
 
-/** One formatting snapshot per transaction, compared deeply, for the toolbar. */
 export function useRichTextState(editor: Editor | null) {
   return useRichTextSelector(editor, readSnapshot)
 }

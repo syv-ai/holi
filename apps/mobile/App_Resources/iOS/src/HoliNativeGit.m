@@ -636,9 +636,6 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
   callbacks.push_update_reference = HNGPushUpdate;
   callbacks.payload = &credentials;
   if (isClone && selectedBranch) {
-    // Init/fetch explicitly: git_clone assumes the default unborn HEAD and
-    // recursively removes its destination on failure. An interrupted managed
-    // acquisition instead keeps its owned staging bytes for recovery.
     HNGSelectedClone context = { HNGSelectedCloneMarker, &credentials, selectedBranch, remote };
     result = HNGSelectedRepository(&repository, rootPath, 0, &context);
     git_remote *selectedRemote = NULL;
@@ -871,8 +868,6 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
   HNGUnsafeConfig unsafe = {0};
   if (rc == 0) rc = git_config_foreach(disk, HNGInspectConfig, &unsafe);
   if (rc == 0 && (unsafe.hooks || unsafe.filters || unsafe.helpers)) rc = GIT_EINVALIDSPEC;
-  // The private snapshot supplies only a writable config backend. Objects and
-  // refs below belong to the real checkout; user configuration is never edited.
   NSString *effective = [snapshot.path stringByAppendingPathComponent:@"transport-config"];
   if (rc == 0) {
     int fd = open(effective.fileSystemRepresentation, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
@@ -1198,7 +1193,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   if (!repo) return nil;
   NSDictionary *rootGuard = [self integrationRootGuard:root error:error];
   if (!rootGuard) { git_repository_free(repo); [snapshot closeWithError:nil]; return nil; }
-  // The identity argument is the caller's expected remote; branch names are kept whole.
   if (![record[@"remote"] isEqual:identity] || ![record[@"nativeId"] isKindOfClass:NSString.class] ||
       ![record[@"branch"] isKindOfClass:NSString.class]) { if (error) *error=HNGPathError(EINVAL,@"Managed identity changed"); git_repository_free(repo); [snapshot closeWithError:nil]; return nil; }
   NSString *branch = record[@"branch"];
@@ -1378,9 +1372,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   NSDictionary *actualMetadata = rc == 0 ? HNGIntegrationMetadataImages(repo, record[@"branch"], error) : nil;
   if (rc == 0 && (!actualMetadata || ![actualMetadata isEqual:fresh[@"metadataImages"]])) rc = GIT_EMODIFIED;
   NSDictionary *oldEntries = fresh[@"oldEntries"], *newEntries = fresh[@"newEntries"];
-  // The integration file module requires a durable journal and witnessed
-  // artifacts. Working-tree cleanliness is checked here, after authorization,
-  // against tracked paths only; untracked and protected content is never read.
   if (rc == 0 && !HNGVerifyTrackedIntegrationFiles(root, oldEntries, error)) rc = GIT_EMODIFIED;
   NSMutableDictionary *guards = [NSMutableDictionary dictionary];
   NSString *gitPath = [NSString stringWithUTF8String:git_repository_path(repo)];
@@ -1392,9 +1383,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
       privateStat.st_uid != geteuid() || (privateStat.st_mode & 0077))) rc = GIT_EINVALIDSPEC;
   NSString *privatePath = rc == 0 ? [NSString stringWithUTF8String:privateRoot] : nil;
   NSString *metadataPath = rc == 0 ? [NSString stringWithUTF8String:metadataRoot] : nil;
-  // This handle reads live metadata with only its config backend isolated.
-  // Guard the real .git identity; containment in the snapshot applies only to
-  // the target images built below, not to these captured publication guards.
   if (rc == 0 && (![metadataPath isEqual:[root stringByAppendingPathComponent:@".git"]] ||
       lstat(metadataPath.fileSystemRepresentation, &metadataStat) || !S_ISDIR(metadataStat.st_mode) ||
       !HNGUnsignedMatches(fresh[@"rootGuard"][@"gitDev"], (unsigned long long)metadataStat.st_dev) ||
@@ -1443,9 +1431,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   if (rc == 0 && advances) rc = git_oid_fromstr(&publicationTarget, [fresh[@"targetOid"] UTF8String]);
   if (rc == 0 && advances) rc = git_commit_lookup(&target, repo, &publicationTarget);
   if (rc == 0 && advances) rc = git_commit_tree(&tree, target);
-  // Build the target index entirely in an owned private stage. libgit2 accepts
-  // an absent index, not a pre-created zero-byte file. Never open the live index
-  // for writing during prepare.
   NSString *stagePath = [privatePath stringByAppendingPathComponent:@"integration-stage"];
   NSString *preparedIndexPath = [stagePath stringByAppendingPathComponent:@"index"];
   if (rc == 0 && advances) {
@@ -1496,8 +1481,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   int rc = git_reference_name_to_id(&head, repo, [[@"refs/heads/" stringByAppendingString:record[@"branch"]] UTF8String]);
   NSString *baseRef = [@"refs/remotes/origin/" stringByAppendingString:record[@"branch"]];
   if (rc == 0) rc = git_reference_name_to_id(&base, repo, baseRef.UTF8String);
-  // Counters and deadline belong to the whole range, not to each tree. Only
-  // the current tree's metadata array is replaced between commits.
   HNGTreePlan paths = { [NSMutableArray array], 0, 0, CFAbsoluteTimeGetCurrent() + 5.0 };
   NSMutableArray *trees = [NSMutableArray array];
   git_revwalk *walk = NULL;
@@ -1535,8 +1518,6 @@ static BOOL HNGPrepareIgnores(git_repository *repo, HoliGitSnapshot *snapshot, i
   git_oid_tostr(headText, sizeof(headText), &head);
   git_oid_tostr(baseText, sizeof(baseText), &base);
   NSMutableDictionary *plan = [@{@"headTarget":[NSString stringWithUTF8String:headText], @"baseTarget":[NSString stringWithUTF8String:baseText], @"remote":record[@"remote"], @"branch":record[@"branch"], @"nativeId":record[@"nativeId"]} mutableCopy];
-  // Acquisition remains a single-tree interface. Publication must never flatten
-  // different commits: a file may legitimately become a directory in history.
   if (history) plan[@"trees"] = trees;
   else plan[@"entries"] = trees.firstObject[@"entries"];
   return plan;
