@@ -12,6 +12,8 @@ import hintBridge from '../shared/hint-bridge.js?asset&asarUnpack'
 import {
   COMMUNITY_NAMESPACES,
   communityCapabilities,
+  createCommunityServers,
+  type CommunityDeps,
   linkRunningCommands,
   listPlugins,
   refreshInstalledPins,
@@ -25,6 +27,7 @@ import { assertInstallLaunchable, communityOwner } from './owner'
 import { createCommunityAgentDelegation, type AgentDelegationDeps } from './agent-delegation'
 import { readManifest } from './fetch'
 import { canonicalJson } from './skill-release'
+import { createBackgroundServers } from './background-servers'
 
 export const communityMain: MainPlugin = {
   info: COMMUNITY_INFO,
@@ -80,6 +83,8 @@ export const communityMain: MainPlugin = {
       },
       privateRoute: ctx.privateRoute,
     })
+    let background: ReturnType<typeof createBackgroundServers> | undefined
+    let backgroundDrain: Promise<void> | undefined
     let agentDrain: Promise<void> | undefined
     const attachment = owner.attach(ctx.root, ctx.remote, {
       activationSignal: ctx.activationSignal,
@@ -87,10 +92,13 @@ export const communityMain: MainPlugin = {
       frameOrigin: ctx.frameOrigin,
       forgetCheck: (id) => checks.forget(ctx.root, id),
       drainAgents: (id) => delegation.drainInstall(id),
+      serverState: (id, state) => background?.observe(id, state),
     })
     attachment.signal.addEventListener(
       'abort',
       () => {
+        backgroundDrain = background?.dispose()
+        void backgroundDrain?.catch(() => {})
         agentDrain = delegation.close()
         void agentDrain.catch(() => {})
         void checks.stop().catch(() => {})
@@ -108,26 +116,34 @@ export const communityMain: MainPlugin = {
           .map((item) => ({ id: item.id, state: item.outcome ?? item.state })),
       )
     })
-    ctx.register(
-      COMMUNITY_NAMESPACES,
-      communityCapabilities({
-        ...owner,
-        delegation,
-        context: { root: ctx.root, remote: ctx.remote },
-        git: { url: remoteUrl, token: ctx.githubToken },
-        token: ctx.githubToken,
-        firstPartyIds: () => installedInfos().map((p) => p.id),
-        bridgeScript: () => hintBridge,
-        scratch: join(pluginsDir(ctx.userData), '.staging'),
-        checks,
-        signal: attachment.signal,
-        live: attachment.isLive,
-        run: (work) => attachment.run(() => work()),
-        emit: (remote, name, payload) => {
-          if (attachment.isLive()) ctx.emit(remote, name, payload)
-        },
-      }),
-    )
+    const deps: CommunityDeps = {
+      ...owner,
+      delegation,
+      context: { root: ctx.root, remote: ctx.remote },
+      git: { url: remoteUrl, token: ctx.githubToken },
+      token: ctx.githubToken,
+      firstPartyIds: () => installedInfos().map((p) => p.id),
+      bridgeScript: () => hintBridge,
+      scratch: join(pluginsDir(ctx.userData), '.staging'),
+      checks,
+      signal: attachment.signal,
+      live: attachment.isLive,
+      run: (work) => attachment.run(() => work()),
+      emit: (remote, name, payload) => {
+        if (attachment.isLive()) ctx.emit(remote, name, payload)
+      },
+    }
+    const servers = createCommunityServers(deps)
+    background = createBackgroundServers({
+      servers,
+      context: { root: ctx.root, remote: ctx.remote },
+      changed: () => {
+        if (attachment.isLive()) ctx.emit(ctx.remote, 'check', null)
+      },
+    })
+    deps.servers = servers
+    deps.background = background
+    ctx.register(COMMUNITY_NAMESPACES, communityCapabilities(deps))
     const refresh = async (signal: AbortSignal) => {
       await owner.admit(async () => {
         if (signal.aborted) return
@@ -145,6 +161,8 @@ export const communityMain: MainPlugin = {
       })
       if (signal.aborted) return
       await delegation.reconcile()
+      await background!.reconcile()
+      if (signal.aborted) return
       const rows = await listPlugins(ctx.root, { store, consent, checks })
       const ready = new Set(rows.filter((row) => row.running).map((row) => row.id))
       await owner.supervisor.stopAll((key) => {
@@ -173,7 +191,11 @@ export const communityMain: MainPlugin = {
       draining = true
       beginDrain()
       await attachment.close(async () => {
-        const proofs = await Promise.allSettled([checks.stop(), agentDrain ?? delegation.close()])
+        const proofs = await Promise.allSettled([
+          checks.stop(),
+          agentDrain ?? delegation.close(),
+          backgroundDrain ?? background!.dispose(),
+        ])
         const [unlinked] = await Promise.allSettled([unlinkWhenOff(ctx.root, installedInfos())])
         for (const proof of proofs) {
           if (proof.status !== 'rejected') continue

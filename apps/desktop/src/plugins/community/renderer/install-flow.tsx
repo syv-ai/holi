@@ -137,6 +137,24 @@ function ConsentDialog({
                 </pre>
               </div>
             )}
+            {row.sidebar !== undefined && (
+              <div>
+                <p>
+                  {row.sidebar.background
+                    ? 'While Holi and this vault are active, even when its view is closed:'
+                    : 'Each time you open its sidebar view:'}
+                </p>
+                <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted p-2 font-mono type-caption text-foreground">
+                  {shown(row.sidebar.serve)}
+                </pre>
+                {row.sidebar.background && (
+                  <p>
+                    Disable the plugin to stop its background server. Agent access requires separate
+                    approval.
+                  </p>
+                )}
+              </div>
+            )}
             {row.apps.length > 0 && (
               <p>
                 It adds {row.apps.map((a) => a.slice(a.lastIndexOf('/') + 1)).join(', ')} to the

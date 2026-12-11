@@ -30,6 +30,7 @@ export interface CommunityOwner {
       activationSignal?: AbortSignal
       emit(remote: string, name: string, payload: unknown): void
       frameOrigin(origin: string): () => void
+      serverState?(id: string, state: ServerState): void
       forgetCheck?(id: string): Promise<void>
       drainAgents?(id: string): Promise<void>
     },
@@ -116,6 +117,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       emit(remote: string, name: string, payload: unknown): void
       frameOrigin(origin: string): () => void
       notifyMutation(): Promise<void>
+      serverState?(id: string, state: ServerState): void
       forgetCheck?(id: string): Promise<void>
       drainAgents?(id: string): Promise<void>
       observer?: (signal: AbortSignal) => Promise<void>
@@ -135,9 +137,10 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       const attachment = attached.get(root)
       if (attachment?.isLive()) {
         const [, id, marker] = key.split('\0')
-        if (key.split('\0').length === 4 && marker === 'sidebar')
+        if (key.split('\0').length === 4 && marker === 'sidebar') {
+          attachment.serverState?.(id!, state)
           attachment.emit(attachment.remote, 'server', { id, sidebar: true, state })
-        else attachment.emit(attachment.remote, 'server', { id, path: marker, state })
+        } else attachment.emit(attachment.remote, 'server', { id, path: marker, state })
       }
     },
     frameOrigin(origin, key) {
@@ -178,6 +181,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
         },
         frameOrigin: adapters.frameOrigin,
         forgetCheck: adapters.forgetCheck,
+        serverState: adapters.serverState,
         drainAgents: adapters.drainAgents,
         observer: undefined as ((signal: AbortSignal) => Promise<void>) | undefined,
         notifyMutation(): Promise<void> {
@@ -235,6 +239,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
         emit(remote: string, name: string, payload: unknown): void
         frameOrigin(origin: string): () => void
         observer?: (signal: AbortSignal) => Promise<void>
+        serverState?(id: string, state: ServerState): void
         forgetCheck?(id: string): Promise<void>
         notifyMutation(): Promise<void>
       }
