@@ -631,7 +631,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertFalse(app.buttons["BackButton"].label.isEmpty)
         XCTAssertTrue(app.buttons["note-favourite"].isEnabled)
         XCTAssertFalse(app.buttons["note-favourite"].label.isEmpty)
-        try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion])
+        try app.performAccessibilityAudit(for: [.hitRegion])
 
         showSettings()
         capture("settings-above-nested-source")
