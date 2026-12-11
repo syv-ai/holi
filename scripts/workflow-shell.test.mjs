@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
 import test from 'node:test'
 
 const workflow = readFileSync(
@@ -30,11 +32,31 @@ test('reporting reconciles after checker failures when discovery succeeded', () 
 test('every workflow run block has valid bash syntax', () => {
   const blocks = [...workflow.matchAll(/^        run: \|\n((?:          .*\n|\n)+)/gm)]
   assert.ok(blocks.length > 0, 'expected multiline run blocks')
-  for (const [index, match] of blocks.entries()) {
-    const script = match[1]
-      .split('\n')
-      .map((line) => (line.startsWith('          ') ? line.slice(10) : line))
-      .join('\n')
+  const actionFiles = readdirSync(new URL('../.github/actions/', import.meta.url), {
+    recursive: true,
+    withFileTypes: true,
+  })
+  const actionScripts = actionFiles
+    .filter((entry) => entry.isFile() && entry.name === 'action.yml')
+    .map((entry) => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
+  const actionBlocks = actionScripts.flatMap((source) =>
+    [...source.matchAll(/^      run: \|\n((?:        .*\n|\n)+)/gm)].map((match) =>
+      match[1]
+        .split('\n')
+        .map((line) => line.replace(/^ {8}/, ''))
+        .join('\n'),
+    ),
+  )
+  assert.ok(actionBlocks.length > 0, 'expected multiline composite action run blocks')
+  for (const [index, script] of [
+    ...blocks.map((match) =>
+      match[1]
+        .split('\n')
+        .map((line) => line.replace(/^ {10}/, ''))
+        .join('\n'),
+    ),
+    ...actionBlocks,
+  ].entries()) {
     const result = spawnSync('bash', ['-n'], { input: script, encoding: 'utf8' })
     assert.equal(result.status, 0, `workflow run block ${index + 1}: ${result.stderr}`)
   }
