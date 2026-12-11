@@ -16,6 +16,9 @@ import { NO_TOOLS, type PiRpcOptions } from '../main/pi/rpc'
 import { createPiBackground } from '../main/pi/background'
 import { activationOwnership } from '../main/host/ownership'
 import { agentCapabilities } from '../main/host/capabilities'
+import { admitAgentSessions, createOwnedOperationTracker } from '../main/host/session-admission'
+import { createCommunityAgentDelegation } from '../../community/main/agent-delegation'
+import type { PrivateRouteHandler } from '../../../main/plugin-api'
 import type { CapabilityContext } from '../../../main/capabilities/registry'
 import { inspectPosixOwnership, ownedProcessDrain } from '../../../main/plugin-api'
 import { posixFixtureLedger } from '../../../../test/fixtures/posix-fixture-ledger'
@@ -669,6 +672,7 @@ describe('Pi background runs', () => {
       liveRemote: () => 'owner/vault',
       commitNow: async () => {},
       pi: {
+        stopOwned: async (id) => (id === 'pi' ? { ok: true } : null),
         sessions: () => [],
         launch: async () => {
           calls.push('pi')
@@ -676,7 +680,6 @@ describe('Pi background runs', () => {
         },
         message: async () => {},
         reply: () => null,
-        stop: async () => ({ ok: true }),
       },
     })
     const ctx = { remote: 'owner/vault' } as CapabilityContext
@@ -696,13 +699,13 @@ describe('Pi background runs', () => {
   })
   it('refuses TUI attach, restart, and duplicate for managed Pi sessions', async () => {
     const pi = {
+      stopOwned: async (id: string) => (id === 'pi123456' ? { ok: true as const } : null),
       sessions: () => [
         { id: 'pi123456', provider: 'pi' as const, name: 'run', state: 'working' as const },
       ],
       launch: async () => ({ ok: true as const, sessionId: 'pi123456' }),
       message: async () => {},
       reply: () => null,
-      stop: async () => ({ ok: true as const }),
     }
     const table = agentCapabilities({
       presentationLease: () => () => true,
@@ -868,6 +871,86 @@ describe('Pi background runs', () => {
     await manager.leave()
   })
 
+  it.each([
+    { action: 'approve again', expired: true, quitting: false },
+    { action: 'remove', expired: true, quitting: false },
+    { action: 'quit with a running Pi session', expired: false, quitting: true },
+    { action: 'quit after Pi expiry', expired: true, quitting: true },
+  ])('can $action for a community plugin', async ({ action, expired, quitting }) => {
+    vi.useFakeTimers()
+    const directory = mkdtempSync(join(tmpdir(), 'community-pi-expiry-'))
+    const rpc = fake()
+    const activation = new AbortController()
+    const manager = createPiBackground({
+      activationSignal: activation.signal,
+      bin: () => 'fixture-pi',
+      spawn: () => rpc.child,
+      bracket: () => {},
+      changed: () => {},
+    })
+    manager.setVault('owner/vault', '/vault')
+    const claudeStop = vi.fn(async () => ({ ok: false as const, message: 'Unknown session' }))
+    const stop = agentCapabilities({
+      pi: manager,
+      jobs: { has: () => false },
+      own: { has: () => false },
+      sessions: admitAgentSessions(
+        { stop: claudeStop } as never,
+        createOwnedOperationTracker(() => !activation.signal.aborted),
+        () => activation.signal.aborted,
+      ),
+      liveRemote: () => 'owner/vault',
+    } as never)['agent.stop']
+    let request!: PrivateRouteHandler
+    const delegation = createCommunityAgentDelegation({
+      userData: directory,
+      root: '/vault',
+      remote: 'owner/vault',
+      snapshot: async () => ({ source: {}, manifest: {}, pin: null, allow: [] }),
+      provider: async () => 'pi',
+      launch: (_owner, args) => manager.launch(args),
+      stop: async (_owner, id) => stop.run({ remote: 'owner/vault' } as CapabilityContext, { id }),
+      privateRoute: (path, handler) => {
+        request = handler
+        return { url: `http://local${path}`, token: 'fixture-token', dispose() {} }
+      },
+    })
+    try {
+      await delegation.grant('news', (await delegation.approval('news')).token)
+      await delegation.environment('news')
+      const started = await request(
+        JSON.stringify({ method: 'start', prompt: 'Read public news', name: 'News' }),
+        new AbortController().signal,
+      )
+      expect(started.status).toBe(200)
+      if (expired) {
+        rpc.stdout.write('{"type":"agent_settled","aborted":false}\n')
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(manager.sessions()).toEqual([])
+        expect(rpc.wasKilled()).toBe(true)
+      }
+      if (quitting) {
+        activation.abort()
+        await expect(delegation.close()).resolves.toBeUndefined()
+      } else if (action === 'approve again') {
+        await expect(
+          delegation.grant('news', (await delegation.approval('news')).token),
+        ).resolves.toMatchObject({ approved: true })
+      } else {
+        await expect(delegation.drainInstall('news')).resolves.toBeUndefined()
+      }
+      if (!quitting)
+        expect((await delegation.approval('news')).approved).toBe(action === 'approve again')
+      expect(rpc.wasKilled()).toBe(true)
+      expect(claudeStop).not.toHaveBeenCalled()
+    } finally {
+      await delegation.close().catch(() => {})
+      await manager.leave()
+      rpc.dispose()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it('keeps a successful Pi process available for follow-ups, then expires it and its row', async () => {
     vi.useFakeTimers()
     const rpc = fake()
@@ -1002,6 +1085,7 @@ describe('Pi background runs', () => {
       liveRemote: () => 'owner/vault',
       commitNow: async () => {},
       pi: {
+        stopOwned: async (id) => (id === 'pi123456' ? { ok: true } : null),
         sessions: () => [
           { id: 'pi123456', provider: 'pi' as const, name: 'run', state: 'idle' as const },
         ],
@@ -1011,7 +1095,6 @@ describe('Pi background runs', () => {
         },
         message: async () => {},
         reply: () => '[]',
-        stop: async () => ({ ok: true as const }),
       },
     })
     const ctx = { remote: 'owner/vault' } as CapabilityContext

@@ -1,5 +1,5 @@
 import { atom, useAtomValue } from 'jotai'
-import { Fragment, useMemo, type ComponentProps, type ReactNode } from 'react'
+import { Fragment, type ComponentProps, type ReactNode } from 'react'
 import { AppWindowIcon, SquareKanbanIcon } from 'lucide-react'
 
 import {
@@ -9,7 +9,7 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
 import type { SidebarApp } from '@/plugin-api'
-import { runningPluginsAtom, enabledPluginsAtom, surfacesAtom } from '@/state/plugins'
+import { sidebarAppsAtom, enabledPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { taskDueAttentionAtom } from '@/state/tasks'
 import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
@@ -17,11 +17,7 @@ import { railLabel, railTooltip } from './rail-tooltip'
 
 /** Every running plugin's apps (Mail, Calendar), in their order. */
 export function useSidebarApps(): readonly SidebarApp[] {
-  const plugins = useAtomValue(runningPluginsAtom)
-  return useMemo(
-    () => plugins.flatMap((plugin) => plugin.sidebarApps ?? []).sort((a, b) => a.order - b.order),
-    [plugins],
-  )
+  return useAtomValue(sidebarAppsAtom)
 }
 
 const LISTED = atom(true)
@@ -88,7 +84,7 @@ function SidebarAppItem({
   )
 }
 
-const APP_ORDER: readonly string[] = ['Mail', 'Calendar', 'Board', 'Apps', 'Meetings']
+const APP_ORDER: readonly string[] = ['mail', 'calendar', 'board', 'apps', 'meetings']
 
 /**
  * The app destinations and tab views this vault has: Board and Apps where
@@ -198,7 +194,7 @@ export function SidebarApps({
 }) {
   const destinations = useDestinations({ activeId, activeApp, onOpen, onOpenApp })
   const rank = (d: Destination) => {
-    const i = APP_ORDER.indexOf(d.label)
+    const i = APP_ORDER.indexOf(d.key)
     return i === -1 ? APP_ORDER.length : i
   }
   const ordered = [...destinations].sort((a, b) => rank(a) - rank(b))

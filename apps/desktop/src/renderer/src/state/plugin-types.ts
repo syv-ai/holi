@@ -648,7 +648,7 @@ export interface RendererPlugin {
    */
   agentsMode?: AgentsMode
   /** Apps it lists at the foot of the sidebar (`SidebarApp`). */
-  sidebarApps?: readonly SidebarApp[]
+  sidebarApps?: readonly SidebarApp[] | Atom<readonly SidebarApp[]>
   /** Characters it puts on the empty view's arcade (`ArcadeCastMember`). */
   arcadeCast?: Atom<readonly ArcadeCastMember[]>
   /** Its additions to the Agents mode another plugin provides. */

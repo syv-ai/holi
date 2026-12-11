@@ -8,13 +8,14 @@
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import { SettingsHeading, SettingsList, SettingsNote, SettingsRow } from '@/composites/settings-ui'
-import { closePluginDialogAtom, openDialogAtom } from '@/plugin-api'
+import { activeRemoteAtom, closePluginDialogAtom, openDialogAtom } from '@/plugin-api'
 import { communityCap, setPluginSwitch } from './community-cap'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { askToRun, installAndAsk, updatePlugin, type InstallFlow } from './install-flow'
 import { PluginSearch } from './plugin-search'
+import { AgentConsent } from './agent-consent'
 import { refreshRows, refreshUpdates, rowsAtom, updatesAtom, type PluginRow } from './state'
 
 /** A row's state, in words. */
@@ -95,6 +96,7 @@ export function PluginsSettings({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [acting, setActing] = useState<string | null>(null)
+  const [agentRevokeFailedId, setAgentRevokeFailedId] = useState<string | null>(null)
   const actionLock = useRef(false)
 
   const flow: InstallFlow = {
@@ -297,6 +299,59 @@ export function PluginsSettings({
                       </Button>
                     )}
                   {nextStep(row)}
+                  {row.running && row.agent !== undefined && (
+                    <Button
+                      size="xs"
+                      variant={row.agentApproval?.approved ? 'ghost' : 'default'}
+                      disabled={busy}
+                      onClick={() => {
+                        if (row.agentApproval?.approved) {
+                          void act(`${row.id}:agent-revoke`, async () => {
+                            try {
+                              await communityCap.agentRevoke(remote, { id: row.id })
+                              setAgentRevokeFailedId(null)
+                            } catch {
+                              setAgentRevokeFailedId(row.id)
+                              return 'Could not revoke agent access.'
+                            }
+                          })
+                          return
+                        }
+                        const generation = visibilityGeneration.current
+                        actionGeneration.current = generation
+                        const snapshot = row
+                        flow.openDialog((close) => (
+                          <AgentConsent
+                            remote={remote}
+                            row={snapshot}
+                            store={store}
+                            close={close}
+                            isCurrent={() =>
+                              visibleRef.current &&
+                              visibilityGeneration.current === generation &&
+                              actionGeneration.current === generation &&
+                              store.get(activeRemoteAtom) === remote &&
+                              store.get(rowsAtom)?.remote === remote &&
+                              store
+                                .get(rowsAtom)
+                                ?.rows.some(
+                                  (current) =>
+                                    current.id === snapshot.id &&
+                                    current.agentApproval?.token ===
+                                      snapshot.agentApproval?.token &&
+                                    current.agentApproval?.provider ===
+                                      snapshot.agentApproval?.provider &&
+                                    JSON.stringify(current.agent?.allow) ===
+                                      JSON.stringify(snapshot.agent?.allow),
+                                ) === true
+                            }
+                          />
+                        ))
+                      }}
+                    >
+                      {row.agentApproval?.approved ? 'Revoke agent access' : 'Allow agent…'}
+                    </Button>
+                  )}
                   <Switch
                     aria-label={`Use ${row.name} in this vault`}
                     checked={row.on}
@@ -352,9 +407,30 @@ export function PluginsSettings({
 
       <AddPlugin flow={flow} busy={busy} acting={acting} visible={visible} act={act} />
       {error !== null && (
-        <p role="alert" className="mt-2 text-xs text-pretty break-words text-destructive">
-          {error}
-        </p>
+        <div className="mt-2 flex items-center gap-2">
+          <p role="alert" className="text-xs text-pretty break-words text-destructive">
+            {error}
+          </p>
+          {agentRevokeFailedId !== null && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              onClick={() =>
+                void act(`${agentRevokeFailedId}:agent-revoke`, async () => {
+                  try {
+                    await communityCap.agentRevoke(remote, { id: agentRevokeFailedId })
+                    setAgentRevokeFailedId(null)
+                  } catch {
+                    return 'Could not revoke agent access.'
+                  }
+                })
+              }
+            >
+              Retry
+            </Button>
+          )}
+        </div>
       )}
     </section>
   )

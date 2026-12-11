@@ -18,6 +18,69 @@ afterEach(async () =>
 )
 
 describe('notes browser', () => {
+  it('searches public Markdown paths and bodies without changing note metadata', async () => {
+    const base = await root()
+    await mkdir(join(base, 'nested'))
+    await writeFile(join(base, 'USER.md'), 'public profile')
+    await writeFile(join(base, 'nested', '雪-note.md'), 'café marker')
+    await writeFile(join(base, '.hidden.md'), 'hidden')
+    await writeFile(join(base, 'local.local.md'), 'local')
+    await writeFile(join(base, '.env.md'), 'secret')
+    await mkdir(join(base, '.git'))
+    await writeFile(join(base, '.git', 'ignored.md'), 'ignored')
+    await writeFile(join(base, 'asset.txt'), 'marker')
+    await writeFile(join(base, 'bad.md'), new Uint8Array([0xc3, 0x28]))
+    const outside = await root()
+    await writeFile(join(outside, 'linked.md'), 'marker')
+    await symlink(outside, join(base, 'linked'))
+    const browser = createNotesBrowser(
+      createVaultStorage(nodeFiles, { remote: 'holi/search', root: base }),
+    )
+    expect(await browser.search(' CaFÉ ')).toEqual({
+      paths: ['nested/雪-note.md'],
+      unreadableCount: 1,
+    })
+    expect(await browser.search('user.md')).toEqual({ paths: ['USER.md'], unreadableCount: 1 })
+    expect(await browser.search('MARKER')).toEqual({
+      paths: ['nested/雪-note.md'],
+      unreadableCount: 1,
+    })
+    await writeFile(join(base, 'new.md'), 'fresh text')
+    await rm(join(base, 'USER.md'))
+    expect(await browser.search('fresh')).toEqual({ paths: ['new.md'], unreadableCount: 1 })
+  })
+
+  it('retains path matches for unreadable notes without joining path and body text', async () => {
+    const base = await root()
+    await writeFile(join(base, 'needle.md'), new Uint8Array([0xc3, 0x28]))
+    await writeFile(join(base, 'needle-blocked.md'), 'needle in body')
+    await writeFile(join(base, 'seam.md'), 'body')
+    const storage = createVaultStorage(nodeFiles, { remote: 'holi/search-errors', root: base })
+    const read = storage.read.bind(storage)
+    const browser = createNotesBrowser({
+      entries: storage.entries,
+      async read(path) {
+        if (path === 'needle-blocked.md') throw new Error('unreadable')
+        return read(path)
+      },
+    })
+    expect(await browser.search('needle')).toEqual({
+      paths: ['needle-blocked.md', 'needle.md'],
+      unreadableCount: 2,
+    })
+    expect(await browser.search('seam.md\nbody')).toEqual({ paths: [], unreadableCount: 2 })
+    let enumerated = false
+    const emptyQueryBrowser = createNotesBrowser({
+      async entries() {
+        enumerated = true
+        return storage.entries()
+      },
+      read,
+    })
+    expect(await emptyQueryBrowser.search('  ')).toEqual({ paths: [], unreadableCount: 0 })
+    expect(enumerated).toBe(false)
+  })
+
   it('loads and browses on native runtimes without Intl', async () => {
     const base = await root()
     await writeFile(join(base, 'zeta.md'), 'last')

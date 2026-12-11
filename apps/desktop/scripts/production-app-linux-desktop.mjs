@@ -141,7 +141,7 @@ export async function startOwnedLinuxDesktop({
         .filter((part) => part.includes('member=Notify')) ?? []
     )
   }
-  const target = async (localSignal) => {
+  const target = async (localSignal, waitForVisible = false) => {
     assert.equal(daemon.child.exitCode, null, 'Notification daemon exited before targeting')
     assert.equal(
       daemon.child.signalCode,
@@ -150,7 +150,7 @@ export async function startOwnedLinuxDesktop({
     )
     const reply = await execute(
       'xdotool',
-      ['search', '--onlyvisible', '--class', '[Dd]unst'],
+      ['search', ...(waitForVisible ? ['--sync'] : []), '--onlyvisible', '--class', '[Dd]unst'],
       localSignal,
     )
     const candidates = reply.stdout.trim().split(/\s+/u).filter(Boolean)
@@ -380,7 +380,7 @@ export async function startOwnedLinuxDesktop({
         assert.equal(await busPid('org.freedesktop.Notifications', bounded), daemon.child.pid)
         assert(message.includes('string "default"'), 'Notification has no default click action')
         recorderAlive()
-        const current = await target(bounded)
+        const current = await target(bounded, true)
         await capture('banner-visible.png', bounded)
         const receipt = {
           ...current,

@@ -1,0 +1,161 @@
+import { act, fireEvent, render, screen } from '@/test/render'
+import { Provider, createStore, useAtomValue, useSetAtom } from 'jotai'
+import { expect, test, vi } from 'vitest'
+import { Dialog, DialogContent } from '@/components/ui/dialog'
+import { activeRemoteAtom, closePluginDialogAtom, shownDialogAtom } from '@/plugin-api'
+import { PluginsSettings } from '../renderer/plugins-settings'
+import { rowsAtom, updatesAtom, type PluginRow } from '../renderer/state'
+
+const mocks = vi.hoisted(() => ({
+  agentGrant: vi.fn(),
+  agentRevoke: vi.fn(),
+  list: vi.fn(),
+  updates: vi.fn(),
+  remove: vi.fn(),
+  search: vi.fn(),
+}))
+vi.mock('../renderer/community-cap', () => ({
+  communityCap: {
+    agentGrant: mocks.agentGrant,
+    agentRevoke: mocks.agentRevoke,
+    list: mocks.list,
+    updates: mocks.updates,
+    remove: mocks.remove,
+    search: mocks.search,
+  },
+  setPluginSwitch: vi.fn(),
+}))
+
+const remote = 'sample/vault'
+
+function DialogHarness(): React.JSX.Element | null {
+  const dialog = useAtomValue(shownDialogAtom)
+  const close = useSetAtom(closePluginDialogAtom)
+  if (dialog?.id !== 'plugin') return null
+  const render = dialog.render
+  return (
+    <Dialog open onOpenChange={(open) => !open && close(render)}>
+      <DialogContent size={dialog.size} aria-describedby={undefined}>
+        {render(() => close(render))}
+      </DialogContent>
+    </Dialog>
+  )
+}
+const baseRow = (): PluginRow => ({
+  id: 'planner',
+  name: 'Planner',
+  description: '',
+  opens: [],
+  status: 'ready',
+  on: true,
+  running: true,
+  pin: { repo: 'sample/planner', path: '', version: '1.0.0', commit: 'abc' },
+  install: { kind: 'dev', folder: '/plugins/planner', version: 'dev' },
+  setup: null,
+  serve: null,
+  apps: [],
+  bin: [],
+  cli: null,
+  commandsNote: null,
+  check: null,
+  agent: { allow: ['Read project notes'] },
+  agentApproval: { provider: 'claude', token: 'safe-reference-123', approved: false },
+})
+
+function openSettings(row = baseRow()) {
+  const store = createStore()
+  store.set(activeRemoteAtom, remote)
+  store.set(rowsAtom, { remote, rows: [row] })
+  store.set(updatesAtom, {})
+  mocks.list.mockResolvedValue([row])
+  mocks.updates.mockResolvedValue({})
+  const view = render(
+    <Provider store={store}>
+      <PluginsSettings remote={remote} />
+      <DialogHarness />
+    </Provider>,
+  )
+  return { store, row, ...view }
+}
+
+function reset() {
+  vi.resetAllMocks()
+  mocks.agentGrant.mockResolvedValue(undefined)
+  mocks.agentRevoke.mockResolvedValue(undefined)
+  mocks.list.mockResolvedValue([])
+  mocks.updates.mockResolvedValue({})
+  mocks.search.mockResolvedValue([])
+}
+
+test('approval submits the exact displayed token and refreshes the row', async () => {
+  reset()
+  const row = baseRow()
+  mocks.list.mockResolvedValue([
+    { ...row, agentApproval: { ...row.agentApproval!, approved: true } },
+  ])
+  openSettings(row)
+  fireEvent.click(await screen.findByRole('button', { name: 'Allow agent…' }))
+  expect(screen.getByText(/Approval reference: safe-reference-123/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Allow agent access' }))
+  await act(async () => {})
+  expect(mocks.agentGrant).toHaveBeenCalledWith(remote, {
+    id: 'planner',
+    token: 'safe-reference-123',
+  })
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('declining leaves agent delegation untouched and the plugin switch on', async () => {
+  reset()
+  openSettings()
+  fireEvent.click(await screen.findByRole('button', { name: 'Allow agent…' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Not now' }))
+  expect(mocks.agentGrant).not.toHaveBeenCalled()
+  expect(screen.getByRole('switch', { name: 'Use Planner in this vault' })).toBeChecked()
+})
+
+test('approved delegation can be revoked', async () => {
+  reset()
+  const row = baseRow()
+  row.agentApproval = { ...row.agentApproval!, approved: true }
+  openSettings(row)
+  fireEvent.click(await screen.findByRole('button', { name: 'Revoke agent access' }))
+  await act(async () => {})
+  expect(mocks.agentRevoke).toHaveBeenCalledWith(remote, { id: 'planner' })
+})
+
+test('a failed revoke shows a retry without exposing the underlying error', async () => {
+  reset()
+  const row = baseRow()
+  row.agentApproval = { ...row.agentApproval!, approved: true }
+  mocks.agentRevoke.mockRejectedValueOnce(new Error('private token content'))
+  openSettings(row)
+  fireEvent.click(await screen.findByRole('button', { name: 'Revoke agent access' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not revoke agent access.')
+  expect(screen.queryByText('private token content')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await act(async () => {})
+  expect(mocks.agentRevoke).toHaveBeenCalledTimes(2)
+})
+
+test('a stale row snapshot or changed provider cannot grant access', async () => {
+  reset()
+  const { store, row } = openSettings()
+  fireEvent.click(await screen.findByRole('button', { name: 'Allow agent…' }))
+  act(() => {
+    store.set(rowsAtom, {
+      remote,
+      rows: [{ ...row, agentApproval: { ...row.agentApproval!, provider: 'pi' } }],
+    })
+  })
+  const grant = screen.getByRole('button', { name: 'Allow agent access' })
+  expect(grant).toBeDisabled()
+  expect(mocks.agentGrant).not.toHaveBeenCalled()
+})
+
+test('development-folder plugins expose consent while running', async () => {
+  reset()
+  const row = baseRow()
+  openSettings(row)
+  expect(await screen.findByRole('button', { name: 'Allow agent…' })).toBeInTheDocument()
+})
