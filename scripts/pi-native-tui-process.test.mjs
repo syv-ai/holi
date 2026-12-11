@@ -117,7 +117,6 @@ test('persistent permission denial rejects unverified cleanup', posix, async (t)
     assert.equal(receipt.drained, false)
     assert.ok(Number.isSafeInteger(receipt.anchorPid) && receipt.anchorPid > 1)
     assertGone(receipt)
-    // This independent probe can verify absence; the supervisor's denied probe cannot.
     assert.throws(() => process.kill(-receipt.anchorPid, 0), { code: 'ESRCH' })
     await rm(root, { recursive: true })
   } catch (error) {

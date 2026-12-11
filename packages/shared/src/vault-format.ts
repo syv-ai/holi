@@ -13,7 +13,6 @@ type Output = boolean | PathOutput
 type Operation = 'vaultRelPath' | 'isLocalOnlyPath' | 'isSecretPath' | 'isInIgnoredDir' | 'isRemote'
 type Case = { id: string; operation: Operation; input: string; expected: Output }
 
-/** Complete, ordered evidence: no case is skipped, including failures. */
 export interface VaultFormatReport {
   version: 1
   total: number
@@ -122,12 +121,6 @@ function equal(actual: Output, expected: Output): boolean {
   )
 }
 
-/**
- * Run the statically bundled corpus, or strictly validate and run a supplied corpus.
- * Invalid schemas throw before dispatch; expectation mismatches remain in the complete
- * report with failed > 0. Callers must require failed === 0. The encoding seam uses
- * TextEncoder on browser/Node and a native UTF-8 adapter on NativeScript.
- */
 export function runVaultFormatCorpus(
   encodeUtf8: (text: string) => Uint8Array,
   source: unknown = corpus,

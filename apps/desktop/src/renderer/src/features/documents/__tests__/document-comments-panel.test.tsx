@@ -1,10 +1,3 @@
-/**
- * A note's comments in the document view: its open threads are counted on
- * the header's toggle and tinted in the text, the panel lists them with a
- * thread whose passage is gone marked detached, a reply and a resolve go to
- * `comments.*`, and a selection becomes a new thread quoting the file. A file
- * the router says takes no comments shows none of it.
- */
 import { emptyVaultSnapshot, type CommentThread } from '@holi/shared'
 import userEvent from '@testing-library/user-event'
 import { createStore, Provider } from 'jotai'
@@ -68,7 +61,6 @@ vi.mock('@/lib/trpc', () => ({
 
 vi.mock('@/state/agent-service', async () => {
   const { atom } = await import('jotai')
-  // One atom for every call: a new one each render would re-render forever.
   const sessions = atom([])
   return {
     useAgentService: () => ({ name: 'Claude', sessions }),
@@ -105,13 +97,6 @@ beforeEach(() => {
   setResolved.mockReset()
 })
 
-/**
- * How long the view may take to mount: read the note, build the editor, list
- * the threads. The first mount in a worker is cold and took ~2 s on a loaded
- * machine, past Testing Library's 1 s default, so the first test failed with
- * the toggle not found yet. It bounds a failure only; the wait ends the moment
- * the element is there.
- */
 const MOUNTED = { timeout: 5_000 }
 
 function open() {
@@ -144,7 +129,6 @@ test('open threads are counted, tinted in the text and listed; a lost passage is
   await waitFor(() =>
     expect(box.querySelector("[data-comment-thread='t1']")).toHaveTextContent('the beta'),
   )
-  // A resolved thread is not tinted.
   expect(box.querySelector("[data-comment-thread='t3']")).toBeNull()
 
   await user.click(toggle)
@@ -193,7 +177,6 @@ test('a selection becomes a thread quoting the file', async () => {
   open()
   const box = await screen.findByRole('textbox', { name: 'Plan document' }, MOUNTED)
   await screen.findByRole('button', { name: 'Comments' })
-  // Select "the beta" in the editor through its DOM.
   const text = [...box.querySelectorAll('p')].find((p) =>
     p.textContent?.includes('Ship'),
   )!.firstChild!

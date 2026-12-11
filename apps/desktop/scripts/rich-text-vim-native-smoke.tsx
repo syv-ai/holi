@@ -212,8 +212,6 @@ function App() {
           const markdown = current.getMarkdown()
           const from = markdown.indexOf(quote)
           if (from < 0) throw new Error(`Comment quote missing: ${quote}`)
-          // This synthetic sidecar follows the production thread shape; placement and
-          // transaction mapping both cross the production comments module.
           const thread: CommentThread = {
             id,
             anchor: anchorAt(markdown, from, from + quote.length),

@@ -1,9 +1,3 @@
-/**
- * The bottom panel on Windows (docs/features/status-bar.md): which shell gets
- * the integration, what an OSC 7 from a Windows shell names, and that no `lsof`
- * is asked. The cases inject the platform, so they run the same on any OS; the ones that run
- * a real shell are for Windows only.
- */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
@@ -99,7 +93,6 @@ describe('shellLaunch', () => {
       args: ['-l'],
       env: { HOLI_USER_ZDOTDIR: '/home/a', ZDOTDIR: '/tmp/h/zsh' },
     })
-    // A POSIX shell named like a Windows one is not one.
     expect(shellLaunch('/usr/bin/bash.exe', {}, '/tmp/h', 'linux').args).toEqual(['-l'])
     expect(shellLaunch('/usr/bin/pwsh', {}, '/tmp/h', 'linux').args).toEqual(['-l'])
   })
@@ -117,13 +110,9 @@ describe('the PowerShell integration script', () => {
     expect(script).toContain('function global:prompt')
     expect(script).toContain(']7;')
     expect(script).toContain('AbsoluteUri')
-    // Their prompt runs, and their $LASTEXITCODE survives it.
     expect(script).toContain('LASTEXITCODE')
-    // Handing back a failed status must not write to their $Error.
     expect(script).toContain('-ErrorAction Ignore')
-    // Windows PowerShell 5.1 has no `e escape.
     expect(script).not.toContain('`e')
-    // Git Bash reports Windows paths; the script the others run does not.
     expect(readFileSync(join(dir, 'bash-init-win.sh'), 'utf8')).toContain('cygpath -m')
     expect(readFileSync(join(dir, 'bash-init.sh'), 'utf8')).not.toContain('cygpath')
     expect(script).toMatch(/^[\x20-\x7e\r\n\t]*$/)
@@ -214,7 +203,6 @@ describe.runIf(process.platform === 'win32' && existsSync(GIT_BASH))(
         const out = execFileSync(GIT_BASH, ['--init-file', init, '-i'], {
           input: 'cd /tmp\n__holi_osc7\ncd /c/Windows\n__holi_osc7\nexit\n',
           encoding: 'utf8',
-          // Not the developer's own startup files: a temp HOME has none.
           env: { ...process.env, HOME: dir, USERPROFILE: dir },
         })
         const found = [...out.matchAll(/\x1b\]7;([^\x07]*)\x07/g)].map((m) =>

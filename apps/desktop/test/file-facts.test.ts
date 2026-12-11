@@ -1,7 +1,3 @@
-/**
- * The facts the frontmatter header shows that are not in the file: its history
- * from git.
- */
 import { describe, expect, it } from 'vitest'
 import { fileHistory } from '../src/main/vault/file-facts'
 import type { Commit } from '../src/main/git'
@@ -17,7 +13,6 @@ const commit = (date: string, author: string): Commit => ({
 
 describe('fileHistory', () => {
   it('reads last from the newest commit and created from the oldest', () => {
-    // `git log` prints newest first; the far end is the file's creation.
     const history = fileHistory([
       commit('2026-09-25T10:00:00Z', 'ada-holm'),
       commit('2026-06-01T10:00:00Z', 'bo-lind'),

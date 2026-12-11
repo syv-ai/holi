@@ -21,7 +21,6 @@ import { agentEvents } from '../renderer/state/sessions'
 const mutate = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/trpc', () => ({ trpc: { cap: { run: { mutate } } } }))
 
-// Core's consumers use the same registered source and shell selection as the app.
 const { useAgentService } = await import('@/state/agent-service')
 const { installedPluginsAtom } = await import('@/state/plugins')
 const { useSessionTabs } = await import('@/hooks/use-session-tabs')
@@ -93,7 +92,6 @@ async function setup() {
       processes.push(pty)
       return pty
     },
-    // A fixture PID never reaches the operating system's signal path.
     probePid: () => 'gone',
     log: () => {},
   })

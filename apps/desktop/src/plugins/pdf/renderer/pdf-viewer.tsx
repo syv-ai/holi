@@ -1,8 +1,3 @@
-/**
- * A `.pdf` tab. The viewer proper is `PdfDocument`, loaded lazily so
- * embedpdf, its worker and the PDFium wasm are their own chunk; until it
- * arrives the pane shows the file name.
- */
 import { lazy, Suspense, useState } from 'react'
 
 const PdfDocument = lazy(() => import('./pdf-document').then((m) => ({ default: m.PdfDocument })))

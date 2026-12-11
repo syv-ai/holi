@@ -3,7 +3,6 @@ import { Badge } from '@/components/ui/badge'
 import type { NativeFieldMode } from '@/lib/native-field-vim'
 import { vimCodeEditingAtom } from '@/state/preferences'
 
-/** Compact status for the field that currently owns focus. */
 export function VimFieldMode({ mode }: { mode: NativeFieldMode | null }) {
   const enabled = useAtomValue(vimCodeEditingAtom)
   if (!enabled) return null

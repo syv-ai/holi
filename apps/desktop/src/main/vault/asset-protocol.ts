@@ -25,17 +25,10 @@ const MIME: Record<string, string> = {
 
 const extOf = (path: string): string => path.split('.').pop()?.toLowerCase() ?? ''
 
-/** Content-type from a path's extension; octet-stream when unknown. */
 export function mimeFor(path: string): string {
   return MIME[extOf(path)] ?? 'application/octet-stream'
 }
 
-/**
- * The types a web page is made of, for the schemes that serve pages into
- * sandboxed frames (a vault app's `holi-app:`, an html file's `holi-page:`).
- * Never `holi-vault:`'s: widening `mimeFor` would make every `.html` in the
- * vault renderable on the trusted `holi-vault://` origin.
- */
 const WEB_MIME: Record<string, string> = {
   html: 'text/html; charset=utf-8',
   htm: 'text/html; charset=utf-8',
@@ -50,18 +43,10 @@ const WEB_MIME: Record<string, string> = {
   ttf: 'font/ttf',
 }
 
-/** `mimeFor`, plus a web page's own types. */
 export function webMimeFor(path: string): string {
   return WEB_MIME[extOf(path)] ?? mimeFor(path)
 }
 
-/**
- * Absolute file path for a `holi-vault://vault/<vaultRelPath>` request, or null
- * when the path is malformed or escapes the vault. Two guards compose: the URL
- * parser normalizes raw `../` (clamped to the host root), and `vaultRelPath`
- * rejects any residual `..` / absolute / empty path — the same boundary
- * `notes.read` enforces. `root` is the ACTIVE vault's root.
- */
 function assetRelPath(requestUrl: string) {
   let rel: string
   try {
@@ -84,22 +69,12 @@ function assetRelPath(requestUrl: string) {
   }
 }
 
-/** @public Exported for the lexical path tests. */
+/** @public */
 export function assetAbsPath(root: string, requestUrl: string): string | null {
   const rel = assetRelPath(requestUrl)
   return rel === null ? null : absPathFor(root, rel)
 }
 
-/**
- * `holi-vault://vault/<vaultRelPath>`: the open vault's files, read-only, for
- * the renderer's `<img>`. `standard` so URLs parse with a host and a path;
- * `secure`, `supportFetchAPI` and `stream` so `<img>` and fetch treat it like
- * https and can stream large files.
- *
- * Resolving against the open vault (not a remote in the URL) is safe: there
- * is exactly one, and a vault switch resets the workspace, so the open note is
- * always in it.
- */
 export const vaultScheme: PluginScheme = {
   scheme: 'holi-vault',
   privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },

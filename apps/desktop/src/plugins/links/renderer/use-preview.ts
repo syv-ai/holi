@@ -1,19 +1,11 @@
-/**
- * A page's preview, as the cards read it: asked of main (`links.preview`),
- * which fetches and caches it, and remembered here for the session so a card
- * shown twice draws at once the second time.
- */
 import { useAtomValue } from 'jotai'
 import { useEffect, useState } from 'react'
 import { activeRemoteAtom } from '@/plugin-api'
 import { linksCap } from './links-cap'
 import type { LinkPreview } from '../shared/preview'
 
-/** Per vault and address: what a card asked, or is asking. */
 const asked = new Map<string, Promise<LinkPreview>>()
 
-/** `url`'s preview, asked once per session; the address alone if main
- *  cannot be asked. */
 function previewOf(remote: string | null, url: string): Promise<LinkPreview> {
   const key = `${remote}\n${url}`
   const known = asked.get(key)
@@ -23,15 +15,12 @@ function previewOf(remote: string | null, url: string): Promise<LinkPreview> {
       ? Promise.resolve({ url })
       : linksCap.preview(remote, { url }).catch((): LinkPreview => ({ url }))
   asked.set(key, next)
-  // A page that said nothing is asked again next time: main keeps what will
-  // not change, and asks the page again for what might.
   void next.then((p) => {
     if (p.title === undefined && asked.get(key) === next) asked.delete(key)
   })
   return next
 }
 
-/** `url`'s preview, null while it is on its way. */
 export function usePreview(url: string): LinkPreview | null {
   const remote = useAtomValue(activeRemoteAtom)
   const [preview, setPreview] = useState<LinkPreview | null>(null)

@@ -1,5 +1,3 @@
-// Cell templates read state through builder calls on a stable row/column,
-// which React Compiler cannot see.
 'use no memo'
 
 import { type DataGridFeatures } from '@/components/ui/data-grid/data-grid'
@@ -28,16 +26,8 @@ import { ChannelTag } from './channel-mark'
 import { LogDetail } from './log-detail'
 import { LEVEL_RANK, LevelBadge } from './log-table'
 
-/**
- * The Output grid's columns, after the audit log's in ReUI's
- * `solution-dev-ops-2` (the chevron is the log table's): time, channel,
- * level, message, vault. A channel's context menu filters by it.
- */
-
 export type ChannelFilterMode = 'only' | 'hide'
 
-/** The channel's context menu narrows to it or hides it. A plain click is
- *  the row's, and opens the line. */
 function ChannelCell({
   channel,
   onFilter,
@@ -61,7 +51,6 @@ function ChannelCell({
   )
 }
 
-/** What an opened Output line shows. A module function, so it is stable. */
 export function outputDetail(entry: ActivityEntry) {
   return (
     <LogDetail
@@ -102,7 +91,6 @@ export function createOutputColumns({
   return [
     {
       id: 'time',
-      // The id is the log's own order: two lines in one second keep theirs.
       accessorFn: (entry) => entry.id,
       header: ({ column }) => <DataGridColumnHeader column={column} />,
       cell: ({ row }) => (
@@ -152,8 +140,6 @@ export function createOutputColumns({
           {row.original.message}
         </span>
       ),
-      // The fixed layout hands any spare width out by these sizes, so the
-      // message keeps a modest base and the table fills a wide panel.
       size: 400,
       enableSorting: false,
       meta: {

@@ -174,7 +174,6 @@ function MermaidCodeBlockView({ node, editor, getPos }: ReactNodeViewProps) {
   )
 }
 
-/** Code blocks with Mermaid preview while their source is not selected. */
 export const MermaidCodeBlock = CodeBlock.extend({
   addAttributes() {
     return {

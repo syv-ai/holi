@@ -1,13 +1,3 @@
-/**
- * The Meetings app, one of the sidebar's: the recording controls on top,
- * then the meeting being shown (live while it records, its review after), or
- * the list of meetings when none is. Recording lives outside this view (`recorder.ts`), so
- * leaving the tab keeps it going.
- *
- * A meeting opened from the vault's tree is a tab of its own, its folder the
- * tab's id (`meeting-claim.ts`): that meeting alone, with Record while it is
- * not recorded yet and Stop while it records.
- */
 import { useAtomValue } from 'jotai'
 import { DisplayedContext } from './displayed'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -27,8 +17,6 @@ export function MeetingsSurface({
   visible?: boolean
 }): React.JSX.Element {
   const shown = useAtomValue(shownMeetingIdAtom)
-  // The shell gives a tab opened without an id `id=''` (`tab-view.tsx`): that
-  // is the list, not a meeting folder at ''.
   if (id !== undefined && id !== '') {
     return (
       <DisplayedContext.Provider value={visible}>
@@ -54,13 +42,9 @@ export function MeetingsSurface({
   )
 }
 
-/** The meeting whose folder is `path`: its setup until it records, then the
- *  meeting itself. */
 function MeetingFolder({ path, visible }: { path: string; visible: boolean }): React.JSX.Element {
   const list = useAtomValue(meetingsAtom)
   const rec = useAtomValue(selectedRecorderAtom)
-  // A meeting that moved away or was deleted is not this folder's, whatever
-  // path its record last had (main follows folders by the id in them).
   const meeting = list?.find((m) => m.folder === path && m.away !== true)
   if (list === null) {
     return (

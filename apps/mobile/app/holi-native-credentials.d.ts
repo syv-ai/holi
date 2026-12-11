@@ -1,5 +1,4 @@
 /// <reference types="@nativescript/ios" />
-
 declare class HoliNativeCredentials extends NSObject {
   static alloc(): HoliNativeCredentials
   static diagnosticsAvailable(): boolean

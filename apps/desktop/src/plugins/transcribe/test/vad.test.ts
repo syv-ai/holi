@@ -1,8 +1,3 @@
-/**
- * The VAD in front of uploads (`main/vad.ts`): speech regions from Silero's
- * probabilities, the splice and its time map, which uploads a chunk makes,
- * Me/Them after splicing, and the fallback when the model is missing.
- */
 import { describe, expect, it, vi } from 'vitest'
 import { createSileroVad } from '../main/silero'
 import type { AsrSegment } from '../main/stitcher'
@@ -20,7 +15,6 @@ import { parseWav, type Pcm } from '../main/wav'
 
 const RATE = 16_000
 const W = VAD_WINDOW
-/** Probabilities, one per 512-sample window: `high` within the windows given. */
 function probs(windows: number, ...high: Array<[number, number, number?]>): Float32Array {
   const p = new Float32Array(windows).fill(0.02)
   for (const [a, b, v] of high) p.fill(v ?? 0.9, a, b)
@@ -35,16 +29,13 @@ describe('speech regions', () => {
   })
 
   it('drops speech shorter than 250 ms', () => {
-    // 7 windows are 224 ms
     expect(speechRuns(probs(200, [50, 57]), 200 * W)).toEqual([])
     expect(speechRuns(probs(200, [50, 59]), 200 * W)).toHaveLength(1)
   })
 
   it('keeps speech through a pause under 300 ms, and through a doubtful stretch', () => {
-    // a 160 ms pause does not split; a 480 ms one does
     expect(speechRuns(probs(300, [20, 60], [65, 120]), 300 * W)).toHaveLength(1)
     expect(speechRuns(probs(300, [20, 60], [75, 120]), 300 * W)).toHaveLength(2)
-    // between 0.35 and 0.5 speech goes on, whatever its length
     expect(speechRuns(probs(300, [20, 60], [60, 100, 0.4], [100, 120]), 300 * W)).toEqual([
       { start: 20 * W, end: 120 * W },
     ])
@@ -68,7 +59,6 @@ describe('speech regions', () => {
       { start: 6000, end: 23_000 },
       { start: 23_000, end: 34_000 },
     ])
-    // padding stops at the channel's ends
     expect(padRuns([{ start: 1000, end: 39_000 }], 40_000)).toEqual([{ start: 0, end: 40_000 }])
   })
 
@@ -85,14 +75,12 @@ describe('speech regions', () => {
         ],
       ),
     ).toEqual([
-      // 4000 samples (250 ms) apart: joined; then 30 000 apart: kept apart
       { start: 0, end: 50_000 },
       { start: 80_000, end: 96_000 },
     ])
   })
 })
 
-/** A stereo chunk whose every sample says where it came from. */
 function ramp(seconds: number): Pcm {
   const left = Int16Array.from({ length: seconds * RATE }, (_, i) => (i % 30_000) + 1)
   const right = Int16Array.from(left, (v) => -v)
@@ -136,7 +124,6 @@ describe('splice and time map', () => {
   })
 })
 
-/** A stand-in for Silero: a window is speech when it is loud. */
 const loudVad: ChunkVad = {
   async speech(samples) {
     const n = Math.ceil(samples.length / W)
@@ -150,9 +137,6 @@ const loudVad: ChunkVad = {
   },
 }
 
-/** A stereo chunk with a tone on each side over the windows given (seconds),
- *  the computer's at half the microphone's level, and the computer leaking
- *  into the microphone at `echo` of its level. */
 function stereo(
   seconds: number,
   me: Array<[number, number]>,
@@ -173,8 +157,6 @@ function stereo(
   return { rate: RATE, left, right, channels: 2 }
 }
 
-/** The service: one line over each upload's first second, saying which side
- *  it heard by the upload's level, and the seconds of every upload. */
 function service() {
   const heard: number[] = []
   const ask = vi.fn(async (wav: Uint8Array): Promise<AsrSegment[]> => {
@@ -211,7 +193,6 @@ describe('which uploads a chunk makes', () => {
       vad: loudVad,
       ask,
     })
-    // 2 s of speech, padded by about 250 ms each side
     expect(heard).toHaveLength(1)
     expect(heard[0]).toBeGreaterThan(2.3)
     expect(heard[0]).toBeLessThan(2.7)
@@ -230,7 +211,6 @@ describe('which uploads a chunk makes', () => {
       vad: loudVad,
       ask,
     })
-    // the echo is not the microphone speaking: one upload, a mix
     expect(heard).toHaveLength(1)
     expect(out.map((s) => s.speaker)).toEqual(['Them'])
     expect(out[0]!.start).toBeCloseTo(60 + 7 - 0.25 + 0.1, 1)
@@ -299,7 +279,6 @@ describe('the Silero detector', () => {
     expect(log).toHaveBeenCalledTimes(1)
     expect(log.mock.calls[0]![1]).toContain('no model here')
 
-    // and the chunk still goes up, whole
     const { ask, heard } = service()
     await transcribeChunk({ pcm: stereo(12, [[4, 6]], []), chunk, roomDiarize: false, vad, ask })
     expect(heard).toEqual([12])

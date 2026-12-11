@@ -1,13 +1,3 @@
-/**
- * The threshold: first the vault being built, then the vault. While building
- * it lists the steps as they land (the repo, then the answers in it), each
- * one a spinner until it is done and a tick after; then it is the vault's
- * remote to copy, a few keys worth knowing, and the way in.
- *
- * **The keys are read off the shortcut table** (`lib/shortcuts.ts`), the one
- * the keydown listener binds, so a hint cannot name a key nothing binds.
- * Which few are worth a first look each row says itself (`firstKey`).
- */
 import { useState } from 'react'
 import { ArrowRight, Check, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -18,11 +8,8 @@ import { SHORTCUTS } from '@/lib/shortcuts'
 interface Props {
   slug: string
   owner: string
-  /** `owner/repo`, once the repo exists. */
   remote: string | null
-  /** True while the vault is being made. */
   building: boolean
-  /** How many build steps have landed. */
   built: number
   error: string | null
   onOpen: () => void
@@ -31,7 +18,6 @@ interface Props {
 export function ThresholdAct({ slug, owner, remote, building, built, error, onOpen }: Props) {
   const [copied, setCopied] = useState(false)
 
-  // The keys a new vault is worth meeting with, in the order they show.
   const keys = SHORTCUTS.flatMap((s) =>
     s.firstKey === undefined || s.keys[0] === undefined
       ? []

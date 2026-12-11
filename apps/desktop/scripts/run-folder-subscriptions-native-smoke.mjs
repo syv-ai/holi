@@ -258,8 +258,6 @@ try {
       modifiers,
       windowsVirtualKeyCode,
     })
-    // Headless-tree commits navigation state before its asynchronous DOM focus
-    // transfer. Wait for that transfer, not merely the CDP input acknowledgement.
     if (expectedRow !== null)
       await wait(
         () =>
@@ -270,8 +268,6 @@ try {
       )
   }
   const screenshot = async (name) => {
-    // Capture the native view rather than its GPU surface: the latter can fail
-    // with UnknownVizError on macOS even while the visible window is healthy.
     const r = await cdp('Page.captureScreenshot', { format: 'png', fromSurface: false })
     const image = Buffer.from(r.data, 'base64')
     assert(image.length > 1000, `${name}: capture must contain rendered content`)
@@ -300,7 +296,6 @@ try {
       `(()=>[...document.querySelectorAll('[data-slot="tree-item-label"],[data-tree-row-action]')].every(e=>!e.matches(':hover')))()`,
     )
   const rowSnapshot = (path) => evaluate(rowSnapshotExpression(path))
-  // The real pointer is parked in the window's blank lower margin, outside every tree label and button.
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 680, y: 760 })
   assert(
     await evaluate('document.activeElement===document.body'),
@@ -417,7 +412,6 @@ try {
   assert.equal(rowBefore.hoverButtons, 0)
   assert(rowBefore.boxes.name.x < rowBefore.boxes.bell.x, 'name must remain before trailing action')
   await screenshot('row-focus.png')
-  // Tab reaches the actual folder button; Enter changes its subscription through the fixture tRPC adapter.
   await key('Tab')
   await until(
     `document.activeElement?.matches('[data-tree-row-action]')`,
@@ -468,7 +462,6 @@ try {
     Math.abs(buttonFocusedNameX - rowBefore.boxes.name.x) < 1,
     'button focus does not shift the folder name',
   )
-  // Return to the same row through native Tab traversal and use ArrowRight to expand it.
   for (
     let i = 0;
     i < 40 &&
@@ -631,8 +624,6 @@ try {
   )
   assert(await allNoHover(), 'focus-exit assertion is pointer-free')
   const finalHiddenButtons = await assertAllHidden('after focus exits tree')
-  // These are browser layout/input assertions, not jsdom class-name proxies.
-  // Keep both file lengths beside the directory baseline in the same real tree.
   const filePaths = [
     'brief.md',
     'a-considerably-longer-filename-to-check-the-trailing-action-slot.md',
@@ -773,7 +764,7 @@ try {
       )
       assert(await allNoHover())
       assertStableRowBoxes(rest, bellFocus, `${path} ${stateName} bell focus`)
-      await key('Escape') // Dismiss the real tooltip without hiding the focused bell.
+      await key('Escape')
       assert((await rowSnapshot(path)).focusVisible, `${path}: Escape preserves keyboard focus`)
       await screenshot(`${stem}-bell-focus.png`)
       const callCount = await evaluate('window.__folderBellCalls.length')

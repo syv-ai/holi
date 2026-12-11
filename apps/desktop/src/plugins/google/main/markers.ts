@@ -29,7 +29,6 @@ export interface MailMarkerStore {
   set(threadId: string, marker: MarkerValue, validate?: () => Promise<void>): Promise<void>
   preferences(validate?: () => Promise<void>): Promise<MailMarkerPreferences>
   setPreferences(preferences: MailMarkerPreferences, validate?: () => Promise<void>): Promise<void>
-  /** Orders Gmail mutations across data handles for this account and thread. */
   runExclusive<T>(threadId: string, work: () => Promise<T>): Promise<T>
   purge(): Promise<void>
 }
@@ -42,7 +41,6 @@ export const validateThreadId = (id: string): void => {
 const ACCOUNT_SUB = /^[A-Za-z0-9_-]{1,256}$/
 const lifecycleQueues = new Map<string, Promise<unknown>>()
 
-/** Copy legacy annotations to a connection-owned file without replacing either side. */
 export async function migrateMailMarkers(
   userData: string,
   oldSubject: string,
@@ -100,7 +98,6 @@ function isValidPreferences(value: unknown): boolean {
   }
 }
 
-/** Per-account durable annotations. A malformed file is an error, never an empty store. */
 export function createMailMarkerStore(userData: string, accountSub: string): MailMarkerStore {
   if (!ACCOUNT_SUB.test(accountSub)) throw new Error('invalid Google account id')
   const path = join(userData, `google-mail-markers-${accountSub}.json`)

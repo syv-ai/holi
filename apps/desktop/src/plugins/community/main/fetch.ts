@@ -1,13 +1,3 @@
-/**
- * Getting a community plugin's code: a release is a tag of its repository
- * (`releaseTag`: `v<version>` at the root, `<id>-v<version>` in a folder),
- * cloned with system git and the person's GitHub token, as a vault is (so a
- * private plugin repository works for whoever can read it). The whole
- * repository is cloned; the plugin's code is its folder in it. A dev install
- * is a folder read in place.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { constants } from 'node:fs'
 import { mkdir, mkdtemp, open, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -22,15 +12,12 @@ import {
 import { CapabilityError, runGit } from '../../../main/plugin-api'
 
 export interface GitAccess {
-  /** The remote's URL: `remoteUrl(repo)` in the app, a local bare repo in tests. */
   url(repo: string): string
   token(): string | null
 }
 
-/** For sorting versions newest first. */
 export const newestFirst = (a: string, b: string): number => compareVersions(b, a)
 
-/** Every release in a repository, of each plugin in it: one read for all. */
 export async function listReleases(
   repo: string,
   git: GitAccess,
@@ -44,19 +31,15 @@ export async function listReleases(
     .flatMap((tag) => parseReleaseTag(tag) ?? [])
 }
 
-/** The versions of the plugin at `path` in `releases`, newest first. */
 export function versionsOf(releases: { path: string; version: string }[], path: string): string[] {
   const versions = releases.filter((r) => r.path === path).map((r) => r.version)
   return [...new Set(versions)].sort(newestFirst)
 }
 
-/** The versions the plugin at `path` in a repository has released, newest
- *  first. */
 export async function listVersions(repo: string, path: string, git: GitAccess): Promise<string[]> {
   return versionsOf(await listReleases(repo, git), path)
 }
 
-/** Read an untrusted manifest or pin without following links or blocking on special files. */
 export async function readBoundedRegularText(
   path: string,
   label: string,
@@ -89,8 +72,6 @@ export async function readBoundedRegularText(
   }
 }
 
-/** Read and check the manifest in the plugin folder `dir`, which is the
- *  repository's folder `path` (`''` for its root, or for a dev folder). */
 export async function readManifest(dir: string, path = ''): Promise<PluginManifest> {
   let text: string
   try {
@@ -114,19 +95,12 @@ export async function readManifest(dir: string, path = ''): Promise<PluginManife
   return parsed.value
 }
 
-/**
- * Clone `repo` at the release of its plugin at `path` into
- * `releaseDir(id, commit)`. The manifest in that folder must say that version,
- * and `expectId` when given: a pin names an id, and a repository that has
- * become a different plugin is refused.
- */
 export async function fetchRelease(
   args: {
     repo: string
     path: string
     version: string
     expectId?: string
-    /** Where staging happens; on the same volume as the release folders. */
     scratch: string
     releaseDir(id: string, commit: string): string
   },

@@ -3,10 +3,6 @@ import { GFM, parser } from '@lezer/markdown'
 import { type TemplateField, initialValue } from './template-fields'
 import { parse as parseYaml } from 'yaml'
 
-/**
- * Which required fields the user still has to fill. A checkbox is never
- * missing (false is a value); anything else is blank when it trims to empty.
- */
 export function missingRequired(
   fields: TemplateField[],
   values: Record<string, string>,
@@ -16,8 +12,6 @@ export function missingRequired(
   )
 }
 
-/** Collapse the widget values into the `meta` map the render mutation expects —
- *  every declared field present, absent ones defaulted to ''. */
 export function metaFromValues(
   fields: TemplateField[],
   values: Record<string, string>,
@@ -27,12 +21,7 @@ export function metaFromValues(
   return meta
 }
 
-/**
- * A note's YAML frontmatter as a plain map, or `{}`. Never throws: no
- * frontmatter, invalid YAML, or a non-map top level all degrade to `{}`, so a
- * broken note can never break the Convert dialog.
- * @public
- */
+/** @public */
 export function parseFrontmatter(text: string): Record<string, unknown> {
   const { yaml } = splitFrontmatter(text)
   if (yaml === null) return {}
@@ -46,14 +35,10 @@ export function parseFrontmatter(text: string): Record<string, unknown> {
   return parsed as Record<string, unknown>
 }
 
-/** The widget-string form of a frontmatter value for a field, or `null` when the
- *  value can't fill that field (array/object/null/type mismatch) — the caller
- *  then keeps the type default. Exact key match is the caller's concern. */
 function coerce(field: TemplateField, value: unknown): string | null {
   if (value === null || value === undefined) return null
   switch (field.type) {
     case 'date':
-      // yaml parses an unquoted ISO date to a Date; a quoted one stays a string.
       if (value instanceof Date) return value.toISOString().slice(0, 10)
       return typeof value === 'string' ? value : null
     case 'checkbox':
@@ -65,18 +50,13 @@ function coerce(field: TemplateField, value: unknown): string | null {
         ? value
         : null
     default:
-      // text / textarea / select — scalars only.
       return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
         ? String(value)
         : null
   }
 }
 
-/**
- * Seed field values: frontmatter wins, then an eligible derived value from the
- * note, then the field's type default (`initialValue`).
- * @public
- */
+/** @public */
 export function prefillValues(
   fields: TemplateField[],
   frontmatter: Record<string, unknown>,
@@ -99,7 +79,6 @@ export function prefillValues(
 
 const markdownParser = parser.configure(GFM)
 
-/** Return the body without changing indentation that determines Markdown blocks. */
 function noteBody(text: string): string {
   const normalized = text.replace(/\r\n/g, '\n')
   if (!normalized.startsWith('---\n')) return normalized
@@ -109,7 +88,6 @@ function noteBody(text: string): string {
   return afterFence === -1 ? '' : normalized.slice(afterFence + 1)
 }
 
-/** Extract only a leading H1 using the same CommonMark grammar as the editor. */
 function openingH1(body: string): string | undefined {
   const tree = markdownParser.parse(body)
   const block = tree.topNode.firstChild
@@ -127,11 +105,6 @@ function openingH1(body: string): string | undefined {
   return title || undefined
 }
 
-/**
- * Seed fields from the note's frontmatter, opening H1 and client folder.
- * Derived values fill only text/textarea fields without their own default;
- * frontmatter wins. The path is vault-relative.
- */
 export function fieldValuesFor(
   fields: TemplateField[],
   path: string,
@@ -141,9 +114,7 @@ export function fieldValuesFor(
   let frontmatter: Record<string, unknown> = {}
   try {
     frontmatter = parseFrontmatter(text)
-  } catch {
-    // A note being edited with an unterminated fence still has usable body text.
-  }
+  } catch {}
   const fromNote: Record<string, string> = {}
   const title = openingH1(noteBody(text))
   if (title !== undefined) fromNote.title = title

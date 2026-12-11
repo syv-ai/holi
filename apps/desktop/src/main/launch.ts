@@ -1,18 +1,3 @@
-/**
- * Starting a program the way its file needs. On macOS and Linux that is the
- * file and its arguments, untouched. On Windows two things differ:
- *
- *  - npm installs a tool as a `.cmd` launcher, and Node refuses to start one
- *    directly (`spawn EINVAL`, thrown synchronously from `spawn`). Recognizable
- *    npm shims are bypassed to run their JS entrypoint; opaque batches use
- *    `cmd.exe` only when every argument is representable safely.
- *  - a bare name (`pnpm`, `python`) is not found by `spawn` unless it names an
- *    `.exe`, so it is looked up on `PATH` with `PATHEXT` first.
- *
- * Callers that start a program from a path they have already resolved
- * (`resolveBin`) get the same answer for an `.exe` as for anything else:
- * nothing changes for it.
- */
 import {
   ChildProcess,
   execFile,
@@ -35,20 +20,15 @@ import {
 } from './owned-program-lifetime'
 import { resolveBundledWindowsNode } from './windows-node-runtime'
 
-/** What to hand `spawn`, `execFile` or node-pty. */
 export interface Launch {
   file: string
   args: string[]
-  /** Windows: `args` is already a `cmd.exe` command line, not to be quoted
-   *  again (`windowsVerbatimArguments`). */
   verbatim: boolean
-  /** Per-child environment additions required to run Electron as Node. */
   env?: NodeJS.ProcessEnv
 }
 
 const BATCH = /\.(cmd|bat)$/i
 
-/** Only a complete npm node shim is transparent; a custom batch may do other work. */
 function npmShimScript(file: string): string | null {
   try {
     const lines = readFileSync(file, 'utf8')
@@ -92,24 +72,14 @@ function comspec(env: NodeJS.ProcessEnv): string {
 export interface LaunchOptions {
   platform?: Platform
   env?: NodeJS.ProcessEnv
-  /** Tests inject the lookup of a bare name. */
   resolve?: (name: string, env: NodeJS.ProcessEnv) => string | null
-  /** Tests may supply the optional Windows runtime without installing it. */
   bundledWindowsNode?: () => string | null
-  /** Tests exercise Electron's fallback branch without importing Electron. */
   electronRuntime?: boolean
-  /** Resolve relative Windows executables from the caller's working directory. */
   cwd?: string
 }
 
-/** A bare name: no folder in it, so only the `PATH` can say where it is. */
 const isBare = (name: string): boolean => !/[\\/]/.test(name)
 
-/**
- * What to run for `file` and `args`. Windows first resolves bare names and
- * bypasses recognizable npm JavaScript shims. Opaque batches use cmd.exe only
- * for arguments that can be represented without shell expansion.
- */
 export function launchPlan(
   file: string,
   args: readonly string[],
@@ -134,9 +104,6 @@ export function launchPlan(
       : win32.resolve(cwd, file)
   if (!BATCH.test(target)) return { file: target, args: [...args], verbatim: false }
 
-  // npm's generated .cmd launchers are only a command-shell wrapper around a
-  // JavaScript entrypoint. Bypass the wrapper so Windows receives argv through
-  // CreateProcess rather than cmd.exe's lossy second parse.
   const script = npmShimScript(target)
   if (script) {
     const colocatedNode = join(dirname(target), 'node.exe')
@@ -170,9 +137,6 @@ export function launchPlan(
     }
   }
 
-  // cmd.exe cannot represent arbitrary argv: % expansion happens even inside
-  // quotes, delayed expansion can consume !, and line breaks are commands. Do
-  // not silently alter these inputs or risk executing them as shell syntax.
   const unsafe = args.find((arg) => /[\x00-\x1f"%!^&|<>]/u.test(arg) || arg.endsWith('\\'))
   if (unsafe !== undefined || /[\x00-\x1f"%!^&|<>]/u.test(target)) {
     throw new Error(
@@ -189,20 +153,10 @@ export function launchPlan(
   return { file: comspec(env), args: ['/d', '/s', '/c', `"${line}"`], verbatim: true }
 }
 
-/** A `Launch` as the single command-line string node-pty takes on Windows,
- *  where an array would be quoted a second time. */
 export function commandLine(launch: Launch): string | string[] {
   return launch.verbatim ? launch.args.join(' ') : launch.args
 }
 
-/**
- * `spawn` through `launchPlan`. On Windows it never throws: a failure to
- * start (an argument Windows cannot carry, a `.cmd` Node refuses) arrives as
- * the `error` event every caller already handles, on the next tick, with the
- * streams ended, so the caller's `child.stdout.on(...)` lines run as they do
- * for a program that failed to start. Elsewhere `spawn`'s throw is left as it
- * is, which is what callers there have always handled.
- */
 export function spawnProgram(
   file: string,
   args: readonly string[],
@@ -225,13 +179,8 @@ export function spawnProgram(
     return spawn(plan.file, plan.args, {
       ...options,
       ...(plan.env ? { env: { ...(options.env ?? process.env), ...plan.env } } : {}),
-      // No console to share with a child that has none of its own: a
-      // detached child on Windows would open a window for a console
-      // grandchild (the `node` behind `claude.cmd`). Its tree is stopped by
-      // `killTree` instead of by a group.
       ...(platform === 'win32' && options.detached ? { detached: false } : {}),
       ...(plan.verbatim ? { windowsVerbatimArguments: true } : {}),
-      // A console program started by a GUI app opens a window of its own.
       ...(platform === 'win32' ? { windowsHide: true } : {}),
     })
   } catch (failure) {
@@ -245,7 +194,6 @@ function failedChild(failure: unknown): ChildProcess {
   const out = new PassThrough()
   const err = new PassThrough()
   const input = new PassThrough()
-  // Callers may queue input before the asynchronous planning error arrives.
   input.on('error', () => undefined)
   child.stdin = input
   child.stdout = out
@@ -260,12 +208,6 @@ function failedChild(failure: unknown): ChildProcess {
   return child
 }
 
-/**
- * On Windows, join command status and actual output settlement with authenticated
- * native proof. Proof failure reports immediately without relinquishing cleanup.
- * Retained EMPTY also joins resource cleanup; HANDOFF carries a revocable lease
- * until its next owner commits.
- */
 export function execProgram(
   file: string,
   args: readonly string[],
@@ -275,7 +217,6 @@ export function execProgram(
     timeoutMs: number
     maxBuffer: number
     encoding: BufferEncoding
-    /** Only a successful Claude `--bg` launch may detach its descendants. */
     retainDescendantsOnSuccess?: boolean
   },
   done: (
@@ -387,9 +328,7 @@ function joinWindowsExec(
     if (reported) return
     try {
       child.kill('SIGKILL')
-    } catch {
-      // A stop request cannot substitute for proof, or replace the first error.
-    }
+    } catch {}
   }
   function acknowledge() {
     if (!reported && !acknowledged) acknowledged = control?.acknowledge() === true
@@ -428,8 +367,6 @@ function joinWindowsExec(
         complete(error, { kind: 'settled' })
         return
       }
-      // Status, output and Job zero are already known. The command deadline
-      // cannot replace that result while the broker finishes closing resources.
       clearTimeout(timer)
       const cleanupFailed = (cause: unknown) => {
         const lease = control?.lease ?? { revoke: () => Promise.reject(cause) }
@@ -478,8 +415,6 @@ function joinWindowsExec(
     stream.setEncoding(options.encoding)
     const collect = (chunk: string) => {
       if (overflow || !chunk.length) return
-      // Exit and command errors do not end a pipe. Keep the buffered tail, up
-      // to the same limit, while the join waits for actual output settlement.
       size += Math.max(1, Buffer.byteLength(chunk, options.encoding))
       if (size <= options.maxBuffer) chunks.push(chunk)
       else {

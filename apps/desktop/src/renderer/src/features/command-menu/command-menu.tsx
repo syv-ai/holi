@@ -1,17 +1,3 @@
-/**
- * ⌘K, the command menu (docs/features/command-palette.md): one box that goes
- * anywhere in the vault and runs any action the shell has right now.
- *
- * Untyped, it offers the newest documents, the places to go and the actions.
- * Typed, it ranks the vault's documents, files and apps by name, then the
- * notes whose text holds the query, then the actions, then the groups that
- * are too long to list untyped (Settings' pages, the theme, each Holi, each
- * conversation); `>` first lists only the actions. The actions are the live
- * rows of the shortcut table (`lib/shortcuts.ts`), so each shows its real key
- * and runs the real handler, then core's own and what running plugins add
- * (`RendererPlugin.commandMenu`).
- * Ranking is `lib/command-menu-rows.ts`, outside cmdk (`shouldFilter={false}`).
- */
 import { cn } from '@/lib/cn'
 import { atom, useAtomValue, useSetAtom } from 'jotai'
 import {
@@ -113,21 +99,17 @@ import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 import { vimCodeEditingAtom } from '@/state/preferences'
 
-/** How long typing must pause before the note bodies are searched. */
 const TEXT_SEARCH_MS = 150
 
 type MenuIcon = ComponentType<{ className?: string; 'aria-hidden'?: boolean }>
 
 interface CommandAction extends ActionRow {
   icon: MenuIcon
-  /** The key that runs it outside the menu, as a glyph spec (`⇧⌘B`). */
   keys?: string
-  /** Muted after the label: a count, a state, where it is. */
   detail?: string
   run: () => void | Promise<void>
 }
 
-/** A row of a group listed only once something is typed. */
 interface GroupedAction extends CommandAction {
   group: string
 }
@@ -135,8 +117,6 @@ interface GroupedAction extends CommandAction {
 const DOCS_URL = 'https://github.com/syv-ai/holi/tree/main/docs'
 const ISSUE_URL = 'https://github.com/syv-ai/holi/issues/new'
 
-/** The table's rows the menu offers as actions, in this order, each with
- *  its icon. Gestures, steppers and the menu's own key are left out. */
 const SHORTCUT_ACTIONS: readonly {
   id: string
   icon: MenuIcon
@@ -160,7 +140,6 @@ const SHORTCUT_ACTIONS: readonly {
   { id: 'shortcuts.show', icon: KeyboardIcon },
 ]
 
-/** The table's places to go, as the menu names them. */
 const SHORTCUT_PLACES: readonly {
   id: string
   label: string
@@ -176,7 +155,6 @@ function shortcut(id: string) {
   return SHORTCUTS.find((row) => row.id === id)
 }
 
-/** A key spec as it reads on this platform: `⇧⌘B`, or `Ctrl Shift B`. */
 function keyText(spec: string): string {
   const mac = isMac()
   return hotkeyLabels(spec, mac).join(mac ? '' : ' ')
@@ -191,10 +169,7 @@ export function CommandMenu({
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Open a vault path, an app or a view's tab key; `beside` in split view
-   *  next to what is in front. */
   onOpen: (id: string, beside: boolean) => void
-  /** Clone another GitHub repository as a vault. */
   onAddVault: () => void
   onOpenScratchpad?: () => void
 }) {
@@ -226,10 +201,8 @@ export function CommandMenu({
   const setTheme = useSetAtom(writeColorSchemeAtom)
   const signOut = useSetAtom(signOutAtom)
   const newApp = useNewApp((path) => onOpen(path, false)).create
-  /** ⌘↵ or ⌃↵ on the row being chosen: open it beside. */
   const beside = useRef(false)
 
-  // Each vault app, by its bundle path and the app surface's label for it.
   const appSurface = surfaces.get('app')
   const appsAtom = useMemo(
     () =>
@@ -246,8 +219,6 @@ export function CommandMenu({
   const apps = useAtomValue(appsAtom)
   const places = useMemo(() => buildPlaces(snapshot, apps), [snapshot, apps])
 
-  /** Close first, then act: what it opens takes the focus the dialog would
-   *  give back, and a dialog it opens is not closed with this one. */
   function choose(run: () => void | Promise<void>) {
     onOpenChange(false)
     setQuery('')
@@ -263,8 +234,6 @@ export function CommandMenu({
     }
   }
 
-  /** A new chat with the query as its first message, in a tab of its own
-   *  that comes forward (`startConversationAtom`). */
   async function ask() {
     const res = await startConversation(query.trim())
     if (!res.ok) toast.error(`Couldn’t start the chat. ${res.message}`)
@@ -283,7 +252,6 @@ export function CommandMenu({
     }
   }
 
-  /** A plugin's row, run through the plugin that added it. */
   const fromPlugins = pluginEntries.map((entry): GroupedAction => ({
     id: `plugin:${entry.plugin}:${entry.id}`,
     label: entry.label,
@@ -446,7 +414,6 @@ export function CommandMenu({
       })),
   ]
 
-  /** Too many to list untyped: each found once something is typed. */
   const more: GroupedAction[] = [
     ...settingsGroups.flatMap((group) =>
       group.pages.map((page): GroupedAction => ({
@@ -507,7 +474,6 @@ export function CommandMenu({
   const shownPlaces = commandsOnly === null ? rankPlaces(places, term) : []
   const shownGoTo = rankActions(goTo, term)
   const shownActions = rankActions(actions, term)
-  /** Each typed-only group in the order its rows were listed. */
   const shownMore =
     term.trim() === ''
       ? []
@@ -519,8 +485,6 @@ export function CommandMenu({
           ),
         }))
 
-  // The note bodies, once typing pauses. An answer for a query no longer in
-  // the box is dropped.
   const [text, setText] = useState<{
     q: string
     status: 'loading' | 'ready' | 'error'
@@ -609,8 +573,7 @@ export function CommandMenu({
             </CommandGroup>
           ) : null}
 
-          {/* Shown while the search runs, on an error, or with what it found;
-              a search that found nothing new says nothing. */}
+          {}
           {textQuery.length >= 2 && (textState?.status !== 'ready' || inText.length > 0) ? (
             <CommandGroup heading="In text">
               {textState === null || textState.status === 'loading' ? (
@@ -645,8 +608,7 @@ export function CommandMenu({
             <ActionGroup key={group} heading={group} actions={rows} onSelect={choose} />
           ))}
 
-          {/* Whatever was typed can go to the agent instead: the last row,
-              and the only one, already selected, when nothing else matches. */}
+          {}
           {canAsk && commandsOnly === null && query.trim() !== '' ? (
             <CommandGroup heading="Ask">
               <CommandItem value="ask" onSelect={() => choose(ask)}>
@@ -661,9 +623,9 @@ export function CommandMenu({
           ) : null}
         </CommandList>
 
-        {/* What the keys do here, as the menu's foot. */}
+        {}
         <div className="type-caption flex items-center gap-4 border-t px-3 py-2">
-          {/* Removing hint nodes during field blur makes the dialog focus trap take focus. */}
+          {}
           <Hint keys={['↵']}>{vimEnabled ? 'Open (insert mode)' : 'Open'}</Hint>
           <Hint keys={hotkeyLabels('⌘↵', isMac())}>Open beside</Hint>
           <Hint keys={['>']}>Actions only</Hint>

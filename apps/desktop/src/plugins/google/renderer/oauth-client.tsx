@@ -1,11 +1,3 @@
-/**
- * The OAuth client this machine connects with (docs/features/google.md):
- * Holi's, which takes syv.ai accounts only, or one the person brings for any
- * other account. A row in Connections names it, and its button opens the form.
- *
- * This vault's default governs its future connections. Existing grants keep
- * their issuing client; the secret goes to main and never comes back.
- */
 import { useAtomValue } from 'jotai'
 import { ExternalLinkIcon, KeyRoundIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -35,10 +27,8 @@ import { googleCap } from './google-cap'
 
 type ClientInfo = Awaited<ReturnType<typeof googleCap.client>>
 
-/** Where Google's Desktop app clients are made. */
 const CREDENTIALS_URL = 'https://console.cloud.google.com/apis/credentials'
 
-/** Who the client in use is, in a sentence. */
 function clientLabel(client: ClientInfo): string {
   if (client.source === 'own') return `Your own client, ${client.id}.`
   if (client.source === 'environment') return 'The client in HOLI_GOOGLE_CLIENT_ID.'
@@ -149,7 +139,6 @@ export function OAuthClient({
       <Dialog open={visible && open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
         <DialogContent
           size="md"
-          // Enter in a field saves, as a form would.
           onKeyDown={(event) => {
             if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
               event.preventDefault()

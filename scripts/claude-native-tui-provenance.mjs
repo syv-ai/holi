@@ -6,7 +6,6 @@ import { resolveNativeBinary } from './claude-compatibility.mjs'
 export const CLAUDE_NATIVE_VERSION = '2.1.319'
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
-/** Resolve and fingerprint the exact platform package within its supplied installation. */
 export async function claudeNativeTuiProvenance(
   install,
   { os = process.platform, cpu = process.arch, requireRegistryLock = false } = {},

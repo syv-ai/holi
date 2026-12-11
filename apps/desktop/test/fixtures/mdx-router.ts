@@ -228,7 +228,6 @@ export async function rig(options: Parameters<typeof fixture>[0] = {}) {
   return fixture(options)
 }
 
-// Use the real guest message interface and parser without launching Electron.
 export async function resourceRig(
   useProductionFetcher = false,
   {

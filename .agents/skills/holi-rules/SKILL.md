@@ -12,15 +12,15 @@ protect are in `docs/renderer.md`.
 Run everything from the repository root. A rule that is not in CI does not exist, so every
 tool below runs in `.github/workflows/ci.yml`.
 
-| Command                                        | Runs                                                                      |
-| ---------------------------------------------- | ------------------------------------------------------------------------- |
-| `pnpm lint`                                    | ESLint: layers, styling (`@shadcn/lint`), motion, plugin seam             |
-| `pnpm typecheck`                               | `tsc --noEmit` per package                                                |
-| `pnpm test`                                    | Vitest, including `apps/desktop/test/gate.test.ts` (rule fixtures)        |
-| `pnpm knip` / `pnpm knip:production`           | Dead files, exports, dependencies (production: only what the app reaches) |
-| `pnpm rulecast`                                | rulecast over the whole tree (`pnpm exec rulecast run` = staged files)    |
-| `pnpm check:commit-msg -- --message "feat: x"` | The commit message rule                                                   |
-| `pnpm rulecast:install`                        | Once per clone, to deliver findings to Claude Code while it edits         |
+| Command                                     | Runs                                                                      |
+| ------------------------------------------- | ------------------------------------------------------------------------- |
+| `pnpm lint`                                 | ESLint: layers, styling (`@shadcn/lint`), motion, plugin seam             |
+| `pnpm typecheck`                            | `tsc --noEmit` per package                                                |
+| `pnpm test`                                 | Vitest, including `apps/desktop/test/gate.test.ts` (rule fixtures)        |
+| `pnpm knip` / `pnpm knip:production`        | Dead files, exports, dependencies (production: only what the app reaches) |
+| `pnpm rulecast`                             | rulecast over the whole tree (`pnpm exec rulecast run` = staged files)    |
+| `pnpm check:commit-msg --message "feat: x"` | The commit message rule                                                   |
+| `pnpm rulecast:install`                     | Once per clone, to deliver findings to Claude Code while it edits         |
 
 ## Registry
 
@@ -87,13 +87,14 @@ Native form elements outside `components/ui` are not a rulecast rule: ESLint see
 
 ### knip (`knip.jsonc`)
 
-| Category                                                                                       | Severity                                        | Fix                                                                                                                                                                                 |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `files` (unused file), `dependencies`, `devDependencies`, `unlisted`, `binaries`, `unresolved` | error                                           | Delete it, or import it from a real entry. A package used only from CSS or as a binary goes in the workspace's `ignoreDependencies` with a line saying why.                         |
-| `exports`, `types`, `duplicates`                                                               | warn until the dead code is deleted, then error | Delete the export, or make it non-exported. Exempt one export with a `/** @public */` tag. `pnpm knip:production` ignores tests, so it finds code kept alive only by its own tests. |
+| Category                                                                                       | Severity                                        | Fix                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `files` (unused file), `dependencies`, `devDependencies`, `unlisted`, `binaries`, `unresolved` | error                                           | Delete it, or import it from a real entry. A package used only from CSS or as a binary goes in the workspace's `ignoreDependencies` with its rationale in the owning documentation or a relevant ADR. |
+| `exports`, `types`, `duplicates`                                                               | warn until the dead code is deleted, then error | Delete the export, or make it non-exported. Exempt one export with a `/** @public */` tag. `pnpm knip:production` ignores tests, so it finds code kept alive only by its own tests.                   |
 
-Entries are listed in `knip.jsonc` with a comment each; a new Worker file, plugin list or
-HTML entry is added there.
+Entries are listed in `knip.jsonc`; a new Worker file, plugin list or HTML entry is
+added there. The rationale for explicit entries and exemptions is in
+[ADR 0015](../../../docs/adr/0015-hermetic-verification.md).
 
 ### Hooks and commit messages
 
@@ -148,7 +149,7 @@ Never run the repo-wide `pnpm format` for a scoped change.
   reason, then the config, then the registry row. The gate test names the exact rules each
   fixture trips, so a drift fails loudly.
 - An exemption: add it to the rule's own list (the policy file's `allow`/`overrides`, a
-  rulecast `exclude`, a knip `ignore*`), with a comment saying why and what deletes it again.
+  rulecast `exclude`, a knip `ignore*`), with its rationale and removal condition in the owning documentation or a relevant ADR.
   There are no global off-switches for folders.
 - Removing a rule: delete the config, its fixture and its test expectation, then its row.
   If a stale `eslint-disable` for it remains, ESLint reports it as unused; remove those too.

@@ -86,7 +86,6 @@ ipcMain.handle('holi:trpc', (event, operation) => {
       return { ok: true, data: mirror }
     case 'agent.open':
       return { ok: true, data: { ok: true, terminalId } }
-    // The native fixture owns this session's PTY; closing its UI window does not stop it.
     case 'agent.detach':
       return { ok: true, data: null }
     case 'agent.turns':

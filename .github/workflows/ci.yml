@@ -1,11 +1,3 @@
-# Every check the repository relies on, on every push and pull request. A rule that
-# is not in this file does not exist (docs/refactor/agent-first.md). The registry of
-# what each step enforces is .agents/skills/holi-rules/SKILL.md.
-#
-# The checks run on Linux on purpose: it is case-sensitive, so an import that only
-# resolves on macOS fails there. The tests run on macOS (see the test job). They fake
-# the PTY and never launch Electron, so neither the Electron binary nor a rebuilt
-# node-pty is needed.
 name: CI
 
 on:
@@ -27,7 +19,6 @@ permissions:
   contents: read
 
 env:
-  # `pnpm install` would otherwise download ~100 MB of Electron that no check runs.
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
 jobs:
@@ -163,7 +154,6 @@ jobs:
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
-      # Exercise the release build without packaging, signing or publishing.
       - uses: ./.github/actions/setup
 
   checks:
@@ -173,7 +163,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          # rulecast --from-ref and the commit-message range need the merge base.
           fetch-depth: 0
 
       - uses: pnpm/action-setup@v5
@@ -221,16 +210,12 @@ jobs:
             | xargs --no-run-if-empty pnpm exec prettier --check --ignore-unknown --no-error-on-unmatched-pattern
 
       - name: Commit messages
-        # Off main, commits main already has are main's: a merge from it brings them in
-        # without making them this branch's to answer for. On main, nothing is excluded.
         run: |
           EXCLUDE=""
           if [ "${{ github.ref }}" != "refs/heads/main" ]; then EXCLUDE="^origin/main"; fi
           node scripts/check-commit-msg.mjs --range "${{ steps.range.outputs.base }}..${{ steps.range.outputs.head }}" $EXCLUDE
 
       - name: Pull request title
-        # A squash merge makes the PR title main's commit message, so it is held to the
-        # same rule before the merge, when it can still be changed.
         if: github.event_name == 'pull_request'
         env:
           TITLE: ${{ github.event.pull_request.title }}
@@ -731,11 +716,6 @@ jobs:
   test:
     if: github.event_name != 'workflow_dispatch'
     name: Test
-    # macOS on purpose: the tests encode the filesystem Holi ships on (macOS and
-    # Windows are case-insensitive; path-safety's exact-case check needs that), and
-    # the vault watcher tests were tuned on fsevents. The checks job above stays on
-    # Linux, where a wrongly cased import fails.
-    # Pin Intel: the hosted ARM64 pool can cancel jobs before acquiring a runner.
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
@@ -766,7 +746,6 @@ jobs:
           echo "TYPST_BIN=$ROOT/typst-$TARGET/typst" >> "$GITHUB_ENV"
           echo "TYPST_PACKAGE_CACHE_PATH=$RUNNER_TEMP/holi-typst-packages" >> "$GITHUB_ENV"
 
-      # The node suite creates real repositories and commits in them.
       - name: Git identity for the tests
         run: |
           git config --global user.name "Holi CI"
@@ -774,7 +753,6 @@ jobs:
           git config --global init.defaultBranch main
 
       - name: Test
-        # Leave CPU capacity for the serial filesystem/git suite beside jsdom.
         run: node scripts/ci-test-runner.mjs "$RUNNER_TEMP/holi-test-diagnostics" pnpm test --maxWorkers=2
 
       - name: Upload test runner diagnostics

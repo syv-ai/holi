@@ -1,17 +1,5 @@
 import { fenceUntrusted } from '@holi/shared'
 
-/**
- * The seed message for **Summarize** on a mail thread — turn one of an agent
- * session started from the thread header, the same seam
- * `buildReconcilePrompt` uses.
- *
- * A seeded session rather than a headless call, deliberately: a summary is
- * usually followed by another question, and a one-shot summary would be a
- * second way to invoke the agent that you cannot reply to.
- *
- * The subject is the sender's words in the person's own message, so it goes
- * in fenced as untrusted, like everything `holi google` prints.
- */
 export function buildSummarizePrompt(thread: {
   subject: string
   threadId: string
@@ -29,23 +17,10 @@ export function buildSummarizePrompt(thread: {
   ].join('\n')
 }
 
-/**
- * The seed message for **Start session about…** on an address in an open
- * message: the recent threads and the meetings shared with that person. The
- * name is the sender's own header, so it goes in fenced like the subject
- * above. The address goes into a command, so it must be `isPlainAddress`.
- */
-/** An address with nothing a shell or Gmail's grammar would read as syntax
- *  (a header may legally hold quotes and spaces). */
 export function isPlainAddress(email: string): boolean {
   return /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$/.test(email)
 }
 
-/**
- * The seed message for **Start session with it** on an attachment, once it is
- * saved into the vault at `path`. The path holds the sender's file name, so
- * it goes in fenced like a subject; the file's contents are theirs too.
- */
 export function buildAttachmentPrompt(path: string): string {
   return [
     `I saved an attachment from my mail into the vault: ${fenceUntrusted(path, 'mail')}.`,

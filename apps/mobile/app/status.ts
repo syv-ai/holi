@@ -8,7 +8,6 @@ export default defineComponent({
     void checkCompatibility().then((result) => {
       status.value = result
     })
-    // NativeScript views, not HTML: keep this small diagnostic UI in the TS graph.
     return () =>
       h('Frame', null, [
         h('Page', null, [

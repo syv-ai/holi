@@ -18,8 +18,6 @@ export function App() {
   const loadSession = useSetAtom(loadSessionAtom)
   const loadVaults = useSetAtom(loadVaultsAtom)
 
-  // Stamped from the root, not from Shell: the sign-in screen and the ritual are
-  // outside Shell and should still follow the OS rather than being stuck dark.
   useColorScheme()
   useWindowGlass()
   useEditorFont()
@@ -32,17 +30,13 @@ export function App() {
     if (session) void loadVaults()
   }, [session, loadVaults])
 
-  // Developer → Test onboarding. Subscribed unconditionally: main installs the
-  // menu only in dev builds, so the gate lives in one place.
   const [dryRunOnboarding, setDryRunOnboarding] = useState(false)
   useEffect(() => window.holi.dev.onTestOnboarding(() => setDryRunOnboarding(true)), [])
 
-  if (session === undefined) return <Splash /> // loading keychain
+  if (session === undefined) return <Splash />
   if (session === null) return <SignIn />
-  if (!vaultsLoaded) return <Splash /> // loading vault list
+  if (!vaultsLoaded) return <Splash />
   if (vaults.length === 0) return <OnboardingRitual mode="first-run" />
-  // Over the top of a running Shell, so the ritual can be walked without
-  // disturbing the vault that is open behind it.
   if (dryRunOnboarding) {
     return (
       <>

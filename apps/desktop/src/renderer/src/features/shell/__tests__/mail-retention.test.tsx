@@ -1,7 +1,3 @@
-/**
- * The shell’s real retained-host and TabView composition with Google’s Mail
- * contribution. Gmail responses are synthetic; Mail state and DOM are real.
- */
 import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -15,20 +11,16 @@ import { tabKey } from '@/state/tab-descriptor'
 import { openVaultAtom, snapshotAtom } from '@/state/vaults'
 import { TabView } from '@/features/shell/tab-view'
 import { useRetainedSurfaces } from '@/features/shell/retained-surfaces'
-// This shell integration test installs the actual Google contribution;
-// production core remains plugin-free.
 // eslint-disable-next-line no-restricted-imports
 import { googleRenderer } from '../../../../../plugins/google/renderer/index'
 import { activeRemoteAtom } from '@/plugin-api'
 // eslint-disable-next-line no-restricted-imports
 import { refreshGoogleAtom } from '../../../../../plugins/google/renderer/account'
 import { settingsSectionAtom } from '@/state/settings-section'
-// This persistence integration mounts the plugin's real Connections section.
 // eslint-disable-next-line no-restricted-imports
 import { ConnectionsSection } from '../../../../../plugins/google/renderer/connections-section'
 // eslint-disable-next-line no-restricted-imports
 import { normalizeMailMarkerPreferences } from '../../../../../plugins/google/shared/mail-markers'
-// The app bridge is the real entrypoint for `holi.open('mail')`.
 // eslint-disable-next-line no-restricted-imports
 import { openTarget } from '../../../../../plugins/apps/renderer/bridge-host'
 
@@ -112,7 +104,6 @@ vi.mock('sonner', async (original) => ({
   ...(await original<typeof import('sonner')>()),
   toast: Object.assign((...args: unknown[]) => toastMock(...args), {
     dismiss: (...args: unknown[]) => toastMock.dismiss(...args),
-    // Mail reports a failure as an error toast; these tests read the composer.
     error: (...args: unknown[]) => toastMock(...args),
     warning: (...args: unknown[]) => toastMock(...args),
   }),
@@ -191,7 +182,6 @@ const thread = {
 }
 
 beforeEach(async () => {
-  // jsdom has no layout; Mail waits for a measured viewport before fetching rows.
   const rect = HTMLElement.prototype.getBoundingClientRect
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement,
@@ -248,7 +238,6 @@ const sessionKey = tabKey({ kind: 'session', owner: 'agent', id: 'session-one' }
 const codeKey = 'scratch.ts'
 const noop = () => undefined
 
-/** The shell's real retained-host and TabView composition, with only Gmail faked. */
 function MailTabs() {
   const workspace = useAtomValue(shellWorkspaceAtom)
   const key = focusedTab(workspace)
@@ -356,7 +345,6 @@ test('Mail, session and code-file hosts retain and dispose independently', async
   const list = await screen.findByRole('list', { name: 'Inbox' })
   fireEvent.click(within(list).getByText('Q2 budget'))
   await screen.findByRole('heading', { name: 'Q2 budget' })
-  // The subject is available from the list before the message body arrives.
   deliverThread(thread)
   const frame = await screen.findByLabelText<HTMLIFrameElement>('Message from Jane Doe')
   show(sessionKey)
@@ -651,7 +639,6 @@ test('Connections preserves a parked reply when flushing fails and disconnects o
   await user.click(await screen.findByRole('menuitem', { name: 'Manage connections' }))
   expect(store.get(settingsSectionAtom)).toBe('connections')
   show(otherKey)
-  // Connections and parked Mail share the vault store and real buffer registry.
   render(
     <Provider store={store}>
       <ConnectionsSection />

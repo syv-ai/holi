@@ -1,12 +1,3 @@
-/**
- * A document is markdown on disk and Tiptap in the editor. Only the body
- * passes through the editor: the frontmatter block is kept byte for byte and
- * put back on save, since the editor neither shows nor understands it.
- *
- * The body round-trips through Tiptap's own markdown rules (`@tiptap/markdown`
- * and each extension's parse and render), so a file's formatting is
- * normalised the first time it is edited here, never on open alone.
- */
 import { Markdown } from '@tiptap/markdown'
 import { installFootnoteMarkdown } from './footnotes'
 import { Lexer, Marked, Tokenizer, type TokensList } from 'marked'
@@ -17,13 +8,8 @@ import {
   readMarkdownTableCaptions,
 } from '@holi/shared'
 
-/** The line that marks where an agent run was asked to write: an HTML
- *  comment, so it is invisible anywhere else the file is read. */
 export const AGENT_MARKER = '<!-- holi:agent -->'
 
-/** Retain every definition token at its parser-owned position. Marked normally
- * discards duplicates, which also makes summed token.raw ranges skip source.
- * Use the same grammar for provenance scans and the editor's parse lexer. */
 function referenceMarkdown(references?: () => TokensList['links']) {
   const instance = new Marked()
   instance.Lexer = class<ParserOutput = string, RendererOutput = string> extends Lexer<
@@ -35,10 +21,6 @@ function referenceMarkdown(references?: () => TokensList['links']) {
       return super.lex(source)
     }
   }
-  // Recognize a definition at the lexer's current block position, before
-  // Marked discards duplicate definitions. Keep only that source block opaque,
-  // never its enclosing editable list/quote. The original links are already
-  // seeded, so these source tokens cannot change first-definition precedence.
   const definitionTokenizer = new Tokenizer({ gfm: true })
   new Lexer({ gfm: true, tokenizer: definitionTokenizer })
   instance.use({
@@ -64,8 +46,6 @@ function referenceMarkdown(references?: () => TokensList['links']) {
 const sourceMarkdown = referenceMarkdown()
 
 function markdownImageFromSource(body: string, source: string) {
-  // Lex in document context: Marked resolves full, collapsed and shortcut
-  // references, escapes and multiline definitions without scanning example text.
   const paragraph = sourceMarkdown.lexer(`${body}\n\n${source}`)[0]
   if (paragraph?.type !== 'paragraph') return null
   const image = paragraph.tokens?.find((token) => token.type === 'image')
@@ -92,8 +72,6 @@ function protectedMarkdownRanges(source: string) {
   return ranges
 }
 
-/** Marked's top-level raw ranges bind each image to its own source block.
- * Figures and opaque envelopes consume their ranges before standalone images. */
 function standaloneImageBlocks(source: string, consumed: Array<{ from: number; to: number }>) {
   const images: Array<{ from: number; to: number; node: any }> = []
   let offset = 0
@@ -130,9 +108,6 @@ function unhandledCaptionRanges(
   const ranges: Array<{ from: number; to: number }> = []
   const open: number[] = []
   let offset = 0
-  // Only actual top-level HTML comment tokens can delimit an envelope.
-  // A line scan mistakes list continuations and nested <pre> contents for
-  // envelopes and can split away the enclosing HTML's closing tag.
   for (const token of sourceMarkdown.lexer(source)) {
     const from = offset
     offset += token.raw.length
@@ -143,9 +118,6 @@ function unhandledCaptionRanges(
       ranges.push({ from: open.pop()!, to: from + token.raw.trimEnd().length })
   }
   for (const from of open) ranges.push({ from, to: source.length })
-  // Substitution uses original source offsets. Nested opaque envelopes must
-  // become one outermost range: replacing an inner range first would shift the
-  // outer end and consume unrelated following blocks.
   const outermost: typeof ranges = []
   for (const range of ranges
     .filter(
@@ -158,10 +130,7 @@ function unhandledCaptionRanges(
   return outermost
 }
 
-/** The extension the editor needs to read and write markdown. */
 function withDocumentFigures(manager: { parse: (source: string) => any }, source: string) {
-  // Marked's token.raw offsets index its LF-normalized input. Normalize before
-  // deriving any ranges so CRLF and mixed-newline documents use the same offsets.
   source = source.replace(/\r\n?/g, '\n')
   const protectedRanges = protectedMarkdownRanges(source)
   const codeFrames = readMarkdownCodeCaptions(source).filter(
@@ -189,8 +158,6 @@ function withDocumentFigures(manager: { parse: (source: string) => any }, source
     const caption = source.slice(frame.caption.from, frame.caption.to)
     if (!isPortableInlineCaption(caption)) return []
     try {
-      // Parse in document context so shortcut, collapsed, and full reference
-      // images can resolve definitions anywhere in the document.
       const image = markdownImageFromSource(body, source)
       if (!image || typeof image.attrs?.src !== 'string' || !image.attrs.src) return []
       return [
@@ -347,8 +314,6 @@ export const DocumentMarkdown = Markdown.extend({
     const initial = this.editor.options.content
     const initialType = this.editor.options.contentType
     let references: TokensList['links'] = Object.create(null)
-    // Each editor owns its lexer and the original document's first-wins
-    // reference context, including definitions inside opaque envelopes.
     const instance = referenceMarkdown(() => references)
     this.options.marked = instance as unknown as NonNullable<typeof this.options.marked>
     this.parent?.(event)
@@ -382,8 +347,6 @@ export const DocumentMarkdown = Markdown.extend({
   markedOptions: { gfm: true },
 })
 
-/** A file split where its body starts: `head` is the frontmatter fence and
- *  everything up to the body, verbatim; empty when there is none. */
 export function splitDocument(text: string): { head: string; body: string } {
   const normalized = text.replace(/\r\n/g, '\n')
   if (!normalized.startsWith('---\n')) return { head: '', body: normalized }
@@ -391,20 +354,16 @@ export function splitDocument(text: string): { head: string; body: string } {
   if (close === -1) return { head: '', body: normalized }
   const lineEnd = normalized.indexOf('\n', close + 4)
   if (lineEnd === -1) return { head: `${normalized}\n`, body: '' }
-  // Blank lines between the fence and the body stay with the head.
   let start = lineEnd + 1
   while (normalized[start] === '\n') start++
   return { head: normalized.slice(0, start), body: normalized.slice(start) }
 }
 
-/** The file again: the head as it was, the editor's body, one trailing
- *  newline. */
 export function joinDocument(head: string, body: string): string {
   const trimmed = body.replace(/\s+$/, '')
   return trimmed === '' ? head : `${head}${trimmed}\n`
 }
 
-/** The name a document shows: its file name without the extension. */
 export function documentTitle(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1)
   const dot = name.lastIndexOf('.')

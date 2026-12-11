@@ -13,9 +13,7 @@ const settingsPath = () => join(root, SETTINGS_LOCAL_FILE)
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'holi-delivered-'))
 })
-afterEach(() => {
-  // temp dirs are left for the OS to reap; keeps the test simple and hermetic.
-})
+afterEach(() => {})
 
 describe('createDeliveredLog', () => {
   it('reads {} from a fresh root', () => {
@@ -44,8 +42,6 @@ describe('createDeliveredLog', () => {
     })
   })
 
-  // The file is the vault's YAML local settings, seeded with this machine's
-  // answers. Reading it as anything else loses them on the first fire.
   it('keeps the settings in the seeded YAML file when writing', async () => {
     await mkdir(join(root, '.holi/settings'), { recursive: true })
     await writeFile(settingsPath(), seedSettingsText({ colorScheme: 'light' }, 'local', []), 'utf8')

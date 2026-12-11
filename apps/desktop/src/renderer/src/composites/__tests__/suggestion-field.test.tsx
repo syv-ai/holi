@@ -10,7 +10,6 @@ import { SuggestionField } from '../suggestion-field'
 
 const PLACES = ['Café Ada', 'Café Bo']
 
-/** A free-text field, as the event card's location is, that reports Enter. */
 function Place({ onEnter = () => undefined }: { onEnter?: (text: string) => void }) {
   const [text, setText] = useState('')
   return (

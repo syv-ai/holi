@@ -1,9 +1,4 @@
 // ReUI block: @reui/profile-9 (`npx shadcn@latest view @reui/profile-9` shows the published source)
-/**
- * The open settings page: its title and one line, then its cards. With the
- * nav out of sight (the sidebar folded to its rail, or a phone) a picker in
- * the heading reaches the other pages.
- */
 import { useAtom, useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import type { SettingTarget } from '@holi/shared'
@@ -39,7 +34,6 @@ export function SettingsView({ navHidden, visible }: { navHidden: boolean; visib
     if (!visible) setPickerOpen(false)
   }, [visible])
 
-  // A new page starts at its top, not where the last one was scrolled to.
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 })
   }, [page.id])
@@ -103,7 +97,6 @@ export function SettingsView({ navHidden, visible }: { navHidden: boolean; visib
             </div>
           ) : null}
           {remote === null ? null : (
-            // Keyed by page and vault: a page's local state never outlives either.
             <div key={`${page.id}:${remote}`} className="flex flex-col gap-8">
               <SettingsLayerContext.Provider
                 value={

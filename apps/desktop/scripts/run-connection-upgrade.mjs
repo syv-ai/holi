@@ -625,8 +625,6 @@ async function main() {
   await installer.assertAbsent()
   installerGuardReady = true
   const { bundle, feedUrl } = await prepareSignedArtifacts()
-  // ShipIt deliberately relaunches without our argv/environment. Only this fresh
-  // disposable OS account makes its normal default-profile launch safe.
   await mkdir(profile, { recursive: true, mode: 0o700 })
   await mkdir(vaultRoot, { recursive: true, mode: 0o700 })
   ownsProfile = true
@@ -703,8 +701,6 @@ async function main() {
     persist: () => checkpoint(receipt.phase),
   })
   uiDiagnosticsActive = false
-  // A normal DOM click invokes the renderer's install atom, tRPC mutation and
-  // main's guarded shutdown. No installer/download method is replaced.
   upgradeNotBeforeMicros = Date.now() * 1000
   const installAction = await installReadyUpdate()
   assert(installAction, 'unique visible ready-update install action unavailable')
@@ -932,7 +928,6 @@ async function main() {
 try {
   await main()
 } catch (error) {
-  // Snapshot before cleanup drains/closes the inspector, including the 120s panel timeout.
   if (uiDiagnosticsActive && inspector && evidence) {
     await captureUpgradeUiRequests({
       execute: (expression) => inspector.evaluate(expression),

@@ -1,10 +1,6 @@
 /**
- * The Holis' section of the Agents sidebar (docs/features/holis.md), after
- * MonoCode's `MonoRailSection` and `MonoIntro` (MIT, Copyright (c) 2026 Nick;
- * see NOTICE.md): a "Holis" label with its +, then one row per Holi, its pixel
- * persona with a status dot. With none yet, an intro card that says what a Holi
- * is and makes the first one. Making one, and reading how they work, is the
- * wizard (`wizard/holi-wizard.tsx`).
+ * After MonoCode's `MonoRailSection` and `MonoIntro` (MIT, Copyright (c) 2026 Nick;
+ * see NOTICE.md).
  */
 import { useAtomValue, useSetAtom } from 'jotai'
 import { CircleHelp, Ellipsis, Plus } from 'lucide-react'
@@ -35,8 +31,6 @@ import {
 import { IconButton } from '@/composites/icon-button'
 import { Skeleton } from '@/components/ui/skeleton'
 
-/** The chrome row (`docs/ui-system.md`, Rules): one fill scale on the
- *  foreground, `text-nav`. */
 const ROW =
   'w-full min-w-0 justify-start text-nav font-medium text-muted-foreground hover:bg-foreground/5 hover:text-foreground aria-[current=page]:bg-foreground/10 aria-[current=page]:text-foreground'
 
@@ -47,7 +41,6 @@ function HoliRow({ holi }: { holi: HoliSummary }): React.JSX.Element {
   const setMode = useSetAtom(appModeAtom)
   const openPath = useSetAtom(openPathAtom)
   const state = useAtomValue(holiStateAtom)[holi.id] ?? 'idle'
-  // The row drags as the Holi's tab, onto the content or the strip.
   const tabDrag = useTabDrag()
   const current = selected === holi.id
   const broken = holi.status === 'invalid'
@@ -144,8 +137,6 @@ function HoliRow({ holi }: { holi: HoliSummary }): React.JSX.Element {
   )
 }
 
-/** With no Holis yet: what one is, every face it could have, and a button
- *  that starts making the first (after MonoCode's `MonoIntroCard`). */
 function MeetHolis(): React.JSX.Element {
   const wizard = useSetAtom(holiWizardAtom)
   return (

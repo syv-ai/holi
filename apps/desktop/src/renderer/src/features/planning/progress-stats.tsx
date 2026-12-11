@@ -9,19 +9,16 @@ type StatsBucket = {
   id: string
   label: string
   value: number
-  /** The bucket's identity colour, as a `bg-*` class for its dot and bar. */
   dotClassName: string
 }
 
 export type StatsProps = {
   title: string
-  /** Right of the title. */
   action?: ReactNode
   doneLabel: string
   done: number
   total: number
   percent: number
-  /** One line under the headline figure: what is left, what is late. */
   meta?: ReactNode
   buckets: StatsBucket[]
   onSelectBucket?: (id: string) => void
@@ -40,7 +37,7 @@ export function ProgressStats({
 }: StatsProps) {
   return (
     <Frame variant="ghost" className="w-full">
-      {/* Content */}
+      {}
       <FramePanel>
         <div className="flex flex-col gap-5">
           <div className="flex items-center justify-between gap-2">
@@ -58,7 +55,7 @@ export function ProgressStats({
               {meta}
             </div>
 
-            {/* One vertical bar per configured status, including empty states. */}
+            {}
             <div
               role="img"
               aria-label={`${percent}% done. ${buckets.map((bucket) => `${bucket.label}: ${bucket.value}`).join(', ')}`}

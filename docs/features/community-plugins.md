@@ -8,6 +8,9 @@ with it off, no community plugin runs, as Obsidian's restricted mode.
 
 ## How it works
 
+The plugin boundary and capability rationale is recorded in
+[ADR 0013](../adr/0013-plugin-capability-seams.md).
+
 **A plugin is a `holi-plugin.json` in a repository**, at its root for a repository of one plugin:
 
 ```json

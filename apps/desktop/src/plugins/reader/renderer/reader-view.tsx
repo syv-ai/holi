@@ -1,8 +1,3 @@
-/**
- * A reader tab: the file's bytes, then the viewer for its format. Each viewer
- * is its own lazy chunk, so opening a Word file never loads the PowerPoint or
- * EPUB renderer, and the app's main chunk carries none of them.
- */
 import { lazy, Suspense } from 'react'
 import { readableDoc } from '@holi/shared'
 import { ReaderLoading, ReaderPane } from './reader-pane'

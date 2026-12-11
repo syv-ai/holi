@@ -14,8 +14,6 @@ import { nativeWorkingCopy } from '../app/native-working-copy.ios'
 import { createWorkingCopy } from '../app/working-copy'
 import { mobileGitPathPolicy } from '@holi/shared/mobile-path-safety'
 
-// Foundation collections intentionally are not JS arrays/objects. This double models
-// the synchronous metadata/block/NSError contract, not native crash durability or Git.
 class NativeArray {
   constructor(readonly values: unknown[] = []) {}
   get count() {

@@ -1,7 +1,3 @@
-/**
- * A plugin's slash command (a vault app's, docs/features/vault-apps.md) as a
- * row of the document editor's slash menu.
- */
 import type { Editor, JSONContent, Range } from '@tiptap/react'
 import { SquareSlashIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -10,14 +6,6 @@ import type { RichTextSlashItem } from '@/features/documents/rich-text/rich-text
 import { editorActivity } from '@/hooks/use-editor-activity'
 import type { SlashCommand } from '@/plugin-api/types'
 
-/**
- * A plugin's command as a slash menu row. Picked, the typed "/query" goes,
- * and the command is given the caret's line and the note; what it answers
- * is written at the caret as markdown, or opens the ask prompt with its
- * instruction written in. A failure leaves the note as it was: its plugin
- * says why where it keeps such things (an app's log), and a toast says the
- * command did not run.
- */
 export function pluginSlashItem(
   command: SlashCommand,
   path: string,
@@ -32,7 +20,6 @@ export function pluginSlashItem(
     icon: <SquareSlashIcon aria-hidden="true" />,
     can: (editor) => editor.isEditable,
     run: (editor, range) => {
-      // The line as it was before the command was typed into it.
       const line = lineWithout(editor, range)
       const currentVisit = editorActivity(editor).capture()
       editor.chain().focus().deleteRange(range).run()
@@ -59,7 +46,6 @@ export function pluginSlashItem(
   }
 }
 
-/** The caret's block's text with the typed "/query" taken out. */
 function lineWithout(editor: Editor, range: Range): string {
   const $from = editor.state.doc.resolve(range.from)
   const text = $from.parent.textContent
@@ -67,11 +53,6 @@ function lineWithout(editor: Editor, range: Range): string {
   return text.slice(0, range.from - start) + text.slice(range.to - start)
 }
 
-/**
- * Markdown as what to insert at the caret: one paragraph's inline content
- * stays on the caret's line (a number, a bold word, a link), and anything
- * more (a list, two paragraphs) is inserted as its blocks.
- */
 function asContent(editor: Editor, markdown: string): JSONContent | JSONContent[] {
   const doc = editor.markdown?.parse(markdown) ?? {
     type: 'doc',

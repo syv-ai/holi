@@ -1,19 +1,3 @@
-/**
- * A task's fields: status, assignees, priority, start and due date, labels,
- * project, estimate and sharing. Each opens the one picker that sets it, and
- * the fields only report changes: the caller decides what a change does, a
- * draft in New task or a write to the file on an open task.
- *
- * One list, three arrangements (`TaskFieldsLayout`): a row of chips in New
- * task, each saying its value or what it is while unset; labelled rows in two
- * columns above a task document's text; and the same fields stacked, label
- * over value, in its sidebar. An unset value there is left blank.
- *
- * Project is the task's folder: the vault root is no project, and a project
- * can be named here before the folder exists (the move or create makes it).
- * Sharing is whether the file is committed: a private task is
- * `task.<name>.local.md`, on this machine only (docs/features/tasks.md).
- */
 import { Fragment, useState, type ComponentProps, type ReactNode } from 'react'
 import { isEstimate, type Priority, type StatusDef } from '@holi/shared'
 import { useAtomValue } from 'jotai'
@@ -66,7 +50,6 @@ import { PropertyValue } from '@/composites/properties-section'
 import { PriorityBadge, StatusIcon } from './task-bits'
 import { PlanningDropdownMenu, PlanningPopover } from './planning-visibility'
 
-/** What the row edits. `folder` is vault-relative, `""` the vault root. */
 export interface TaskFieldValues {
   status: string
   assignees: string[]
@@ -76,16 +59,13 @@ export interface TaskFieldValues {
   tags: string[]
   folder: string
   estimate?: string
-  /** Committed and synced with the vault; false is private, this machine's. */
   shared: boolean
 }
 
-/** One field's new value: `undefined` clears it. */
 export type TaskFieldChange = {
   [K in keyof TaskFieldValues]-?: { field: K; value: TaskFieldValues[K] }
 }[keyof TaskFieldValues]
 
-/** A picked day as a stamp, keeping the time an existing stamp had. */
 function dayStamp(day: Date, previous: string | undefined): string {
   const date = [
     day.getFullYear(),
@@ -98,7 +78,6 @@ function dayStamp(day: Date, previous: string | undefined): string {
 
 type TaskFieldKey = keyof TaskFieldValues
 
-/** Each field's name, and the mark its chip shows. */
 const FIELD_NAMES: Record<TaskFieldKey, { label: string; icon: LucideIcon }> = {
   status: { label: 'Status', icon: ContrastIcon },
   assignees: { label: 'Assignees', icon: UserIcon },
@@ -111,20 +90,8 @@ const FIELD_NAMES: Record<TaskFieldKey, { label: string; icon: LucideIcon }> = {
   shared: { label: 'Sharing', icon: LockIcon },
 }
 
-/** How the fields are arranged: chips in a row (New task), labelled rows in
- *  two columns (a task document), or stacked label over value (its sidebar). */
 export type TaskFieldsLayout = 'chips' | 'rows' | 'stacked'
 
-/**
- * A field's control, which opens its picker. A chip is an outline button
- * showing its value, or its name muted while unset. A row is the whole line,
- * the name muted on the left and the value on the right, tinted under the
- * pointer; stacked, the name sits above the value, which is tinted. An unset
- * row or stacked value is blank: the name already says what goes there.
- *
- * The picker's trigger props land on the button, never on a wrapper, so a
- * menu opens from it and anchors to it.
- */
 function FieldTrigger({
   layout,
   field,
@@ -137,9 +104,7 @@ function FieldTrigger({
   layout: TaskFieldsLayout
   field: TaskFieldKey
   set: boolean
-  /** Stands in for the field's mark on its chip (a status's own icon). */
   chipIcon?: ReactNode
-  /** Leads the value in a row or stacked (a status's icon, the people). */
   valueIcon?: ReactNode
   children?: ReactNode
 } & ComponentProps<typeof Button>) {
@@ -153,21 +118,18 @@ function FieldTrigger({
         className={cn(!set && 'text-muted-foreground')}
         {...props}
       >
-        {/* A field with a mark of its own (even none, a status not defined)
-            shows it in place of the field's. */}
+        {}
         {chipIcon !== undefined ? chipIcon : <Icon data-icon="inline-start" aria-hidden="true" />}
         {set ? children : label}
       </Button>
     )
   }
-  // A long value ends in an ellipsis rather than leaving the row.
   const value = set ? (
     <span className="flex min-w-0 items-center gap-1.5">
       {valueIcon}
       <span className="truncate">{children}</span>
     </span>
   ) : (
-    // Holds a line's height, so a blank value is still a target to click.
     <span className="min-h-5" />
   )
   if (layout === 'rows') {
@@ -181,7 +143,7 @@ function FieldTrigger({
   return (
     <div className="flex flex-col gap-0.5">
       <span className="type-caption">{label}</span>
-      {/* The tint reaches past the label's edge, and the value sits under it. */}
+      {}
       <div className="-mx-2 flex min-w-0">
         <Button type="button" variant="ghost" size="field" {...props}>
           <PropertyValue set={set} icon={valueIcon}>
@@ -383,8 +345,6 @@ function DateField({
   )
 }
 
-/** A searchable list that also takes a new name: labels, projects, and a
- *  note's list properties (`document-frontmatter.tsx`). */
 export function PickList({
   placeholder,
   options,
@@ -404,7 +364,6 @@ export function PickList({
   multiple: boolean
   onPick: (option: string) => void
   render?: (option: string) => ReactNode
-  /** A first item meaning "none", like the vault root for a project. */
   emptyOption?: { label: string; value: string }
 }) {
   const vim = useVimField(`task-field-${placeholder}`, query)
@@ -716,12 +675,6 @@ function SharingField({
   )
 }
 
-/**
- * The order each layout draws the fields in. Chips and the stacked sidebar
- * read as one line, start before due. Two columns fill row by row, so their
- * order makes the pairs read across: Status and Priority, Assignees and
- * Labels, Start and Due date, Project and Estimate, then Sharing.
- */
 const LINE_ORDER: readonly TaskFieldKey[] = [
   'status',
   'assignees',
@@ -739,8 +692,6 @@ const FIELD_ORDER: Record<TaskFieldsLayout, readonly TaskFieldKey[]> = {
   stacked: LINE_ORDER,
 }
 
-/** The groups' look per layout: a wrapping row, two columns that fold to
- *  one in a narrow pane, or a column. */
 const LAYOUT_CLASS: Record<TaskFieldsLayout, string> = {
   chips: 'flex flex-wrap items-center gap-2',
   rows: 'grid grid-cols-1 gap-x-6 @xl/task-fields:grid-cols-2',

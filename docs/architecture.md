@@ -166,8 +166,10 @@ because it bound the session UI to one agent's protocol.
   and plain markdown CodeMirror (`editor/`).
 
 Across the seam a document is named by its vault-relative path, validated with
-`vaultRelPath`, never by an absolute path or a generated id. A binary the renderer draws
-itself (a PDF) crosses as bytes; `holi-vault://` serves `<img>` only, and `holi-page://`
+`vaultRelPath`, never by an absolute path or a generated id. Shared path grammar
+and main-process canonicalization are described in the
+[canonical path authority decision](adr/0017-canonical-path-authority.md). A binary
+the renderer draws itself (a PDF) crosses as bytes; `holi-vault://` serves `<img>` only, and `holi-page://`
 an html file's page to its sandboxed frame. Vault-scoped stores (the tree, the task set)
 mount in the app shell for the life of the active vault: a store loaded by whichever
 view reads it first cannot tell "not loaded" from "empty", and the failure looks like
@@ -382,6 +384,8 @@ The file tree is a walk plus a watcher. Folders are real directories. A file wit
 `.local.` marker is machine-local: it shows under _show hidden files_ and never syncs. A
 file changing under an open editor (the agent, a pull, another window) is one event: a
 clean buffer reloads, a dirty one takes a 3-way merge, and an overlap goes to reconcile.
+The [lossless editor sync decision](adr/0018-lossless-editor-sync.md) explains the
+flush and merge boundary.
 
 See [vaults-sync](features/vaults-sync.md), [history](features/history.md),
 [file-tree](features/file-tree.md), [settings](features/settings.md) and
@@ -563,4 +567,6 @@ compose file.
 
 The repository has four workflow files: CI, Release, Pages deployment and pull-request
 author assignment. CI runs structural rules and tests on pull requests and main pushes;
-[renderer](renderer.md#rules) lists who owns each rule.
+[renderer](renderer.md#rules) lists who owns each rule. The rationale for isolation,
+sequential watcher tests and explicit tooling entries is
+[ADR 0015](adr/0015-hermetic-verification.md).

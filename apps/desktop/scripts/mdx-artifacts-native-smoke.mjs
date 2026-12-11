@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { parse } from 'acorn'
 import { createMdxSmokeClient } from './mdx-native-smoke-client.mjs'
 
-/** Exercise inert artifact acquisition through the real packaged application IPC. */
 export async function runArtifactNativeAcceptance(page, { vault, checks, ui }) {
   const { call, wire, rpc, refuse } = createMdxSmokeClient(page)
   const remote = 'fixture/isolated-mdx'

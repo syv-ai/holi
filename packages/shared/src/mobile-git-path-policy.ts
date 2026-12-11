@@ -1,6 +1,5 @@
 import { isInIgnoredDir, isLocalOnlyPath, isSecretPath, vaultRelPath } from './path-safety'
 
-/** -1 rejects malformed paths, 0 excludes protected paths, 1 authorizes a path. */
 export function mobileGitPathPolicy(raw: string): -1 | 0 | 1 {
   let path
   try {
@@ -24,11 +23,6 @@ export function mobileGitPathPolicy(raw: string): -1 | 0 | 1 {
   return 1
 }
 
-/**
- * Authorize a complete committed Git tree. Every entry must be a regular file
- * at an included path. Paths that alias on case-insensitive or Unicode-normalizing
- * filesystems, and file/directory prefix conflicts, are rejected.
- */
 export function authorizeMobileGitTree(
   entries: readonly { path: string; kind: string }[],
 ): string[] {

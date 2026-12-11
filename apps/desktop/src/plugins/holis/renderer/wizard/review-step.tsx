@@ -1,4 +1,3 @@
-/** The wizard's last step: everything the Holi will be, to read before creating it. */
 import { HOLI_MASCOT_LABELS } from '@holi/shared'
 import { DAYS, type WizardDraft } from './draft'
 import { PixelPersona } from '@/composites/pixel-persona/pixel-persona'
@@ -73,7 +72,6 @@ export function ReviewStep({
   )
 }
 
-/** A field of one entry a line, as a list. */
 function lines(text: string): string[] {
   return text
     .split('\n')

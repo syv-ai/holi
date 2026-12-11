@@ -15,8 +15,6 @@ describe('firstHeading', () => {
   })
 
   test('takes the FIRST heading, not the biggest', () => {
-    // "Regardless of level" cuts both ways: a body that opens with `###` and
-    // later carries an `#` is named by the one you wrote first.
     expect(firstHeading('### Call the plumber\n\n# Notes')).toBe('Call the plumber')
   })
 
@@ -30,8 +28,6 @@ describe('firstHeading', () => {
   })
 
   test('skips fenced code, backtick and tilde alike', () => {
-    // The reason this is not a one-line regex. A shell block would otherwise
-    // name the task after a comment someone pasted.
     expect(firstHeading('```sh\n# not a heading\n```\n\n# The heading')).toBe('The heading')
     expect(firstHeading('~~~\n# nope\n~~~\n\n## Yes')).toBe('Yes')
   })
@@ -55,7 +51,6 @@ describe('firstHeading', () => {
   })
 
   test('a hash with no space is not a heading', () => {
-    // `#tag` is a tag, and naming a task after one would be a surprise.
     expect(firstHeading('#tag not a heading')).toBeNull()
   })
 })
@@ -67,7 +62,6 @@ describe('setFirstHeading', () => {
   })
 
   test('replaces the text of an existing heading, keeping its level', () => {
-    // `##` was a choice about the document, not about the title.
     expect(setFirstHeading('## Old\n\nbody', 'New')).toBe('## New\n\nbody')
   })
 

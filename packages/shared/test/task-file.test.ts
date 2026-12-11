@@ -33,8 +33,6 @@ describe('taskSlug', () => {
   })
 
   it('cannot produce a name that would nest or escape', () => {
-    // The slug becomes a filename; a surviving '/' would silently relocate the
-    // task, and '..' would leave the vault.
     expect(taskSlug('a/../../etc/passwd')).toBe('a-etc-passwd')
     expect(taskSlug('notes/2026')).toBe('notes-2026')
   })
@@ -73,8 +71,6 @@ describe('sharing a task is a rename', () => {
   it('takes a private task onto the board, but no task file in a local folder', () => {
     expect(taskClaim.match('ops/task.a.local.md')).toBe(true)
     expect(taskClaim.match('ops/task.a.md')).toBe(true)
-    // Only the file's own name makes a task private; a local folder is a
-    // personal space of plain files.
     expect(isPrivateTask('mine.local.d/task.a.local.md')).toBe(false)
     expect(taskClaim.match('mine.local.d/task.a.md')).toBe(false)
     expect(taskClaim.match('mine.local.d/task.a.local.md')).toBe(false)
@@ -157,9 +153,6 @@ describe('parseTaskFile', () => {
   })
 
   it('ignores a leftover `title:` key, and carries it as an unknown one', () => {
-    // No migration: an older file keeps working, its title comes from the body
-    // if there is a heading and from the filename otherwise, and the stale key
-    // shows up in the frontmatter editor where it can be deleted.
     const parsed = parse('---\ntitle: Stale\nstatus: todo\n---\n\n# Real\n', 'task.x.md')
     expect(parsed.title).toBe('Real')
     expect(parsed.extra).toEqual({ title: 'Stale' })
@@ -173,8 +166,6 @@ describe('parseTaskFile', () => {
   })
 
   it('accepts a file with no frontmatter at all — the whole file is the body', () => {
-    // The agent can create a task with one Write and no ceremony. Requiring
-    // frontmatter would make the cheapest path the broken one.
     const parsed = parse('Just some text.\n', 'task.just-some-text.md')
     expect(parsed.title).toBe('Just some text')
     expect(parsed.status).toBe('todo')
@@ -190,8 +181,6 @@ describe('parseTaskFile', () => {
   })
 
   it('keeps any status word, listed by the vault or not, and never rewrites it', () => {
-    // Which words are columns is `.holi/statuses.yaml`'s business; the file
-    // only has to say a word.
     const text = '---\nstatus: blocked\n---\n'
     const task = parse(text)
     expect(task.status).toBe('blocked')
@@ -232,9 +221,6 @@ describe('parseTaskFile', () => {
   })
 
   it('ignores keys the record no longer has, rather than rejecting the file', () => {
-    // Files written by the old server carry id/version/area/related, and so will any
-    // vault migrated from the old app. They must stay readable: the alternative
-    // is a vault whose every task fails to parse.
     const parsed = parse(
       [
         '---',
@@ -258,8 +244,6 @@ describe('parseTaskFile', () => {
   })
 
   it('has no `extra` at all when every key was understood', () => {
-    // Absent, not `{}` — an empty map would serialize a task differently from
-    // one that never had unknown keys, and byte-stability is the whole point.
     expect(parse('---\nstatus: todo\n---\n')).not.toHaveProperty('extra')
   })
 })
@@ -298,9 +282,6 @@ describe('serializeTaskFile', () => {
   })
 
   it('writes unknown keys back, so an edit never eats them', () => {
-    // Dragging a card rewrites the whole file. Anything a human, another tool, or
-    // an old vault put in the frontmatter must survive that rewrite — the
-    // alternative is silent data loss on the first status change.
     const text = serializeTaskFile({ ...task, extra: { id: 'abc', area: 'projects/q2' } })
     expect(parse(text, task.path).extra).toEqual({ id: 'abc', area: 'projects/q2' })
   })
@@ -311,8 +292,6 @@ describe('serializeTaskFile', () => {
   })
 
   it('is byte-stable for an unchanged task', () => {
-    // The editor's watcher compares on text to tell its own save from a foreign
-    // write; an unstable serializer would make every rewrite look foreign.
     expect(serializeTaskFile(task)).toBe(serializeTaskFile({ ...task }))
   })
 })
@@ -345,8 +324,6 @@ describe('parseTaskPatch', () => {
   })
 
   it('clears an optional field with null', () => {
-    // The detail view needs a way to say "no due date" that is distinguishable
-    // from "I did not touch the due date".
     const patch = parseTaskPatch({ due: null })
     expect('due' in patch).toBe(true)
     expect(patch.due).toBeUndefined()
@@ -374,9 +351,6 @@ describe('parseTaskPatch', () => {
   })
 
   it('rejects a key it does not know, rather than dropping the edit on the floor', () => {
-    // Unlike the file parser, which must stay forgiving of foreign keys: this
-    // input comes from our own UI, so an unrecognised key is a typo, and
-    // ignoring it would look like the edit simply did not take.
     expect(() => parseTaskPatch({ area: 'projects/q2' })).toThrow(/unknown field: area/)
   })
 })
@@ -387,8 +361,6 @@ describe('taskFileName', () => {
   })
 })
 
-// ─────────────────────────────────────────────────────────────────────────
-// `due` is a stamp — the time is optional on it.
 describe('a due date that names an hour', () => {
   it('parses and round-trips a timed due unchanged', () => {
     const task = parse('---\ndue: 2026-08-25T14:00\n---\nbody\n')
@@ -406,7 +378,6 @@ describe('a due date that names an hour', () => {
   it('still rejects a due that is neither shape, naming both in the error', () => {
     expect(() => parse('---\ndue: 20th July\n---\n')).toThrow(/YYYY-MM-DD/)
     expect(() => parse('---\ndue: 20th July\n---\n')).toThrow(/YYYY-MM-DDTHH:MM/)
-    // The old reminder grammar is not a date, wherever it turns up.
     expect(() => parse('---\ndue: 1d\n---\n')).toThrow(/due must be/)
     expect(() => parse('---\ndue: 2026-02-30\n---\n')).toThrow(/due must be/)
   })
@@ -418,11 +389,6 @@ describe('a due date that names an hour', () => {
     expect(cleared.due).toBeUndefined()
   })
 
-  // The reminder reader stays lenient, and that is load-bearing rather than an
-  // oversight: PATCH_READERS is shared with the file parser on purpose, so a
-  // strict reader would make a legacy `reminder: 1d` in a hand-written file
-  // break the whole task into the broken strip. An unparseable reminder is
-  // inert — it costs a notification, not a task.
   it('carries a legacy relative reminder through verbatim, without throwing', () => {
     expect(parse('---\nreminder: 1d\n---\n').reminder).toBe('1d')
     expect(parseTaskPatch({ reminder: '1d' }).reminder).toBe('1d')
@@ -431,20 +397,12 @@ describe('a due date that names an hour', () => {
 
 describe('order', () => {
   it('reads a rank off the file and writes it back unchanged', () => {
-    // The board's manual ordering (`features/tasks.md`). A rank is the one
-    // key in a task file that means nothing to a human, so it earns its place
-    // by round-tripping exactly — a rewrite that rounded it would reshuffle a
-    // column nobody touched.
     const task = parseTaskFile('---\ntitle: T\nstatus: todo\norder: 1.5\n---\n', 'task.t.md')
     expect(task.order).toBe(1.5)
     expect(serializeTaskFile(task)).toContain('order: 1.5')
   })
 
   it('treats a rank that is not a number as no rank at all', () => {
-    // Same rule `reminder` follows, for the same reason: these readers are
-    // shared with the patch path, so a strict one would take a hand-written
-    // `order: first` and break the whole task into the broken strip over a
-    // sort key. An absent rank sorts last; that is a fine answer for junk.
     const task = parseTaskFile('---\ntitle: T\nstatus: todo\norder: first\n---\n', 'task.t.md')
     expect(task.order).toBeUndefined()
   })

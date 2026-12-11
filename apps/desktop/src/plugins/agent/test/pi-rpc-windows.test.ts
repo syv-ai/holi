@@ -161,7 +161,6 @@ describe('pi-rpc Windows integration', () => {
     expect(rpc.stdout.listenerCount('data')).toBe(0)
     expect(rpc.stdout.listenerCount('error')).toBe(1)
     expect(rpc.stderr.listenerCount('error')).toBe(1)
-    // Late teardown errors do not replace the original failure or go unhandled.
     rpc.stdout.emit('error', new Error('late pipe error'))
     await expect(run.drained).rejects.toBe(failure)
     rpc.close()
@@ -205,8 +204,6 @@ describe('pi-rpc Windows integration', () => {
     expect(completed).not.toHaveBeenCalled()
     expect(rejected).not.toHaveBeenCalled()
     expect(onStats).not.toHaveBeenCalled()
-    // Dispatching agent_settled itself would request stats, even if the prompt
-    // promise were separately fenced.
     expect(rpc.commands.map(({ type }) => type)).toEqual(['prompt'])
 
     const cause = new Error('helper query failed')
@@ -243,8 +240,6 @@ describe('pi-rpc Windows integration', () => {
       const records = [agentSettled, handled(prompt.id)]
       if (first === 'response') records.reverse()
 
-      // Node assigns exitCode first. The earlier exit listener flushes stdout
-      // before Pi or the join receives its exit notification.
       rpc.child.prependOnceListener('exit', () => {
         writeRecords(
           rpc,
@@ -334,7 +329,7 @@ describe('pi-rpc Windows integration', () => {
         const response = { type: 'response', id: stats.id, success: true, data: { cost: 1 } }
         writeRecords(rpc, response, response, agentSettled)
       }
-      expect(vi.getTimerCount()).toBe(1) // Only the existing join's output deadline.
+      expect(vi.getTimerCount()).toBe(1)
       await vi.advanceTimersByTimeAsync(1001)
       expect(onStats).not.toHaveBeenCalled()
       expect(completed).not.toHaveBeenCalled()

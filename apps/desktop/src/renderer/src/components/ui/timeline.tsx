@@ -5,13 +5,11 @@ import { Slot } from "radix-ui"
 
 import { cn } from "@/lib/cn"
 
-// Types
 type TimelineContextValue = {
   activeStep: number
   setActiveStep: (step: number) => void
 }
 
-// Context
 const TimelineContext = createContext<TimelineContextValue | undefined>(
   undefined
 )
@@ -24,7 +22,6 @@ const useTimeline = () => {
   return context
 }
 
-// Components
 interface TimelineProps extends HTMLAttributes<HTMLDivElement> {
   defaultValue?: number
   value?: number
@@ -74,7 +71,6 @@ function Timeline({
   )
 }
 
-// TimelineContent
 function TimelineContent({
   className,
   ...props
@@ -88,9 +84,6 @@ function TimelineContent({
   )
 }
 
-// TimelineDate
-// TimeHTMLAttributes (not the generic HTMLAttributes) so the <time>-specific `dateTime`
-// attribute is accepted — matches the base wrapper's useRender.ComponentProps<"time">.
 interface TimelineDateProps extends TimeHTMLAttributes<HTMLTimeElement> {
   asChild?: boolean
 }
@@ -114,7 +107,6 @@ function TimelineDate({
   )
 }
 
-// TimelineHeader
 function TimelineHeader({
   className,
   ...props
@@ -124,7 +116,6 @@ function TimelineHeader({
   )
 }
 
-// TimelineIndicator
 interface TimelineIndicatorProps extends HTMLAttributes<HTMLDivElement> {
   asChild?: boolean
 }
@@ -152,7 +143,6 @@ function TimelineIndicator({
   )
 }
 
-// TimelineItem
 interface TimelineItemProps extends HTMLAttributes<HTMLDivElement> {
   step: number
 }
@@ -173,7 +163,6 @@ function TimelineItem({ step, className, ...props }: TimelineItemProps) {
   )
 }
 
-// TimelineSeparator
 function TimelineSeparator({
   className,
   ...props
@@ -191,7 +180,6 @@ function TimelineSeparator({
   )
 }
 
-// TimelineTitle
 function TimelineTitle({
   className,
   ...props

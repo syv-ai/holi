@@ -1,9 +1,3 @@
-/**
- * A non-note file opens in the view its kind wants: a plugin's claim first,
- * an image as an image, an office document as a placeholder, and any other
- * text as code in the plain editor, which saves it, but not while json does
- * not parse; and History, the file's commits, each opening its changes.
- */
 import {
   createFileViewStore,
   commitNow,
@@ -160,7 +154,6 @@ test('code opens straight into the editor, with its latest commit', async () => 
     {
       sha: '4a14110aaaa',
       subject: 'Update',
-      // The history fixture uses the current clock to exercise the relative timestamp.
       date: new Date(Date.now() - 2 * 3_600_000).toISOString(),
       author: 'Ana',
       added: 1,
@@ -178,7 +171,6 @@ test('code opens straight into the editor, with its latest commit', async () => 
 })
 
 test("code wears the code block's colours, Vue included", async () => {
-  // CodeMirror measures text ranges, which jsdom does not lay out.
   Range.prototype.getClientRects ??= () =>
     ({
       length: 0,
@@ -295,7 +287,6 @@ test('flush waits for an in-flight autosave and writes edits made while it waits
   write.mockImplementationOnce(() => new Promise<void>((resolve) => (release = resolve)))
   setup('src/race.ts')
   await screen.findByText('Saved')
-  // Let the initial async disk read settle before measuring this save.
   await act(() => new Promise((resolve) => setTimeout(resolve, 650)))
   write.mockClear()
   await typeInto('b\n')
@@ -356,12 +347,10 @@ test('a flush writes a pending edit at once, and a rename after it writes nothin
   expect(await screen.findByText('Saved')).toBeInTheDocument()
 
   await typeInto('b\n')
-  // Well inside the save delay, as a rename's flush is.
   await act(() => flushAllBuffers())
   expect(write).toHaveBeenCalledTimes(1)
   expect(write).toHaveBeenLastCalledWith({ remote: 'syv-ai/site', path: 'src/old.ts', text: 'b\n' })
 
-  // The rename moves the file, and the tab follows it to its new path.
   read.mockResolvedValue('b\n')
   view.rerender(
     <Provider store={lastStore}>
@@ -662,7 +651,6 @@ test('a code file reports the lines selected in it, and a caret clears them', as
   })
   const { EditorView } = await import('@codemirror/view')
   const view = EditorView.findFromDOM(content)!
-  // From inside "two" to the start of "four": that line does not count.
   view.dispatch({ selection: { anchor: 5, head: 14 } })
   expect(lastStore.get(editorSelectionAtom)).toEqual({
     path: 'src/list.txt',
@@ -685,7 +673,6 @@ test('a code file switched away from and back to keeps its caret', async () => {
     })
   ;(await find()).dispatch({ selection: { anchor: 9, head: 12 } })
 
-  // The tab goes, and comes back: a new FileView on the same store.
   first.unmount()
   render(
     <Provider store={lastStore}>
@@ -959,8 +946,6 @@ test('MDX teardown preserves another linter’s diagnostics in a mounted non-MDX
   const { diagnosticCount, setDiagnostics } = await import('@codemirror/lint')
   const { jsonParseLinter } = await import('@codemirror/lang-json')
   const editor = EditorView.findFromDOM(content)!
-  // The JSON editor gates saves, but installs no background linter. Populate
-  // CodeMirror's shared diagnostic field with a real independent parser result.
   const diagnostics = await jsonParseLinter()(editor)
   expect(diagnostics.length).toBeGreaterThan(0)
   act(() => editor.dispatch(setDiagnostics(editor.state, diagnostics)))

@@ -49,7 +49,7 @@ const journalPath = join(userData, 'google-mail-invitations.json')
 const evidence = join(root, 'evidence')
 const vault = join(root, 'vault')
 const frames = join(root, 'frames')
-const partition = 'holi-mail-invitation-smoke' // No persist: this partition lives only in this process.
+const partition = 'holi-mail-invitation-smoke'
 
 function isolate() {
   assert(!app.isReady(), 'profile paths must be set before Electron readiness')
@@ -268,8 +268,6 @@ const controls = 'button, [role="menuitem"], a'
 const target = (name: string, scope = 'body', selector = controls) =>
   `[...document.querySelectorAll(${literal(`${scope} :is(${selector})`)})].find(e => e.getClientRects().length && (e.getAttribute('aria-label') ?? e.innerText.trim()) === ${literal(name)})`
 
-/** Trusted input and compositor capture are scoped to our WebContents. This
- * never uses a debugging port, desktop capture, or an external browser. */
 function drive(win: BrowserWindow) {
   const js = <T>(expression: string): Promise<T> => win.webContents.executeJavaScript(expression)
   async function until<T>(label: string, read: () => T | Promise<T>) {
@@ -344,9 +342,7 @@ async function run() {
             allow = path === html || path.startsWith(join(root, 'renderer') + sep)
           } else
             allow = ['about:blank', 'about:srcdoc'].includes(url) || parsed.protocol === 'data:'
-        } catch {
-          /* Unknown local paths and all non-fixture traffic are denied. */
-        }
+        } catch {}
         if (!allow) denied.push(url)
         callback({ cancel: !allow })
       })
@@ -382,7 +378,6 @@ async function run() {
     })
     ipcMain.handle(`${ipc}-external`, (event, url: string) => {
       if (!trusted(event)) return
-      // Assert the meeting target without moving focus or using a real browser.
       if (![inline.join, attachment.join, occurrence.join].includes(url))
         errors.push(`Unexpected external link: ${url}`)
       external.push(url)
@@ -404,7 +399,6 @@ async function run() {
     const rowSelector = (invite: typeof inline) =>
       `[aria-label="Production MailShell"] #${invite.id}`
     const open = (invite: typeof inline) => {
-      // MailShell's listitem handles clicks on its subject.
       const selector = `${rowSelector(invite)} p`
       return clickElement(
         invite.subject,
@@ -457,8 +451,6 @@ async function run() {
         card: await readCard(),
       })
     }
-    // Emulation commands need a live renderer. Load a blank document first so
-    // the clock and locale are already set when the fixture imports its UI.
     await start('invitation renderer bootstrap', () => window.loadURL('about:blank'))
     contents.debugger.attach('1.3')
     await start('invitation timezone override', () =>
@@ -679,8 +671,6 @@ async function run() {
       `[...document.querySelectorAll(${literal(scopedCards)})].find(e => e.querySelector('h4')?.textContent === ${literal(title)})`
     const containsCard = (title: string, text: string) =>
       js<boolean>(`!!(${matchesCard(title)})?.innerText.includes(${literal(text)})`)
-    // Keep the fixture's navigation window between the visible first meeting
-    // and the hidden moved meeting, independent of the machine's clock.
     const realNow = Date.now
     Date.now = () => Date.parse('2026-11-25T16:00:00Z')
     try {

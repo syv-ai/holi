@@ -2,7 +2,6 @@ import { act, render } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { useAck, type AckVariant } from '@/hooks/use-ack'
 
-/** A host that exposes `ack` to the test and nothing else. */
 function Host({ onReady }: { onReady: (ack: (v: AckVariant) => void) => void }) {
   const { ref, ack } = useAck<HTMLDivElement>()
   onReady(ack)
@@ -20,7 +19,6 @@ function mount() {
   return { view, node, child: view.getByTestId('child'), ack: (v: AckVariant) => act(() => ack(v)) }
 }
 
-/** jsdom has no `AnimationEvent`, so a plain bubbling Event. */
 function endAnimation(from: HTMLElement, animationName = 'motion-ack-bloom') {
   act(() => {
     const e = new Event('animationend', { bubbles: true, composed: true })
@@ -64,11 +62,6 @@ test('each variant wears its own class, and only one at a time', () => {
   expect(node).not.toHaveClass('motion-ack-flash')
 })
 
-/**
- * Why this is a hook: remove and re-add in one tick coalesce, so a reflow must
- * be forced between them. Both halves are asserted: the class toggles, and a
- * layout property is read in the gap.
- */
 test('acking twice in a row replays rather than doing nothing', async () => {
   const { node, ack } = mount()
   const reflows = vi.fn()
@@ -88,12 +81,10 @@ test('acking twice in a row replays rather than doing nothing', async () => {
   observer.disconnect()
 
   expect(node).toHaveClass('motion-ack-bloom')
-  // present → absent → present across the second call.
   expect(seen).toContain('motion-ack-bloom')
   expect(reflows).toHaveBeenCalled()
 })
 
-/** `animationend` bubbles; a descendant's must not end the parent's ack. */
 test("a child's animation ending does not clear the parent's ack", () => {
   const { node, child, ack } = mount()
   ack('bloom')

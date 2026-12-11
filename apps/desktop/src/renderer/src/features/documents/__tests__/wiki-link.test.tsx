@@ -19,7 +19,6 @@ function empty(): Editor {
   return editor
 }
 
-/** Types `text` one character at a time, as a keyboard would. */
 function type(editor: Editor, text: string) {
   for (const char of text) {
     const { from, to } = editor.state.selection
@@ -56,7 +55,6 @@ describe('a wiki link written in the editor', () => {
   })
 
   it('becomes a link when pasted', () => {
-    // Paste rules make a ClipboardEvent and a DataTransfer, which jsdom lacks.
     globalThis.ClipboardEvent ??= class extends Event {
       clipboardData = null
     } as unknown as typeof ClipboardEvent

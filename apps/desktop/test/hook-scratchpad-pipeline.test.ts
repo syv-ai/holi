@@ -42,9 +42,7 @@ async function initRepo(): Promise<void> {
   try {
     await readFile(join(root, SCRATCHPAD_PATH))
     await git('add', '-f', '--', SCRATCHPAD_PATH)
-  } catch {
-    // Most fixtures have no canonical scratchpad.
-  }
+  } catch {}
   await git('commit', '-qm', 'initial')
 }
 

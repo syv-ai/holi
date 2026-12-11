@@ -1,8 +1,3 @@
-/**
- * `git check-ignore`, wrapped — against real repos, because the whole point of
- * shelling out is that git's answer is the one that counts. A fake would be the
- * second opinion this module exists to avoid.
- */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -36,8 +31,6 @@ describe('ignoredPaths', () => {
   })
 
   it('returns an empty list when nothing is ignored, rather than treating exit 1 as failure', async () => {
-    // `git check-ignore` exits 1 when it matched nothing. A vault where nothing
-    // is ignored is the ordinary case, not a broken one.
     await write('.gitignore', '*.local.*\n')
     await write('notes/plan.md', '# plan\n')
 
@@ -45,8 +38,6 @@ describe('ignoredPaths', () => {
   })
 
   it('honours a rule the name gives no hint of', async () => {
-    // The whole reason this asks git instead of matching `.local.`: a vault can
-    // ignore anything, and vaults seeded before the `.local.` convention carry a bare `USER.md`.
     await write('.gitignore', 'USER.md\nbuild/\n')
     await write('USER.md', 'about me\n')
     await write('build/out.md', 'generated\n')
@@ -72,9 +63,6 @@ describe('ignoredPaths', () => {
   })
 
   it('does not call a TRACKED file ignored, however well a rule matches it', async () => {
-    // Git stops applying ignore rules once a path is in the index, and
-    // `check-ignore` agrees by consulting it. A file committed before the rule
-    // existed is ordinary content, and the tree should not dim it.
     await write('USER.md', 'about me\n')
     await plainGit(repo, ['add', '-f', 'USER.md'])
     await plainGit(repo, ['commit', '-m', 'track it'])
@@ -95,8 +83,6 @@ describe('ignoredPaths', () => {
   })
 
   it('survives a path with spaces and non-ASCII', async () => {
-    // `-z` in both directions, or git quotes and escapes these and every path
-    // downstream is one that does not exist.
     await write('.gitignore', '*.local.*\n')
     await write('nøter/æøå note.local.md', 'x\n')
 
@@ -106,8 +92,6 @@ describe('ignoredPaths', () => {
   })
 
   it('is empty, never a throw, outside a git repository', async () => {
-    // It decorates a tree; it does not decide what is in one. A directory that
-    // is not a repo yet must render undimmed rather than not at all.
     const loose = await mkdtemp(join(tmpdir(), 'holi-not-a-repo-'))
     await writeFile(join(loose, 'a.md'), 'x\n', 'utf8')
 
@@ -122,9 +106,6 @@ describe('ignoredPaths', () => {
 
 describe('scanVault carries the answer to the tree', () => {
   it('reports ignored files AND directories on the snapshot', async () => {
-    // The wiring, not the helper: the scan has to hand git its directories as
-    // well as its files, or a wholly-ignored folder renders as ordinary content
-    // with dimmed children hanging off it.
     await write('.gitignore', 'build/\n*.local.*\n')
     await write('notes/plan.md', '# plan\n')
     await write('notes/secret.local.md', 'private\n')

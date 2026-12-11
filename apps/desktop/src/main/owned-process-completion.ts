@@ -9,7 +9,7 @@ import {
 
 type NativeCompletion = 'empty' | 'handoff'
 export type PrivateCompletion = NativeCompletion | 'not-started'
-/** Native fixture view, not a plugin contract. @public */
+/** @public */
 export type PrivateManagedOwnedChild = ChildProcess & {
   readonly ownedCompletion?: Promise<PrivateCompletion>
 }
@@ -41,8 +41,6 @@ interface CompletionOptions {
   onOutputFailure?: (error: Error) => void
 }
 
-/** Authentication, admission and proof are distinct. Keep stable-handle teardown
- * alive even if proof has already rejected and the caller stopped reading output. */
 export function manageOwnedCompletion(options: CompletionOptions) {
   const protocol = createOwnedProtocol({ ...options, role: 'parent' })
   const { control, child, mode } = options
@@ -97,9 +95,7 @@ export function manageOwnedCompletion(options: CompletionOptions) {
     ) {
       try {
         send({ type: 'stop', signal: 'SIGKILL' })
-      } catch {
-        /* stable-handle fallback */
-      }
+      } catch {}
     }
   }
   function armStop() {
@@ -108,9 +104,7 @@ export function manageOwnedCompletion(options: CompletionOptions) {
       fail(new Error('owned helper stop timed out'))
       try {
         if (options.killHelper('SIGKILL')) return
-      } catch {
-        /* fall back to control EOF */
-      }
+      } catch {}
       control.destroy()
     }, options.stopTimeoutMs ?? 5000).unref()
   }
@@ -122,7 +116,6 @@ export function manageOwnedCompletion(options: CompletionOptions) {
   }
   function advance() {
     if (failed || !terminal || !eof || !exit) return
-    // Windows process exit is a DWORD, although some adapters expose its signed view.
     if (
       exit.signal !== null ||
       exit.code === null ||
@@ -181,8 +174,6 @@ export function manageOwnedCompletion(options: CompletionOptions) {
       const { mode: _mode, parentBirth: _birth, ...binding } = message
       phase = 'runtime'
       clearTimeout(setupTimer)
-      // Snapshot after synchronous SETUP adoption. REGISTERED itself spends
-      // admission, so any queued STOP must travel in that same write.
       const stop = stopRequested ?? null
       registrationStopped = stop !== null
       send({ ...binding, type: 'registered', stop })
@@ -197,7 +188,6 @@ export function manageOwnedCompletion(options: CompletionOptions) {
         throw new Error('contradictory owned root exit record')
       root.exitCode = message.rootExitCode
     } else if (message.type === 'phase') {
-      // Diagnostics never create or complete root history.
       if ((root?.pid ?? null) !== message.rootPid || root?.exitCode !== undefined)
         throw new Error('contradictory owned root diagnostic')
     } else if (message.type === 'ready') {
@@ -214,8 +204,6 @@ export function manageOwnedCompletion(options: CompletionOptions) {
         : message.rootPid === null && message.rootExitCode === null
       if (!matchedRoot) throw new Error('owned terminal contradicts root history')
       if (message.type === 'handoff') {
-        // A locally sent STOP can race a terminal already in flight. The lease
-        // still gives STOP priority over native commit authorization.
         if (mode !== 'retained' || !acknowledged) throw new Error('unacknowledged owned HANDOFF')
       } else {
         const valid =
@@ -243,8 +231,6 @@ export function manageOwnedCompletion(options: CompletionOptions) {
     if (failed) return
     try {
       const messages = protocol.push(chunk)
-      // A completed frame resets only its own partial deadline; more bytes of
-      // the same unfinished frame do not buy another grace period.
       if (messages.length) {
         clearTimeout(partialTimer)
         partialTimer = undefined

@@ -14,9 +14,6 @@ describe('pendingFireTime', () => {
   })
 
   it('does not depend on the task at all beyond its status', () => {
-    // The old signature took `due`, because a relative reminder resolved against
-    // it. A reminder is a moment now — nothing about when it fires can
-    // change when the due date does.
     expect(pendingFireTime.length).toBe(3)
   })
 
@@ -35,9 +32,6 @@ describe('pendingFireTime', () => {
     expect(pendingFireTime('todo', '2026-06-21T09:00', '2026-06-14T09:00')).toBe('2026-06-21T09:00')
   })
 
-  // The rule that survives the grammar's deletion, and the reason `parseStamp`
-  // returns null rather than throwing: a legacy `1d` in a hand-written file
-  // shows as raw text and quietly never fires. It does not break the task.
   it('a legacy relative reminder is inert, never an error', () => {
     expect(pendingFireTime('todo', '1d', undefined)).toBeNull()
     expect(pendingFireTime('todo', '2w', undefined)).toBeNull()
@@ -61,8 +55,6 @@ describe('shiftForRollover', () => {
   })
 
   it('does not drift by hours when the due dates carry times of their own', () => {
-    // The delta between the dues is a whole number of days plus four hours; the
-    // reminder must move by the days and keep 18:30.
     expect(shiftForRollover('2026-06-14T18:30', '2026-06-15T09:00', '2026-06-22T13:00')).toBe(
       '2026-06-21T18:30',
     )

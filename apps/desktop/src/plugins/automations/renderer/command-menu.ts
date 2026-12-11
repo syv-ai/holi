@@ -1,9 +1,3 @@
-/**
- * Automations' rows in the ⌘K command menu (`RendererPlugin.commandMenu`,
- * docs/features/command-palette.md): the list to go to, a new one, and each
- * automation by name once something is typed. Each opens as its tab, as its
- * row in the Agents sidebar does.
- */
 import { atom } from 'jotai'
 import { Plus, Zap } from 'lucide-react'
 import type { CommandMenuEntry } from '@/plugin-api'

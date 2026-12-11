@@ -95,8 +95,6 @@ beforeEach(() => {
       resolveInstall = resolve
     }),
   )
-  // Tailwind is not loaded by jsdom; model visibility/opacity so a hidden
-  // utility cannot pass an accessible-name assertion based only on text.
   const css = document.createElement('style')
   css.id = 'busy-label-css'
   css.textContent = '.invisible { visibility: hidden; } .opacity-0 { opacity: 0; }'
@@ -131,8 +129,6 @@ test('hiding Settings dismisses plugin search results and does not reopen them o
       </Provider>,
     )
     expect(screen.queryByText('Searching…')).toBeNull()
-    // Returning restarts the retained query's debounce without reopening its
-    // popover. Exercise that callback rather than racing real-time teardown.
     await act(async () => vi.advanceTimersByTime(300))
     expect(mocks.search).toHaveBeenCalledExactlyOnceWith('synthetic/vault', {
       query: 'synthetic/plugin',
@@ -259,8 +255,6 @@ test('Settings disables competing controls and prevents same-task duplicate upda
   await act(async () => {})
   const update = screen.getByRole('button', { name: 'Update to 2.0.0…' })
   const another = screen.getByRole('button', { name: 'Remove' })
-  // Add-plugin controls are also disabled while the action runs; Remove is a
-  // second row action path and exercises its existing async button.
   act(() => {
     update.click()
     update.click()

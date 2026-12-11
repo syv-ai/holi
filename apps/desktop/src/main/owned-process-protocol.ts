@@ -69,8 +69,6 @@ const frameBytes = 4096
 const transcriptBytes = 32 * 1024
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-/** Flat strict JSON: tokenize before decoding so escaped aliases cannot overwrite keys
- * and numeric fields cannot smuggle exponents, fractions, or negative zero. */
 function parseObject(bytes: Buffer): Record<string, unknown> {
   const text = decoder.decode(bytes)
   const start = /^[ \t\r\n]*\{/.exec(text)
@@ -92,7 +90,6 @@ function parseObject(bytes: Buffer): Record<string, unknown> {
   }
 }
 
-/** Bounded authenticated frames. The caller owns transcript ordering and deadlines. */
 export function createOwnedProtocol({
   launchId,
   secret,

@@ -24,9 +24,6 @@ import {
 } from './task-rows'
 import { Settings2Icon } from 'lucide-react'
 
-/** List: headerless rows under collapsible status groups, with an Add task
- *  line in each. Table: the same groups under a header, every field a
- *  column, columns switched on and off from Display. */
 import { PlanningDropdownMenu } from '../planning-visibility'
 
 type TaskGridVariant = 'list' | 'table'
@@ -67,14 +64,10 @@ function isExpanded(expanded: ExpandedState, rowId: string) {
 
 export interface TaskGridViewProps extends TaskColumnsContext {
   variant: TaskGridVariant
-  /** Tasks by the status they show under, already narrowed and ordered. */
   groups: Record<string, Task[]>
-  /** The toolbar above the grid, handed the grid's own controls to place. */
   toolbar: (controls: ReactNode) => ReactNode
   emptyMessage: string
-  /** Above the grid: the tab's alerts. */
   notices?: ReactNode
-  /** In place of the grid, when the filters left nothing to show. */
   empty?: ReactNode
 }
 
@@ -94,7 +87,6 @@ export function TaskGridView({
     () => buildRows(statuses, groups, variant === 'list'),
     [statuses, groups, variant],
   )
-  // Kept as what is folded, so a status added later arrives open.
   const [collapsed, setCollapsed] = useState<string[]>([])
   const expanded = useMemo<Record<string, boolean>>(
     () => Object.fromEntries(rows.map((row) => [row.id, !collapsed.includes(row.id)])),
@@ -116,7 +108,6 @@ export function TaskGridView({
     [keys, hidden],
   )
 
-  // `context` is a fresh object each render; its parts are what matter.
   const columns = useMemo(
     () => createTaskColumns(context),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,15 +123,12 @@ export function TaskGridView({
 
   const table = useTable({
     features: dataGridFeatures,
-    // Every row rendered: the data is already the page.
     manualPagination: true,
     data: rows as TaskTableRow[],
     columns,
     getRowId: (row) => row.id,
     getSubRows: (row) => (row.kind === 'group' ? row.subRows : undefined),
     getRowCanExpand: (row) => row.original.kind === 'group',
-    // What is folded is ours: a search that changes the rows must not reset
-    // it, which `setExpanded` would read as every group folded.
     autoResetExpanded: false,
     state: { columnVisibility, expanded },
     onExpandedChange: (updater) =>
@@ -198,7 +186,6 @@ export function TaskGridView({
       tableLayout={{
         dense: true,
         rowBorder: true,
-        // Level with the toolbar above, now the grid runs to the pane's edge.
         edgeInset: true,
         headerSticky: variant === 'table',
         columnsVisibility: false,

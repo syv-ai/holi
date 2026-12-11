@@ -23,35 +23,21 @@ import { switchBranchAtom } from '@/state/vaults'
 import { useVimField } from '@/hooks/use-vim-field'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 
-/**
- * The status bar's branch picker (docs/features/status-bar.md), VS Code's:
- * search, Create branch…, the local branches with the current one checked,
- * then the branches only on origin. Main does the git and refuses, in words,
- * whatever would lose work; this shows the refusal where it was asked.
- */
-
-/** What `sync.branches` answers. */
 interface BranchListView {
   current: string | null
   local: { name: string; upstream: string | null }[]
   remote: { name: string }[]
 }
 
-/** The refusal's words, from a tRPC error or anything else thrown. */
 function messageOf(err: unknown): string {
   return err instanceof Error && err.message !== '' ? err.message : 'Something went wrong'
 }
 
-/** How long a typed name rests before main is asked whether git takes it. */
 const VALIDATE_MS = 150
 
 type Load =
   { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; list: BranchListView }
 
-/**
- * The branch list while the picker is open: read at once from what the clone
- * knows, then fetched (debounced in main) and read again.
- */
 function useBranches(open: boolean) {
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -69,9 +55,7 @@ function useBranches(open: boolean) {
       })
       .then(() => trpc.sync.fetchBranches.mutate())
       .then(() => read())
-      .catch(() => {
-        // A failed fetch leaves the list the clone already had.
-      })
+      .catch(() => {})
     return () => {
       live = false
     }
@@ -84,7 +68,6 @@ function useBranches(open: boolean) {
   return { load, retry }
 }
 
-/** A typed branch name's problem, or null when git takes it. */
 function useNameProblem(name: string, taken: readonly string[]) {
   const [problem, setProblem] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
@@ -200,10 +183,6 @@ function LoadingRows() {
   )
 }
 
-/**
- * The picker, opened by `trigger` (the bar's branch item). The bar reads its
- * branch again on its own: a switch writes a git line to the activity log.
- */
 export function BranchPicker({ trigger }: { trigger: ReactNode }) {
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<'list' | 'create'>('list')

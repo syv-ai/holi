@@ -1,16 +1,3 @@
-/**
- * Add the shipped files' hashes to `src/main/vault/seed/shipped-history.json`:
- * every version of every skill and hook Holi has shipped, by vault path, so
- * `holi skills update` can tell a vault's untouched copy of an older version
- * from one the vault changed, with no record of what it seeded.
- *
- *   pnpm --filter @holi/desktop shipped-history             this tree's texts
- *   pnpm --filter @holi/desktop shipped-history --from-git  and every version
- *                                                           in the history
- *
- * Only ever adds: a vault may hold any version a release once shipped.
- * Run it whenever a shipped file changes; a test fails until it has been.
- */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -23,11 +10,6 @@ const out = join(src, 'main/vault/seed/shipped-history.json')
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
-/**
- * A source path's vault path, or null: the part after a seed folder's
- * `vault/shipped/` (or `vault/once/`), wherever the folder has lived, and the
- * agent's `hooks/` and `skills/` from before seed folders existed.
- */
 function vaultPath(path) {
   const seeded = /(?:^|\/)vault\/(?:shipped|once)\/(.+)$/.exec(path)
   if (seeded) return seeded[1]
@@ -35,7 +17,6 @@ function vaultPath(path) {
   return agent ? `.claude/${agent[1]}/${agent[2]}` : null
 }
 
-/** This tree's shipped files: vault path to text. */
 function current() {
   const files = new Map()
   const walk = (dir) => {
@@ -54,8 +35,6 @@ function current() {
 
 const git = (args, input) => execFileSync('git', args, { cwd: desktop, input, maxBuffer: 1 << 30 })
 
-/** Every blob the history ever held at a path that maps to one of `rels`,
- *  oldest first: vault path to blob ids. */
 function blobsInHistory(rels) {
   const raw = git([
     '-c',
@@ -84,7 +63,6 @@ function blobsInHistory(rels) {
   return blobs
 }
 
-/** Each blob's bytes, hashed: blob id to sha256. */
 function hashBlobs(ids) {
   const hashes = new Map()
   if (ids.length === 0) return hashes

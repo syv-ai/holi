@@ -78,7 +78,6 @@ function statusRows(rows: Record<string, unknown>[]) {
   }))
 }
 
-/** iOS implementation of the semantic working-copy interface. */
 export const nativeWorkingCopy: NativeWorkingCopy &
   NativeTreePreparation &
   typeof nativeWorkingCopyCommit = {

@@ -1,68 +1,28 @@
-/**
- * What a tab of the shell holds (docs/features/tabs-panes.md): a document, a
- * vault app, the board, the vault's graph, a New tab, the Agents home, an agent session, a
- * sidebar app (Mail, Calendar) or Settings. A tab is this descriptor; the
- * shell keeps it as its key, one stable string, so tab lists stay plain
- * arrays of strings and a key can sit in a DOM attribute or a set.
- *
- * The keys:
- *
- * - a document is its vault path as it is (`Notes/Plan.md`), so a path is
- *   its own tab id across the shell, the tree and an open request;
- * - a vault app is its bundle's path (`Apps/Budget.app`): the `.app` suffix
- *   says which;
- * - every other view is `holi:<kind>`, with its parts after it:
- *   `holi:board`, `holi:graph`, `holi:apps`, `holi:new:3`, `holi:agents`, `holi:settings`,
- *   `holi:app:mail`, `holi:session:<owner>:<id>` (the id may hold colons),
- *   `holi:surface:<surface>[:<id>]`;
- * - a document whose path would read as one of those (it starts with
- *   `holi:`, or ends in `.app` without being an app) is `holi:doc:<path>`,
- *   so every descriptor survives the trip.
- *
- * Pure, with no imports: the parse and the key are the rules, and the tests
- * hold them (`__tests__/tab-descriptor.test.tsx`).
- */
-
 export type TabDescriptor =
   | { kind: 'doc'; path: string }
   | { kind: 'vault-app'; path: string }
   | { kind: 'board' }
-  /** The vault's notes and their links, drawn (docs/features/graph.md). */
   | { kind: 'graph' }
-  /** The vault's apps, beside the board. */
   | { kind: 'apps' }
-  /** A tab onto a registered surface (`surfacesAtom`), by its name and the
-   *  id it was opened with: the agent's terminal after onboarding. */
   | { kind: 'surface'; surface: string; id?: string }
-  /** A tab showing the empty view until something is picked in it,
-   *  numbered so two of them are two tabs. */
   | { kind: 'new'; n: number }
-  /** The Agents mode's home: the new-session page. */
   | { kind: 'agents-home' }
-  /** A row of the Agents sidebar, by the selection it makes
-   *  (`AgentsSelection`). */
   | { kind: 'session'; owner: string; id: string }
-  /** A sidebar app (Mail, Calendar), by its id. */
   | { kind: 'app'; id: string }
-  /** Settings: one tab, ever. Its section is the nav's own state
-   *  (`settingsSectionAtom`), not the tab's. */
   | { kind: 'settings' }
   | { kind: 'catch-up' }
 
 const SCHEME = 'holi:'
 const APP_SUFFIX = '.app'
 
-/** A key for a view that is not a vault path. */
 function view(...parts: (string | number)[]): string {
   return SCHEME + parts.join(':')
 }
 
-/** Whether a bare path would parse as something other than a document. */
 function ambiguous(path: string): boolean {
   return path.startsWith(SCHEME) || path.endsWith(APP_SUFFIX)
 }
 
-/** The tab's key: stable, and parsed back by `parseTabKey`. */
 export function tabKey(tab: TabDescriptor): string {
   switch (tab.kind) {
     case 'doc':
@@ -94,8 +54,6 @@ export function tabKey(tab: TabDescriptor): string {
   }
 }
 
-/** A key back into its descriptor; null for a `holi:` key that names no
- *  view this build knows, or one missing its parts. */
 export function parseTabKey(key: string): TabDescriptor | null {
   if (key === '') return null
   if (!key.startsWith(SCHEME)) {
@@ -157,21 +115,16 @@ export function isAgentTab(tab: TabDescriptor | null): boolean {
   )
 }
 
-/** The tab a vault path opens as: its app when it is a bundle, else the
- *  document. */
 export function tabForPath(path: string): TabDescriptor {
   return path.endsWith(APP_SUFFIX) ? { kind: 'vault-app', path } : { kind: 'doc', path }
 }
 
-/** The vault path a tab shows, for a document or a vault app. */
 export function tabPath(key: string | null): string | null {
   if (key === null) return null
   const tab = parseTabKey(key)
   return tab?.kind === 'doc' || tab?.kind === 'vault-app' ? tab.path : null
 }
 
-/** What a session started from a tab takes as its context: the document,
- *  or the vault app's bundle folder. Null for any other view. */
 export function tabContextFile(key: string): { path: string; folder: boolean } | null {
   const tab = parseTabKey(key)
   if (tab?.kind === 'doc') return { path: tab.path, folder: false }
@@ -186,7 +139,6 @@ export const SETTINGS_KEY = tabKey({ kind: 'settings' })
 export const AGENTS_HOME_KEY = tabKey({ kind: 'agents-home' })
 export const CATCH_UP_KEY = tabKey({ kind: 'catch-up' })
 
-/** The key of a session tab, from the selection it makes. */
 export function sessionKey(selection: { owner: string; id: string }): string {
   return tabKey({ kind: 'session', owner: selection.owner, id: selection.id })
 }

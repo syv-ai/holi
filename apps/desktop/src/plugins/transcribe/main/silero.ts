@@ -1,19 +1,3 @@
-/**
- * Silero VAD v5 (MIT, `assets/silero-vad.onnx`, the model the syv.ai backend
- * runs) on onnxruntime-web's WebAssembly build (MIT): no native addon. The
- * model loads once, at the first chunk, and is reused; runs take turns, since
- * one session serves every chunk. A 12 s channel takes tens of milliseconds.
- *
- * Main's build keeps dependencies external, so the runtime's wasm and its
- * loader are read out of `node_modules` in dev and in a built app alike; a
- * built app unpacks them from the asar archive (`electron-builder.yml`), as
- * the loader is imported by path.
- *
- * When the model cannot load or run, `speech` answers null, the chunk goes up
- * whole (`vad.ts`), and the log says so once.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -21,10 +5,8 @@ import { pathToFileURL } from 'node:url'
 import type * as Ort from 'onnxruntime-web'
 import { VAD_WINDOW, type ChunkVad } from './vad'
 
-/** Each step sees the last 64 samples of the one before. */
 const CONTEXT = 64
 
-/** The bytes of a `data:` URL, as Vite inlines an asset. */
 export function dataUrlBytes(url: string): Uint8Array {
   return new Uint8Array(Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'))
 }
@@ -36,8 +18,6 @@ interface Loaded {
 
 async function load(model: Uint8Array): Promise<Loaded> {
   const ort = await import('onnxruntime-web')
-  // The plain wasm build, from beside the runtime's entry, out of the asar
-  // archive in a built app.
   const dist = dirname(createRequire(__filename).resolve('onnxruntime-web')).replace(
     /([\\/])app\.asar([\\/])/,
     '$1app.asar.unpacked$2',
@@ -80,7 +60,6 @@ async function probabilities(
 }
 
 export function createSileroVad(opts: {
-  /** The model's bytes. */
   model: () => Uint8Array | Promise<Uint8Array>
   log(level: 'warn', message: string): void
 }): ChunkVad {
@@ -103,7 +82,6 @@ export function createSileroVad(opts: {
         try {
           loaded = await loading!
         } catch (err) {
-          // Not loaded once is not loaded: the meeting goes on without it.
           warn('could not load', err)
           return null
         }

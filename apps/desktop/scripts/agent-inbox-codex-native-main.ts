@@ -68,8 +68,6 @@ async function cleanup() {
   leaseActive = false
   return (cleanupWork ??= (async () => {
     const failures: string[] = []
-    // Join all acquisition without misclassifying the scenario's own failure
-    // as unconfirmed physical drainage. The run result retains that failure.
     await runWork?.catch(() => {})
     for (const detach of detachSubscriptions.values()) {
       try {
@@ -841,7 +839,6 @@ const shutdownPoll = setInterval(() => {
     .catch(() => {})
 }, 100)
 shutdownPoll.unref()
-// Closing the fixture's last window must not interrupt asynchronous receipts.
 app.on('window-all-closed', () => {})
 app.on('before-quit', (event) => {
   event.preventDefault()

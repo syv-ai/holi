@@ -1,10 +1,3 @@
-/**
- * The run log — the first agent-readable log surface in Holi.
- *
- * It exists because a transform that rewrites files silently is
- * indistinguishable from a bug. The agent is the fast path for "what just
- * happened to my file"; this is the floor it reads from.
- */
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,8 +50,6 @@ describe('the log file', () => {
   })
 
   it('keeps the NEWEST lines when it caps', async () => {
-    // The oldest entries are the ones nobody will ever ask about, and a log
-    // that grows forever is one the agent cannot read in a single tool call.
     for (let run = 0; run < 40; run += 1) {
       await appendHookLog(
         root,
@@ -72,8 +63,6 @@ describe('the log file', () => {
   })
 
   it('never throws — a log that fails must not become the failure it reports', async () => {
-    // The whole design says a transform cannot break a commit. A log write is
-    // the least important thing here, so it swallows its own errors.
     await expect(appendHookLog('/nonexistent/nowhere', ['x'])).resolves.toBeUndefined()
   })
 })

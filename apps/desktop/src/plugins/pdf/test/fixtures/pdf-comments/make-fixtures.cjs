@@ -1,24 +1,3 @@
-/**
- * Makes the two PDFs `test/pdf-comments.test.ts` reads. Committed so they can
- * be regenerated rather than trusted:
- *
- *   ELECTRON_RUN_AS_NODE=1 apps/desktop/node_modules/.bin/electron \
- *     apps/desktop/test/fixtures/pdf-comments/make-fixtures.cjs
- *
- * (Electron as Node because a bare `node` is not reliably on this machine's
- * PATH; any Node 20+ that can resolve `@embedpdf/*` from apps/desktop works.)
- *
- * - `embedpdf.pdf`: saved by embedpdf's own engine, the way the viewer saves: a
- *   highlight carrying `custom.text` (written as `/EPDFCustom`), a text note,
- *   and a reply to the highlight (a text note with `/IRT`).
- * - `other-tool.pdf`: the same base page plus an incremental update written by
- *   hand the way Acrobat and most editors write: the highlight inside a
- *   Flate-compressed object stream, a cross-reference stream, author and comment
- *   as UTF-16BE strings, and no `/EPDFCustom`, so its marked text can only be
- *   recovered from the page's glyphs.
- *
- * Every name here is invented. Fixtures must never carry a real name or login.
- */
 const fs = require('node:fs')
 const path = require('node:path')
 const zlib = require('node:zlib')
@@ -33,7 +12,6 @@ const LINES = [
   [660, 'Either party may terminate on notice.'],
 ]
 
-/** A one-page PDF with three lines of Helvetica, offsets computed. */
 function basePdf() {
   const text = LINES.map(([y, s]) => `BT /F1 12 Tf 72 ${y} Td (${s}) Tj ET`).join('\n')
   const objects = [
@@ -58,7 +36,6 @@ function basePdf() {
 
 const arrayBuffer = (buf) => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
 
-/** The bounding box, top-left origin, of the first occurrence of `needle` on page 0. */
 async function boxOf(engine, doc, needle) {
   const page = doc.pages[0]
   const glyphs = await engine.getPageGlyphs(doc, page).toPromise()
@@ -132,7 +109,6 @@ async function embedpdfFixture(engine, base) {
   return Buffer.from(saved)
 }
 
-/** A PDF text string as UTF-16BE with a BOM, in hex: how Acrobat writes names. */
 const utf16 = (s) => {
   const le = Buffer.from(s, 'utf16le')
   for (let i = 0; i < le.length; i += 2) [le[i], le[i + 1]] = [le[i + 1], le[i]]
@@ -143,7 +119,6 @@ async function otherToolFixture(engine, base) {
   const doc = await engine
     .openDocumentBuffer({ id: 'probe', content: arrayBuffer(base) })
     .toPromise()
-  // Only part of the line, to prove the recovery is by position and not by line.
   const b = await boxOf(engine, doc, 'Payment within 60 days')
   await engine.closeDocument(doc).toPromise()
   const x1 = b.origin.x
@@ -152,8 +127,6 @@ async function otherToolFixture(engine, base) {
   const bottom = PAGE_HEIGHT - (b.origin.y + b.size.height)
   const n = (v) => v.toFixed(2)
 
-  // New objects: 6 the highlight, 7 the object stream, 8 the xref stream; 3 (the
-  // page) is rewritten inside the object stream with its /Annots.
   const page = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 ${PAGE_HEIGHT}] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R /Annots [6 0 R] >>`
   const highlight =
     `<< /Type /Annot /Subtype /Highlight /P 3 0 R /F 4 /NM (acro-hl-1)` +
@@ -192,7 +165,6 @@ async function otherToolFixture(engine, base) {
   push(Buffer.from('\nendstream\nendobj\n', 'latin1'))
   const xrefOffset = offset
 
-  // /W [1 4 2]: type, offset or object-stream number, generation or index.
   const row = (type, a, b) => {
     const r = Buffer.alloc(7)
     r.writeUInt8(type, 0)
@@ -201,10 +173,10 @@ async function otherToolFixture(engine, base) {
     return r
   }
   const rows = Buffer.concat([
-    row(2, 7, 0), // 3: the page, first in the stream
-    row(2, 7, 1), // 6: the highlight, second
-    row(1, objStmOffset, 0), // 7: the object stream
-    row(1, xrefOffset, 0), // 8: this xref stream
+    row(2, 7, 0),
+    row(2, 7, 1),
+    row(1, objStmOffset, 0),
+    row(1, xrefOffset, 0),
   ])
   const xrefData = zlib.deflateSync(rows)
   push(

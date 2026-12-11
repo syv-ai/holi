@@ -11,23 +11,12 @@ import { shortcutsDialogOpenAtom } from '@/state/shortcuts'
 import { appModeAtom } from '@/state/app-mode'
 import { BOARD_KEY, isAgentTab, parseTabKey } from '@/state/tab-descriptor'
 
-/** What the shell can do, for its keys (`lib/shortcuts.ts`). */
 export interface ShellActions {
-  /** The strip's entries (a split is one), and the view in front: the
-   *  active tab, or the active split's focused member. ⌘W closes that. */
   tabIds: readonly string[]
   activeTabId: string | null
-  // Split tabs (docs/features/tabs-panes.md): the fields below are optional
-  // so a shell without split view keeps compiling.
-  /** A New tab, or the Agents home on the Agents side (⌘T). */
   newTab?: () => void
-  /** Every member of the active split back to a tab of its own (⇧⌘\);
-   *  undefined without an active split. */
   separate?: () => void
-  /** Focus the active split's member `step` places on; undefined without
-   *  an active split. */
   stepMember?: (step: number) => void
-  /** The app in the focused tab (Mail, Calendar), or null for the files. */
   app: string | null
   apps: readonly SidebarApp[]
   open: (id: string) => void
@@ -35,18 +24,15 @@ export interface ShellActions {
   closeTab: (id: string) => void
   closeAllTabs: () => void
   reopenTab: () => void
-  /** Split view (⌘\): the active tab and a New tab side by side. */
   splitRight: () => void
   newDocument: () => void
   openScratchpad?: () => void
   toggleFiles: () => void
-  /** Bring the files sidebar out: leave any app, expand the rail. */
   showFiles: () => void
   openApp: (id: string) => void
   setSearchOpen: (update: (open: boolean) => boolean) => void
 }
 
-/** The app shell's handlers for the shortcut table. */
 export function useShellShortcuts(shell: ShellActions): void {
   const setDialogOpen = useSetAtom(shortcutsDialogOpenAtom)
   const setSection = useSetAtom(appModeAtom)
@@ -70,8 +56,6 @@ export function useShellShortcuts(shell: ShellActions): void {
   const { tabIds, activeTabId } = shell
   const activeTab = activeTabId === null ? null : parseTabKey(activeTabId)
 
-  /** ⌘B shows or hides the files sidebar, in an app as anywhere: the app
-   *  stays in front either way. */
   function toggleSidebar() {
     shell.toggleFiles()
   }
@@ -103,27 +87,20 @@ export function useShellShortcuts(shell: ShellActions): void {
         }
       : undefined,
     'board.open': () => shell.open(BOARD_KEY),
-    // ⌃Tab and ⌃⇧Tab are the tab switcher's (`tab-switcher.tsx`).
-    // ⌘9 is the last tab, as in a browser.
     'tab.goto': (index) => {
       const id = index === 8 ? tabIds[tabIds.length - 1] : tabIds[index]
       if (id !== undefined) shell.selectTab(id)
     },
-    // An app (Mail, Calendar) is a tab too: ⌘W puts it away like any other.
-    // Inside a split `activeTabId` is the focused member, so ⌘W closes that
-    // one, and a 2-split it leaves turns back into a tab.
     'tab.close': () => {
       if (activeTabId !== null) shell.closeTab(activeTabId)
     },
     'tab.closeAll': shell.closeAllTabs,
     'tab.reopen': shell.reopenTab,
     'pane.split': shell.splitRight,
-    // Split tabs: ⌘T, separate, and the members' focus.
     'tab.new': activeTab?.kind === 'board' ? undefined : shell.newTab,
     'split.separate': shell.separate,
     'split.next': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(1),
     'split.previous': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(-1),
-    // ⌘N follows the focused view; the unified sidebar has no active mode.
     'document.new': () => {
       const tab = activeTabId === null ? null : parseTabKey(activeTabId)
       if (isAgentTab(tab) && hasAgents && newAgentSession()) return

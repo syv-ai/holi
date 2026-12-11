@@ -1,18 +1,8 @@
-/**
- * Panel layouts, and the two rules that decide where one is filed and whether it
- * is written at all.
- *
- * Dragging itself is not testable here: `react-resizable-panels` works from
- * measured geometry and jsdom measures nothing. What *is* testable is which
- * store a layout lands in, and the `isUserInteraction` guard.
- */
 import { Provider, createStore, useAtomValue, type PrimitiveAtom } from 'jotai'
 import { beforeEach, expect, test } from 'vitest'
 import { render } from '@/test/render'
 import type { PanelLayoutBinding } from '../preferences'
 
-/** Hands the binding back so a test can call `onLayoutChanged` the way the panel
- *  group would, without a panel group. */
 function Probe({
   useLayout,
   bind,
@@ -110,9 +100,6 @@ test('a drag on an account-wide split is stored without a vault in the key', asy
 
   binding.onLayoutChanged({ list: 30, reader: 70 }, DRAG)
 
-  // Mail and the agenda are account-wide singletons. Filing the split
-  // under a remote would remember a different width per vault for identical
-  // content, and nothing at all with no vault open.
   expect(store.get(globalPanelLayoutsAtom)).toEqual({ mail: { list: 30, reader: 70 } })
 })
 
@@ -129,7 +116,6 @@ test('an account-wide split ignores a programmatic reflow', async () => {
   binding.onLayoutChanged({ list: 30, reader: 70 }, DRAG)
   binding.onLayoutChanged({ list: 50, reader: 50 }, REFLOW)
 
-  // A programmatic reflow must not overwrite the user's saved layout.
   expect(store.get(globalPanelLayoutsAtom).mail).toEqual({ list: 30, reader: 70 })
 })
 

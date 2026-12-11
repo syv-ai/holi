@@ -3,10 +3,7 @@ import { cp, lstat, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/
 import { join } from 'node:path'
 import { recordCredentialCommand } from './credential-log.mjs'
 
-/**
- * Materialize the committed build inputs, independent of the caller's checkout subdirectory.
- * @public The snapshot can be exercised without invoking the native build.
- */
+/** @public */
 export async function snapshotCredentialSource({ root, sourceHead, run }) {
   const repository = await run('source-root', 'git', ['rev-parse', '--show-toplevel'])
   const archive = join(root, 'source.tar')
@@ -43,7 +40,6 @@ export async function snapshotCredentialSource({ root, sourceHead, run }) {
   return source
 }
 
-/** Build from the exact commit, with a fixture-local workspace, modules and Xcode output. */
 export async function buildCredentialApp({ root, sourceHead, command, receipts, signal }) {
   const run = (stage, exe, args, options) =>
     recordCredentialCommand(
@@ -79,8 +75,6 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
   const lock = await readFile(lockfile)
   const { PATH, DEVELOPER_DIR, HOME, GEM_HOME, GEM_PATH, COREPACK_HOME, XDG_CACHE_HOME } =
     process.env
-  // Read the installed xcodeproj gem, including a normal gem --user-install,
-  // without passing the host home directory to the build tools.
   const gemPath = await run(
     'ruby-gem-path',
     'ruby',
@@ -142,9 +136,6 @@ export async function buildCredentialApp({ root, sourceHead, command, receipts, 
   assert.ok(lock.equals(await readFile(lockfile)), 'Fixture dependency lockfile changed')
   await build('xcode-project-tools', 'ruby', ['-e', "require 'xcodeproj'"])
   await build('libgit2', process.execPath, ['scripts/build-libgit2-ios.mjs'])
-  // NativeScript 9.1.2 detaches its cleanup helper and some filesystem tools.
-  // Keep that invocation's Node-spawned children in the owned process group;
-  // normal NativeScript commands and installed packages are untouched.
   const preload = join(root, 'keep-build-children.cjs')
   await writeFile(
     preload,

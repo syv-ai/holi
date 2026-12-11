@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// Holi PreToolUse hook: refuse writes to `.holi/memory/index.md`.
-//
-// The memory-index transform regenerates that file on every commit, so an edit
-// to it is always lost. Refusing it here tells the agent why and where to write
-// instead; the transform would discard it silently. See
-// docs/features/agent-memory.md.
-//
-// Silent on every other file. Dependency-free, like the hooks beside it.
 
 import { resolve } from 'node:path'
 
@@ -27,7 +19,6 @@ let payload = null
 try {
   payload = JSON.parse(await readStdin())
 } catch {
-  // Not a payload we understand: stay out of the way.
 }
 
 const filePath = payload?.tool_input?.file_path
@@ -44,5 +35,4 @@ if (typeof filePath === 'string' && resolve(root, filePath) === INDEX) {
     }),
   )
 }
-// Always 0: a non-zero exit is a hook error, not a decision.
 process.exit(0)

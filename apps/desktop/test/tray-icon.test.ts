@@ -23,7 +23,7 @@ describe('menu-bar icon asset', () => {
     expect(icon.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
     expect(icon.readUInt32BE(16)).toBe(36)
     expect(icon.readUInt32BE(20)).toBe(36)
-    expect(icon[25]).toBe(6) // RGBA: the artwork keeps its tile, not transparency alone.
+    expect(icon[25]).toBe(6)
   })
 
   it('bundles the asset as a 2x representation without reading from disk', () => {

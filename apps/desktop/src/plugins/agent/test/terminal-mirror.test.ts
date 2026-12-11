@@ -15,7 +15,7 @@ describe('TerminalMirror', () => {
     mirror.write('\x1b[31mred\x1b[0m plain\r\n')
     const state = await mirror.serialize()
     expect(state).toContain('red')
-    expect(state).toMatch(/\x1b\[[0-9;]*m/) // SGR sequences survive
+    expect(state).toMatch(/\x1b\[[0-9;]*m/)
     mirror.dispose()
   })
 
@@ -23,7 +23,7 @@ describe('TerminalMirror', () => {
     const mirror = new TerminalMirror(80, 5)
     for (let i = 0; i < 40; i++) mirror.write(`line ${i}\r\n`)
     const state = await mirror.serialize()
-    expect(state).toContain('line 0') // scrolled far off-screen
+    expect(state).toContain('line 0')
     expect(state).toContain('line 39')
     mirror.dispose()
   })
@@ -42,7 +42,6 @@ describe('TerminalMirror', () => {
   it('serialize() flushes the async parse queue that serializeNow() can miss', async () => {
     const mirror = new TerminalMirror(80, 24)
     mirror.write('a'.repeat(5_000))
-    // no await: serializeNow reads whatever the parser has managed so far
     expect(() => mirror.serializeNow()).not.toThrow()
     const flushed = await mirror.serialize()
     expect(flushed).toContain('aaaa')

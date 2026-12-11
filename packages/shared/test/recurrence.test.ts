@@ -46,17 +46,14 @@ describe('nextDue — weekly with weekday sets', () => {
   const mwf: Recurrence = { frequency: 'weekly', interval: 1, weekdays: ['mon', 'wed', 'fri'] }
 
   it('hits the next selected weekday within the same week', () => {
-    // 2026-04-13 is a Monday → next of Mon/Wed/Fri is Wednesday
     expect(nextDue('2026-04-13', mwf)).toBe('2026-04-15')
   })
 
   it('wraps to the first selected weekday of the next week', () => {
-    // 2026-04-17 is a Friday → wraps to Monday
     expect(nextDue('2026-04-17', mwf)).toBe('2026-04-20')
   })
 
   it('interval > 1 jumps to the target ISO week before scanning weekdays', () => {
-    // Friday + biweekly Mondays → Monday of the week after next
     expect(nextDue('2026-04-17', { frequency: 'weekly', interval: 2, weekdays: ['mon'] })).toBe(
       '2026-04-27',
     )
@@ -66,7 +63,6 @@ describe('nextDue — weekly with weekday sets', () => {
 describe('nextDueCatchup (completing a stale recurring task)', () => {
   it('advances an overdue daily task to the first occurrence on/after today', () => {
     expect(nextDueCatchup('2026-04-10', rule('daily', 1), '2026-04-14')).toBe('2026-04-14')
-    // Steps: 04-10 → 04-13 → 04-16 (first date ≥ today)
     expect(nextDueCatchup('2026-04-10', rule('daily', 3), '2026-04-14')).toBe('2026-04-16')
   })
 
@@ -94,15 +90,12 @@ describe('nextDueCatchup (completing a stale recurring task)', () => {
 
   it('handles decades-stale weekly-with-weekdays rules', () => {
     const r: Recurrence = { frequency: 'weekly', interval: 1, weekdays: ['mon', 'wed', 'fri'] }
-    const next = nextDueCatchup('2010-01-04', r, '2026-04-27') // today is a Monday
+    const next = nextDueCatchup('2010-01-04', r, '2026-04-27')
     expect(next).not.toBeNull()
     expect(next! >= '2026-04-27').toBe(true)
   })
 })
 
-// ─────────────────────────────────────────────────────────────────────────
-// A due date may carry a time. The arithmetic still runs on whole days;
-// the hour is preserved across every step, and its ABSENCE is preserved too.
 describe('nextDue — a due date that names an hour', () => {
   it('keeps the hour across a weekly step', () => {
     expect(nextDue('2026-08-25T14:00', rule('weekly', 1))).toBe('2026-09-01T14:00')
@@ -136,9 +129,6 @@ describe('nextDueCatchup — a due date that names an hour', () => {
   })
 
   it('treats a timed due later today as already caught up', () => {
-    // '2026-04-14T14:00' >= '2026-04-14' lexicographically, which is the answer
-    // we want: a task due later today has caught up. See the comment in the
-    // implementation before "fixing" the compare.
     expect(nextDueCatchup('2026-04-13T14:00', rule('daily', 1), '2026-04-14')).toBe(
       '2026-04-14T14:00',
     )

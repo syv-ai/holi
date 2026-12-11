@@ -38,9 +38,7 @@ export function AppSidebar({
   onOpenApp,
   onOpenFrontPage,
 }: {
-  /** The open tab: a vault path, or the board. */
   activeId: string | null
-  /** Rail mode: the list is closed but the shell keeps its spine. */
   collapsed?: boolean
   onOpen: (id: string) => void
   onMoved: (moves: Move[]) => void
@@ -50,7 +48,6 @@ export function AppSidebar({
   onToggle: () => void
   activeApp: string | null
   onOpenApp: (id: string) => void
-  /** The front page forward, or beside what is in front (`useFrontPage`). */
   onOpenFrontPage: (beside: boolean) => void
 }) {
   const remote = useAtomValue(activeRemoteAtom)
@@ -127,8 +124,7 @@ export function AppSidebar({
         </SidebarHeader>
       ) : null}
       <SidebarContent className="min-h-0">
-        {/* 4px around the 48px vault row: 56px, the document header's
-            height, so the two centre on one line. */}
+        {}
         <div className="flex shrink-0 flex-col gap-3 px-2 py-1">
           <VaultSwitcher onAddVault={onAddVault} />
           {agentsMode?.navigation ? <agentsMode.navigation /> : null}

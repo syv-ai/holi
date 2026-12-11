@@ -21,7 +21,6 @@ const {
   movedA: movedABytes,
   movedB: movedBBytes,
 } = images
-/** Fixed native crash fixtures; launch values select only a compiled case ordinal. */
 export async function runMoveRestart(
   action: 'stage' | 'recovery',
   runId: string,
@@ -150,7 +149,7 @@ export async function runMoveRestart(
       try {
         await interrupted.move('from.md', 'to.md', source.revision)
       } catch {
-        // This case deliberately begins with a durable journal.
+        void 0
       }
       if ((await nativeFiles.privateList(root)).length !== 1)
         throw new Error('Repeated-recovery fixture did not retain its journal')

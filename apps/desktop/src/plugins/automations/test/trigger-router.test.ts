@@ -1,9 +1,3 @@
-/**
- * The trigger router: the cases that would catch a real bug. An event fires
- * a schedule once however often it is told, events close together are one
- * run, a moment fires once across checks (and once when told late), a run
- * does not trigger itself (only someone else's change during it does), and the run's line is identifiers only.
- */
 import { describe, expect, it } from 'vitest'
 import { emptyVaultSnapshot, type Trigger, type VaultEvent } from '@holi/shared'
 import {
@@ -48,7 +42,6 @@ describe('the trigger router', () => {
     r.hear(added('notes/b.md'), [INBOX], 1_000)
     expect(line(r, INBOX.path, BATCH_MS)).toBe('file "inbox/a.pdf" added')
     r.take(INBOX.path)
-    // Told again after the run: the same version is not new.
     r.hear(added('inbox/a.pdf'), [INBOX], BATCH_MS + 1)
     expect(r.due(INBOX.path, 10 * BATCH_MS, null)).toBeNull()
   })
@@ -63,7 +56,6 @@ describe('the trigger router', () => {
 
   it('holds a batch until the schedule is due again, and keeps it growing meanwhile', () => {
     const r = createTriggerRouter()
-    // The previous run started a minute ago: five is the floor.
     r.hear(added('inbox/a.pdf'), [INBOX], 0)
     expect(r.due(INBOX.path, 2 * MIN, -MIN)).toBeNull()
     r.hear(added('inbox/b.pdf'), [INBOX], 3 * MIN)
@@ -77,12 +69,10 @@ describe('the trigger router', () => {
     r.hear(calendar('e1', start), [s], 60 * MIN)
     expect(r.sweep(s, floor(0), 60 * MIN)).toEqual({ 'calendar:a': 60 * MIN })
     expect(r.due('p', 70 * MIN, null)).toBeNull()
-    // 30 minutes before it starts.
     r.hear(calendar('e1', start), [s], 71 * MIN)
     expect(r.sweep(s, floor(60 * MIN), 71 * MIN)).toEqual({ 'calendar:a': 71 * MIN })
     expect(line(r, 'p', 72 * MIN)).toMatch(/^calendar event "e1" on "a" starts at \d\d:\d\d$/)
     r.take('p')
-    // Told again and swept again: it has fired.
     r.hear(calendar('e1', start), [s], 80 * MIN)
     r.sweep(s, floor(71 * MIN), 80 * MIN)
     expect(r.due('p', 100 * MIN, null)).toBeNull()
@@ -96,16 +86,13 @@ describe('the trigger router', () => {
       source: 'task',
       moments: [{ id, kind: 'overdue', at: new Date(at).toISOString() }],
     })
-    // The session starts with the watermark at minute 10; nothing told yet.
     r.sweep(s, floor(10 * MIN), 20 * MIN)
-    // A task made at minute 30, overdue since minute 15: after the watermark.
     r.hear(overdue('t.md', 15 * MIN), [s], 30 * MIN)
     r.sweep(s, floor(20 * MIN), 30 * MIN)
     expect(line(r, 'p', 31 * MIN)).toBe('task "t.md" overdue')
     r.take('p')
     r.sweep(s, floor(30 * MIN), 40 * MIN)
     expect(r.due('p', 41 * MIN, null)).toBeNull()
-    // Overdue since minute 5, before the run that moved the watermark to 10.
     r.hear(overdue('old.md', 5 * MIN), [s], 50 * MIN)
     r.sweep(s, floor(40 * MIN), 50 * MIN)
     expect(r.due('p', 51 * MIN, null)).toBeNull()
@@ -143,7 +130,6 @@ describe('the trigger router', () => {
     expect(r.sweep(s, floor(0), MIN)).toEqual({})
     r.hear(calendar('e1', 30 * MIN), [s], MIN)
     expect(r.sweep(s, floor(0), 2 * MIN)).toEqual({ 'calendar:a': 2 * MIN })
-    // Never told again: by its time the list is stale, and it does not fire.
     const late = MIN + STALE_MS + MIN
     expect(r.sweep(s, floor(2 * MIN), late)).toEqual({})
     expect(r.due('p', late + BATCH_MS, null)).toBeNull()

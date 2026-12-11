@@ -83,9 +83,6 @@ async function cleanup(
   await withFixtureCleanup(
     async () => {
       if (fixtureChildAlive(child)) child.kill('SIGKILL')
-      // Ordinary Windows launches must prove absence with their authenticated
-      // receipt. The negative launch cases expect no such receipt and still
-      // must observe actual helper exit and close.
       if (windows && proof === 'empty') {
         if (!child.ownedCompletion) throw new Error('missing owned cleanup receipt')
         expect(await within(child.ownedCompletion, teardownMs, 'managed cleanup receipt')).toBe(
@@ -104,7 +101,7 @@ async function cleanup(
 
 function completion(child: ChildProcess) {
   const done = fixtureChild(child).completion.wait(20_000, 'child completion')
-  void done.catch(() => undefined) // Some cases await the receipt before awaiting completion.
+  void done.catch(() => undefined)
   return done
 }
 
@@ -147,8 +144,6 @@ describe('spawnOwnedProgram', () => {
         expect(helperExitCode).toBe(125)
         expect(rootExitCode).toBe(0)
         expect(grandchildExitCode).toBe(1)
-        // No registered duplicate in ordinary mode. Physical fixture exits must
-        // not replace the failed native query or upgrade the original lease.
         const revokeRejectedWithOriginalFailure = await within(
           control.lease.revoke().then(
             () => false,
@@ -194,7 +189,7 @@ describe('spawnOwnedProgram', () => {
       await expect(within(child.ownedCompletion!, teardownMs, 'empty receipt')).resolves.toBe(
         'empty',
       )
-      expect(await done).toBe(0) // `close` joins output, the owned receipt alone does not.
+      expect(await done).toBe(0)
       expect(output).toBe('native-empty')
     } finally {
       await cleanup(child)
@@ -356,8 +351,6 @@ describe('spawnOwnedProgram', () => {
     try {
       const helper = windowsAdapterLaunch(process.env)
       expect(helper.file).toBe(join(dir, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'))
-      // Keep the actual helper cwd valid: ENOENT must be for the missing image,
-      // not a stale cwd or an error produced during Root planning.
       await mkdir(dirname(helper.file), { recursive: true })
       await expect(lstat(helper.file)).rejects.toMatchObject({ code: 'ENOENT' })
       child = spawnOwnedProgram(process.execPath, ['-e', 'process.exit(0)'], {
@@ -391,8 +384,6 @@ describe('spawnOwnedProgram', () => {
       )
       const result = await within(joined, teardownMs, 'missing helper join')
       expect(result).toMatchObject({ ownership: 'not-started', code: null, signal: null })
-      // Join preserves the first command/stdio error. Windows can deliver a
-      // real stdin EPIPE before the OS spawn error; it cannot certify no-create.
       expect(result.error).toBe(observedErrors[0])
       expect(result.error).toMatchObject({
         code: result.error === spawnErrors[0] ? 'ENOENT' : 'EPIPE',
@@ -451,7 +442,6 @@ describe('spawnOwnedProgram', () => {
   it.skipIf(!windows)(
     timeoutCase,
     async () => {
-      // Include cold PowerShell/Add-Type setup and both witness pins in the caller budget.
       const timeout = 25_000
       const { proof, cleanup } = await withStatusProducer({ tree: true }, async (fixture) => {
         const { child, control, original } = fixture.start(() =>
@@ -468,8 +458,6 @@ describe('spawnOwnedProgram', () => {
         const grandchildAliveBeforeTimeout = !(await fixture.exited('grandchild'))
         expect(rootAliveBeforeTimeout && grandchildAliveBeforeTimeout).toBe(true)
         expect(control.stopped).toBe(false)
-        // The timer is the only STOP source on this path. Physical exits are
-        // corroboration, not substitutes for this launch's EMPTY receipt.
         const receipt = await within(original, timeout + statusWaitMs, 'spawn timeout EMPTY')
         expect(receipt).toBe('empty')
         const sameReceipt = child.ownedCompletion === original
@@ -540,7 +528,6 @@ async function withOwnedTree(
         const rootPidFile = join(dir, 'root-pid')
         const descendantPidFile = join(dir, 'descendant-pid')
         const descendant = `const fs=require('node:fs');const file=${JSON.stringify(descendantPidFile)};fs.writeFileSync(file+'.tmp',String(process.pid));fs.renameSync(file+'.tmp',file);process.stdout.write('ready\\n');setInterval(()=>0,1000)`
-        // Don't let the root exit or create a descendant before its own HANDLE is held.
         const root = `const fs=require('node:fs');const file=${JSON.stringify(rootPidFile)};fs.writeFileSync(file+'.tmp',String(process.pid));fs.renameSync(file+'.tmp',file);let c;setInterval(()=>{if(!c&&fs.existsSync(${JSON.stringify(join(dir, 'start-descendant'))})){c=require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(descendant)},${JSON.stringify(nonce)}],{stdio:['ignore','pipe',${pipes ? "'inherit'" : "'ignore'"}],windowsHide:true});c.stdout.resume()}if(fs.existsSync(${JSON.stringify(join(dir, 'exit-root'))}))process.exit(23)},20)`
         const child = spawnOwnedProgram(nodeImage, ['-e', root, nonce], {
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -640,8 +627,6 @@ describe.skipIf(!windows)('native owned control producer', () => {
           const producer = startRawProducer({ parentPid: parent.pid!, parentBarrier: true })
           return withFixtureCleanup(
             async () => {
-              // The stdout barrier is readiness only: native code has opened the parent
-              // HANDLE. Never dial the control pipe, even on the cleanup path.
               await expect.poll(producer.stdout, { timeout: 8_000 }).toBe(readyParentLine)
               expect(fixtureChildAlive(parent)).toBe(true)
               expect(producer.helperAlive()).toBe(true)
@@ -726,8 +711,6 @@ describe.skipIf(!windows)('native owned control producer', () => {
               expect(helperRecords).toEqual(['hello', 'setup', 'empty'])
               const empty = producer.records.at(-1)
               if (empty?.type !== 'empty') throw new Error('missing signed native EMPTY')
-              // The native helper sends this terminal only after DrainJob has
-              // queried zero; stderr is checked separately after stream close.
               expect(empty).toEqual({
                 type: 'empty',
                 reason: 'launch-failed',
@@ -747,7 +730,7 @@ describe.skipIf(!windows)('native owned control producer', () => {
                 !stderr.includes('missing.exe')
               expect(diagnosticDelivered).toBe(true)
               const nativeErrorCode = Number(diagnostic?.[1])
-              expect(nativeErrorCode).toBe(2) // ERROR_FILE_NOT_FOUND, independent of message locale.
+              expect(nativeErrorCode).toBe(2)
               return {
                 kind: 'create-process-failure' as const,
                 mode,
@@ -772,7 +755,7 @@ describe.skipIf(!windows)('native owned control producer', () => {
     const helperRecords = producer.records
       .filter(({ type }) => type !== 'phase' && type !== 'root-created' && type !== 'root-exit')
       .map(({ type }) => type)
-    expect(helperRecords).toEqual(['hello', 'setup', 'error']) // In particular: no EMPTY or HANDOFF.
+    expect(helperRecords).toEqual(['hello', 'setup', 'error'])
     const error = producer.records.at(-1)
     if (error?.type !== 'error') throw new Error('missing native terminal error')
     expect(error.code).toBe('protocolFailure')
@@ -836,7 +819,7 @@ describe.skipIf(!windows)('native owned control producer', () => {
           const rootAliveBeforeWrite = !(await root.exited())
           expect(rootAliveBeforeWrite).toBe(true)
           const before = producer.writes()
-          expect(before).toBe(2) // AUTH + REGISTERED; the Root confirms REGISTERED was accepted.
+          expect(before).toBe(2)
           const checkInjection = await inject(producer)
           const { helperExitCode } = await producer.exit(125)
           const { error, helperRecords } = assertRejected(producer)
@@ -867,8 +850,6 @@ describe.skipIf(!windows)('native owned control producer', () => {
       const payload = Buffer.from(
         String.raw`{"type":"stop","signal":"SIGTERM","\u0073ignal":"SIGTERM"}`,
       )
-      // A permissive decoder would get a legitimate STOP with two spellings of
-      // the same key. Sign those exact UTF-8 bytes, not their decoded object.
       await producer.send(producer.rawPayload(payload, 2))
       return () => ({})
     },
@@ -880,7 +861,6 @@ describe.skipIf(!windows)('native owned control producer', () => {
     async (producer) => {
       const stop = producer.encode({ type: 'stop', signal: 'SIGTERM' }).toString()
       expect(stop.includes('"seq":2,')).toBe(true)
-      // Keep the MAC for numeric sequence 2. Only the token spelling changes.
       await producer.send(Buffer.from(stop.replace('"seq":2,', '"seq":2e0,')))
       return () => ({})
     },
@@ -898,8 +878,6 @@ describe.skipIf(!windows)('native owned control producer', () => {
       await producer.send(prefix.subarray(1, 2))
       await delay(Math.max(0, first + 4_000 - performance.now()))
       const last = await producer.send(prefix.subarray(2, 3))
-      // No EOF and no LF. A deadline renewed by the last byte would run nearly
-      // 9 s from the first byte; the authenticated error must arrive near 5 s.
       return (errorAt) => {
         const firstByteToErrorMs = errorAt - first
         const lastByteToErrorMs = errorAt - last
@@ -989,7 +967,7 @@ describe.skipIf(!windows)('native owned control producer', () => {
                 outputFailed: false,
                 rootPid: root.pid,
               })
-              expect(await grandchild.exited()).toBe(true) // Before the broker can close the duplicate.
+              expect(await grandchild.exited()).toBe(true)
               producer.releaseVerifiedEmpty(empty)
               return {
                 kind: 'stop-ack' as const,
@@ -1043,8 +1021,6 @@ describe.skipIf(!windows)('retained native Job across helper death', () => {
             const { receipt, sameReceipt, sameLease } = await rejectedStatusReceipt(child, original)
             const { helperExitCode } = await fixture.helperStatus()
             expect(helperExitCode).toBe(125)
-            // The guard has had its last handle closed. In the after-clear gap the
-            // GC must still be live at this point, before any cleanup request.
             const grandchildExitedBeforeRevoke =
               point === 'before-clear'
                 ? await fixture.waitForExit('grandchild')
@@ -1053,7 +1029,6 @@ describe.skipIf(!windows)('retained native Job across helper death', () => {
             const revoke = control.lease.revoke()
             const revokeIdempotent = control.lease.revoke() === revoke
             expect(revokeIdempotent).toBe(true)
-            // The real broker's revoke only resolves after native ActiveProcesses=0.
             await within(revoke, 22_000, 'broker drain of original Job')
             const grandchildExitedAfterRevoke = await fixture.waitForExit('grandchild')
             return {
@@ -1149,7 +1124,6 @@ describe.skipIf(!windows)('retained native Job across helper death', () => {
           const sameReceipt = child.ownedCompletion === original
           expect(receipt).toBe('empty')
           expect(sameReceipt).toBe(true)
-          // This callback is invoked only for an authenticated EMPTY with outputFailed.
           const outputFailure = await relayError.wait(statusWaitMs, 'authenticated output failure')
           const outputFailed = outputFailure.message === 'owned output relay failed to settle'
           expect(outputFailed).toBe(true)

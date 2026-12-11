@@ -1,7 +1,3 @@
-/**
- * `holi agent version`: Holi's version and the Claude Code one, which is
- * `unknown` when Claude Code cannot say and cleanup is confirmed.
- */
 import { ChildProcess } from 'node:child_process'
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -89,7 +85,6 @@ describe('agent.version', () => {
 
   it('uses Holi’s Claude binary even when the Dock PATH cannot find it', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'holi-agent-version-'))
-    // Windows runs only a file with a program's extension.
     const bin = join(dir, process.platform === 'win32' ? 'claude.cmd' : 'claude')
     try {
       await writeFile(bin, '#!/bin/sh\n')
@@ -163,7 +158,6 @@ describe('agent.version', () => {
       const deps = { holi: '0.5.0', claudeBin: () => '/bin/claude' }
       const done = holdVersionCallback()
       const version = versionText(deps, probes)
-      // Both receipts have the same settled metadata at the exec callback seam.
       const error = commandError(outcome === 'EMPTY' ? 7 : 'ENOENT')
       done(error, '', '', { kind: 'settled' })
       await expect(version).resolves.toBe('Holi 0.5.0\nClaude Code unknown')

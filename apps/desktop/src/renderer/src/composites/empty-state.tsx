@@ -12,16 +12,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/cn'
 import type { IconGlyph } from '@/lib/icon-glyph'
 
-/**
- * What a region shows when it has nothing to show: empty, disconnected,
- * failed, or "pick something". The one vocabulary for it (docs/ui-system.md,
- * States), built on the stock `Empty`: an optional icon, one sentence, an
- * optional muted line under it, and at most one action, centred in the region
- * it stands in for. An error passes `role="alert"` (or is an `ErrorState`)
- * and a Retry action; the reasons a region is empty are told apart by the
- * sentence, not by a second layout. `children` is for an action that is not a
- * plain button (a menu, a link).
- */
 export function EmptyState({
   icon: Glyph,
   title,
@@ -32,13 +22,9 @@ export function EmptyState({
   className,
 }: {
   icon?: IconGlyph
-  /** The one sentence: why it is empty, or what to do. */
   title: ReactNode
-  /** A quieter second line: the detail, an error's own words. */
   description?: ReactNode
-  /** The one thing to do about it. */
   action?: { label: string; onClick: () => void; icon?: IconGlyph }
-  /** A custom action, under the text. */
   children?: ReactNode
   role?: 'status' | 'alert'
   className?: string
@@ -74,7 +60,6 @@ export function EmptyState({
   )
 }
 
-/** A region that failed to load: the reason, in the error's own words, and Retry. */
 export function ErrorState({
   title,
   message,
@@ -112,18 +97,12 @@ export function ErrorState({
   )
 }
 
-/**
- * A region's loading state: skeleton rows the height of the real rows, so the
- * layout does not jump when the data lands. Three rows is enough; `lines` is
- * how many text lines a real row carries.
- */
 export function LoadingRows({
   label,
   rows = 3,
   lines = 2,
   className,
 }: {
-  /** Announced to assistive tech: "Loading mail". */
   label: string
   rows?: number
   lines?: 1 | 2 | 3

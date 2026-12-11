@@ -1,12 +1,6 @@
 /**
- * Who carries an automation out: Claude Code as it is, or one of the vault's
- * Holis, with its soul and memory. After MonoCode's `SearchableProjectPicker`
- * (MIT, Copyright (c) 2026 Nick; see ../../holis/NOTICE.md): a quiet trigger
- * with the face and name, and a searchable list with a check on the current
- * one. The project is the vault the view is in, so the picker is the Holi's.
- *
- * The Holis come from the Holis plugin's own list (`holis.list`), asked by
- * name: a plugin cannot import another's. With Holis off there is only Claude.
+ * After MonoCode's `SearchableProjectPicker` (MIT, Copyright (c) 2026 Nick; see
+ * ../../holis/NOTICE.md).
  */
 import { useAtomValue } from 'jotai'
 import { AstroidIcon, Check, ChevronDown } from 'lucide-react'
@@ -26,7 +20,6 @@ import {
 } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
-/** The vault's Holis, while the Holis plugin runs; `[]` otherwise. */
 function useHolis(): PickableHoli[] {
   const remote = useAtomValue(activeRemoteAtom)
   const has = useHasCapability('holis.list')
@@ -67,7 +60,6 @@ export function HoliPicker({
   value,
   onChange,
 }: {
-  /** The Holi's id, or undefined for Claude Code as it is. */
   value: string | undefined
   onChange: (holi: string | undefined) => void
 }): React.JSX.Element {

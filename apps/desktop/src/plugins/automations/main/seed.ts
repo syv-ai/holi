@@ -1,9 +1,3 @@
-/**
- * What automations seed into a vault (`vault/` beside this module): the
- * scheduled-agents skill, shipped, and the agent's rules for `holi schedules`.
- * A run starts an unattended session, so the person says yes to each one the
- * agent asks for; turning one on is no command at all (the editor's switch).
- */
 import { seedFolder, type SeedContribution, type SettingsFragment } from '../../../main/plugin-api'
 
 const folder = seedFolder(

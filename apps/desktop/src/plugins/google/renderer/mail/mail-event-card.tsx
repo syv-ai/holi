@@ -10,12 +10,6 @@ import { messageOf } from '../google-errors'
 import { EventFacts, eventDate } from './event-facts'
 import type { MailEvent } from './use-mail-events'
 
-/**
- * An event a mail's calendar file carries that is not an invitation to the
- * person: **Add to calendar** puts it on their primary calendar, after which
- * the card says it is there and opens their copy. A failure is a toast, and
- * the Add icon stays destructive until it next works (docs/ui-system.md, States).
- */
 export function MailEventCard({
   event,
   clock,

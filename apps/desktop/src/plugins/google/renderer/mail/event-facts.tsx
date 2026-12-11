@@ -1,7 +1,5 @@
 import type { TimeFormat } from '../calendar/calendar-format'
 
-/** When, who organises it and where: the facts an invitation card and an
- *  event card both show. */
 export function EventFacts({
   when,
   organizer,
@@ -48,8 +46,6 @@ export function eventDate(
   clock: TimeFormat,
 ): string | null {
   if (start === null) return null
-  // UTC is just a formatting axis for floating ISO values. Parsing them in the
-  // host zone would silently move a time that falls inside a DST gap.
   const first = new Date(floating ? `${start}Z` : start)
   if (Number.isNaN(first.getTime())) return null
   const last = end === null ? null : new Date(floating ? `${end}Z` : end)
@@ -58,7 +54,6 @@ export function eventDate(
   const firstDay = day.format(first)
   const later = last !== null && last > first
   if (allDay) {
-    // iCalendar and Google both describe all-day dates with an exclusive end.
     if (later) last.setUTCDate(last.getUTCDate() - 1)
     const lastDay = later ? day.format(last) : firstDay
     return `${firstDay === lastDay ? firstDay : `${firstDay} – ${lastDay}`} · All day`

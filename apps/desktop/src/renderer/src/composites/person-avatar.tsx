@@ -11,12 +11,6 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { avatarUrl, initials } from '@/lib/planning'
 
-/**
- * One person as a face: their GitHub avatar, their initials while it loads or
- * when there is none. `alt` defaults to the login; pass `""` where the name is
- * written beside it. `image={false}` is for a name that is not a login (a
- * commit author), where a lookup would only guess.
- */
 export function PersonAvatar({
   login,
   size = 'sm',
@@ -38,19 +32,12 @@ export function PersonAvatar({
   )
 }
 
-/** A face that may not be a GitHub account: a commit's author is a name
- *  until an account is known. */
 export interface Face {
   key: string
   name: string
   avatarUrl: string | null
 }
 
-/**
- * People as overlapping faces, up to `max`, then "+N": who wrote a note, who
- * is on a commit. Group props (a label, a role) pass to the stock group, so a
- * caller can make the stack a tooltip's trigger.
- */
 export function FaceStack({
   people,
   max = 4,
@@ -72,10 +59,6 @@ export function FaceStack({
   )
 }
 
-/**
- * Up to `max` faces, then a count. The count is a button: it lists everyone
- * by tap or keyboard, so a phone-width stack hides nobody.
- */
 export function PeopleStack({
   logins,
   max = 3,

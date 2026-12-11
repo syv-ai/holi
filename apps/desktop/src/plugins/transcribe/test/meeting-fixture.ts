@@ -1,5 +1,3 @@
-/** A meeting mid-call, for the surface's tests: twelve lines in three
- *  topics (two closed, the last open), and the tasks people made. */
 import type { Card, MeetingProfile, MeetingState, Segment, Topic } from '../shared/meeting'
 
 export const profile: MeetingProfile = {

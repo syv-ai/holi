@@ -1,12 +1,7 @@
-/**
- * `shrink-images` on real encodes: what it does to a flat graphic, a smooth
- * gradient, an oversized image, a JPEG and a small file.
- */
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 import { shrinkImage } from '../src/main/vault/hooks/shrink-images'
 
-/** Build raw RGB data from the pixel callback. */
 function noisy(width: number, height: number, pixel: (x: number, y: number) => number[]) {
   const data = Buffer.alloc(width * height * 3)
   for (let y = 0; y < height; y++)

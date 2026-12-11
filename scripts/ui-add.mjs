@@ -1,13 +1,3 @@
-// `pnpm ui:add <name…>`: install shadcn or ReUI components with the shadcn CLI and put
-// every file in apps/desktop/src/renderer/src/components/ui, the one stock-component
-// folder (docs/renderer.md, "Add a stock component").
-//
-// The CLI writes where each registry item says: shadcn's land in components/ui already,
-// ReUI's in a `components/reui` folder (sometimes under the wrong root). This script
-// moves those into components/ui, points their imports there, marks each with the ReUI
-// item it came from, and undoes the CLI's `cn` npm dependency (Holi's is @/lib/cn).
-// A file that already exists in components/ui is never replaced: Holi edits the stock
-// files in place, and the new copy is dropped with a warning.
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -36,8 +26,6 @@ if (names.length === 0) {
   process.exit(1)
 }
 
-// The @reui registry in components.json reads REUI_LICENSE_KEY; it lives in the
-// gitignored apps/desktop/.env.local.
 const env = { ...process.env }
 const envFile = join(desktop, '.env.local')
 if (existsSync(envFile)) {

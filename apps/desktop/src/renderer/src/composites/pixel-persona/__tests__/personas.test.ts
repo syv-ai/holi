@@ -20,7 +20,6 @@ const FRAMES: Frame[] = [
   { pose: 'waveB', mouth: 'smile', blink: false },
 ]
 
-/** Every painted pixel of a frame, as `x,y` → colour. */
 function pixels(runs: readonly Run[]): Map<string, string> {
   const out = new Map<string, string>()
   for (const r of runs) for (let x = r.x; x < r.x + r.w; x++) out.set(`${x},${r.y}`, r.fill)
@@ -78,7 +77,6 @@ describe('pixel personas', () => {
     const plain = pixels(drawPersona(PERSONAS.captain, REST, false))
     const hero = pixels(drawPersona(PERSONAS.captain, REST, true))
     expect(hero.get('16,26')).not.toBe(plain.get('16,26'))
-    // The cape spreads past the shoulders.
     expect(plain.has('2,30')).toBe(false)
     expect(hero.has('2,30')).toBe(true)
   })
@@ -103,7 +101,6 @@ describe('pixel personas', () => {
         expect(r.y).toBeGreaterThanOrEqual(HEAD_CROP.y)
         expect(r.y).toBeLessThan(HEAD_CROP.y + HEAD_CROP.size)
       }
-      // The eyes sit on row 12 whether or not the character is tall.
       expect(pixels(runs).get('13,12')).toBe('#16171a')
     }
   })

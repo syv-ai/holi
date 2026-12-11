@@ -26,7 +26,6 @@ store.set(snapshotAtom, {
 const errors: string[] = []
 const layoutNotifications: string[] = []
 window.addEventListener('error', (event) => {
-  // Chromium defers remaining resize delivery to the next frame, without throwing.
   if (
     event.message === 'ResizeObserver loop completed with undelivered notifications.' &&
     !event.error &&

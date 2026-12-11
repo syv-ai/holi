@@ -1,4 +1,3 @@
-/** Account selection through the public Google CLI and capability registry. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { emptyVaultSnapshot } from '@holi/shared'
 import { resolveArgv } from '../../../main/bridge/cli'

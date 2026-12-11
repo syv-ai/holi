@@ -1,11 +1,3 @@
-/**
- * The Holi dialogs: the approval, a Holi's settings, and the new-Holi wizard.
- * Contributed as one of the plugin's drawers, so a document's Agent menu,
- * which closes as a row is picked, can open them; and also mounted by the
- * Holis' sidebar section, since the fresh shell mounts no plugin drawers yet
- * and every way into them in the Agents view starts there. Whichever mounts
- * first draws them; a second copy draws nothing, so they never open twice.
- */
 import { useEffect, useState } from 'react'
 import { ApproveHoliDialog } from './approve-holi-dialog'
 import { HoliSettingsDialog } from './holi-settings-dialog'
@@ -14,7 +6,6 @@ import { HoliWizardDialog } from './wizard/holi-wizard'
 let owner: symbol | null = null
 const listeners = new Set<() => void>()
 
-/** Whether this mount is the one that draws the dialogs. */
 function useOwner(): boolean {
   const [me] = useState(() => Symbol('holi-dialogs'))
   const [, bump] = useState(0)
@@ -29,7 +20,6 @@ function useOwner(): boolean {
       listeners.delete(changed)
       if (owner === me) {
         owner = null
-        // Another mount takes over.
         listeners.forEach((l) => l())
       }
     }

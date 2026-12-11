@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
-/** Observe the existing production home/argument contract without importing personal state. */
 export async function runRestrictedContext({ root, env, bin, launch, model }) {
   const loader = await createServer({
     configFile: false,

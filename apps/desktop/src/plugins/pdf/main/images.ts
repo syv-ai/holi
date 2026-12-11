@@ -1,24 +1,9 @@
-/**
- * A note's images, put into its Typst copy as bytes.
- *
- * cmarker evaluates a markdown image inside its own package, so a path,
- * relative or absolute, resolves against cmarker and never the note's folder.
- * Each local image therefore goes in the way a mermaid diagram does: a
- * `<!--raw-typst … -->` comment holding the image's bytes. No image path
- * reaches Typst, and every template that renders through cmarker shows the
- * image unchanged.
- *
- * Reading is a function handed in (`render.ts` keeps it inside the vault), so
- * this module only finds the images and says what stands in for each.
- */
 import { fileKind, parseWikiLinks, resolveImageRef } from '@holi/shared'
 import { GFM, parser } from '@lezer/markdown'
 import { commentSafeString } from './mermaid'
 
-/** An image's bytes, by vault path. Throws with the reason it cannot. */
 export type LoadImage = (vaultPath: string) => Promise<Uint8Array>
 
-/** The formats Typst's `image` reads, by file extension. */
 const FORMATS: Record<string, string> = {
   png: 'png',
   jpg: 'jpg',
@@ -28,20 +13,16 @@ const FORMATS: Record<string, string> = {
   svg: 'svg',
 }
 
-/** One image in the note: where it is, what it says, where it points. */
 interface Found {
   from: number
   to: number
   alt: string
   source: 'markdown' | 'wiki'
-  /** A vault path, or an `http(s)` address. */
   target: { kind: 'vault'; path: string } | { kind: 'external'; url: string }
 }
 
-/** CommonMark with GitHub's extensions, as the editor reads a note. */
 const markdownParser = parser.configure(GFM)
 
-/** Nodes whose text is never an image: code, and HTML (comments included). */
 const VERBATIM = new Set([
   'FencedCode',
   'CodeBlock',
@@ -52,7 +33,6 @@ const VERBATIM = new Set([
   'HTMLTag',
 ])
 
-/** A reference label as CommonMark matches it: case and runs of space ignored. */
 const labelKey = (label: string): string =>
   label
     .replace(/^\[|\]$/g, '')
@@ -68,12 +48,8 @@ function decode(target: string): string {
   }
 }
 
-/** A link destination as written: without its `<…>`, percent-decoded. */
 const destination = (url: string): string => decode(url.replace(/^<(.*)>$/, '$1'))
 
-/** Every image in `markdown`, in order: markdown images (inline and by
- *  reference), and wiki-links to an image file (`[[a.png]]` or `![[a.png]]`,
- *  vault-relative like the editor). Never one inside code or HTML. */
 function findImages(markdown: string, notePath: string): Found[] {
   const tree = markdownParser.parse(markdown)
   const verbatim: [number, number][] = []
@@ -90,14 +66,11 @@ function findImages(markdown: string, notePath: string): Found[] {
         const url = node.node.getChild('URL')
         if (label !== null && url !== null) {
           const key = labelKey(markdown.slice(label.from, label.to))
-          // The first definition of a label wins.
           if (!definitions.has(key)) definitions.set(key, markdown.slice(url.from, url.to))
         }
         return false
       }
       if (node.name !== 'Image') return
-      // The alt ends at the last `]` before the destination or the label:
-      // brackets inside the alt are marks of their own.
       let altEnd = node.to
       let url: string | undefined
       let label: string | undefined
@@ -122,8 +95,6 @@ function findImages(markdown: string, notePath: string): Found[] {
 
   const found: Found[] = []
   for (const image of images) {
-    // `![a][r]`, `![a][]` and `![a]` look their address up by label; an
-    // undefined label is not an image, and stays text.
     const url =
       image.url ??
       definitions.get(
@@ -154,10 +125,6 @@ function findImages(markdown: string, notePath: string): Found[] {
   return found.sort((a, b) => a.from - b.from)
 }
 
-/** Why `bytes` will not draw as `format`, or null when it will. Typst fails
- *  the whole PDF on an image it cannot decode, so a file whose bytes are not
- *  what its name says is caught here, as is an SVG that points at another
- *  file: Typst would look for that file inside cmarker's package. */
 function unusable(bytes: Uint8Array, format: string): string | null {
   const starts = (sig: number[], at = 0): boolean => sig.every((b, i) => bytes[at + i] === b)
   const ascii = (s: string): number[] => [...s].map((c) => c.charCodeAt(0))
@@ -178,13 +145,11 @@ function unusable(bytes: Uint8Array, format: string): string | null {
   return null
 }
 
-/** The trusted expression for an image, with bytes and alt text encoded as data. */
 function imageTypst(bytes: Uint8Array, format: string, alt: string): string {
   const altArg = alt === '' ? '' : `, alt: ${commentSafeString(alt)}`
   return `#image(bytes((${bytes.join(',')})), format: "${format}"${altArg})`
 }
 
-/** True when a range contains exactly one ordinary Markdown image and whitespace. */
 export function hasSingleMarkdownImage(markdown: string, from: number, to: number): boolean {
   const images = findImages(markdown, '').filter(
     (image) => image.source === 'markdown' && image.from >= from && image.to <= to,
@@ -196,19 +161,10 @@ export function hasSingleMarkdownImage(markdown: string, from: number, to: numbe
   )
 }
 
-/**
- * `markdown` with every image it can show put in as bytes. An image that
- * cannot be shown (a web address, a missing file, a format Typst does not
- * read) leaves its alt text in its place, and says so in `warnings`: one image
- * never fails the whole PDF. `notePath` is the note's vault path, which a
- * relative image resolves against.
- */
 export async function inlineImages(
   markdown: string,
   notePath: string,
   load: LoadImage,
-  // Register generated content at its point of creation, never by recognizing
-  // raw comments in already-transformed user text. Positions refer to `markdown`.
   generatedImage: (typst: string, from: number) => string = (typst) => `<!--raw-typst ${typst}-->`,
 ): Promise<{ markdown: string; warnings: string[] }> {
   const images = findImages(markdown, notePath)

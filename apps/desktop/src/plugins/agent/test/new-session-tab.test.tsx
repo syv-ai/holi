@@ -1,8 +1,3 @@
-/**
- * The sidebar's +, ⌘N and the tab strip's + on the Agents side start a
- * session in this machine's default agent at once, and its tab comes forward
- * from anywhere, a document in front included.
- */
 import { act, renderHook } from '@testing-library/react'
 import { createStore, Provider, useAtomValue, type WritableAtom } from 'jotai'
 import type { ReactNode } from 'react'
@@ -18,8 +13,6 @@ vi.mock('../renderer/agent-cap', () => ({
   },
 }))
 
-// The shell's side, reached as modules (a dynamic import: a plugin's code
-// imports core only through @/plugin-api).
 type Settable<T> = WritableAtom<T, [T], void>
 const { useSessionTabs } = await import('@/hooks/use-session-tabs')
 const { newAgentSessionAtom } = (await import('@/state/agents-slots')) as unknown as {

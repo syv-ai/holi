@@ -7,11 +7,6 @@ import {
   type MdxDiagnostic,
 } from '@holi/shared'
 
-/**
- * Inspect a CSS stylesheet, not MDX or HTML. No resolution, evaluation or I/O occurs.
- * Positions are one-based UTF-16 source positions. Edges retain source order and duplicates.
- * Any diagnostic invalidates the entire edge set: callers must not traverse a partial graph.
- */
 export function inspectMdxCssResources(source: string): {
   diagnostics: MdxDiagnostic[]
   dependencies: { specifier: string; kind: 'css' | 'asset'; line: number; column: number }[]
@@ -85,7 +80,6 @@ function analyzeMdxCssResources(source: string): {
     if (diagnostics.length < MAX_MDX_INSPECTION_DIAGNOSTICS)
       diagnostics.push({ message, ...position(offset) })
   }
-  // Match the graph's per-file byte limit before allocating either parser's tree.
   if (source.length > 256 * 1024 || Buffer.byteLength(source) > 256 * 1024) {
     report('CSS source exceeds the inspection size limit.')
     return { result: { diagnostics, dependencies: [] }, edits: [] }
@@ -93,7 +87,6 @@ function analyzeMdxCssResources(source: string): {
   for (let i = 0; i < source.length; i++) if (source[i] === '\n') lines.push(i + 1)
   let offset = 0
   try {
-    // Bound parser work and recursion using CSS tokens, never characters in strings/comments.
     const stack: number[] = []
     let tokens = 0
     tokenize(source, (type, start, end) => {
@@ -178,7 +171,6 @@ function analyzeMdxCssResources(source: string): {
             node.type === 'Function' &&
             ['image-set', '-webkit-image-set'].includes(ident.decode(node.name).toLowerCase())
           ) {
-            // Only direct strings are image candidates; strings in type() are MIME hints.
             node.children.forEach((child) => {
               if (child.type === 'String') add(child.value, 'asset', at(child), child, true)
             })
@@ -186,8 +178,6 @@ function analyzeMdxCssResources(source: string): {
           else if (node.type === 'Function' && ident.decode(node.name).toLowerCase() === 'local') {
             report('Local font resources are unsupported.', at(node))
           } else if (node.type === 'Function' && ident.decode(node.name).toLowerCase() === 'url') {
-            // Escaped function names are not recognized as Url by css-tree. Only a
-            // single parsed string is unambiguously static in that spelling.
             const child = node.children.first
             if (node.children.size === 1 && child?.type === 'String')
               add(child.value, 'asset', at(node), node)
@@ -214,11 +204,9 @@ function analyzeMdxCssResources(source: string): {
       }
     })
   } catch (error) {
-    // Parser messages may contain source text; return a bounded, inert diagnostic instead.
     const location = error as { line?: number; column?: number; offset?: number }
     if (typeof location.offset === 'number') offset += location.offset
     if (typeof location.line === 'number' && typeof location.column === 'number') {
-      // PostCSS errors are stylesheet-relative; css-tree offsets are value-relative.
       if (!('offset' in location)) {
         offset = (lines[location.line - 1] ?? 0) + location.column - 1
       }

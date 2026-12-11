@@ -1,4 +1,3 @@
-/** What a typed address means, and what a tab may show (docs/features/browser.md). */
 import { describe, expect, it } from 'vitest'
 import { addressFor, isPageUrl, pageLabel } from '../shared/page'
 

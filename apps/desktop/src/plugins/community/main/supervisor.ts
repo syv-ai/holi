@@ -1,16 +1,3 @@
-/**
- * The servers community plugins run, one per opened file
- * (docs/features/community-plugins.md).
- *
- * A tab acquires its file's server and releases it when it closes; tabs on
- * the same file share one, and the last release stops it. Leaving the vault
- * and quitting stop them all. Each runs the manifest's `serve` on a port Holi
- * chose, as its own process group, and is ready when that port on the loopback
- * (127.0.0.1 or ::1) takes a connection. While it is up its origin is registered with the window
- * guard, so its frame can move within it and nowhere else.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import net from 'node:net'
 import { pluginServerOrigin } from '@holi/shared'
 import {
@@ -24,7 +11,6 @@ import {
 } from '../../../main/plugin-api'
 import { splitLines } from './setup'
 
-/** Prezzi's own launcher starts here, above the servers people keep running. */
 const FIRST_PORT = 3040
 const LOG_LINES = 200
 
@@ -35,27 +21,19 @@ export type ServerState =
   | { state: 'exited'; log: string[]; message: string }
 
 interface ServeSpec {
-  /** The command for `port`, already expanded. */
   argv(port: number): string[]
   cwd: string
   env(port: number): NodeJS.ProcessEnv
   prepare?(): Promise<{ env: NodeJS.ProcessEnv; dispose(): void }>
-  /** The authorization that produced this command and served file. */
   fingerprint?: string
-  /** The activation that admitted this start, not whichever owns the vault later. */
   signal?: AbortSignal
-  /** Revalidate after reserving a port, and invoke runSpawn synchronously
-   *  inside that admission. Its result must not await readiness or cleanup. */
   authorizeSpawn?<T>(runSpawn: () => T): Promise<T>
 }
 
 export interface SupervisorDeps {
-  /** Every change of a server's state, by its key. */
   onState(key: string, state: ServerState): void
-  /** Confine frames on `origin` (`PluginCtx.frameOrigin`); returns the undo. */
   frameOrigin(origin: string, key?: string): () => void
   readyTimeoutMs?: number
-  /** How long a stopped server has before SIGKILL. */
   graceMs?: number
   probePid?: (pid: number) => PidState
   firstPort?: number
@@ -77,17 +55,9 @@ type Readmit = (
 ) => Promise<ServerLease>
 
 export interface Supervisor {
-  /** The server for `key`, started with `spec` if none is up; resolves when it
-   * is ready. Each call is one reference. If an old row is draining, readmit
-   * under the caller's authorization with a fresh spec; never await `ready`
-   * inside that admission. Without readmission the caller must acquire anew. */
   acquire(key: string, spec: ServeSpec, readmit?: Readmit): Promise<ServerLease>
-  /** Drop one reference; the last stops the server. */
   release(key: string): Promise<void>
-  /** Stop every server whose key `which` accepts (all, without it),
-   *  whoever holds it. */
   stopAll(which?: (key: string) => boolean): Promise<void>
-  /** Permanently close this activation and stop every server it owns. */
   dispose(): Promise<void>
   state(key: string): ServerState | null
 }
@@ -104,7 +74,6 @@ interface Server {
   ending: boolean
   wake(): void
   unframe: () => void
-  /** Set once it is stopped: a start still in flight gives up. */
   stopped: boolean
   stopping: Promise<void> | null
   preparedEnv: NodeJS.ProcessEnv | undefined
@@ -131,7 +100,6 @@ function canListen(port: number): Promise<boolean> {
   })
 }
 
-/** Reserve each candidate before probing so a slow pick doesn't block other servers. */
 async function reserveFreePort(reserved: Set<number>, from = FIRST_PORT): Promise<number> {
   for (let port = from; port < from + 500; port++) {
     if (reserved.has(port)) continue
@@ -165,11 +133,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
     deps.onState(key, state)
   }
 
-  /** Signal the server's group, but only while its pid still leads the group
-   *  we started: a reaped pid may already be someone else's (see the agent's
-   *  `pty.ts` on why this is never unconditional). So a group whose leader
-   *  exited on its own is not signalled, and `serve` must be the server itself,
-   *  not a launcher that exits (docs/features/community-plugins.md). */
   const signal = (child: ManagedOwnedChild, sig: 'SIGTERM' | 'SIGKILL') => {
     if (child.exitCode !== null || child.signalCode !== null) return
     if (platform === 'win32') {
@@ -181,15 +144,11 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
       child.kill(sig)
       return
     }
-    // Reaped between the probe and here is a no-op.
     killTree(child.pid, sig)
   }
 
-  /** Keep a picked port until its server retires, including during native drain. */
   const reserved = new Set<number>()
 
-  /** Is `server` still the one `key` names? A release, or a release and a
-   *  fresh acquire, can replace it while it starts. */
   const current = (key: string, server: Server) => servers.get(key) === server
 
   const disposePreparation = (server: Server) => {
@@ -220,13 +179,11 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
     if (current(key, server)) {
       if (reason !== undefined && server.state.state === 'running')
         set(key, server, { state: 'exited', log: [...server.log], message: reason })
-      // POSIX has no receipt fence; preserve its immediate detach at stop.
       if (platform !== 'win32') servers.delete(key)
     }
     const child = server.child
     server.stopping = (async () => {
       if (child === null) {
-        // A port pick in flight observes stopped before it can spawn.
         await server.ready.catch(() => {})
       } else {
         signal(child, 'SIGTERM')
@@ -242,7 +199,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
     return server.stopping
   }
 
-  // Publish the exact child and its join before releasing spawn admission.
   const launch = (key: string, server: Server, spec: ServeSpec) => {
     const remember = splitLines((line) => {
       server.log.push(line)
@@ -267,8 +223,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
       unframe(server)
       server.wake()
     }
-    // Helper loss removes frame authority immediately. It does not retire the
-    // instance or free its port. Only the join can do that.
     const onHelperEnd = () => {
       end()
       if (!server.stopped && current(key, server) && server.state.state === 'running')
@@ -321,8 +275,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
         disposePreparation(server)
         if (current(key, server))
           set(key, server, { state: 'failed', log: [...server.log], message: String(error) })
-        // Keep the original instance, key, port, and typed failure for all
-        // later releases, drains, and replacement attempts.
         throw error
       },
     )
@@ -349,7 +301,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
         }
       }
       server.port = await reserveFreePort(reserved, deps.firstPort)
-      // A dead row can retire without waiting for the owner's admission queue.
       assertStarting(key, server, spec)
       const runSpawn = () => launch(key, server, spec)
       exitMessage = spec.authorizeSpawn ? await spec.authorizeSpawn(runSpawn) : runSpawn()
@@ -407,8 +358,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
       return {
         port,
         release: () => {
-          // Keep the old instance's admission revocable even after EMPTY,
-          // while its retry is waiting to re-enter the owner's queue.
           revokeQueued((waiting) => waiting.server === server, new Error('the server was released'))
           return (released ??= releaseServer(key, server))
         },
@@ -429,7 +378,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
 
   const stopAll = async (which: (key: string) => boolean, reason: string) => {
     const error = new CapabilityError('FORBIDDEN', reason)
-    // Each sweep fences only its own keys and only until its rows have joined.
     const matches = (key: string) => which(key)
     if (platform === 'win32') drains.set(matches, error)
     revokeQueued(({ key }) => matches(key), error)
@@ -439,7 +387,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
           .filter(([, key]) => matches(key))
           .map(([server, key]) => stop(key, server, reason)),
       )
-      // One failed owner cannot let another instance outlive its attachment.
       for (const result of results) if (result.status === 'rejected') throw result.reason
     } finally {
       drains.delete(matches)
@@ -457,7 +404,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
           if (!readmit) throw new Error('the old server stopped; acquire again')
           return readmit((spec) => {
             abort.signal.throwIfAborted()
-            // Replace the queued admission with the new row in the same turn.
             queued.delete(abort)
             return admit(key, spec, readmit)
           }, abort.signal)
@@ -472,8 +418,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
     const existing = servers.get(key)
     if (existing !== undefined) {
       if (existing.stopped || existing.ending) return { ready: afterDrain(key, existing, readmit) }
-      // A fresh authorization for this key cannot take a reference to a
-      // server started for a different grant, even if it is still starting.
       if (existing.fingerprint !== spec.fingerprint)
         return {
           ready: Promise.reject(
@@ -505,7 +449,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
     servers.set(key, server)
     deps.onState(key, server.state)
     server.ready = start(key, server, spec)
-    // A failure is reported through `onState`; whoever awaits sees it too.
     void server.ready.catch(() => {})
     return { ready: lease(key, server) }
   }
@@ -521,7 +464,6 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
       stopAll(which, 'server stopped because its installation changed'),
     dispose() {
       if (disposal !== null) return disposal
-      // Close synchronously, before yielding to stop() or its child-exit waits.
       disposed = true
       disposal = stopAll(() => true, 'server stopped because its vault closed')
       return disposal

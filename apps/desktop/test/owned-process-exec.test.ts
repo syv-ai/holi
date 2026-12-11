@@ -47,7 +47,6 @@ function fixture(
     resolveCleanup = res
     rejectCleanup = rej
   })
-  // As in the launch adapter, the cleanup may finish before the exec join.
   void cleanup.catch(() => undefined)
   const control = {
     stopped: false,

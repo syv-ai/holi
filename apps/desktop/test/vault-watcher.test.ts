@@ -1,14 +1,3 @@
-/**
- * The watcher, which says only *when*.
- *
- * It carries no payload on purpose: the snapshot is the
- * truth and a rescan is cheap, so an unaddressed "something changed" is all the
- * loop needs — and being coarse is what makes a dropped event survivable.
- *
- * These are event-bound tests, not CPU-bound. `fileParallelism: false` in
- * vitest.config.ts is what keeps them honest; read its comment before touching
- * any wait in this file. **Do not fix a flake by widening a wait.**
- */
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -18,28 +7,10 @@ import { cleanupFixtures, plainGit, tmp } from './helpers/git-fixtures'
 afterAll(cleanupFixtures)
 
 const DEBOUNCE = 30
-/** Comfortably past the debounce — the window in which a fire must have landed
- * if it was going to. Used for *absence* assertions, where there is nothing to
- * await. */
 const SETTLE = 400
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-/**
- * A vault-shaped directory: a real repo, so `.git` is real too.
- *
- * **The trailing settle is load-bearing, and it is a fixture concern rather
- * than a papered-over race.** macOS delivers FSEvents for writes that happened
- * shortly *before* a watcher became ready — `ignoreInitial` suppresses
- * chokidar's own initial walk, not the OS's replay window — so building a vault
- * and watching it in the same tick makes the setup writes arrive as events.
- * Measured: 0 ms leaks one event, 50 ms is already clean, and this uses 150 ms
- * for margin.
- *
- * In production the same replay is harmless: a spurious rescan is idempotent by
- * construction (the watcher carries no payload) and the commit loop reads `git
- * status` regardless. It only matters here, where a test asserts a *count*.
- */
 async function vault(): Promise<string> {
   const root = await tmp('holi-watch-')
   await plainGit(root, ['init', '-b', 'main', '.'])
@@ -48,7 +19,6 @@ async function vault(): Promise<string> {
   return root
 }
 
-/** Counts fires and lets a test await the next one. */
 function recorder() {
   let count = 0
   let wake: (() => void) | null = null
@@ -61,7 +31,6 @@ function recorder() {
     get count() {
       return count
     },
-    /** Latches the next fire; the bounded wait starts when `withinSettle` is called. */
     next(): Promise<void> {
       return new Promise((resolve) => {
         wake = resolve
@@ -132,16 +101,9 @@ describe('watchVault', () => {
   })
 
   it('coalesces a burst into ONE call', async () => {
-    // A board drag across lanes, or an agent turn touching ten files, is
-    // one commit rather than ten. The coalescing is what makes that true.
-    //
-    // Runs at the PRODUCTION debounce rather than this file's 30 ms, because
-    // the value is the thing under test here. Delay the operation beyond the
-    // callback budget, then write the burst without artificial gaps that could
-    // split it. Latch first, but start the bounded wait only after the writes.
     const root = await vault()
     const rec = recorder()
-    const w = await watchVault({ root, onChange: rec.onChange }) // default debounce
+    const w = await watchVault({ root, onChange: rec.onChange })
     open.push(w)
 
     const fired = rec.next()
@@ -154,9 +116,6 @@ describe('watchVault', () => {
   })
 
   it('does not fire for a write inside .git', async () => {
-    // The load-bearing exclusion. `.git` churns on every commit Holi makes, so
-    // watching it means the commit loop re-triggers itself forever — and a
-    // real vault's object store is thousands of files to walk.
     const root = await vault()
     const rec = recorder()
     await start(root, rec.onChange)
@@ -168,8 +127,6 @@ describe('watchVault', () => {
   })
 
   it('does not fire for the tmp file every atomic write creates', async () => {
-    // writeAtomic writes `.holi-tmp-<hex>` then renames it. If the tmp file
-    // fired, every single save would cost two rescans.
     const root = await vault()
     const rec = recorder()
     await start(root, rec.onChange)
@@ -202,9 +159,6 @@ describe('watchVault', () => {
   })
 
   it('does not fire for a machine-local file', async () => {
-    // USER.local.md is gitignored and never syncs; a change to it is not a vault
-    // change and must not produce a commit attempt. (A bare USER.md, by contrast,
-    // is now ordinary content and WOULD fire — locality is only the .local. mark.)
     const root = await vault()
     const rec = recorder()
     await start(root, rec.onChange)
@@ -216,11 +170,10 @@ describe('watchVault', () => {
   })
 
   it('does not fire on startup for files that already exist', async () => {
-    // Without ignoreInitial, opening a vault fires once per file in it.
     const root = await vault()
     await writeFile(join(root, 'a.md'), 'a\n', 'utf8')
     await writeFile(join(root, 'b.md'), 'b\n', 'utf8')
-    await sleep(150) // see vault() — these writes must fall outside the replay window
+    await sleep(150)
 
     const rec = recorder()
     await start(root, rec.onChange)
@@ -242,15 +195,12 @@ describe('watchVault', () => {
   })
 
   it('drops a debounce still in flight when closed', async () => {
-    // A pending timer that fires after teardown calls back into an ActiveVault
-    // that has already released its repo — and the failure surfaces in an
-    // unrelated test, three files later.
     const root = await vault()
     const rec = recorder()
     const w = await start(root, rec.onChange)
 
     await writeFile(join(root, 'racing.md'), 'x\n', 'utf8')
-    await w.close() // inside the debounce window
+    await w.close()
     await sleep(SETTLE)
 
     expect(rec.count).toBe(0)

@@ -1,25 +1,7 @@
-/**
- * A `holi` answer too long to print goes to a file, and the command prints
- * where it is and what is in it (`spillNotice`). The agent then reads only the part it needs
- * (jq, grep, Read with a range) instead of carrying a whole page of mail in its
- * context for the rest of the session.
- *
- * The files go to `.holi/state/out/` (`vault/out-files.ts`), which keeps the
- * newest few.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { writeOut } from '../vault/out-files'
 
-/**
- * Past this many bytes an answer is spilled. About 4k tokens: enough for any
- * single record, a task list or an agenda week to print as it is, and well
- * under Claude Code's own cut of a command's output (30,000 characters), past
- * which the agent would see a truncated answer and not know what it lost.
- */
 export const SPILL_BYTES = 16 * 1024
 
-/** At most this many keys are named in a summary. */
 const MAX_KEYS = 12
 
 const kb = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`
@@ -35,7 +17,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const NOT_JSON = Symbol('not JSON')
 
-/** The output read as JSON, or `NOT_JSON`. */
 function parsed(text: string): unknown {
   try {
     return JSON.parse(text)
@@ -44,8 +25,6 @@ function parsed(text: string): unknown {
   }
 }
 
-/** What the output is, in a line: its JSON shape, or its length as text.
- *  `value` is the text `parsed`. */
 function describe(text: string, value: unknown): string {
   if (value === NOT_JSON) return `${text.split('\n').length} lines of text`
   if (Array.isArray(value)) {
@@ -63,18 +42,12 @@ function describe(text: string, value: unknown): string {
   return 'a JSON value'
 }
 
-/** Where an answer was spilled: its vault-relative path, its size in bytes
- *  and its shape in a line. */
 export interface Spill {
   path: string
   bytes: number
   shape: string
 }
 
-/**
- * Write `text` to a new spill file under the vault at `root`. `label` is the
- * command (`holi google search`), which names the file.
- */
 export async function spillOutput(root: string, label: string, text: string): Promise<Spill> {
   const value = parsed(text)
   const json = value !== NOT_JSON
@@ -86,11 +59,6 @@ export async function spillOutput(root: string, label: string, text: string): Pr
   }
 }
 
-/**
- * What the command prints instead of a spilled answer. Asked for `--json`, it
- * stays JSON (`{"spilled", "bytes", "shape"}`), so `holi ... --json | jq` still
- * parses; otherwise it is the same in prose, with how to read the file.
- */
 export function spillNotice(label: string, spill: Spill, json: boolean): string {
   if (json) return JSON.stringify({ spilled: spill.path, bytes: spill.bytes, shape: spill.shape })
   return [

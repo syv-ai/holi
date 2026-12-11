@@ -1,11 +1,3 @@
-/**
- * Find in a document (⌘F, Ctrl+F here: jsdom is not a Mac) and ⌘D's next
- * occurrence, in the real document view against a mocked vault: the bar
- * opens seeded from the selection and counts, Enter and ⇧Enter step, Escape
- * hands the match back to the editor, the toggles change what matches, ⌘D
- * selects a word and then adds occurrences that typing edits together, and
- * duplicate block has moved to ⇧⌥↓.
- */
 import { emptyVaultSnapshot } from '@holi/shared'
 import userEvent from '@testing-library/user-event'
 import type { Editor } from '@tiptap/react'
@@ -21,7 +13,6 @@ import { extraSelections } from '../multi-cursor'
 import { addImageCaption } from '../rich-text/document-figure'
 
 Element.prototype.getAnimations ??= () => []
-// ProseMirror measures the caret; jsdom has no layout.
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 Range.prototype.getClientRects ??= () =>
   ({
@@ -84,7 +75,6 @@ async function open(text: string) {
     </Provider>,
   )
   const box = await screen.findByRole('textbox', { name: 'Plan document' })
-  // Tiptap hangs the editor on its element.
   const editor = (box as HTMLElement & { editor: Editor }).editor
   box.focus()
   return { box, editor }
@@ -108,14 +98,11 @@ test('Ctrl+F opens the bar seeded from the selection, with the count', async () 
   const field = await screen.findByRole('textbox', { name: 'Find' })
   expect(field).toHaveValue('alpha')
   await waitFor(() => expect(field).toHaveFocus())
-  // Case-insensitive by default: Alpha counts.
   expect(await screen.findByText('1 of 3')).toBeInTheDocument()
   expect(box.querySelectorAll('.ProseMirror-search-match')).toHaveLength(2)
   expect(box.querySelectorAll('.ProseMirror-active-search-match')).toHaveLength(1)
 })
 
-/** The document as the shell shows it: in a view of its own, beside a
- *  second view when `split` says so, with focus out in the sidebar. */
 async function openFromSidebar(split?: { focused: boolean }) {
   files.set(PATH, 'alpha beta alpha\n')
   render(
@@ -185,16 +172,13 @@ test('Enter and Shift+Enter step through matches; Escape gives the match back', 
   expect(await screen.findByText('2 of 3')).toBeInTheDocument()
   await user.keyboard('{Enter}')
   expect(await screen.findByText('3 of 3')).toBeInTheDocument()
-  // Wraps.
   await user.keyboard('{Enter}')
   expect(await screen.findByText('1 of 3')).toBeInTheDocument()
   await user.keyboard('{Shift>}{Enter}{/Shift}')
   expect(await screen.findByText('3 of 3')).toBeInTheDocument()
-  // Ctrl+G steps too.
   await user.keyboard('{Control>}g{/Control}')
   expect(await screen.findByText('1 of 3')).toBeInTheDocument()
 
-  // Ctrl+F in the bar selects its text rather than reseeding it.
   await user.keyboard('{Control>}f{/Control}')
   expect(field).toHaveFocus()
   expect(field).toHaveValue('cat')
@@ -271,7 +255,6 @@ test('Ctrl+D with a caret selects the word under it', async () => {
   })
   expect(press(box, 'd', { ctrlKey: true })).toBe(false)
   expect(selected(editor)).toBe('world')
-  // Nothing was duplicated.
   expect(editor.getMarkdown().trim()).toBe('hello world')
 })
 
@@ -283,7 +266,6 @@ test('Ctrl+D adds the next occurrence, and typing edits every selection', async 
   press(box, 'd', { ctrlKey: true })
   press(box, 'd', { ctrlKey: true })
   press(box, 'd', { ctrlKey: true })
-  // The word came from a caret, so `foobar` is not an occurrence.
   press(box, 'd', { ctrlKey: true })
   expect(extraSelections(editor.state)).toHaveLength(2)
   expect(selected(editor)).toBe('foo')
@@ -297,7 +279,6 @@ test('Ctrl+D adds the next occurrence, and typing edits every selection', async 
   press(box, 'Backspace')
   expect(editor.getMarkdown().trim()).toBe('q bar q\n\nbaz q foobar')
 
-  // Escape collapses to the main selection; typing then edits only it.
   press(box, 'Escape')
   expect(extraSelections(editor.state)).toHaveLength(0)
   act(() => {

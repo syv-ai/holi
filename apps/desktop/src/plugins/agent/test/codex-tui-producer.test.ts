@@ -11,7 +11,6 @@ type Context = Awaited<ReturnType<typeof createCodexTuiContext>>
 const id = 'p0123456789ab'
 const compact = (value: string) => stripVTControlCharacters(value).replace(/\s+/g, '').toLowerCase()
 
-// The dedicated producer admits native work; ordinary collection owns no native resources.
 describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production consumers', () => {
   it('consumes success, cancellation and isolated late native deliveries with verified drainage', async () => {
     const root = process.env.HOLI_CODEX_TUI_ROOT
@@ -72,7 +71,6 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
           [...(error ? [error] : []), ...cleanupErrors],
           'Scenario cleanup incomplete',
         )
-      // A cleaned contract failure does not prevent independent ownership scenarios.
     }
     const start = async (context: Context) => {
       const started = await context.sessions.start(

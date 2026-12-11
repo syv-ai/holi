@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { terminalKeyAction, type KeyChord } from '../renderer/lib/terminal-keys'
 
-/** A keydown with nothing held; each test adds only the modifiers it is about. */
 function chord(over: Partial<KeyChord>): KeyChord {
   return {
     type: 'keydown',

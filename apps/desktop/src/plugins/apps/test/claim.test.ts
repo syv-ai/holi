@@ -1,7 +1,3 @@
-/**
- * The app claim's own rules; how the tree shows a folder document is core's,
- * tested there with a claim written out the same way.
- */
 import { emptyVaultSnapshot } from '@holi/shared'
 import { expect, test, vi } from 'vitest'
 import { APP_CLAIM } from '../renderer/surface'

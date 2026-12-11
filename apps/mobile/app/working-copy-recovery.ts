@@ -1,6 +1,5 @@
 import { legacyStagingDirectory, stagingDirectory, stageNamePattern } from './storage-staging'
 
-/** Recovery namespace entries shared with the durable storage writers. */
 export function recoveryArtifactNames(current: string[], legacy: string[]): string[] {
   return [
     ...current.filter(

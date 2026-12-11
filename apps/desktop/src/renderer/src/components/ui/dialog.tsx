@@ -42,7 +42,6 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        // Holi: fades on the house motion (docs/ui-system.md, Motion).
         "fixed inset-0 isolate z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs data-open:motion-in-fade data-closed:motion-out-fade",
         className
       )}
@@ -51,29 +50,16 @@ function DialogOverlay({
   )
 }
 
-/** Holi: each size's width, capped to the window as every size is
- *  (docs/ui-system.md, Dialogs and popovers). */
 const DIALOG_SIZES = {
-  /** 420: a confirm, one field. */
   sm: "max-w-105",
-  /** 480: a small form. */
   md: "max-w-120",
-  /** 640: a long form, a page of notes. */
   lg: "max-w-160",
-  /** 760: a form with fields of its own beside the text (a new task). */
   xl: "max-w-190",
-  /** 960 × 760: a nav column and its page, or a viewer that switches pages,
-   *  at one height so switching never resizes it. */
   nav: "h-190 max-w-240",
-  /** A picture or a diagram at its own size, up to most of the window. */
   media: "max-w-6xl",
-  /** A palette: a fixed height near two thirds of the window, which its list fills. */
   tall: "h-[clamp(20rem,65dvh,48rem)] max-w-xl",
 } as const
 
-/** Holi: the ✕ leads the header, so Radix's first tabbable would be it. Open
- *  on the first control past the header instead (a form's first field), as
- *  Radix did while the ✕ came last; with none, Radix focuses the ✕. */
 function focusFirstControl(event: Event) {
   const content = event.currentTarget
   if (!(content instanceof HTMLElement)) return
@@ -93,10 +79,6 @@ function focusFirstControl(event: Event) {
   if (control instanceof HTMLInputElement) control.select()
 }
 
-/** Holi: a dialog has one visible way out. A `DialogFooter` holds it (its
- *  Cancel or Done) and tells its `DialogContent` it is there, so the header
- *  draws no ✕; a dialog without a footer keeps the ✕ (docs/ui-system.md,
- *  Dialogs and popovers). */
 const DialogFooterContext = React.createContext<{
   hasFooter: boolean
   announceFooter: () => () => void
@@ -108,9 +90,6 @@ function DialogContent({
   size = "md",
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
-  /** Holi: the width. The content is a `DialogHeader`, a `DialogBody` and,
-   *  when the dialog commits something, a `DialogFooter`; each carries its
-   *  own padding, so the body scrolls between a header and a footer that stay. */
   size?: keyof typeof DIALOG_SIZES
 }) {
   const openAutoFocus = useOverlayAutoFocus((event) => {
@@ -134,7 +113,6 @@ function DialogContent({
         data-slot="dialog-content"
         data-size={size}
         className={cn(
-          // Holi: grows from its centre and shrinks back on the house motion (docs/ui-system.md, Motion).
           "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none data-open:motion-in-origin data-closed:motion-out-origin",
           DIALOG_SIZES[size],
           className
@@ -149,10 +127,6 @@ function DialogContent({
   )
 }
 
-/** Holi: the title line. `DialogTitle` and an optional `DialogDescription`
- *  as children, then `actions` (icon buttons) and the ✕, the dialog's close
- *  button, which a dialog with a `DialogFooter` leaves to the footer. A
- *  palette, which closes on Esc, sets `showCloseButton={false}`. */
 function DialogHeader({
   className,
   children,
@@ -189,7 +163,6 @@ function DialogHeader({
   )
 }
 
-/** Holi: the scrolling middle, between the header and the footer. */
 function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
@@ -203,12 +176,6 @@ function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** Holi: the actions, flush with the dialog: end-aligned, Cancel (`ghost`)
- *  first and the one primary last. It is the dialog's way out, so it always
- *  holds a button that dismisses it (Cancel, Close, Done) and the header
- *  draws no ✕. `start` holds a left-hand action (Back,
- *  Delete), `status` a line above the buttons (an error). A dialog that
- *  applies its changes as they are made has no footer. */
 function DialogFooter({
   className,
   start,

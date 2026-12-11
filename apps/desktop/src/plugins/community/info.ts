@@ -1,7 +1,5 @@
-/** What community plugins are, for both of their sides. */
 import type { PluginInfo } from '@holi/shared'
 
-/** Off by default: it runs code Holi did not write, so a vault asks for it. */
 export const COMMUNITY_INFO: PluginInfo = {
   id: 'community',
   label: 'Community plugins',

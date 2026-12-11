@@ -1,17 +1,3 @@
-/**
- * Writing a mail, inside Holi.
- *
- * **The preview is the artifact, not a likeness of it.** `renderMailMarkdown`
- * produces the bytes shown in the preview pane *and* the `text/html` part that
- * is sent; the only difference is the remote-image flag (the preview holds
- * remote images back), so they cannot drift.
- *
- * **Autosave is single-flight and latest-wins.** A second `create` while the
- * first is in flight makes a second draft, and the message forks.
- *
- * **Nothing is ever read-only.** A draft written outside Holi is converted with
- * `turndown` and opens for editing with a notice saying so.
- */
 import { useAtomValue } from 'jotai'
 import {
   useCallback,
@@ -51,11 +37,6 @@ import { useErrorToast } from './use-error-toast'
 import type { MailAddress } from './mail-types'
 import { googleCap } from './google-cap'
 
-/**
- * Idle time before an autosave. A keystroke-rate debounce turns a paragraph
- * into a dozen `drafts.update` calls against a rate-limited API. Forced saves
- * on blur, close and send are what make the longer wait safe.
- */
 const AUTOSAVE_IDLE_MS = 2000
 
 type SaveState = 'pristine' | 'dirty' | 'saving' | 'saved' | 'error'
@@ -70,29 +51,20 @@ const SAVE_LABEL: Record<SaveState, string> = {
 }
 
 export interface MailComposerHandle {
-  /** Flushes the latest edit. False means the composer must remain mounted. */
   prepareToLeave(): Promise<boolean>
 }
 
 export interface MailComposerProps {
   ref?: Ref<MailComposerHandle>
-  /** Account identity supplied by the mounted Mail surface when available. */
   accountSub?: string
   intent: ComposeIntent
-  /** An existing Gmail draft to continue. Absent means this composer will
-   *  create one on its first save. */
   draftId?: string
-  /** Every address the account may send from, so reply-all excludes all of
-   *  them. Empty is survivable: the user is copied on their own reply. */
   sendAs?: string[]
   suggestions?: MailAddress[]
   onSent: (draft: { id: string | null }) => void
   onDiscarded: () => void
   onClose: () => void
-  /** Routes to vault settings for a `reconnect` failure. */
   onReconnect?: () => void
-  /** Drop the seam and inset the composer draws under a thread: in a dialog
-   *  the dialog is already the frame. */
   bare?: boolean
 }
 
@@ -108,7 +80,6 @@ interface LoadedDraft {
   subject: string
   markdown: string
   foreign: boolean
-  /** The thread the draft is filed in, if any. See `applyLoaded`. */
   threadId: string | undefined
 }
 
@@ -125,11 +96,6 @@ export function MailComposer({
   ref,
   accountSub: accountSubProp,
 }: MailComposerProps): React.JSX.Element {
-  /**
-   * The vault whose account this message is written in, fixed at mount: a
-   * draft started in one vault is saved and sent there, whatever is open by
-   * the time Send is pressed.
-   */
   const [remote] = useState(useAtomValue(activeRemoteAtom))
   const vimEnabled = useAtomValue(vimCodeEditingAtom)
   const { currentSub } = useGoogleAccount()
@@ -139,30 +105,15 @@ export function MailComposer({
     if (remote === null) throw new Error('No vault is open.')
     return remote
   }, [remote])
-  /**
-   * The thread every save and the send rebuild the threading headers from.
-   *
-   * State rather than derived: `continueDraft` opens every draft as `new`, so a
-   * continued reply learns its thread only in `applyLoaded`.
-   */
   const [threadId, setThreadId] = useState<string | undefined>(
     intent.kind === 'new' ? undefined : intent.threadId,
   )
-  /**
-   * A forward carries the original's attachments. The message id travels,
-   * never the bytes: main fetches them and hands them to `buildRfc822`.
-   */
-  // Memoised: a fresh object each render would change `save`'s identity, and
-  // the autosave debounce would reschedule itself continuously.
   const forwardOf = useMemo(
     () => (intent.kind === 'forward' ? { messageId: intent.parent.id } : undefined),
     [intent],
   )
   const forwarded = intent.kind === 'forward' ? intent.parent.attachments : []
 
-  // The opening state, computed once and deliberately never again: `sendAs`
-  // arrives asynchronously, and recomputing on it would rewrite the recipients
-  // and the body out from under whatever the user had already typed.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const opening = useMemo(() => composeFrom(intent, sendAs), [])
 
@@ -173,8 +124,6 @@ export function MailComposer({
   const [showBcc, setShowBcc] = useState(false)
   const [subject, setSubject] = useState(opening.subject)
   const [markdown, setMarkdown] = useState(opening.body)
-  /** Bumped when a draft loads: the editor reads its text only at mount, so a
-   *  loaded body reaches it by remounting it (`key`). */
   const [loads, setLoads] = useState(0)
   const [tab, setTab] = useState<'edit' | 'preview'>('edit')
   const [foreign, setForeign] = useState(false)
@@ -187,19 +136,12 @@ export function MailComposer({
   const [confirmingSubject, setConfirmingSubject] = useState(false)
   const [confirmingDiscard, setConfirmingDiscard] = useState(false)
 
-  /** The Gmail draft id, once one exists. A ref because the autosave loop reads
-   *  it after an await, where state would be a render behind. */
   const draftRef = useRef<string | null>(draftId ?? null)
   const savingRef = useRef(false)
   const queuedRef = useRef(false)
-  /** No save before the first real edit, or empty drafts pile up in Gmail. */
   const dirtyRef = useRef(false)
-  /** State updates are skipped once this is false. The save on unmount below
-   *  outlives the component on purpose, and its result has nowhere to go. */
   const mountedRef = useRef(true)
 
-  /** The current values, readable from inside an async save without capturing
-   *  a stale closure. */
   const latest = useRef({ to, cc, bcc, subject, markdown })
   latest.current = { to, cc, bcc, subject, markdown }
   const editVersion = useRef(0)
@@ -223,7 +165,6 @@ export function MailComposer({
         origin.focus()
       }
     }
-    // The origin and initial focus policy belong to this composer instance.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -232,8 +173,6 @@ export function MailComposer({
     focusLoadedDraftRef.current = false
     sectionRef.current?.querySelector<HTMLElement>('[aria-label="To"]')?.focus()
   }, [loads])
-
-  // ---- loading an existing draft -----------------------------------------
 
   const applyLoaded = (draft: LoadedDraft): void => {
     latest.current = {
@@ -254,8 +193,6 @@ export function MailComposer({
     setLoads((n) => n + 1)
     setForeign(draft.foreign)
     if (draft.threadId !== undefined) setThreadId(draft.threadId)
-    // Loading is not an edit: marking it dirty would save a foreign draft back
-    // over its original formatting before the user touched anything.
     dirtyRef.current = false
     setSaveState('pristine')
   }
@@ -270,10 +207,6 @@ export function MailComposer({
         if (cancelled || editVersion.current !== 0 || !mountedRef.current) return
         loadingRef.current = false
         focusLoadedDraftRef.current = document.activeElement === originRef.current
-        // `markdown` is null exactly when `X-Holi-Source` was absent: the
-        // renderer converts, since turndown needs a DOM. With no html either the
-        // plain text IS the message; converting `''` would open blank and
-        // autosave that over a real draft on the first keystroke.
         const body =
           draft.markdown ?? (draft.html === null ? draft.text : mailHtmlToMarkdown(draft.html))
         applyLoaded({
@@ -283,8 +216,6 @@ export function MailComposer({
           subject: draft.subject,
           markdown: body,
           foreign: draft.foreign,
-          // The draft's own thread outranks the intent. Losing it rebuilds the
-          // draft with no `In-Reply-To` and moves it out of its conversation.
           threadId: draft.threadId ?? undefined,
         })
       })
@@ -300,8 +231,6 @@ export function MailComposer({
     }
   }, [draftId, remote, currentSub, loadAttempt])
 
-  // ---- the payload --------------------------------------------------------
-
   const html = useMemo(() => renderMailMarkdown(markdown), [markdown])
 
   const payload = useCallback(() => {
@@ -313,20 +242,10 @@ export function MailComposer({
       ...(current.bcc.length === 0 ? {} : { bcc: current.bcc.map((address) => address.email) }),
       subject: current.subject,
       body: current.markdown,
-      // Same pure function on the same input as the preview, differing only in
-      // the remote-image flag — so the two cannot drift.
       html: sanitizeMailHtml(rendered, { allowRemoteContent: true }).html,
     }
   }, [])
 
-  // ---- autosave -----------------------------------------------------------
-
-  /**
-   * One save, and then the trailing one it may have queued, as a single
-   * promise, so awaiting it means the composer is actually quiescent. The
-   * recursion is what makes that true: a bare `void save()` for the queued one
-   * would let Send proceed while a later save is still on the wire.
-   */
   const runSave = useCallback(async (): Promise<void> => {
     savingRef.current = true
     if (mountedRef.current) setSaveState('saving')
@@ -344,11 +263,6 @@ export function MailComposer({
       if (result.id !== null) draftRef.current = result.id
       if (draftRef.current === null)
         throw new Error('Draft could not be saved; Gmail returned no draft id.')
-      /**
-       * Only clean if nothing changed *while this save was in flight*. Clearing
-       * unconditionally makes the queued save find a clean flag and skip,
-       * leaving everything typed during the request unsaved.
-       */
       if (!queuedRef.current) dirtyRef.current = false
       if (mountedRef.current) {
         setSaveState(queuedRef.current ? 'dirty' : 'saved')
@@ -377,20 +291,14 @@ export function MailComposer({
     if (saveError !== undefined) throw saveError
   }, [payload, threadId, forwardOf, vault])
 
-  /** The chain currently in flight, so a caller arriving mid-save can await the
-   *  whole of it rather than just setting the queued flag and walking away. */
   const inFlightRef = useRef<Promise<void> | null>(null)
 
   const save = useCallback(async (): Promise<void> => {
     if (savingRef.current) {
-      // A real edit queues its own trailing write in markDirty. A read-only
-      // waiter (blur, navigation, send) only joins that existing chain.
       await inFlightRef.current
       return
     }
     if (!dirtyRef.current) return
-    // `runSave` sets `savingRef` before its first await, so the ref below is
-    // assigned before any other caller can observe the flag and read it.
     const chain = runSave()
     inFlightRef.current = chain
     try {
@@ -417,9 +325,6 @@ export function MailComposer({
     return () => clearTimeout(timer)
   }, [to, cc, bcc, subject, markdown, save])
 
-  // Shell tab closes, vault changes, and quit all flush the shared buffer
-  // registry before unmounting editors. Joining it makes this composer part of
-  // those existing close decisions rather than relying on best-effort cleanup.
   useEffect(
     () =>
       registerBuffer(
@@ -433,12 +338,6 @@ export function MailComposer({
     [save],
   )
 
-  /**
-   * A forced save on the way out, so a dismissed composer leaves its text in
-   * Gmail Drafts rather than losing what was typed inside the idle window.
-   * The save deliberately outlives the component, so its state updates are
-   * suppressed.
-   */
   const saveOnUnmount = useRef(save)
   saveOnUnmount.current = save
   useEffect(() => {
@@ -447,8 +346,6 @@ export function MailComposer({
       if (dirtyRef.current) void saveOnUnmount.current().catch(() => {})
     }
   }, [])
-
-  // ---- sending ------------------------------------------------------------
 
   const sendingRef = useRef(false)
   const departingRef = useRef(false)
@@ -465,8 +362,6 @@ export function MailComposer({
     setFailure(null)
     setFailedOperation(null)
     try {
-      // Forced save first, so a draft that exists is the one being sent and a
-      // failure leaves the newest text in Gmail rather than an older copy.
       if (dirtyRef.current) {
         try {
           await save()
@@ -485,15 +380,11 @@ export function MailComposer({
       })
       if (mountedRef.current) onSent(result)
     } catch (error: unknown) {
-      // Never auto-retried. The failure mode of a send is a duplicate arriving
-      // at a real person, not a message lost.
       if (mountedRef.current) {
         setFailedOperation('send')
         const sendFailure = describeSendFailure(error)
         setFailure({
           ...sendFailure,
-          // Retrying a send is always explicit; the composer never retries it
-          // after an unknown outcome.
           action: sendFailure.action === null ? 'retry' : sendFailure.action,
         })
       }
@@ -512,8 +403,6 @@ export function MailComposer({
     void send()
   }
 
-  // ---- discarding and closing --------------------------------------------
-
   const discard = async (): Promise<void> => {
     if (discardingRef.current || sendingRef.current || departingRef.current) return
     discardingRef.current = true
@@ -521,9 +410,7 @@ export function MailComposer({
     if (inFlightRef.current !== null) {
       try {
         await inFlightRef.current
-      } catch {
-        /* discard may still remove saved draft */
-      }
+      } catch {}
     }
     if (draftRef.current !== null) {
       try {
@@ -537,8 +424,6 @@ export function MailComposer({
           ...(threadId === undefined ? {} : { threadId }),
         })
       } catch (error: unknown) {
-        // Stay open with the failure and the text intact: closing would hide
-        // that the draft still sits in Gmail.
         if (mountedRef.current) {
           setFailedOperation('discard')
           const discardFailure = describeSendFailure(error)
@@ -552,8 +437,6 @@ export function MailComposer({
         return
       }
     }
-    // The unmount save would be a `create`, putting the discarded message
-    // straight back into Drafts.
     dirtyRef.current = false
     setFailedOperation(null)
     if (mountedRef.current) onDiscarded()
@@ -571,7 +454,6 @@ export function MailComposer({
     } catch {
       return false
     } finally {
-      // The parent may call the gate again before it actually removes us.
       departingRef.current = false
       if (mountedRef.current) setDeparting(false)
     }
@@ -583,7 +465,6 @@ export function MailComposer({
     onClose()
   }
 
-  /** Run the failed call again, by hand: a send is never retried on its own. */
   const retryFailed = () => {
     setFailure(null)
     switch (failedOperation) {
@@ -604,8 +485,6 @@ export function MailComposer({
         break
     }
   }
-  // Why a send or save did not happen, as a toast with its one fix, not a box
-  // in the composer (docs/ui-system.md, States). The text stays as written.
   useErrorToast('mail-composer', failure?.message ?? null, {
     action:
       failure?.action === 'retry'
@@ -736,8 +615,7 @@ export function MailComposer({
 
       {forwarded.length > 0 && (
         <p className="type-caption" data-testid="forwarded-attachments">
-          {/* Named, because the bytes are fetched in main at send time and this
-              is the only account of what will travel. */}
+          {}
           Attached: {forwarded.map((file) => file.filename).join(', ')}
         </p>
       )}
@@ -749,10 +627,8 @@ export function MailComposer({
         spacing={1}
         disabled={sending || departing || discarding}
         value={tab}
-        // Pressing the current pick reports '', which a pick never is here.
         onValueChange={(which) => {
           if (which !== 'edit' && which !== 'preview') return
-          // Switching to preview is a natural save point.
           if (which === 'preview' && tab !== 'preview') void save().catch(() => {})
           setTab(which)
         }}
@@ -805,8 +681,7 @@ export function MailComposer({
       {confirmingDiscard && (
         <div className="flex items-center gap-2 text-xs" role="alert">
           <span className="min-w-0 flex-1">Discard this draft?</span>
-          {/* "Discard draft", not "Discard": the button that opened this
-              confirmation is also called Discard. */}
+          {}
           <Button
             size="sm"
             variant="destructive"
@@ -855,11 +730,6 @@ export function MailComposer({
   )
 }
 
-/**
- * The body editor. The view is created once and never recreated from `value`:
- * a controlled CodeMirror that rebuilds on every keystroke loses the cursor,
- * the selection and the undo history.
- */
 function MarkdownEditor({
   value,
   onChange,
@@ -880,7 +750,6 @@ function MarkdownEditor({
   notify.current = onChange
   const blurred = useRef(onBlur)
   blurred.current = onBlur
-  /** The opening document. Read once — see the note above. */
   const initial = useRef(value)
   const editable = useRef(new Compartment())
   const viewRef = useRef<EditorView | null>(null)
@@ -902,8 +771,6 @@ function MarkdownEditor({
     () => {},
   )
 
-  // The view is created once so preference and readonly changes cannot discard
-  // its document or undo history; compartments reconfigure the live view.
   useEffect(() => {
     const parent = host.current
     if (parent === null) return
@@ -917,8 +784,6 @@ function MarkdownEditor({
             EditorState.readOnly.of(disabled),
             EditorView.editable.of(!disabled),
           ]),
-          // The field's accessible name: CodeMirror's content element is a
-          // bare `contenteditable` otherwise.
           EditorView.contentAttributes.of({ 'aria-label': 'Message', 'aria-multiline': 'true' }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) notify.current(update.state.doc.toString())
@@ -945,7 +810,6 @@ function MarkdownEditor({
       viewRef.current = null
       view.destroy()
     }
-    // disabled initializes the compartment; later values are reconfigured below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -972,15 +836,12 @@ function MarkdownEditor({
       onKeyDownCapture={vim.onKeyDownCapture}
       onKeyDown={(event) => {
         vim.onKeyDown?.(event)
-        // The first Escape in Vim mode belongs to the editor, not the compose
-        // dialog. CodeMirror has already given the key to Vim at this point.
         if (vimEnabled && focused && event.key === 'Escape' && modeRef.current !== 'normal') {
           event.stopPropagation()
         }
       }}
     >
       {vimEnabled && (
-        // Keep the action row stationary when a pointer-down blurs the editor.
         <div className="min-h-6" data-testid="vim-mode-slot">
           {!disabled && focused && mode !== '' && (
             <span

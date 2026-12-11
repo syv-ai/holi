@@ -37,7 +37,6 @@ type Lease = {
   readonly sourceVersion: number
 }
 
-/** Owns the diagnostics lease and compile lifecycle for one visible source editor. */
 export function useMdxDiagnostics(input: Input) {
   const { view, remote, path, context, trusted, visible, sourceRevision } = input
   const viewer = useAtomValue(sessionAtom)
@@ -119,8 +118,6 @@ export function useMdxDiagnostics(input: Input) {
       setState({ kind: 'checking' })
       const current = () =>
         owner.current() && owner.generation === next && previewRequested.current === executable
-      // Source changes arrive inside CodeMirror's update listener, which cannot
-      // dispatch another transaction until the current one has finished.
       queueMicrotask(() => {
         if (current()) clear(target, expectedScope)
       })
@@ -137,7 +134,6 @@ export function useMdxDiagnostics(input: Input) {
           return
         }
         refreshAttempt.current = key
-        // Retire authority now, not when React next runs the lease effect.
         lifetime.current++
         setState({ kind: 'checking' })
         setOwnershipRevision((revision) => revision + 1)
@@ -270,7 +266,6 @@ export function useMdxDiagnostics(input: Input) {
       lease.current = null
       if (current) release(current.id)
     }
-    // `scope` includes editor identity so a replacement view gets its own lease.
   }, [scope, clear, schedule, retryRevision, ownershipRevision])
 
   const sourceChanged = useCallback(

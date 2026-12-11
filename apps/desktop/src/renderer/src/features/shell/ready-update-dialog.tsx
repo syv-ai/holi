@@ -33,9 +33,7 @@ function wasDismissed(key: string): boolean {
 function saveDismissal(key: string): void {
   try {
     window.localStorage.setItem(`${DISMISSED_KEY}:${key}`, 'true')
-  } catch {
-    // The prompt remains dismissible when browser storage is unavailable.
-  }
+  } catch {}
 }
 
 function hasOpenDialog(): boolean {
@@ -47,12 +45,6 @@ function hasOpenDialog(): boolean {
   )
 }
 
-/**
- * A ready update, once per version and channel (docs/features/updates.md):
- * what it brings, from its release notes, and Restart now or Later. Escape
- * puts it off until the window is next shown; Later puts it off for good on
- * this machine.
- */
 export function ReadyUpdateDialog(): React.JSX.Element | null {
   const status = useAtomValue(updateStatusAtom)
   const [visible, setVisible] = useState(false)
@@ -72,14 +64,11 @@ export function ReadyUpdateDialog(): React.JSX.Element | null {
       setVisible(next)
       if (next) setTemporarilyClosed(false)
     })
-    // Subscribe first, then ask: a show/hide push wins if it races the answer.
     void window.holi.window.isVisible().then(
       (next) => {
         if (active && !receivedPush) setVisible(next)
       },
-      () => {
-        // The window can close before its initial visibility query answers.
-      },
+      () => {},
     )
     return () => {
       active = false
@@ -137,8 +126,6 @@ function ReadyUpdateContent({
   const { answer, retry } = useReleaseNotes(version, open)
   const [pending, setPending] = useState(false)
 
-  // The install asks the quit's questions first; a declined one keeps Holi,
-  // and this prompt, open with the update still ready.
   const restart = async (): Promise<void> => {
     setPending(true)
     try {
@@ -159,7 +146,7 @@ function ReadyUpdateContent({
         if (!next && !pending) onClose()
       }}
     >
-      {/* Nothing focused on open: a stray Enter at launch restarts nothing. */}
+      {}
       <DialogContent size="md" onOpenAutoFocus={(event) => event.preventDefault()}>
         <DialogHeader>
           <DialogTitle data-ready-update-dialog>{`Holi ${version} is ready`}</DialogTitle>

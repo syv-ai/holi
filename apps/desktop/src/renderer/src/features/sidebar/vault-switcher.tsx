@@ -33,7 +33,7 @@ function HoliLogo({ className }: { className?: string }) {
       )}
       aria-hidden="true"
     >
-      {/* Holi's mark alone: the wordmark has no room in a tile. */}
+      {}
       <BrandMark variant="monogram" className="h-4" />
     </div>
   )
@@ -51,7 +51,7 @@ function VaultAvatar({ vault, className }: { vault: VaultEntry; className?: stri
   const initials = getVaultInitials(vault.name)
   return (
     <Avatar size="sm" shape="square" className={className}>
-      {/* The owner's GitHub avatar, falling back to the initial offline. */}
+      {}
       <AvatarImage src={`https://github.com/${vault.remote.split('/')[0]}.png?size=48`} alt="" />
       <AvatarFallback className="bg-primary text-primary-foreground text-sm">
         {initials}
@@ -83,17 +83,15 @@ function VaultItem({
 export function VaultSwitcher({ onAddVault }: { onAddVault: () => void }) {
   const vaults = useAtomValue(vaultsAtom)
   const activeRemote = useAtomValue(activeRemoteAtom)
-  // Asks first when leaving would cost something (`state/vault-switch.ts`).
   const switchVault = useSetAtom(switchVaultAtom)
   const active = vaults.find((vault) => vault.remote === activeRemote)
 
   return (
     <SidebarMenu>
-      {/* Sidebar */}
+      {}
       <SidebarMenuItem>
         <DropdownMenu>
-          {/* Taller than a nav row, as shadcn's team switcher is, so its
-              hover fill has room around the mark. */}
+          {}
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton aria-label="Switch vault" size="lg">
               <SidebarLogo />

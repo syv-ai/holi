@@ -1,9 +1,3 @@
-/**
- * Ask the assistant to change the minutes, in the minutes' own header: "drop the
- * budget talk", "Simon owns the CI fix". It goes to the scribe at once as a
- * change to the topics the minutes are built from (`meeting.tell`, kind
- * `minutes`), which it writes again; editing a topic by hand is beside it.
- */
 import { useAtomValue } from 'jotai'
 import { SendHorizontal } from 'lucide-react'
 import { useState } from 'react'
@@ -24,9 +18,7 @@ export function AskAssistant({
   onError,
 }: {
   meetingId: string
-  /** The request reached the scribe. */
   onAsked: () => void
-  /** It did not, and why; null as a new one goes. */
   onError: (error: string | null) => void
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)

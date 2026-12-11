@@ -1,14 +1,3 @@
-/**
- * Two versions of a file as one listing for the code block's diff marks:
- * every line of both, in order, with the removed and added ones named by
- * their line in that listing (the block's `diff` prop counts lines of the
- * code it is given, from 1).
- *
- * A longest-common-subsequence diff over lines, after trimming the shared
- * head and tail, which is what most edits are. Past `MAX_CELLS` of table the
- * middle is shown as removed then added rather than aligned, so a huge
- * rewrite costs nothing to open.
- */
 const MAX_CELLS = 4_000_000
 
 export interface LineDiff {
@@ -22,7 +11,6 @@ type Op = { kind: 'same' | 'add' | 'remove'; text: string }
 function splitLines(text: string): string[] {
   if (text === '') return []
   const lines = text.split('\n')
-  // A final newline ends the last line; it does not start another.
   if (lines.at(-1) === '') lines.pop()
   return lines
 }
@@ -36,7 +24,6 @@ function middleOps(a: string[], b: string[]): Op[] {
       ...b.map((text): Op => ({ kind: 'add', text })),
     ]
   }
-  // lcs[i][j]: the common run of a[i..] and b[j..], flattened.
   const width = m + 1
   const lcs = new Uint32Array((n + 1) * width)
   for (let i = n - 1; i >= 0; i--) {

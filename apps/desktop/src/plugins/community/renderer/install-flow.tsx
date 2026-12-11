@@ -1,9 +1,3 @@
-/**
- * Getting a community plugin to run, wherever it starts from (the settings
- * tab, or the notice a vault's pin raises): fetch the release, show what it
- * is and what it will run, and only on "Allow" consent to that commit and run
- * its setup. Nothing of a plugin runs before the dialog is answered.
- */
 import { useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import { releaseTag } from '@holi/shared'
@@ -13,18 +7,12 @@ import { DialogBody, DialogFooter, DialogHeader, DialogTitle } from '@/component
 import { communityCap } from './community-cap'
 import { refreshRows, refreshUpdates, rowsAtom, setupLogsAtom, type PluginRow } from './state'
 
-/** The command as a person would type it. */
 const shown = (argv: readonly string[]) =>
   argv.map((a) => (/[\s"'$]/.test(a) ? JSON.stringify(a) : a)).join(' ')
 
 type Step =
   { kind: 'ask' } | { kind: 'setup' } | { kind: 'done' } | { kind: 'failed'; message: string }
 
-/**
- * The dialog for one fetched release: what it is, from where, at which commit,
- * and the two commands it runs. "Allow and set up" consents and runs setup,
- * its output shown as it comes.
- */
 function ConsentDialog({
   row,
   store,
@@ -34,13 +22,10 @@ function ConsentDialog({
   row: PluginRow
   store: PluginStore
   onClose: () => void
-  /** Run once setup succeeded, such as pinning the version just allowed. */
   onReady?: () => Promise<unknown>
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
   const log = useAtomValue(setupLogsAtom)[row.id] ?? []
-  // Which of its commands the agent did not get, and what its readiness check
-  // said, once the rows are read again.
   const current = useAtomValue(rowsAtom)?.rows.find((r) => r.id === row.id)
   const commandsNote = current?.commandsNote ?? null
   const failedCheck = current?.check?.ok === false ? current.check.hint : null
@@ -48,9 +33,6 @@ function ConsentDialog({
   const logBox = useRef<HTMLPreElement>(null)
   const install = row.install
 
-  // The log follows its newest line by scrolling itself, never with
-  // scrollIntoView: that scrolls every ancestor too, the window included,
-  // and slides the whole app up behind the dialog.
   useEffect(() => {
     const box = logBox.current
     if (box !== null) box.scrollTop = box.scrollHeight
@@ -70,7 +52,6 @@ function ConsentDialog({
       try {
         await onReady?.()
       } catch (err) {
-        // Setup did finish: only the step after it, in this vault, did not.
         const why = err instanceof Error ? err.message : String(err)
         setStep({
           kind: 'failed',
@@ -214,16 +195,12 @@ function ConsentDialog({
   )
 }
 
-/** What the install flow needs from its caller. */
 export interface InstallFlow {
   remote: string
   store: PluginStore
   openDialog(render: (close: () => void) => React.JSX.Element): void
 }
 
-/** Fetch the plugin at `path` in `repo` at `version` (the newest when
- *  absent), then ask, running `onReady` with the fetched row once it is set
- *  up. Resolves to an error message, or null when the dialog is up. */
 export async function installAndAsk(
   flow: InstallFlow,
   args: { repo: string; path: string; version?: string; id?: string },
@@ -249,10 +226,6 @@ export async function installAndAsk(
   }
 }
 
-/**
- * Update a plugin to `version`: fetch it, ask, set it up, and, where the vault
- * pins the plugin, pin the new release so its members are offered it too.
- */
 export function updatePlugin(flow: InstallFlow, row: PluginRow, version: string) {
   const from = row.install?.kind === 'release' ? row.install : row.pin
   if (from === null || from === undefined)
@@ -268,7 +241,6 @@ export function updatePlugin(flow: InstallFlow, row: PluginRow, version: string)
   )
 }
 
-/** Open the consent dialog for an installed row. */
 export function askToRun(
   flow: InstallFlow,
   row: PluginRow,

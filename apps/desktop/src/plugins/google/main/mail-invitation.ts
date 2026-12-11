@@ -15,14 +15,11 @@ import {
 } from './mail-invitation-zones'
 
 export type MailInvitationIdentity = {
-  /** Gmail parent locator, not part of the iTIP revision. */
   messageId: string
   uid: string
   sequence: number
   dtstamp: string | null
-  /** Event material and guest membership, independent of RSVP/PARTSTAT. */
   materialKey: string | null
-  /** Original occurrence: a date, floating wall clock or ISO instant, never the moved start. */
   recurrenceId: string | null
 }
 
@@ -34,9 +31,7 @@ type MailInvitationDetails = {
   start: string | null
   end: string | null
   allDay: boolean
-  /** Start/end are local ISO wall clocks, without a timezone. */
   floating: boolean
-  /** An occurrence has a recurrenceId; a recurring event without one is the series. */
   recurring: boolean
   organizer: { email: string; name?: string } | null
   location: string | null
@@ -69,9 +64,7 @@ type Cancellation = {
   identity: MailInvitationIdentity
   organizer: MailInvitationDetails['organizer']
   recurrenceRange: 'THISANDFUTURE' | null
-  /** Only STATUS:CANCELLED cancels the event for everyone. */
   eventCancelled: boolean
-  /** Explicit calendar addresses, normalized; required for a removal. */
   attendees: string[]
 }
 
@@ -80,23 +73,18 @@ type RevisionMaterial = {
   status: string | null
   explicitFields: ExplicitFields
   attendees: string[]
-  /** Canonical embedded exception material, including each original slot. */
   exceptionsKey: string
 }
 
 export type CalendarRevisionFields = {
-  /** Organizer-supplied evidence, not a confirmation of the mailbox's answer. */
   attendeeStates: Record<string, AttendeeState>
   attendees: string[]
-  /** Canonical RRULE/RDATE/EXDATE lines, without expanding or resolving a timezone. */
   recurrence: string[]
   recurrenceKind: TimeKind | null
-  /** DTSTART in its original civil basis, including the zone of future recurrences. */
   recurrenceTimeBasis: ReturnType<CalendarTimes['recurrenceTimeBasis']>
   calendarRecurrenceZoneMatches: (zone: string | null) => boolean
 }
 
-/** A live VEVENT can describe a slot without being an independently invited occurrence. */
 type EmbeddedOccurrence = {
   details: MailInvitationDetails
   recurrenceRange: Cancellation['recurrenceRange']
@@ -105,33 +93,22 @@ type EmbeddedOccurrence = {
 }
 
 type ParsedInvitation = {
-  /** EXPORT is a methodless calendar; it and PUBLISH are join-only. */
   method: 'REQUEST' | 'CANCEL' | 'PUBLISH' | 'EXPORT' | null
-  /** Organizer-free calendar export: identity for navigation, never an iTIP revision. */
   navigationOnly?: true
-  /** Scope of the representative event. Use cancellations for cancellation evidence. */
   recurrenceRange: Cancellation['recurrenceRange']
-  /** One entry per validated cancellation scope; the caller must verify the organizer. */
   cancellations: Cancellation[]
-  /** Identified cancellation intent with unusable interval material. Negative evidence only. */
   unusableCancellations: Cancellation[]
-  /** Internal navigation evidence, never a card or a reply target. */
   embeddedOccurrences: EmbeddedOccurrence[]
   details: MailInvitationDetails
-  /** Material from a strictly parsed revision, even when it cannot authorize an RSVP. */
   revisionMaterial: RevisionMaterial | null
-  /** Never crosses the capability seam. Also supplies matching data for join-only mail. */
   request:
     | (CalendarRevisionFields & {
-        /** Blocks only an email REPLY; Calendar may still answer the invitation. */
         replyUnavailableReason: string | null
-        /** Throws for join-only mail or when an email REPLY cannot represent the occurrence. */
         reply: (email: string, answer: InviteAnswer) => string
       })
     | null
 }
 
-/** Only a single SMTP address, not a header address list or a mailto query. */
 function mailbox(value: unknown): string | null {
   if (typeof value !== 'string' || !/^mailto:/i.test(value)) return null
   const email = value.slice(7)
@@ -205,7 +182,6 @@ function attendeeState(property: ICAL.Property): AttendeeState {
       : status === 'DELEGATED'
         ? 'delegated'
         : (Object.keys(PARTSTAT) as InviteAnswer[]).find((answer) => PARTSTAT[answer] === status)
-  // An unknown explicit response is not evidence of needsAction.
   if (!responseStatus) malformed()
   return { responseStatus, rsvp: rsvp === undefined ? null : flag === 'TRUE' }
 }
@@ -278,8 +254,6 @@ function eventInterval(
       (next.isDate && (length.hours || length.minutes || length.seconds))
     )
       malformed()
-    // Calendar days are nominal (a DST change can move the offset). Add
-    // sub-day units to the instant when known, or to the wall clock otherwise.
     next.day += length.weeks * 7 + length.days
     const seconds = length.hours * 3600 + length.minutes * 60 + length.seconds
     if (!next.isDate && start && timeKind(start) === 'floating') {
@@ -291,8 +265,6 @@ function eventInterval(
     }
   }
   if (recurrence && startTime && startTime.isDate !== (recurrence.type === 'date')) malformed()
-  // A timed event without an explicit end may end at its start. A CANCEL
-  // can omit DTSTART too, but supplied interval fields must be coherent.
   const valid = !(endProperty || duration) || (start !== null && end !== null && end > start)
   return { start, end, recurrenceTimeBasis, allDay: startTime?.isDate ?? false, valid }
 }
@@ -318,8 +290,6 @@ function eventMaterial(
     : urlConference || googleEventUrl(htmlLink)
       ? 'provider'
       : 'mail'
-  // RFC 7986 permits multiple access points, including telephone dial-in.
-  // Rank recognized video links first and break ties independently of wire order.
   const conferenceLinks = conferenceProperties
     .flatMap((property) => httpsLink(property.getFirstValue()) ?? [])
     .sort()
@@ -378,8 +348,6 @@ function eventMaterial(
     htmlLink: urlProperty !== null,
     recurrence: rules.length > 0,
   }
-  // PARTSTAT/RSVP only inform continuity for the connected mailbox. They must
-  // not change the event's material, even on an embedded occurrence exception.
   return {
     material: {
       details,
@@ -387,8 +355,6 @@ function eventMaterial(
       attendees,
       description: description ?? null,
       status,
-      // Distinguish invalid wire material from valid absence and from another
-      // malformed rendition. Never hash a normalized substitute for it.
       ...(invalidInterval
         ? {
             invalidInterval: createHash('sha256')
@@ -399,7 +365,6 @@ function eventMaterial(
       recurrenceRange,
       rules,
       ...(referencedZoneKeys.length ? { referencedZoneKeys } : {}),
-      // A single moved instance has no future schedule of its own.
       ...((hasExceptions || rules.length > 0 || recurrenceRange) && recurrenceTimeBasis
         ? { recurrenceTimeBasis }
         : {}),
@@ -451,8 +416,6 @@ function recurrenceLines(entry: ICAL.Component): string[] {
     )
   }
 
-  // A list may be delivered on one line or split across properties. Combine
-  // only identical parameter and value types; keep the sender's TZID and values.
   const dateLists = new Map<
     string,
     { head: [string, Record<string, unknown>, string]; values: Map<string, unknown> }
@@ -502,7 +465,6 @@ function materialKey(
     .digest('hex')
 }
 
-/** Inspect only calendar MIME payloads, not prose or a quoted earlier email. */
 export function parseMailInvitation(
   messageId: string,
   source: string,
@@ -558,8 +520,6 @@ export function parseMailInvitation(
     const parsed = payload?.type === 'text' ? methodOf(payload.getFirstValue()) : undefined
     const known = (name: string | undefined): name is 'REQUEST' | 'CANCEL' | 'PUBLISH' =>
       name === 'REQUEST' || name === 'CANCEL' || name === 'PUBLISH'
-    // Only the absence of both declarations is a methodless export. A bad
-    // declaration cannot be treated as an export, and a REPLY is not a card.
     if (!payload && mimeMethod === undefined) method = 'EXPORT'
     else if (known(parsed) && (mimeMethod === undefined || hint === parsed)) method = parsed
     else if (known(parsed) || known(hint) || (!parsed && !hint))
@@ -623,15 +583,12 @@ export function parseMailInvitation(
     }
     if (method === 'CANCEL') {
       if (!organizer) malformed()
-      // A CANCEL may name several occurrences with no master and no DTSTART.
-      // Prove every scope before reporting any cancellation evidence.
       const scopes = parts.map((part): Cancellation => {
         const sender = part.material.details.organizer
         if (!sender || sender.email !== organizer.email) malformed()
         if (!part.identity.dtstamp || !part.entry.hasProperty('sequence')) malformed()
         const { status, attendees } = part.material
         const eventCancelled = status === 'CANCELLED'
-        // Only an absent STATUS can describe removal of the named attendees.
         if (!eventCancelled && (status || !attendees.length)) malformed()
         part.identity.materialKey = materialKey('CANCEL', part.identity, part.material)
         return {
@@ -660,7 +617,6 @@ export function parseMailInvitation(
       method === 'REQUEST' && parts.some(({ identity }) => identity.dtstamp === null)
     for (const part of siblings) {
       const ownOrganizer = part.material.details.organizer
-      // An explicitly malformed or different organizer cannot inherit the master.
       if (
         part.entry.hasProperty('organizer') &&
         (!ownOrganizer || ownOrganizer.email !== organizer?.email)
@@ -706,8 +662,6 @@ export function parseMailInvitation(
       }
       if (unstampedRequest) continue
       if (organizerFree) {
-        // A slot named by this export cannot verify a cancellation or a
-        // reinstatement. Retain the original slot so Join cannot use it blindly.
         retainOccurrence(part, null)
         continue
       }
@@ -750,12 +704,8 @@ export function parseMailInvitation(
       attendees: material.attendees,
       exceptionsKey: JSON.stringify(exceptions),
     }
-    // Keep an unstamped REQUEST in revision selection, but neither authorize
-    // an RSVP nor derive cancellations from that malformed delivery.
     if (unstampedRequest) return unavailable('Invitation has no usable revision timestamp')
     if (material.status === 'INVALID') {
-      // Keep the organizer and ordering identity, but nothing in this
-      // malformed delivery can anchor a reply or promote an embedded row.
       embeddedOccurrences.length = 0
       return unavailable('Invitation has an invalid event status')
     }
@@ -779,15 +729,11 @@ export function parseMailInvitation(
     }
     if (representative.invalidInterval || invalidCancelledSeries) return unavailable(intervalReason)
     if (material.status === 'CANCELLED') {
-      // Revision selection can use this valid status for coverage once it
-      // authenticates the organizer. It is not a reply parent.
       details.cancelled = true
       return unavailable('This invitation was cancelled', cancellations)
     }
     if (!organizer && !organizerFree)
       return unavailable('Invitation has no usable organizer address')
-    // Retain the parsed identity and material so this REQUEST still takes
-    // part in ordering and cannot revive an earlier writable revision.
     if (
       !start ||
       !end ||
@@ -797,8 +743,6 @@ export function parseMailInvitation(
       return unavailable(intervalReason)
     if (recurrenceRange) return unavailable('This invitation changes multiple occurrences')
     if (organizerFree) {
-      // The source hash distinguishes this delivery for MIME alternatives and
-      // reader identity. Neither it nor the provider row enters RSVP history.
       if (
         details.floating ||
         parts.some(
@@ -858,12 +802,6 @@ export function parseMailInvitation(
   }
 }
 
-/**
- * Every VEVENT of one calendar part, each read on its own with the invitation
- * rules. An invitation describes one event or series; a calendar someone
- * shares can hold several unrelated ones. Throws `CalendarPartError` when the
- * part cannot be read.
- */
 export function readCalendarEvents(source: string, mimeMethod: string | undefined) {
   try {
     const { calendar, intervals, resolveTimes } = openCalendarPart(source)
@@ -931,17 +869,12 @@ function buildReply(
   const attendee = reply.addPropertyWithValue('attendee', `mailto:${email}`)
   attendee.setParameter('partstat', PARTSTAT[answer])
 
-  // The original RECURRENCE-ID names the organizer's slot, not the moved
-  // DTSTART or the normalized instant used for Calendar lookup and Sent evidence.
   for (const property of times.properties) reply.addProperty(new ICAL.Property(property))
   return calendar
     .toString()
     .replace(/END:VCALENDAR$/, () => [...times.definitions, 'END:VCALENDAR', ''].join('\r\n'))
 }
 
-/** A sent iTIP reply can describe only this organizer, invite sequence and occurrence.
- * Its DTSTAMP belongs to the reply, not the original invitation. Null means
- * the body establishes non-relation; an unreadable body cannot do that. */
 export function invitationReplyStatus(
   source: string,
   identity: Pick<MailInvitationIdentity, 'uid' | 'sequence' | 'recurrenceId'>,
@@ -972,7 +905,6 @@ export function invitationReplyStatus(
     const recurrence = entry.getFirstProperty('recurrence-id')
     if (sent.dtstamp === null || recurrence?.getParameter('range') !== undefined)
       return 'unresolved'
-    // Validate any supplied times even when no recurrence ID needs their zones.
     for (const key of ['dtstart', 'dtend']) {
       const property = single(entry, key)
       const time = eventTime(property)

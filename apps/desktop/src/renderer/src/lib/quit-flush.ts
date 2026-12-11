@@ -5,10 +5,6 @@ type QuitChannel = Pick<
   'onFlushRequest' | 'onFlushCancelled' | 'flushDone'
 >
 
-/** Hold editor text stable from the quit flush through process teardown.
- * A cancelled or failed request releases only its own lock, so retries and
- * late completions cannot unlock a newer shutdown.
- */
 export function listenForQuitFlush(channel: QuitChannel): () => void {
   const pending = new Map<string, () => void>()
   function release(id: string): void {

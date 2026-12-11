@@ -1,4 +1,3 @@
-/** Editor: how notes read and behave for you. */
 import type { EditorFont, PropertiesLayout, TableStyle } from '@holi/shared'
 import { Switch } from '@/components/ui/switch'
 import {

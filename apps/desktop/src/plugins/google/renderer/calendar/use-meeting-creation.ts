@@ -1,6 +1,3 @@
-/** A sheet owns its async results. Closing, switching account/vault or opening
- * another sheet invalidates them. Loading and recovery only read; sending is
- * exclusively an explicit button action, with the submitted payload frozen. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { googleCap } from '../google-cap'
 import { toast } from 'sonner'
@@ -14,7 +11,6 @@ export interface MeetingIdentity {
   sub: string
 }
 
-/** `onCreated` hears what Google accepted, whether just sent or recovered. */
 export function useMeetingCreation(
   identity: MeetingIdentity | null,
   onCreated: (input: MeetingInput) => void,
@@ -25,7 +21,6 @@ export function useMeetingCreation(
   const [supported, setSupported] = useState(false)
   const [operation, setOperation] = useState<MeetingOperation | null>(null)
   const [submitted, setSubmitted] = useState<MeetingInput | null>(null)
-  /** Reading the options failed: the form offers Retry, the toast says why. */
   const [failed, setFailed] = useState(false)
   const live = useRef(false)
   const flight = useRef(false)
@@ -85,7 +80,6 @@ export function useMeetingCreation(
     } catch (err) {
       if (!live.current) return
       toast.error(messageOf(err, 'Could not create the meeting. Check status before retrying.'))
-      // A refusal before journalling may be edited; a persisted intent may not.
       try {
         const state = await googleCap.meetingState(remote, { sub })
         if (live.current) {
@@ -93,9 +87,7 @@ export function useMeetingCreation(
           setOperation(state.operation)
           setSubmitted(state.operation?.input ?? null)
         }
-      } catch {
-        /* unknown: retain the frozen payload */
-      }
+      } catch {}
     } finally {
       flight.current = false
       if (live.current) setBusy(false)

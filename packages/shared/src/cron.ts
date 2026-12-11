@@ -1,33 +1,11 @@
-/**
- * Five-field cron expressions, read in the machine's own local time: the
- * clock a scheduled agent's person reads (docs/features/scheduled-agents.md).
- *
- * `minute hour day-of-month month day-of-week`, each a `*`, a number, a range
- * `a-b`, a step `*\/n` or `a-b/n`, or a comma list of those. Months and days
- * of the week also take their three-letter English names, and day-of-week 7
- * is Sunday like 0. The `@hourly`, `@daily`, `@weekly`, `@monthly` and
- * `@yearly` macros stand for their usual expansions.
- *
- * As in every cron, a day matches when **either** day field matches if both
- * are restricted, and when the restricted one matches otherwise.
- *
- * Pure and browser-safe: the times are `Date`s, read through their local
- * getters, so a test that builds its dates with the local constructor holds in
- * any time zone.
- */
-
 export interface Cron {
-  /** As written, trimmed. */
   source: string
   minutes: ReadonlySet<number>
   hours: ReadonlySet<number>
   days: ReadonlySet<number>
   months: ReadonlySet<number>
-  /** 0 is Sunday; a written 7 is folded into 0. */
   weekdays: ReadonlySet<number>
-  /** The day-of-month field was `*`. */
   anyDay: boolean
-  /** The day-of-week field was `*`. */
   anyWeekday: boolean
 }
 
@@ -69,7 +47,6 @@ interface FieldSpec {
   min: number
   max: number
   names?: readonly string[]
-  /** What the first name stands for: months count from 1, days from 0. */
   nameBase?: number
 }
 
@@ -78,7 +55,6 @@ const FIELDS: readonly FieldSpec[] = [
   { label: 'hour', min: 0, max: 23 },
   { label: 'day of month', min: 1, max: 31 },
   { label: 'month', min: 1, max: 12, names: MONTH_NAMES, nameBase: 1 },
-  // 7 is accepted as Sunday and folded into 0 after parsing.
   { label: 'day of week', min: 0, max: 7, names: DAY_NAMES, nameBase: 0 },
 ]
 
@@ -119,7 +95,6 @@ function field(raw: string, spec: FieldSpec): Set<number> {
       if (lo > hi) throw new CronError(`${spec.label}: "${range}" runs backwards`)
     } else {
       lo = value(range!, spec)
-      // `5/15` is "from 5, every 15", as most crons read it.
       hi = stepText === undefined ? lo : spec.max
     }
     for (let n = lo; n <= hi; n += step) out.add(n)
@@ -127,7 +102,6 @@ function field(raw: string, spec: FieldSpec): Set<number> {
   return out
 }
 
-/** Parse an expression, or throw a `CronError` that says which field is wrong. */
 export function parseCron(expression: string): Cron {
   const source = expression.trim()
   const expanded = MACROS[source.toLowerCase()] ?? source
@@ -160,16 +134,8 @@ function dayMatches(cron: Cron, d: Date): boolean {
   return byDate || byWeekday
 }
 
-/** Enough steps to cross several years of month, day and hour skips: the
- *  rarest real expression, 29 February on a given weekday, recurs within 28. */
 const MAX_STEPS = 200_000
 
-/**
- * The first minute strictly after `after` that the expression names, or null
- * when it names none (`0 0 30 2 *`). Steps by month, then day, then hour, then
- * minute, through the local setters, so a daylight-saving jump is the
- * platform's to resolve rather than ours.
- */
 export function nextCronTime(cron: Cron, after: Date): Date | null {
   const t = new Date(after.getTime())
   t.setSeconds(0, 0)
@@ -198,11 +164,6 @@ export function nextCronTime(cron: Cron, after: Date): Date | null {
   return null
 }
 
-/**
- * The shortest gap, in minutes, between two runs within one day, read from
- * the minute and hour fields. A cheap structural bound rather than a search:
- * it is what a "too often" rule needs to know.
- */
 export function shortestGapMinutes(cron: Cron): number {
   const times: number[] = []
   for (const h of [...cron.hours].sort((a, b) => a - b)) {
@@ -229,7 +190,6 @@ function sorted(set: ReadonlySet<number>): number[] {
   return [...set].sort((a, b) => a - b)
 }
 
-/** The step a set walks from its first member, when it is exactly one. */
 function stepOf(set: ReadonlySet<number>, min: number, max: number): number | null {
   const all = sorted(set)
   if (all.length < 2 || all[0] !== min) return null
@@ -247,11 +207,6 @@ function daysPhrase(cron: Cron): string | null {
   return days.map((d) => WEEKDAY_WORDS[d]).join(', ')
 }
 
-/**
- * The expression in words, for the common shapes: every n minutes, hourly at
- * a minute, a time on some days. Anything else reads as itself, which is still
- * true and is what the file says.
- */
 export function describeCron(cron: Cron): string {
   const days = daysPhrase(cron)
   const minuteStep = stepOf(cron.minutes, 0, 59)

@@ -38,8 +38,6 @@ import { isMac } from '@/lib/platform'
 import { BlendIcon, SquareDashedIcon, SquareIcon, MoreHorizontalIcon } from 'lucide-react'
 import { openExternal } from '@/lib/open-external'
 
-// ── Transparency Toggle ──
-
 const GLASSES: { value: WindowGlass; label: string; icon: ReactNode }[] = [
   {
     value: 'clear',
@@ -77,14 +75,6 @@ function GlassSegmentedToggle() {
   )
 }
 
-// ── Account Menu ──
-
-/**
- * What the menu has to offer about updates (docs/features/updates.md): Holi
- * ready to restart into, a download to try again, a release's skills for the
- * open vault, or what the update on open did. Only the first is `ready`, the
- * one the avatar's dot stands for; the rest wait in the menu unmarked.
- */
 function useUpdateOffers() {
   const status = useAtomValue(updateStatusAtom)
   const skills = useAtomValue(skillsOfferAtom)
@@ -106,7 +96,6 @@ function useUpdateOffers() {
   }
 }
 
-/** The menu's first row while an update is ready: its one call to act. */
 function RestartToUpdate() {
   const offers = useUpdateOffers()
   const install = useSetAtom(installUpdateAtom)
@@ -126,7 +115,6 @@ function RestartToUpdate() {
   )
 }
 
-/** The rest of what updating has to offer: a failed download, the skills. */
 function UpdateItems() {
   const offers = useUpdateOffers()
   const retry = useSetAtom(retryUpdateDownloadAtom)
@@ -168,9 +156,6 @@ function UpdateItems() {
   )
 }
 
-/** A dot on the avatar while an update is ready to restart into, and only
- *  then: a mark that also meant skills or a failed download would not say
- *  which, and the ready update is the one thing here that waits on a click. */
 function UpdateDot() {
   const { ready } = useUpdateOffers()
   if (!ready) return null
@@ -201,7 +186,7 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
       <DropdownMenuGroup>
         <DropdownMenuLabel>Account</DropdownMenuLabel>
         <DropdownMenuItem onSelect={() => openSection('account')}>Profile</DropdownMenuItem>
-        {/* Preferences are how Holi looks to you: Settings' Appearance. */}
+        {}
         <DropdownMenuItem onSelect={() => openSection('appearance')}>Preferences</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openSettings()}>
           Settings
@@ -216,7 +201,7 @@ function AccountMenuContent({ isMobile }: { isMobile: boolean }) {
       <DropdownMenuSeparator />
 
       <DropdownMenuGroup>
-        {/* The swatches set a value in place, so the menu outlives the click. */}
+        {}
         <DropdownMenuItem
           onSelect={(event) => event.preventDefault()}
           className="cursor-default focus:bg-transparent!"
@@ -268,10 +253,8 @@ export function AccountMenu({ collapsed = false }: { collapsed?: boolean }) {
   const viewer = useAtomValue(sessionAtom)
   const name = viewer?.name ?? viewer?.login ?? ''
   const initials = name.slice(0, 2).toUpperCase()
-  // The dot says it to the eye; the label says it to a screen reader.
   const offering = useUpdateOffers().ready ? ', an update ready' : ''
 
-  // Rail mode: the avatar is the whole control, and the menu is unchanged.
   if (collapsed) {
     return (
       <DropdownMenu>
@@ -296,7 +279,7 @@ export function AccountMenu({ collapsed = false }: { collapsed?: boolean }) {
 
   return (
     <SidebarMenu>
-      {/* Sidebar */}
+      {}
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

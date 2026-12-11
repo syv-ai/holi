@@ -3,8 +3,6 @@ import { headYaml, withHeadYaml } from '../src/frontmatter'
 import { isRowEditable, scalarFromText } from '../src/frontmatter-schema'
 import { editYamlMapping, readYamlMapping } from '../src/yaml-document'
 
-/** What the frontmatter block does with a document's head: read the YAML,
- *  edit one key, put the YAML back between the fences. */
 const edit = (head: string, changes: Record<string, unknown>): string =>
   withHeadYaml(head, editYamlMapping(headYaml(head) ?? '', changes))
 

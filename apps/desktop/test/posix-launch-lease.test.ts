@@ -184,7 +184,6 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
       )
       const [evidence] = await paths(directory)
       expect(await readFile(join(directory, evidence!, 'failure'), 'utf8')).toContain('Timed out')
-      // The test knows it never called its native launcher.
     }))
 
   it.each([false, true])(
@@ -226,7 +225,6 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
       const binding = native.module
       const localHelper = join(directory, 'spawn-helper')
       if (process.platform === 'darwin') {
-        // The npm prebuild may lack its execute bit. Do not alter node_modules.
         await copyFile(join(dirname(utilsPath), native.dir, 'spawn-helper'), localHelper)
         await chmod(localHelper, 0o700)
       }
@@ -260,7 +258,6 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
           }),
         ).toThrow('PTY listener setup failed')
         expect(capture).toHaveBeenCalledOnce()
-        // The retained lease must work without the PID/PTY object returned to its owner.
         await prepared.cancel('possibly-launched')
         await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' })
         expect(await paths(directory)).toEqual([])
@@ -376,8 +373,6 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
         }
         let cold: ReturnType<typeof inspectPosixOwnership> | undefined
         let beforeRemove: ReturnType<typeof inspectPosixOwnership> | undefined
-        // Capture kernel-only proof before publishing the final record, then make
-        // sure its publication precedes deletion of the private channel directory.
         fault.beforeCreate = (path) => {
           if (path !== join(ownershipRecordPath, 'settled.tmp')) return
           cold = inspectPosixOwnership(ownershipRecordPath)
@@ -397,7 +392,7 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
             expect(pid).toBeGreaterThan(1)
             descendant = pid
           })
-          const drained = prepared.cancel('possibly-launched') // Same EOF as controller loss.
+          const drained = prepared.cancel('possibly-launched')
           void drained.catch(() => {})
           await vi.waitFor(async () => expect(await readFile(term, 'utf8')).toBe('resisting'))
           expect(pidExists(descendant!)).toBe(true)
@@ -473,8 +468,6 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
       fault.beforeWrite = (command, fd) => {
         commands.push(command)
         if (gate !== 'G' || command !== 'G' || controller) return
-        // An independent controller holds a copy of the control writer. After
-        // local drain closes ours, OS closure on its exit must wake the anchor.
         controller = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
           stdio: ['pipe', 'ignore', 'ignore', fd],
         })
@@ -493,8 +486,6 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
           if (path === join(directory, lease!))
             helpersAbsent(root.pid, helpers.reaper(), helpers.anchor())
         }
-        // The held write can retry while paths() is in flight. Count only
-        // attempts after the synchronous drain has actually closed the gate.
         const attempts = commands.length
         const cleanup = prepared.drain()
         fault.holdWrite = undefined
@@ -600,7 +591,6 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
           expect(helpers.anchor()).toBeGreaterThan(1)
           expect(kernelProbe('in-group', helpers.reaper(), helpers.reaper())).toBe(true)
           expect(kernelProbe('in-group', helpers.anchor(), root.pid)).toBe(true)
-          // Even if the provider already exited, the anchor keeps the report open.
           const [lease] = await paths(directory)
           fault.beforeRemove = (path) => {
             if (path !== join(directory, lease!)) return

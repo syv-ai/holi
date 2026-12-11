@@ -30,7 +30,6 @@ import { delimiter } from 'node:path'
 const ROOT = '/Users/ada/Holi/syv/vault'
 const target = { root: ROOT, configDir: '/cfg/vault', binDir: '/holi/bin' }
 
-/** A row as `claude agents --json` prints it (2.1.284). */
 const LIVE = {
   pid: 4242,
   id: '20c9f6e8',
@@ -445,7 +444,6 @@ describe('summarise', () => {
   })
 
   it('calls a session waiting for its first prompt idle, not needs-you', () => {
-    // `claude --bg` with no prompt lists as `state: blocked`, `status: idle`.
     expect(summarise(row({ status: 'idle', state: 'blocked' }), none).state).toBe('idle')
   })
 
@@ -531,7 +529,6 @@ describe('claude-cli', () => {
     })
     expect(await cli.list(target)).toBe('[]')
     expect(await cli.list(target)).toBe('[]')
-    // Refused once, never asked again.
     expect(calls).toEqual([
       ['agents', '--json', '--all'],
       ['agents', '--json'],
@@ -570,8 +567,6 @@ describe('claude-cli', () => {
       allow: ['Bash(holi google search:*)', 'Edit'],
       appendSystemPrompt: 'You are the Holi Proposal.',
     })
-    // `--allowedTools` is variadic: each rule its own `=` argument, and the
-    // name after them, so the prompt is never read as one more rule.
     await cli.startBg(target, { prompt: 'Check mail.', allow: ['Edit'] })
     expect(calls).toEqual([
       [
@@ -683,13 +678,6 @@ describe('claude-cli', () => {
 describe('watchConfigDir', () => {
   const dirs: string[] = []
 
-  /**
-   * Wait until the watch is live, by changing `probe` until a change is seen.
-   * `fs.watch` returns before macOS's FSEvents stream is running, and Node
-   * offers no ready signal, so a change made at once can go unseen: under load
-   * it often did. Checked before each write, so no probe is written after
-   * the one that was seen.
-   */
   async function untilLive(probe: string, onChange: ReturnType<typeof vi.fn>): Promise<void> {
     await vi.waitFor(
       async () => {
@@ -777,7 +765,6 @@ describe('legacy POSIX Claude launch receipts', () => {
         const pid = await command.childPid()
         expect(pid).toBeGreaterThan(1)
         expect(() => process.kill(pid, 0)).not.toThrow()
-        // Even an empty supported listing is not proof that the child is gone.
         expect(await command.cli.list(command.target)).toBe('[]')
         expect(() => process.kill(pid, 0)).not.toThrow()
         const beat = await command.heartbeat()

@@ -123,7 +123,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await stop?.()
   stop = undefined
-  // Remove accounts through the production owner to close every SQLite handle.
   for (const remote of [A, B])
     for (const account of manager.list(remote)) await manager.removeAccount(remote, account.sub)
   vi.unstubAllGlobals()

@@ -18,17 +18,9 @@ import {
 const decoder = new TextDecoder()
 const encoder = new TextEncoder()
 
-/**
- * The open vault's scoreboard (`scoreboard.ts`): every player's file, read
- * again when the snapshot says one changed (a colleague's record arriving
- * on a pull), and `record` for a finished run of this machine's player.
- * Without a vault or a signed-in player there is no board and nothing is
- * kept.
- */
 export function useScoreboard(): {
   players: PlayerScores[]
   me: string | null
-  /** A finished run. Resolves to the new best, or null when it was not one. */
   record: (mode: ArcadeMode, score: number) => Promise<number | null>
 } {
   const remote = useAtomValue(activeRemoteAtom)
@@ -36,7 +28,6 @@ export function useScoreboard(): {
   const files = useAtomValue(snapshotAtom).files
   const [players, setPlayers] = useState<PlayerScores[]>([])
 
-  // The board's files and when each last changed: the key to read again by.
   const scoreFiles = useMemo(() => files.filter((file) => isScoresPath(file.path)), [files])
   const key = scoreFiles.map((f) => `${f.path}@${f.updatedAt}`).join('|')
 
@@ -50,7 +41,6 @@ export function useScoreboard(): {
       scoreFiles.map((file) =>
         trpc.files.read
           .query({ remote, path: file.path })
-          // The IPC carries the bytes; tRPC types them as a plain shape.
           .then((bytes) => parsePlayerScores(decoder.decode(bytes as unknown as Uint8Array)))
           .catch(() => null),
       ),
@@ -60,7 +50,6 @@ export function useScoreboard(): {
     return () => {
       live = false
     }
-    // `key` stands for the files' paths and times.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remote, key])
 
@@ -79,7 +68,6 @@ export function useScoreboard(): {
         path: scoresPath(viewer.login),
         bytes: encoder.encode(serializePlayerScores(next)),
       })
-      // Shown at once; the snapshot's read confirms it.
       setPlayers((all) => [
         ...all.filter((p) => p.login.toLowerCase() !== next.login.toLowerCase()),
         next,

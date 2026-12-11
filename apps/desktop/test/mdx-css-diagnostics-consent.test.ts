@@ -289,7 +289,6 @@ it('revoking consent cancels a streaming font discovered through the expanded CS
   }
   await compile(1)
   await approve('https://one.example')
-  // Attach the rejection handler before revocation can cancel the in-flight compile.
   const compiling = expect(compile(2)).rejects.toThrow()
   await within(receiving.promise, 3_000, 'receive nested font bytes')
   const { approved } = await mdx.externalResources(owner)

@@ -1,8 +1,3 @@
-/**
- * Core never imports a plugin. ESLint holds the renderer to that; main,
- * preload and shared are not linted, so this scans them. The composition root
- * (`src/main/index.ts`) is the one file that installs the plugin list.
- */
 import { readdir, readFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'

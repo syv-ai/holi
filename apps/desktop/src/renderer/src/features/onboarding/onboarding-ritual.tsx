@@ -1,9 +1,3 @@
-/**
- * The onboarding ritual: the frame and the flow, with each act its own
- * component. The acts are `ACTS` in the reducer; this file shows the one that
- * is current, crossfades between them, and owns the keys and the footer, which
- * both run the current act's primary action.
- */
 import { useEffect, useReducer, useState } from 'react'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { claudeFirstRunAtom } from '@/state/claude-first-run'
@@ -39,19 +33,8 @@ import './onboarding-ritual.css'
 type ActState = 'idle' | 'active' | 'exiting'
 
 interface Props {
-  /** `first-run` plays every act from the greeting; `add-vault` skips the
-   *  greeting and starts at naming. */
   mode: Mode
-  /** Only provided in `add-vault` mode. The × button + Esc-at-the-floor call
-   *  this to dismiss the overlay. Absent in `first-run`: nowhere to dismiss to. */
   onDismiss?: () => void
-  /**
-   * Walk the whole ritual against nothing (Developer → Test onboarding).
-   *
-   * **Creates nothing and writes nothing**: the ritual runs on the dry set of
-   * actions (`actions.ts`), whose create fakes its own success so the build
-   * and the threshold after it can be seen.
-   */
   dryRun?: boolean
 }
 
@@ -63,20 +46,13 @@ export function OnboardingRitual({ mode, onDismiss, dryRun = false }: Props) {
     initialState(mode, session?.login ?? ''),
   )
 
-  // Purely visual crossfade bookkeeping: which act is fading out. Kept out of
-  // the reducer, which owns the logical flow.
   const [exitingAct, setExitingAct] = useState<Act | null>(null)
-  // The one-time awakening of "create vault", the first time a valid name
-  // appears.
   const [wokenOnce, setWokenOnce] = useState(false)
   const [waking, setWaking] = useState(false)
-  /** The `owner/repo` of the vault just created. */
   const [createdRemote, setCreatedRemote] = useState<string | null>(null)
-  /** How far the build on the threshold has got: the repo, then the answers. */
   const [built, setBuilt] = useState(0)
 
   const slug = vaultSlug(s.name)
-  /** Only a name the user typed wakes "Create vault"; the default is there from the start. */
   const typed = slugify(s.name)
   const naming = s.act === 'naming' && s.view === 'form'
   const plugins =
@@ -102,8 +78,6 @@ export function OnboardingRitual({ mode, onDismiss, dryRun = false }: Props) {
   }
 
   const back = () => {
-    // The threshold is terminal: the vault exists (or is being made), so only
-    // "Open vault" forward.
     if (s.act === 'threshold') return
     if (s.view === 'join') {
       dispatch({ type: 'toForm' })
@@ -117,18 +91,9 @@ export function OnboardingRitual({ mode, onDismiss, dryRun = false }: Props) {
     onDismiss?.()
   }
 
-  /** Errors stay where they happened, with the message shown. */
   const failInPlace = (err: unknown) =>
     dispatch({ type: 'failInPlace', error: err instanceof Error ? err.message : String(err) })
 
-  /**
-   * The one place the world changes: the repo, then the answers in it, while
-   * the threshold shows each step land. Each step holds the screen for at
-   * least `BUILD_BEAT`, so a fast network still reads as something being
-   * made rather than a flash of a checklist. A repo that could not be made
-   * goes back to naming with the reason; answers that could not be written
-   * are not fatal (the seed already holds every default), as before.
-   */
   const create = async () => {
     if (s.submitting) return
     runExit(s.act)
@@ -153,13 +118,10 @@ export function OnboardingRitual({ mode, onDismiss, dryRun = false }: Props) {
 
   const join = (remote: string) => {
     dispatch({ type: 'submitStart' })
-    // Success unmounts the ritual through the App gate.
     actions.join(remote).catch(failInPlace)
   }
 
   const requestFirstRun = useSetAtom(claudeFirstRunAtom)
-  // A new vault has never run Claude Code: the shell opens it once, so its
-  // login comes now rather than as a refused agent later.
   const open = () => {
     if (createdRemote !== null) requestFirstRun(createdRemote)
     void actions.open(createdRemote)
@@ -171,14 +133,9 @@ export function OnboardingRitual({ mode, onDismiss, dryRun = false }: Props) {
     settings: { label: 'Create vault', run: () => void create(), disabled: s.submitting },
   }
 
-  // Space begins from the greeting; Enter runs the act's primary action (or
-  // opens the vault from the threshold); Esc walks back and finally dismisses.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const inField = e.target instanceof HTMLInputElement
-      // A key aimed at a control or an open menu is that control's: Enter on
-      // the owner switcher opens it (and must not create the vault), Escape in
-      // its menu closes the menu (and must not walk back an act).
       const target = e.target instanceof Element ? e.target : null
       if (target?.closest('[role="menu"], [role="listbox"]')) return
       if (e.key !== 'Escape' && target?.closest('button, [role="switch"], [role="radio"]')) return
@@ -212,9 +169,6 @@ export function OnboardingRitual({ mode, onDismiss, dryRun = false }: Props) {
   const atFloor = s.act === startingAct(mode)
 
   const section = (act: Act, className: string, children: React.ReactNode) => (
-    // Every act stays mounted for the crossfade, so the ones not on screen are
-    // `inert`: invisible is not enough, or Tab reaches their buttons and the
-    // greeting's Begin, pressed from naming, would skip creating the vault.
     <section
       className={`obrit-act ${className}`}
       data-act={act}
@@ -242,8 +196,7 @@ export function OnboardingRitual({ mode, onDismiss, dryRun = false }: Props) {
           </div>
         </header>
 
-        {/* Joining clones a vault that already has its plugins and choices, so
-            there are no steps to count while the join list is up. */}
+        {}
         <RitualSteps acts={acts} current={s.act} hidden={s.view === 'join'} />
 
         <div className="obrit-stage">

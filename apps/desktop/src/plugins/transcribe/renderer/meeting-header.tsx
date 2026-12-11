@@ -1,16 +1,3 @@
-/**
- * The meetings surface's top row, one line: back to the list while a meeting
- * is shown, the profile the next meeting starts with (this machine's first
- * unless another is picked; none is needed) and a menu for the profiles and
- * the speech service, the title (the recording meeting's own while it
- * records), which audio it records, how a recording meeting is doing
- * (`meeting-status.tsx`) with the reminder that it records, and on the right
- * the level, the timer and Record or Stop. While a meeting records, the
- * audio toggles show what is actually recorded. Record with transcription
- * not set up opens the speech service instead. Under the row, only while
- * something is wrong: the notice when transcription is not set up, a source
- * asked for that is not recorded, and a recording that failed.
- */
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import {
   ArrowLeft,
@@ -94,11 +81,6 @@ function LevelMeter(): React.JSX.Element {
   )
 }
 
-/**
- * `path` is a meeting folder opened from the vault's tree: Record starts the
- * meeting there, under the folder's name, and there is no list to go back
- * to. `meetingId` is that folder's meeting once it records.
- */
 export function MeetingHeader({
   path,
   meetingId,
@@ -118,7 +100,6 @@ export function MeetingHeader({
   const [shown, setShown] = useAtom(shownMeetingIdAtom)
   const states = useAtomValue(meetingStatesAtom)
   const recording = rec.meetingId === null ? undefined : states[rec.meetingId]
-  // The meeting the person is looking at, else the one recording.
   const looked = meetingId ?? (path === undefined ? shown : null)
   const watched = (looked === null ? undefined : states[looked]) ?? recording
   const live = watched?.phase === 'recording' ? watched : undefined
@@ -141,7 +122,6 @@ export function MeetingHeader({
   const microphone = sources.includes('microphone')
   const system = sources.includes('system')
   const canRecord = sources.length > 0
-  // While it records, what is: a source the system refused is not shown on.
   const shownSources: Source[] =
     busy && rec.sources !== null
       ? SOURCES.map((s) => s.value).filter((v) => rec.sources![v])

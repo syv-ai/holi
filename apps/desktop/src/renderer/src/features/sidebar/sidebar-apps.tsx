@@ -15,7 +15,6 @@ import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
 import { railLabel, railTooltip } from './rail-tooltip'
 
-/** Every running plugin's apps (Mail, Calendar), in their order. */
 export function useSidebarApps(): readonly SidebarApp[] {
   return useAtomValue(sidebarAppsAtom)
 }
@@ -29,7 +28,6 @@ function unreadStatus(unread: number | null): string | undefined {
   return `${unread} unread ${unread === 1 ? 'thread' : 'threads'}`
 }
 
-/** One app's row: hidden while its `visible` says no (no account, say). */
 function SidebarAppItem({
   app,
   active,
@@ -48,7 +46,6 @@ function SidebarAppItem({
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        // A sidebar app's key is `app.<id>` in the shortcut table.
         tooltip={railTooltip(app.label, status, `app.${app.id}`)}
         isActive={active}
         aria-current={active ? 'page' : undefined}
@@ -71,8 +68,6 @@ function SidebarAppItem({
 
 const APP_ORDER = ['mail', 'calendar', 'board', 'apps', 'meetings'] as const
 
-/** The app destinations and tab views, in one stable order in either sidebar
- *  mode, after `lead` (the front page). */
 export function SidebarApps({
   lead,
   activeId,

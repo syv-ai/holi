@@ -18,7 +18,6 @@ type DriveMetadata = {
 
 export type DriveAttachmentCandidate = {
   id: string
-  /** Can identify a previously attached file even when it cannot be shared. */
   webViewLink?: string
   attachment?: Omit<EventAttachment, 'fileId'>
 }

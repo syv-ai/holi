@@ -11,8 +11,6 @@ describe('resolveIconMap', () => {
   })
 
   it('lets the local file override per key, leaving the rest of the shared map', () => {
-    // The theme's rule, for the same reason: a one-line personal file
-    // should recolour one entry and inherit everything else.
     const { icons } = resolveIconMap(
       json({ 'AGENTS.md': '🤖', 'MEMORY.md': '🧠' }),
       json({ 'AGENTS.md': '👽' }),
@@ -21,8 +19,6 @@ describe('resolveIconMap', () => {
   })
 
   it('normalizes a key the way every other vault path is normalized', () => {
-    // A folder is natural to write with a trailing slash, and `./` is what a
-    // shell completion leaves behind. Both name the same folder.
     const { icons } = resolveIconMap(json({ 'Clients/': '👥', './docs': '📘' }), null)
     expect(icons).toEqual({ Clients: '👥', docs: '📘' })
   })
@@ -55,8 +51,6 @@ describe('resolveIconMap', () => {
     expect(icons).toEqual({ e: '🎯' })
   })
 
-  // A vault with no icons, a half-written file, or something that is not a map
-  // at all must all resolve to "no icons" — never to a thrown scan.
   it('degrades to an empty map rather than throwing', () => {
     expect(resolveIconMap(null, null).icons).toEqual({})
     expect(resolveIconMap('{ not json', null).icons).toEqual({})
@@ -81,35 +75,23 @@ describe('what counts as an emoji', () => {
   })
 
   it('accepts the composed forms a picker or keyboard produces', () => {
-    // One grapheme each, several codepoints: skin tone, ZWJ, flag, keycap.
     expect(v('👍🏽')).toBe('👍🏽')
     expect(v('👩‍💻')).toBe('👩‍💻')
     expect(v('🇩🇰')).toBe('🇩🇰')
     expect(v('#️⃣')).toBe('#️⃣')
   })
 
-  /**
-   * The macOS picker appends U+FE0F to emoji that already default to emoji
-   * presentation, and `RGI_Emoji` does not contain those sequences — it lists
-   * `\u2b50`, never `\u2b50\ufe0f`. Picking a star from the palette produced a
-   * value that was silently refused, and the row kept its plain glyph.
-   */
   it('accepts the redundant variation selector a picker adds', () => {
     expect(v('\u2b50\ufe0f')).toBe('\u2b50\ufe0f')
     expect(v('\u2705\ufe0f')).toBe('\u2705\ufe0f')
   })
 
   it('still accepts the forms where the selector is required, not redundant', () => {
-    // Text-presentation by default: RGI has the VS16 form only, and stripping
-    // it would leave a dingbat that is not an emoji at all.
     expect(v('\u2764\ufe0f')).toBe('\u2764\ufe0f')
     expect(v('\u25b6\ufe0f')).toBe('\u25b6\ufe0f')
   })
 
   it('accepts a pictograph written without its selector', () => {
-    // RGI is strictly right that a bare text-presentation character is not an
-    // emoji — but it looks like one to whoever typed it, and copying a symbol
-    // out of a web page is enough to land here.
     expect(v('\u2764')).toBe('\u2764')
     expect(v('\u2699')).toBe('\u2699')
     expect(v('\u{1f5d3}')).toBe('\u{1f5d3}')
@@ -164,8 +146,6 @@ describe('withIcon', () => {
   })
 
   it('does not leave two spellings of one path behind', () => {
-    // `Clients/` and `Clients` are the same folder; editing one must not add
-    // a second line that claims it too.
     expect(read(withIcon(json({ 'Clients/': '👥' }), 'Clients', '📅'))).toEqual({
       Clients: '📅',
     })
@@ -177,8 +157,6 @@ describe('withIcon', () => {
   })
 
   it('ends with a newline, like every other file the vault commits', () => {
-    // The closing brace went with the move to YAML; the newline is the part
-    // that mattered, and git still cares about it.
     expect(withIcon(null, 'a.md', '🎯').endsWith('\n')).toBe(true)
   })
 
@@ -188,7 +166,6 @@ describe('withIcon', () => {
   })
 
   it('leaves a hand-written key it cannot normalize alone rather than deleting it', () => {
-    // Editing one entry must not quietly prune lines a person wrote.
     const out = read(withIcon(json({ '../odd': '🎯', a: '🧠' }), 'a', '👥'))
     expect(out['../odd']).toBe('🎯')
   })

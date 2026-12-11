@@ -36,29 +36,20 @@ interface OwnedHintSurface {
 
 const ownedSurfaces = new Set<OwnedHintSurface>()
 
-/** Register one explicitly owned open shadow root; its returned disposer is idempotent. */
 export function registerHostHintSurface(root: ShadowRoot, owner: HTMLElement): () => void {
   const surface = { root, owner }
   ownedSurfaces.add(surface)
   return () => ownedSurfaces.delete(surface)
 }
 
-/** A request-scoped target source. It exists only for the active hint session. */
 export interface HostHintAdapter {
-  /** An exclusive adapter owns the entire request; no host chrome is included. */
   exclusive?: boolean
   discover(): readonly HostHintAdapterTarget[]
-  /** Optional request-scoped asynchronous discovery; late work is discarded by the caller. */
   prepare?(): Promise<void>
-  /** Abort any unresolved request-scoped preparation. */
   cancelPrepare?(): void
-  /** Validate the request lifetime as well as target geometry; called even with no links. */
   unchanged(targets: readonly HostHintTarget[]): boolean
-  /** Capture the current terminal revision for this hint request. */
   capture?(): void
-  /** Cancel the owning hint session immediately when its surface changes. */
   subscribe?(invalidate: () => void, routeKey?: (event: KeyboardEvent) => boolean): () => void
-  /** Signal a synchronous ownership transition before a source is removed. */
   invalidate?(): void
   activate(target: HostHintTarget): boolean | Promise<boolean>
 }
@@ -114,7 +105,6 @@ export function captureAsyncHostHintAdapters(root: HTMLElement): AsyncHostHintAd
     .map(([, adapter]) => adapter)
 }
 
-/** Register an explicitly owned target source for the pane containing `owner`. */
 export function registerHostHintAdapter(owner: HTMLElement, adapter: HostHintAdapter): () => void {
   registeredAdapters.set(owner, adapter)
   return () => {
@@ -151,12 +141,10 @@ export function captureHostHintAdapters(root: HTMLElement): HostHintAdapter[] {
   return adapters
 }
 
-/** The editor requests hints without depending on the shell that presents them. */
 export function requestHostHints(source: HTMLElement): void {
   window.dispatchEvent(new CustomEvent(HOST_HINT_REQUEST, { detail: { source } }))
 }
 
-/** Explicitly request hints for a shell surface, independent of document focus. */
 export function requestAdaptedHostHints(source: HTMLElement, adapter: HostHintAdapter): void {
   adapter.capture?.()
   window.dispatchEvent(
@@ -170,17 +158,14 @@ export interface HostHintTarget {
   x: number
   y: number
   key: string
-  /** Captured scope: activation cannot follow the person into another surface. */
   root: HTMLElement
   overlay: HTMLElement | null
   adapter?: HostHintAdapter
-  /** Request lifetime applies to native controls as well as adapted links. */
   scopeAdapter?: HostHintAdapter
   token?: unknown
   surface: ShadowRoot | null
 }
 
-/** Shell chrome and the focused pane, or only the foremost interactive overlay. */
 export function discoverHostHintTargets(
   root: HTMLElement,
   adapter?: HostHintAdapter,
@@ -248,7 +233,6 @@ export function discoverHostHintTargets(
 }
 
 const alphabet = 'asdfghjklqwertyuiopzxcvbnm'
-/** Prefix-free label allocation limit across the complete hint session. */
 const MAX_HOST_HINT_TARGETS = 200
 
 export function allocateHostHintLabels<T>(targets: readonly T[]): { target: T; key: string }[] {
@@ -256,7 +240,7 @@ export function allocateHostHintLabels<T>(targets: readonly T[]): { target: T; k
   return ordered.map((target, index) => ({ target, key: hintLabel(index, ordered.length) }))
 }
 
-/** Prefix-free label encoding, retained for its public contract tests. @public */
+/** @public */
 export function hintLabel(index: number, targetCount = index + 1): string {
   let width = 1
   while (alphabet.length ** width < targetCount) width++
@@ -267,15 +251,12 @@ export function hintLabel(index: number, targetCount = index + 1): string {
   return label
 }
 
-/** Invalidation and activation share discovery, so neither trusts stale geometry. */
 export function hostHintsUnchanged(
   targets: readonly HostHintTarget[],
   requestAdapter?: HostHintAdapter,
   root = targets[0]?.root,
 ): boolean {
   if (!root?.isConnected) return false
-  // Only validate adapters that contributed to this request, plus an explicit
-  // request adapter whose lifetime must remain valid even with no targets.
   const previousAdapters = new Set(
     targets.flatMap((target) => (target.adapter ? [target.adapter] : [])),
   )
@@ -322,7 +303,6 @@ function sameTarget(target: HostHintTarget, previous: HostHintTarget): boolean {
   )
 }
 
-/** Send a mouse press through the control's own handlers and native default action. */
 export function activateHostHint(target: HostHintTarget): boolean | Promise<boolean> {
   if (target.scopeAdapter && !target.scopeAdapter.unchanged([])) return false
   if (target.adapter) {
@@ -355,8 +335,6 @@ export function activateHostHint(target: HostHintTarget): boolean | Promise<bool
   }
   const pointer = { ...init, pointerId: 1, pointerType: 'mouse', isPrimary: true }
   let down = false
-  // A real press and release are separate browser events. Flush the press so
-  // newly opened Radix layers can install their release/focus handlers first.
   flushSync(() => {
     down = pressed.dispatchEvent(new PointerEvent('pointerdown', pointer))
   })
@@ -366,9 +344,6 @@ export function activateHostHint(target: HostHintTarget): boolean | Promise<bool
   }
   pressed.dispatchEvent(new PointerEvent('pointerup', { ...pointer, buttons: 0 }))
   pressed.dispatchEvent(new MouseEvent('mouseup', { ...init, buttons: 0 }))
-  // A dispatched click still runs native defaults (checkboxes, anchors, form
-  // buttons), while retaining the painted hit point. Radix select items select
-  // on pointerup and ignore their mouse click itself.
   if (pressed.isConnected) pressed.dispatchEvent(new MouseEvent('click', { ...init, buttons: 0 }))
   return true
 }
@@ -428,8 +403,6 @@ function composedContains(parent: Element, child: Element): boolean {
 
 function deepHitTest(x: number, y: number, surface: ShadowRoot | null): Element | null {
   const documentHit = document.elementFromPoint(x, y)
-  // The document hit test sees host overlays and other light-DOM occluders,
-  // while a shadow-root hit test alone would incorrectly see through them.
   if (surface) {
     const owned = [...ownedSurfaces].find((item) => item.root === surface)
     if (!owned?.owner.isConnected || !documentHit || !composedContains(owned.owner, documentHit))
@@ -440,8 +413,6 @@ function deepHitTest(x: number, y: number, surface: ShadowRoot | null): Element 
       ).elementFromPoint?.(x, y) ?? null
     )
   }
-  // Descend only through an explicitly registered PDF root, never arbitrary
-  // open roots. The document hit test above remains authoritative for occlusion.
   for (const owned of ownedSurfaces) {
     if (owned.owner !== documentHit && !composedContains(owned.owner, documentHit ?? owned.owner))
       continue
@@ -453,7 +424,6 @@ function deepHitTest(x: number, y: number, surface: ShadowRoot | null): Element 
   return documentHit
 }
 
-/** Clip before hit-testing: a visible edge still counts when a centre is covered. */
 function hitPoint(
   element: Element,
   pressable = true,
@@ -495,7 +465,6 @@ function hitPoint(
   ]
   for (const [x, y] of points) {
     const hit = deepHitTest(x!, y!, surface)
-    // An interactive child owns its own target, not its parent's activation.
     if (hit && composedContains(element, hit) && (!pressable || hit.closest(PRESSABLE) === element))
       return { x: x!, y: y! }
   }
@@ -533,7 +502,6 @@ function topOverlay(): HTMLElement | null {
       element.getAttribute('data-state') !== 'closed',
   )
   const focused = document.activeElement?.closest<HTMLElement>(OVERLAY)
-  // Focus is authoritative for nested Radix menus, whose z-indices are equal.
   if (focused && overlays.includes(focused)) return focused
   return overlays.sort((a, b) => stackingOrder(a) - stackingOrder(b)).at(-1) ?? null
 }

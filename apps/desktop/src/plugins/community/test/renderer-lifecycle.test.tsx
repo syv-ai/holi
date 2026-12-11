@@ -1,11 +1,9 @@
-/** Renderer lifetimes for community plugin rows and their leased frames. */
 import { act, cleanup, render, screen, waitFor } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
 import { afterEach, expect, test, vi } from 'vitest'
 import { activeRemoteAtom, vimCodeEditingAtom } from '@/plugin-api'
 import { fireEvent } from '@testing-library/react'
-// This renderer integration test intentionally composes the real core coordinator.
 // eslint-disable-next-line no-restricted-imports
 import { HostHintLayer } from '@/features/shell/host-hint-layer'
 // eslint-disable-next-line no-restricted-imports
@@ -116,7 +114,6 @@ async function loadedGuest() {
 function layoutFrame(frame: HTMLIFrameElement) {
   Object.defineProperty(frame, 'clientWidth', { configurable: true, value: 400 })
   Object.defineProperty(frame, 'clientHeight', { configurable: true, value: 300 })
-  // The shared layout stub supplies the iframe rectangle and native hit test.
   Object.defineProperty(document, 'elementFromPoint', {
     configurable: true,
     value: () => frame,
@@ -152,7 +149,6 @@ afterEach(async () => {
     Object.defineProperty(window, 'visualViewport', originalVisualViewportDescriptor)
   else Reflect.deleteProperty(window, 'visualViewport')
   vi.restoreAllMocks()
-  // Lease releases run after the resolved acquire, including cleanup's unmounts.
   await Promise.resolve()
   await Promise.resolve()
   vi.resetAllMocks()
@@ -299,8 +295,6 @@ test('community guest hints are disabled unless Vim editing and the focused load
   })
   const post = vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation(() => {})
   iframe.focus()
-  // JSDOM does not make an iframe the active element when focused; model the
-  // browser state the adapter deliberately requires before enabling guest keys.
   Object.defineProperty(document, 'activeElement', { configurable: true, get: () => iframe })
   fireEvent.load(iframe)
   await act(async () => {

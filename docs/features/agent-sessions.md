@@ -627,6 +627,8 @@ Holi started with no prompt that never had a turn: it is `claude rm`'d, since it
 as a nameless row that resumes blank. That is Holi's own record (a turn hook, or the listing
 showing it busy, crosses it off), so a session resumed from the list is never removed.
 
+Process-tree ownership and PTY shutdown semantics are captured in [physically owned process lifetimes](../adr/0011-physically-owned-process-lifetimes.md).
+
 ## Rules
 
 - Never read session state from a terminal's text. A session Holi runs is read from signals only

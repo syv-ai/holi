@@ -6,7 +6,6 @@ export type MermaidRender = { svg: string; targets: MermaidTarget[] }
 let queue: Promise<void> = Promise.resolve()
 let nextId = 0
 
-/** Serializes Mermaid's global configuration, parsing, and rendering behind a lazy-loaded adapter. */
 export function renderMermaid(source: string, theme: 'dark' | 'default'): Promise<MermaidRender> {
   const task = queue.then(async () => {
     const id = `holi-mermaid-${++nextId}`
@@ -23,9 +22,7 @@ export function renderMermaid(source: string, theme: 'dark' | 'default'): Promis
       let diagram: Awaited<ReturnType<typeof mermaid.mermaidAPI.getDiagramFromText>> | undefined
       try {
         diagram = await mermaid.mermaidAPI.getDiagramFromText(source)
-      } catch {
-        // Parsing for edit targets is optional. Mermaid still gets the source to render below.
-      }
+      } catch {}
 
       const result = await mermaid.render(id, source)
       const svg = DOMPurify.sanitize(result.svg, {
@@ -50,9 +47,7 @@ export function renderMermaid(source: string, theme: 'dark' | 'default'): Promis
                 | Record<string, { id?: string; domId?: string; text?: string; label?: string }>)
             : undefined
         vertices = getVertices?.()
-      } catch {
-        // A changed or incomplete Mermaid DB capability disables editing, not rendering.
-      }
+      } catch {}
       if (!analysis.supported || !vertices || analysis.labels.length === 0)
         return { svg, targets: [] }
 
@@ -74,11 +69,8 @@ export function renderMermaid(source: string, theme: 'dark' | 'default'): Promis
           return { svg, targets: [] }
         seen.add(vertex.domId)
 
-        // Mermaid 11.17.2's flowchart DB exposes a node domId relative to the render
-        // root. Resolve it against that real root, then return the matched SVG id itself.
         const actualId = `${root.getAttribute('id')}-${vertex.domId}`
         const matches = nodes.filter((node) => node.getAttribute('id') === actualId)
-        // The DB retains HTML entities; the SVG must still display the decoded literal label.
         if (
           matches.length !== 1 ||
           (vertex.text !== label.label && vertex.text !== source.slice(label.from, label.to))

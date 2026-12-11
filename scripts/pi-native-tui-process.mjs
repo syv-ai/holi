@@ -7,7 +7,6 @@ import { join } from 'node:path'
 const worker = fileURLToPath(new URL('./pi-native-tui-process-worker.py', import.meta.url))
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Own a PTY, native producer and session anchor until verified drainage. */
 export async function startOwnedPty({
   command,
   args,
@@ -207,7 +206,6 @@ export async function startOwnedPty({
   }
   return {
     async write(bytes) {
-      // The anchor establishes raw mode before reporting the native PID.
       while (!nativePid && !closed && !failure && !nativeExit) await delay(5)
       if (closed || failure || nativeExit) throw failure ?? new Error('Native PTY is closed')
       const id = ++serial

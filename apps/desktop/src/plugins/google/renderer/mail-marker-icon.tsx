@@ -10,7 +10,6 @@ const MARKER_LABELS: Record<MailMarker, string> = {
   'blue-question': 'Blue question mark',
 }
 
-/** The visible symbol and accessible name for one confirmed mail annotation. */
 function MailMarkerIcon({ marker, className }: { marker: MailMarker; className?: string }) {
   const color =
     marker === 'yellow-star'
@@ -24,7 +23,6 @@ function MailMarkerIcon({ marker, className }: { marker: MailMarker; className?:
   )
 }
 
-/** Shows an annotation read's state without confusing it with Gmail's star flag. */
 export function MailMarkerStatus({
   state,
   starred,
@@ -46,8 +44,7 @@ export function MailMarkerStatus({
             aria-label="Starred"
           />
         )}
-        {/* Said by the retry's destructive icon and tooltip, not a line of
-            red text in the row (docs/ui-system.md, States). */}
+        {}
         <span className="sr-only">Marker unavailable</span>
         {onRetry !== undefined && <MailMarkerRetry onRetry={onRetry} />}
       </span>
@@ -70,7 +67,6 @@ export function MailMarkerStatus({
   ) : null
 }
 
-/** A standalone retry control, for rows whose primary action is a button. */
 function MailMarkerRetry({ onRetry }: { onRetry: () => void }) {
   return (
     <Tooltip>

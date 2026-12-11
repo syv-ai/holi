@@ -1,10 +1,3 @@
-/**
- * A path a person or an agent types, as the vault path it names, on Windows
- * and on POSIX (docs/architecture.md, Security boundaries): `typedVaultPath`
- * and the callers that read an absolute path an agent's tool printed. The
- * platform is injected where a case is about one OS; the rest use real paths
- * of whatever OS runs them.
- */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,9 +22,7 @@ describe('typedVaultPath', () => {
   it("reads Git Bash's /c/ spelling of a path inside the vault", () => {
     expect(win('/c/Users/ada/Holi/o/r/tasks/task.x.md')).toBe('tasks/task.x.md')
     expect(win('/C/Users/ada/Holi/o/r/tasks/task.x.md')).toBe('tasks/task.x.md')
-    // Another drive is still no path of the vault.
     expect(() => vaultRelPath(win('/d/Users/ada/Holi/o/r/a.md'))).toThrow()
-    // On POSIX `/c/…` is just an absolute path.
     expect(typedVaultPath('/c/Users/ada', '/c/Users/ada/a.md', 'linux')).toBe('a.md')
   })
 
@@ -57,7 +48,6 @@ describe('typedVaultPath', () => {
     expect(posix('/home/ada/Holi/o/r/tasks/task.x.md')).toBe('tasks/task.x.md')
     expect(posix('./tasks/task.x.md')).toBe('tasks/task.x.md')
     expect(posix('tasks/task.x.md')).toBe('tasks/task.x.md')
-    // A backslash is a character on POSIX, and still no vault path.
     expect(() => vaultRelPath(posix(String.raw`tasks\task.x.md`))).toThrow()
     expect(() => vaultRelPath(posix('/home/ada/other/a.md'))).toThrow()
   })
@@ -121,7 +111,6 @@ describe('an absolute path an agent printed, on this OS', () => {
     const abs = join(root, 'tasks', 'a.pdf')
     await writeFile(abs, 'not a pdf')
     const result = await pdfCommentsInVault(root, abs)
-    // The path was accepted: what is refused is the file, not where it is.
     expect(result.ok).toBe(false)
     expect(JSON.stringify(result)).not.toContain('not a path inside this vault')
     expect(JSON.stringify(result)).toContain('tasks/a.pdf')

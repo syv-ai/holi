@@ -83,8 +83,6 @@ function mdxTagBaseReference(
   const name = tagName.slice(0, dot)
   if (!commonJsGlobals.has(name)) return
 
-  // MDX stores the parsed tag name separately from its ESTree fragments. The
-  // position starts at `<`; locate the parsed base past any opening-tag trivia.
   const { start, end } = position
   const offset = input.indexOf(name, start.offset + 1)
   if (offset < 0 || offset >= end.offset) return
@@ -128,8 +126,6 @@ function hasImportAttributes(node: Record<string, unknown>, sourceEnd: unknown, 
     return true
   if (typeof sourceEnd !== 'number' || typeof node.end !== 'number' || sourceEnd >= node.end)
     return false
-  // Acorn gives both an absent clause and `with {}` an empty attributes array.
-  // A plain declaration has only trivia and an optional semicolon after its source literal.
   const { type } = tokenizer(input.slice(sourceEnd, node.end), {
     ecmaVersion: 'latest',
     sourceType: 'module',
@@ -172,7 +168,6 @@ root.__holiMdxReceive = (encoded) => {
       const position = sourcePosition(declaration.loc)
       if (hasImportAttributes(declaration, source.end, input)) {
         if (request.format === 'mdx') {
-          // As with other MDX parse failures, do not return a partial set of dependencies.
           throw Object.assign(new SyntaxError(unsupportedImportAttributes), {
             position: declaration.loc,
           })
@@ -186,7 +181,6 @@ root.__holiMdxReceive = (encoded) => {
         /^(?:\.\.?\/|\/(?!\/)|https:\/\/)/i.test(source.value) ||
         ['react', 'react/jsx-runtime'].includes(source.value)
       ) {
-        // Keep one extra edge so main rejects an over-limit graph rather than using a partial one.
         if (dependencies.length <= MAX_MDX_INSPECTION_DEPENDENCIES)
           dependencies.push({ specifier: source.value, ...position })
       } else {
@@ -225,7 +219,6 @@ root.__holiMdxReceive = (encoded) => {
       }
     }
     visit(tree)
-    // In strict ESM, direct eval cannot introduce bindings into the surrounding scope.
     const { globalScope } = analyze(tree, {
       ecmaVersion: 2026,
       sourceType: 'module',
@@ -253,7 +246,6 @@ root.__holiMdxReceive = (encoded) => {
         locations: true,
         ranges: true,
       })
-      // Validate the actual ESM too: lowering JSX can introduce runtime imports.
       const original = [...dependencies]
       dependencies.length = 0
       inspectDeclarations(output.body, code)
@@ -321,7 +313,6 @@ root.__holiMdxReceive = (encoded) => {
         dependencies: [],
         diagnostics: [
           {
-            // Acorn messages can quote source (including a remote module's regexp body).
             message: request.format === 'jsx' ? 'Invalid JSX syntax' : 'Invalid JavaScript syntax',
             line:
               typeof start?.line === 'number'
@@ -349,11 +340,7 @@ root.__holiMdxReceive = (encoded) => {
     jsxImportSource: 'react',
     remarkPlugins: [
       () => (tree: MarkdownNode) => {
-        // Analyze the original fragments and JSX tag bases as one module so that
-        // they share the bindings from every ESM block. Do this before MDX
-        // inserts unranged code, drops empty re-exports, or rewrites layouts.
         const body: Program['body'] = []
-        // Micromark's offsets exclude an initial BOM.
         const input = request.source.startsWith('\uFEFF') ? request.source.slice(1) : request.source
         const visit = (node: MarkdownNode): void => {
           const statements = node.data?.estree?.body ?? []
@@ -381,8 +368,6 @@ root.__holiMdxReceive = (encoded) => {
     ],
   }).then(
     (compiled) => {
-      // The compiler runs in its isolated offline guest. Return generated code as
-      // inert data; callers must not evaluate it in this process.
       if (!request.emitArtifact) {
         root.__holiMdxResult = { id: request.id, diagnostics, dependencies }
         return

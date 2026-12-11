@@ -1,8 +1,3 @@
-/** Publishes the private connection details for this running Holi CLI endpoint.
- * The caller supplies an absolute, trusted path after the server is listening.
- * The file is data, never shell input, and disposal only removes this instance's
- * unchanged descriptor.
- */
 import { randomBytes } from 'node:crypto'
 import { lstat, open, readFile, rename, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, normalize } from 'node:path'
@@ -26,8 +21,6 @@ function assertPrivateOwnedFile(stat: Awaited<ReturnType<typeof lstat>>, path: s
   }
 }
 
-/** Atomically publish a fresh credential at `path`; throws without leaving a
- * temporary file if the path is unsafe or publication fails. */
 export async function publishCliEndpoint(
   path: string,
   port: number,
@@ -64,8 +57,6 @@ export async function publishCliEndpoint(
     await handle.close()
     handle = undefined
 
-    // Recheck before rename: never replace an entry that became unsafe during
-    // the write. The trusted parent directory is supplied by the caller.
     try {
       const existing = await lstat(path)
       assertPrivateOwnedFile(existing, path)

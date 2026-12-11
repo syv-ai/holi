@@ -1,12 +1,3 @@
-/**
- * A document in the rich-text editor against a mocked vault: it opens with
- * its frontmatter kept aside, ⌘B is always the editor's, and Space on an
- * empty line asks Sonnet to write there: the marker is saved, the run locks
- * the page until its session is done, and Stop ends it. Ask AI's Start chat
- * opens a conversation about the selected passage beside the document. Create
- * vault app runs on this machine's agent as a session the person can open, and
- * opens the app once its `app.yaml` lands.
- */
 import {
   analyseMermaidLabels,
   emptyVaultSnapshot,
@@ -38,7 +29,6 @@ import { vimCodeEditingAtom } from '@/state/preferences'
 import { DocumentView } from '../document-view'
 
 Element.prototype.getAnimations ??= () => []
-// ProseMirror measures the caret; jsdom has no layout.
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 Range.prototype.getClientRects ??= () =>
   ({
@@ -115,7 +105,6 @@ vi.mock('@/lib/trpc', () => ({
             {
               sha: '4a14110aaaa',
               subject: 'Update',
-              // Keep the history fixture recent and independent of render time.
               date: '2026-11-04T12:00:00.000Z',
               author: 'Ada',
               added: 1,
@@ -136,7 +125,6 @@ vi.mock('@/lib/trpc', () => ({
         ),
       },
     },
-    // The agents' names answer on their own, out of `cap`'s calls.
     cap: {
       run: {
         mutate: (input: { name: string }) =>
@@ -169,7 +157,6 @@ vi.mock('@/state/agent-service', async () => {
 
 const shown = vi.hoisted(() => vi.fn())
 
-/** The plugin that provides the agent, as far as core's state can tell. */
 const AGENT_PLUGIN = {
   info: { id: 'stand-in', label: 'Stand-in', default: true },
   agent: { name: 'Claude' },
@@ -815,7 +802,6 @@ test('rich-text Vim preference updates the installed editor without saving navig
   const box = await editorBox()
   const editor = (box as WithEditor).editor
   expect(box).toHaveAttribute('data-vim-mode', 'normal')
-  // The editor publishes its header mode through a queued React notification.
   expect(await screen.findByText('Vim normal')).toBeInTheDocument()
   act(() => fireEvent.keyDown(box, { key: 'l' }))
   act(() => fireEvent.keyDown(box, { key: 'v' }))
@@ -1005,9 +991,6 @@ test.each([
   `EACCES: permission denied, open /vault/${'long-filename-'.repeat(18)}.md`,
 ])('a failed Done keeps the task open, explains %s and allows retry', async (cause) => {
   const user = userEvent.setup()
-  // Autosave may consume the first write before Done is clicked. Keep the
-  // failure active until the user explicitly retries so this exercises the
-  // failed-Done workflow rather than depending on save timing.
   write.mockImplementation(async () => {
     throw new Error(cause)
   })
@@ -1257,7 +1240,6 @@ test('⌘B is always claimed by the editor, never the sidebar toggle', async () 
   open('Hello\n')
   const box = await editorBox()
   box.focus()
-  // Tiptap's Mod is ⌘ on a Mac and Ctrl elsewhere; jsdom is not a Mac.
   const allowed = fireEvent.keyDown(box, { key: 'b', code: 'KeyB', ctrlKey: true })
   expect(allowed).toBe(false)
 })
@@ -1284,7 +1266,6 @@ test('Space on an empty line asks Sonnet, locks the page, and unlocks when done'
   expect(launch.model).toBe('claude-sonnet-5-5')
   expect(launch.allow).toContain('Edit(./notes/Plan.md)')
   expect(launch.prompt).toContain('Write an introduction')
-  // The marker was saved where the person asked, under the kept frontmatter.
   expect(files.get(PATH)).toBe('---\ntitle: Plan\n---\n\n<!-- holi:agent -->\n')
 
   await waitFor(() => expect(box).toHaveAttribute('contenteditable', 'false'))
@@ -1652,7 +1633,6 @@ test('a document switched away from and back to keeps its caret', async () => {
     editor.commands.setTextSelection(at)
   })
 
-  // The tab goes, and comes back on the same store.
   first.unmount()
   open(text)
   const back = ((await editorBox()) as WithEditor).editor
@@ -1661,7 +1641,6 @@ test('a document switched away from and back to keeps its caret', async () => {
 
 type WithEditor = HTMLElement & { editor: import('@tiptap/react').Editor }
 
-/** The position `offset` characters into the first text that holds `needle`. */
 function textPos(editor: import('@tiptap/react').Editor, needle: string, offset = 0): number {
   let at = -1
   editor.state.doc.descendants((node, pos) => {
@@ -1671,7 +1650,6 @@ function textPos(editor: import('@tiptap/react').Editor, needle: string, offset 
   return at
 }
 
-/** The file changes on disk, and the snapshot reports its new time. */
 function changeOnDisk(text: string, updatedAt: string, contentVersion?: string) {
   files.set(PATH, text)
   act(() =>
@@ -1768,7 +1746,6 @@ test.each([false, true])(
       view.unmount()
       await waitFor(() => expect(editor.isDestroyed).toBe(true))
     }
-    // A queued write must not access an editor after its owner has gone.
     const getMarkdown = unmount
       ? vi.spyOn(editor, 'getMarkdown').mockImplementation(() => {
           throw new Error('editor no longer available')
@@ -1896,7 +1873,6 @@ test('the commit tidy leaves the caret, and the space before it, where they are'
   open('# Plan\n\nAlpha\n\nBeta\n')
   const editor = ((await editorBox()) as WithEditor).editor
   act(() => {
-    // A word, a space, and a pause to think.
     editor
       .chain()
       .setTextSelection(textPos(editor, 'Alpha', 5))
@@ -1904,18 +1880,15 @@ test('the commit tidy leaves the caret, and the space before it, where they are'
       .run()
   })
   const caret = editor.state.selection.from
-  // Autosave writes the trailing space; the commit's normalize-md strips it.
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1), { timeout: 2000 })
   const saved = files.get(PATH)!
   const tidied = normalizeText(saved, PATH, [])
   expect(tidied).not.toBe(saved)
   changeOnDisk(tidied, '2026-10-23T10:00:05Z')
 
-  // Give the reload its read, and a save its delay.
   await act(() => new Promise((resolve) => setTimeout(resolve, 800)))
   expect(editor.state.selection.from).toBe(caret)
   expect(editor.state.selection.$from.parent.textContent).toBe('Alpha hello ')
-  // The untidied buffer is nothing new, so it is not written back.
   expect(write).toHaveBeenCalledTimes(1)
 })
 
@@ -2021,14 +1994,12 @@ test('a flush writes a pending edit at once, and a rename after it writes nothin
       .insertContent(' beta')
       .run()
   })
-  // Well inside the save delay, as a rename's flush is.
   await act(() => flushAllBuffers())
   expect(write).toHaveBeenCalledTimes(1)
   expect(write).toHaveBeenLastCalledWith(
     expect.objectContaining({ path: PATH, text: '# Plan\n\nAlpha beta\n' }),
   )
 
-  // The rename moves the file, and the tab follows it to its new path.
   const moved = 'notes/Renamed.md'
   files.set(moved, files.get(PATH)!)
   files.delete(PATH)
@@ -2102,7 +2073,6 @@ test('a change on disk keeps the caret in its place, and is not undoable', async
     editor.commands.setTextSelection(textPos(editor, 'Alpha', 2))
   })
 
-  // A pull or the agent: words added below the caret.
   changeOnDisk('# Plan\n\nAlpha\n\nBeta gamma\n', '2026-10-23T10:00:05Z')
   await waitFor(() => expect(editor.state.doc.textContent).toContain('Beta gamma'))
 
@@ -2110,7 +2080,6 @@ test('a change on disk keeps the caret in its place, and is not undoable', async
   expect($from.parent.textContent).toBe('Alpha')
   expect($from.parentOffset).toBe(2)
 
-  // ⌘Z undoes your own edits, never a co-author's.
   act(() => {
     editor.commands.undo()
   })
@@ -2118,7 +2087,6 @@ test('a change on disk keeps the caret in its place, and is not undoable', async
   expect(write).not.toHaveBeenCalled()
 })
 
-/** Select `words` in the editor and wait for the format bubble's Ask AI. */
 async function selectForAskAi(words: string, label = 'AI') {
   const box = await editorBox()
   const editor = (box as HTMLElement & { editor: import('@tiptap/react').Editor }).editor
@@ -2185,16 +2153,12 @@ test("Ask AI's own instruction rewrites only the passage selected when it opened
   open('# Plan\n\nShip the beta on Friday.\n\nKeep this line.\n')
   const { editor, selected, askAi } = await selectForAskAi('Ship the beta')
   await user.click(askAi)
-  // The presets are still there, beside the custom entry.
   expect(await screen.findByRole('menuitem', { name: 'Improve writing' })).toBeInTheDocument()
   await user.click(screen.getByRole('menuitem', { name: 'Custom instruction…' }))
 
   const prompt = await screen.findByRole('textbox', { name: 'What should the agent do?' })
   await waitFor(() => expect(prompt).toHaveFocus())
-  // The selection is kept while the prompt has focus.
   expect(selected()).toBe('Ship the beta')
-  // The selection moves while the prompt is open; the instruction is still
-  // for the passage it opened over.
   let keep = -1
   editor.state.doc.descendants((node, pos) => {
     if (keep === -1 && node.isText && node.text!.startsWith('Keep this line')) keep = pos
@@ -2219,11 +2183,9 @@ test("Ask AI's own instruction rewrites only the passage selected when it opened
     'Edit(./notes/Plan.md)',
     'Write(./notes/Plan.md)',
   ])
-  // The page is locked while it runs.
   await waitFor(() => expect(editor.isEditable).toBe(false))
 })
 
-/** Open the document as the tab in front, with a spy for what it opens. */
 function openFocused(text: string) {
   files.set(PATH, text)
   store.set(openTabAtom, { kind: 'doc', path: PATH })
@@ -2249,7 +2211,6 @@ async function createVaultApp() {
 
 const NOW = '2026-10-30T10:00:00Z'
 
-/** The app's finished marker lands in the vault. */
 function appWritten(app: string) {
   act(() =>
     store.set(snapshotAtom, (s) => ({
@@ -2275,18 +2236,14 @@ test('Create vault app runs on Claude Code as a session, and opens the app besid
     scope: { read: [PATH], write: ['notes/Plan.app/**'] },
   })
   expect(job.prompt).toContain('`notes/Plan.app`')
-  // A session the person watches: not told nobody is.
   expect(job.system).not.toMatch(/nobody is watching/i)
   expect(screen.queryByText(/artifact/i)).toBeNull()
-  // The page is not locked: the app is beside it, not in it.
   expect(await editorBox()).toHaveAttribute('contenteditable', 'true')
 
   act(() => store.set(sessions, [{ id: 'abc12345', name: '', state: 'working' }]))
   expect(await screen.findByText('Creating the vault app…')).toBeInTheDocument()
-  // Its session can be opened, watched and added to while it works.
   await userEvent.setup().click(screen.getByRole('button', { name: 'Open session' }))
   expect(shown).toHaveBeenCalledWith({ session: 'abc12345', live: true })
-  // Idle with no app yet: it waits on the person, and is not done.
   act(() => store.set(sessions, [{ id: 'abc12345', name: '', state: 'idle' }]))
   expect(await screen.findByText('Waiting for you in Agents')).toBeInTheDocument()
   expect(onOpen).not.toHaveBeenCalled()
@@ -2304,7 +2261,6 @@ test('Create vault app runs on Codex when it is the default, under a free name',
     remote: 'syv/vault',
     settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'codex', warnings: [] },
   })
-  // An app of that name is already there, and an old artifact is left alone.
   store.set(snapshotAtom, (s) => ({
     ...s,
     dirs: ['notes', 'notes/Plan.app', 'notes/Plan Artifact.app'],
@@ -2316,7 +2272,6 @@ test('Create vault app runs on Codex when it is the default, under a free name',
   expect(job.scope.write).toEqual(['notes/Plan 2.app/**'])
 
   act(() => store.set(sessions, [{ id: 'p0123456789ab', name: '', state: 'working' }]))
-  // A turn's end copied the app back while its session goes on.
   appWritten('notes/Plan 2.app')
   await waitFor(() => expect(onOpen).toHaveBeenCalledWith('notes/Plan 2.app'))
 })
@@ -2495,7 +2450,6 @@ test("cancelling Ask AI's own instruction starts nothing and keeps the selection
   await user.click(await screen.findByRole('menuitem', { name: 'Custom instruction…' }))
   const prompt = await screen.findByRole('textbox', { name: 'What should the agent do?' })
   await waitFor(() => expect(prompt).toHaveFocus())
-  // An empty instruction is not sent.
   await user.keyboard('{Enter}')
   expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled()
   await user.type(prompt, 'Make it formal{Escape}')
@@ -2520,7 +2474,6 @@ test("Ask AI's rewrite commands read as one group, and Start chat comes after th
   const { askAi } = await selectForAskAi('Ship the beta')
   await user.click(askAi)
   const menu = await screen.findByRole('menu')
-  // The custom instruction is a rewrite too: inside the group, under its label.
   const rewrite = within(menu).getByRole('group')
   expect(within(rewrite).getByText('Rewrite the selection')).toBeInTheDocument()
   expect(within(rewrite).getByRole('menuitem', { name: 'Custom instruction…' })).toBeInTheDocument()
@@ -2796,7 +2749,6 @@ test('batch submission locks queue changes and refuses a changed revision after 
   expect(editor.isEditable).toBe(false)
   act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' blocked edit'))
   expect(editor.getMarkdown()).not.toContain('blocked edit')
-  // Disk reloads still cross the read-only editor, unlike local transactions.
   act(() =>
     editor.view.dispatch(
       editor.state.tr
@@ -2896,7 +2848,6 @@ test('Start chat opens a new session beside the document, the passage as its con
     context: [{ kind: 'passage', path: PATH, text: 'Ship the beta' }],
     beside: true,
   })
-  // A chat changes nothing: no rewrite run, and the page stays editable.
   expect(cap).not.toHaveBeenCalled()
   expect(editor.isEditable).toBe(true)
   expect(editor.getMarkdown()).toBe(before)
@@ -2952,7 +2903,6 @@ test('Stop on a vault app wins over its app landing after it', async () => {
   await waitFor(() =>
     expect(cap).toHaveBeenCalledWith(expect.objectContaining({ name: 'agent.stop' })),
   )
-  // The copy back as its session closed lands after Stop: the run stays stopped.
   act(() => store.set(sessions, []))
   appWritten('notes/Plan.app')
   expect(await screen.findByText('Stopped')).toBeInTheDocument()

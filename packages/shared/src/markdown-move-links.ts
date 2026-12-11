@@ -32,8 +32,6 @@ function destinationParts(raw: string): { pathname: string; suffix: string } {
   return { pathname: pathname + raw.slice(cursor), suffix: '' }
 }
 
-// Lezer does not honor escaped angle delimiters. Mask only candidate URL contents
-// for parsing; edits still use original text and unchanged UTF-16 source offsets.
 function parseableSource(text: string): string {
   let characters: string[] | undefined
   let scanned = 0
@@ -100,7 +98,6 @@ function validTitle(raw: string): boolean {
   return true
 }
 
-/** Preserve relative inline destinations when a document or its target moves. */
 export function rewriteMarkdownMoveLinks(
   text: string,
   documentPath: string,
@@ -109,7 +106,6 @@ export function rewriteMarkdownMoveLinks(
 ): string {
   const bom = text.startsWith('\uFEFF') ? 1 : 0
   const source = text.slice(bom)
-  // Match the existing frontmatter fence grammar, retaining original source offsets.
   const fence = source.startsWith('---\n') || source.startsWith('---\r\n')
   const closing = fence ? /\n---[^\n]*(?:\n|$)/.exec(source) : null
   const bodyStart = fence ? (closing ? bom + closing.index + closing[0].length : text.length) : bom
@@ -132,7 +128,6 @@ export function rewriteMarkdownMoveLinks(
       const destination = angle ? raw.slice(1, -1) : raw
       const { pathname, suffix } = destinationParts(destination)
       if (!pathname || /^(?:[a-z][a-z\d+.-]*:|\/)/i.test(pathname)) return
-      // Encoded separators are ambiguous across URL and filesystem path adapters.
       if (/%(?:2f|5c)/i.test(pathname)) return
       let decoded: string
       try {

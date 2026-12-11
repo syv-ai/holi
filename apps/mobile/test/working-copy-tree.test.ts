@@ -26,7 +26,6 @@ const signal = () => {
   return { promise, resolve }
 }
 const root = () => mkdtemp(join(tmpdir(), 'holi-tree-'))
-// Models the classification/result contract; real native containment and Git are covered on iOS.
 function adapter(
   paths: string[] = [],
   prepare: (root: string, eligible: string[]) => Promise<PreparedWorkingCopyTree> = async () =>

@@ -9,7 +9,6 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { build as electronBuild } from 'electron-vite'
 
-// Owns the disposable install/build inputs and returns their paths to the runner.
 export async function prepareCommunityHintsNativeFixture({
   desktop,
   root,

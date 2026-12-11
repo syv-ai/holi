@@ -5,13 +5,6 @@ import { BRAND_MONOGRAM } from '@/lib/brand-shapes'
 import { cn } from '@/lib/cn'
 import { channelLabel, type ActivityChannel } from '@/state/activity'
 
-/**
- * An Output channel's mark: the brand's own where the channel is a brand's
- * (git, GitHub for sync, which is pull and push against it, Holi for the app),
- * a lucide glyph for agents and plugins. Brand colours are the palette with
- * their `dark:` pair: categorical identity.
- */
-
 function HoliGlyph({ className }: { className?: string }) {
   return (
     <svg
@@ -45,7 +38,6 @@ function ChannelMark({ channel, className }: { channel: ActivityChannel; classNa
   }
 }
 
-/** The mark and the channel's name, as a line or a heading shows it. */
 export function ChannelTag({
   channel,
   className,

@@ -417,7 +417,6 @@ export async function whileCommandPending(command, observe, delay = 60_000, { si
   }
 }
 
-/** Stop the owned CLI group on timeout/cancellation; forced build shutdown is not drain proof. */
 export function runCommand(
   command,
   args,
@@ -460,9 +459,6 @@ export function runCommand(
       signal?.removeEventListener('abort', abort)
       let drainUnconfirmed = drainProcessGroup && (terminationRequested || exitSignal !== null)
       if (drainProcessGroup && child.pid && process.platform !== 'win32') {
-        // Natural pipe closure alone doesn't prove that the owned group stopped.
-        // Conversely, after forced shutdown an empty group doesn't rule out escaped
-        // fixture writers. Never infer that they stopped or signal a shared service.
         try {
           const start = performance.now()
           while (true) {
@@ -516,7 +512,6 @@ export function runCommand(
       kill('SIGTERM')
       killTimer = setTimeout(() => {
         kill('SIGKILL')
-        // Do not wait forever for inherited pipes held by an escaped descendant.
         child.stdout.destroy()
         child.stderr.destroy()
         child.unref()
@@ -553,7 +548,6 @@ export function runCommand(
     child.on('error', (error) => {
       failure ??= error
     })
-    // The leader can exit before a descendant which ignored SIGTERM.
     child.on('close', finish)
   })
 }

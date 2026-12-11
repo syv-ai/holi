@@ -57,15 +57,11 @@ const artifacts = process.env.HOLI_IOS_ARTIFACTS
   : await mkdtemp('/tmp/holi-265-ios-')
 await mkdir(artifacts, { recursive: true })
 const runId = randomUUID()
-// The workflow exports an absolute deadline before setup so dependency preparation,
-// cache transfer, and simulator work share one fifteen-minute budget.
 const exportedDeadline = process.env.HOLI_IOS_WORK_DEADLINE_MS
 const workBudgetMs = 15 * 60_000
 const startedAt = exportedDeadline ? Number(exportedDeadline) - workBudgetMs : Date.now()
 delete process.env.HOLI_IOS_WORK_DEADLINE_MS
 if (!Number.isFinite(startedAt)) throw new Error('Invalid iOS work deadline')
-// Bound native work to fifteen minutes, keeping two minutes for owned-resource
-// cleanup and three for hosted setup and artifact upload.
 const finalizationBudgetMs = 2 * 60_000
 const workDeadline = startedAt + workBudgetMs
 let finalizationDeadline = workDeadline + finalizationBudgetMs
@@ -262,7 +258,6 @@ await runIOSLifecycle(
         })
       }
       const startNativeBuild = async () => {
-        // Force a fresh unsigned build. Never touch desktop/out or use Electron.
         await rm(join(cwd, 'platforms/ios/build'), { recursive: true, force: true })
         await startupCommand('pnpm', ['run', 'build:ios'], {
           drainProcessGroup: true,
@@ -1235,7 +1230,6 @@ await runIOSLifecycle(
       throw error
     } finally {
       beginFinalization()
-      // Never enumerate/delete other devices. Even an interrupted run cleans its own device.
       try {
         await phaseReceipts.start('cleanup')
       } catch (error) {

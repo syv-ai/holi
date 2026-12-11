@@ -1,9 +1,3 @@
-/**
- * An agent tab's own actions, in its pane's tab bar where a note keeps its
- * version history: a new overview (Claude Code's agent list; ⌘J and the agent
- * icon focus the one already open instead), or another session in a tab of its
- * own.
- */
 import { useSetAtom } from 'jotai'
 import { LayoutList, Plus } from 'lucide-react'
 import { openOverviewAtom, startSessionAtom } from './state/send'

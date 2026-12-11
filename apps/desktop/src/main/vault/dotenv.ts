@@ -1,25 +1,9 @@
-/**
- * A vault's secrets: its `.env`, with `.env.local` winning, read fresh on each
- * call so a hand edit applies at once. Holi never writes these files: they
- * are the person's, and local (`isSecretPath`). Vault apps get the names
- * their `app.yaml` declares (`holi.env`); a plugin's main side reads the key
- * it needs (Transcribe's `SYV_API_KEY`).
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-/** The files read, later ones winning. */
 const ENV_FILES = ['.env', '.env.local'] as const
 
-/**
- * `KEY=value` lines, as dotenv writes them: blank lines and `#` comments
- * skipped, an optional `export `, a value in single or double quotes kept as
- * is (a double-quoted `\n` is a newline), an unquoted one trimmed and cut at
- * ` #`.
- * @public exported for its test
- */
+/** @public */
 export function parseDotenv(text: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const line of text.split(/\r?\n/)) {
@@ -38,7 +22,6 @@ export function parseDotenv(text: string): Record<string, string> {
   return out
 }
 
-/** The vault's secrets, `.env.local` over `.env`. */
 export async function readVaultEnv(root: string): Promise<Record<string, string>> {
   const merged: Record<string, string> = {}
   for (const file of ENV_FILES) {

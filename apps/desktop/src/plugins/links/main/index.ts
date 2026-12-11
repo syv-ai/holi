@@ -1,8 +1,3 @@
-/**
- * Links' main side (docs/features/links.md): the link files it claims in the
- * snapshot, the skill it seeds, and its capabilities, with the previews they
- * fetch cached on this machine across every vault.
- */
 import type { MainPlugin } from '../../../main/plugin-api'
 import { LINKS_INFO } from '../info'
 import { linkClaim } from '../shared/link-file'
@@ -11,7 +6,6 @@ import { linkCapabilities, LINKS_NAMESPACES } from './capabilities'
 import { linksSeed } from './seed'
 import { fetchPreview } from './unfurl'
 
-/** One cache for the machine: a page looks the same from every vault. */
 let cache: PreviewCache | null = null
 
 export const linksMain: MainPlugin = {

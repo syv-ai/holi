@@ -16,7 +16,6 @@ import {
   type WorkingCopyCommitMetadata,
 } from './working-copy'
 
-/** Executes a run-correlated request from the disposable Simulator controller. */
 export async function runManagedGitCheck(
   runId: string,
   managedRequest?: Record<string, unknown>,
@@ -162,8 +161,6 @@ export async function runManagedGitCheck(
       },
     )
     if (held) {
-      // Native observers are synchronous. A Promise here would return control to
-      // native code and let publication finish before the host can kill it.
       while (Date.now() < holdDeadline) NSThread.sleepForTimeInterval(0.01)
       throw new Error('Owned integration checkpoint hold expired without host termination')
     }

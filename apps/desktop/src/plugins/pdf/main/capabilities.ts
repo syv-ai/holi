@@ -1,12 +1,3 @@
-/**
- * PDF's capabilities. The agent reads a marked-up PDF's comments, renders a
- * note and finds Typst at the CLI door; the plugin's own renderer lists
- * templates, renders a note and keeps the viewer's signatures at the UI door.
- * Both doors render through one entry, so the agent's PDFs and Convert to
- * PDF's come out the same, diagrams included.
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { constants } from 'node:fs'
 import { copyFile, lstat, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -37,7 +28,6 @@ import { renderPdf } from './render'
 import type { SignatureStore } from './signatures'
 import { listTemplates } from './templates'
 
-/** A comment's JSON timestamps back into the dates its formatter reads. */
 function dated<C extends { created: string | null; modified: string | null }>(c: C) {
   const date = (iso: string | null) => (iso === null ? null : new Date(iso))
   return { ...c, created: date(c.created), modified: date(c.modified) }
@@ -46,28 +36,16 @@ function dated<C extends { created: string | null; modified: string | null }>(c:
 export const PDF_NAMESPACES = ['pdf'] as const
 
 export interface PdfCapabilityDeps {
-  /** The viewer's saved signatures, in `userData`. */
   signatures: SignatureStore
-  /** The Typst binary, downloaded on first use (`sharedTypst`); null when it
-   *  cannot be had. */
   typst(): Promise<string | null>
-  /** Draws a note's mermaid diagrams for its PDF (`mermaid-window.ts`). */
   diagrams: DrawDiagrams
 }
 
-/** A size the way a person reads it. */
 function sizeText(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-/** The render params. `out` is where the PDF goes: absolute, or relative to
- *  the vault; absent, it goes beside the note. Only an absolute `out` may
- *  leave the vault. `unique` (the dialog's, never the CLI's) keeps a PDF
- *  already beside the note: the new one takes the next free number instead
- *  (`meeting 2.pdf`). The template defaults to
- *  `plain`. Field values come as `meta` from the dialog and as the remaining
- *  params from the CLI (`--recipient Acme`). */
 function renderParams(raw: unknown): {
   path: string
   template: string
@@ -93,8 +71,6 @@ function renderParams(raw: unknown): {
   }
 }
 
-/** A flat string-to-string map. Any other value is refused rather than
- *  reaching `typst`. */
 function metaOf(m: unknown): Record<string, string> {
   if (m === undefined || m === null) return {}
   if (typeof m !== 'object' || Array.isArray(m)) {
@@ -110,7 +86,6 @@ function metaOf(m: unknown): Record<string, string> {
   return out
 }
 
-/** `abs` as a vault path when it is inside the vault at `root`, else null. */
 function vaultPathOf(root: string, abs: string): string | null {
   const rel = relative(root, abs)
   if (!rel || rel.startsWith('..') || rel === abs) return null
@@ -121,7 +96,6 @@ function vaultPathOf(root: string, abs: string): string | null {
   }
 }
 
-/** `rel` inside the vault at `root`, symlinks resolved, or BAD_REQUEST. */
 async function inVault(root: string, rel: string): Promise<string> {
   try {
     return await resolveRelative(root, rel)
@@ -130,7 +104,6 @@ async function inVault(root: string, rel: string): Promise<string> {
   }
 }
 
-/** A numbered output's validated parent and its unresolved leaf path. */
 async function candidateLocation(
   root: string,
   realRoot: string,
@@ -144,10 +117,6 @@ async function candidateLocation(
   return { candidate, parent, abs: join(parent, leaf) }
 }
 
-/** Refuse a secret or machine-state vault path: a PDF must neither carry a
- *  secret out into a file that gets committed, nor land among this machine's
- *  state. Checked on the path as given and as resolved, so a symlink cannot
- *  dress one up as the other. */
 function refusePrivate(rels: (string | null)[]): void {
   for (const rel of rels) {
     if (rel !== null && (isSecretPath(rel) || isMachineStatePath(rel))) {
@@ -156,16 +125,8 @@ function refusePrivate(rels: (string | null)[]): void {
   }
 }
 
-/** How many numbered names `placeBeside` tries before giving up. */
 const MAX_NUMBERED = 999
 
-/**
- * Move the rendered PDF at `tmp` to the first free numbered name for `rel`
- * (`meeting.pdf`, `meeting 2.pdf`, …) inside the vault. The copy is exclusive,
- * so the refusal to replace is the filesystem's: nothing that lands between a
- * check and the write is overwritten, a symlink included. Answers the absolute
- * path it went to.
- */
 async function placeBeside(
   root: string,
   realRoot: string,
@@ -177,9 +138,6 @@ async function placeBeside(
     const { candidate, parent, abs } = location
     refusePrivate([candidate, vaultPathOf(realRoot, parent), vaultPathOf(realRoot, abs)])
 
-    // The leaf is only a candidate name. In particular, do not resolve an
-    // existing symlink: it occupies this name whether it points inside, out of,
-    // or nowhere, and the next numbered name may still be available.
     try {
       await lstat(abs)
       continue
@@ -197,7 +155,6 @@ async function placeBeside(
   throw new CapabilityError('CONFLICT', `${rel}: no free name beside it`)
 }
 
-/** Whether `abs` itself is a symlink (absent is not). */
 async function isSymlink(abs: string): Promise<boolean> {
   return lstat(abs).then(
     (s) => s.isSymbolicLink(),
@@ -213,8 +170,6 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
   }
 
   return {
-    // Its threads as the viewer shows them. The value is the `--json` shape, so
-    // the text revives its dates.
     'pdf.comments': cap({
       doors: ['cli'],
       cli: {
@@ -234,8 +189,6 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
         ),
     }),
 
-    // The bundled Typst engine, downloaded on first use: the agent's
-    // md-to-pdf skill compiles with the path this prints.
     'pdf.typst': cap({
       doors: ['cli'],
       cli: { args: [], summary: "the Typst binary's path, downloading it on first use" },
@@ -244,7 +197,6 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
       text: (bin) => bin,
     }),
 
-    // The vault's templates, for the Convert picker and its metadata inputs.
     'pdf.templates': cap({
       doors: ['ui', 'cli'],
       cli: { args: [], summary: 'list the PDF templates in this vault' },
@@ -259,11 +211,6 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
         })),
     }),
 
-    // Render `path` through `template` to a PDF and say where it went, how
-    // big it is, and what did not come out as written. `vaultPath` is set when
-    // the PDF is inside the vault, so the caller can open it in a tab; the
-    // watcher picks the new file up. Fields fill as the dialog fills them: a
-    // value given, else the note's frontmatter, else the field's default.
     'pdf.render': cap({
       doors: ['ui', 'cli'],
       cli: {
@@ -273,8 +220,6 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
       },
       params: renderParams,
       run: async (ctx, { path, template, out, unique, meta }) => {
-        // Canonicalised, so a symlink inside the vault cannot lead the read
-        // out of it.
         const noteAbs = await inVault(ctx.root, path)
         const realRoot = await realpath(ctx.root)
         refusePrivate([vaultRelPath(path), vaultPathOf(realRoot, noteAbs)])
@@ -295,11 +240,6 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
         if (out !== undefined && !/\.pdf$/i.test(out)) {
           throw new CapabilityError('BAD_REQUEST', 'out must end in .pdf')
         }
-        // Beside the note, or a vault path, resolved like the note so a
-        // symlink cannot carry the write out of the vault. An absolute `out`
-        // is the one way out, because it says so. A symlink already at the
-        // destination is refused either way: the write would land wherever
-        // it points.
         const outside = out !== undefined && isAbsolute(out)
         const pdfRel = out ?? path.replace(/\.(md|markdown)$/i, '') + '.pdf'
         const location = unique ? await candidateLocation(ctx.root, realRoot, pdfRel) : null
@@ -327,8 +267,6 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
           )
         }
         const typstBin = await typst()
-        // A unique PDF is made aside and then placed, since Typst would
-        // replace whatever is at its output.
         const aside = unique ? await mkdtemp(join(tmpdir(), 'holi-pdf-out-')) : null
         try {
           const made = aside === null ? pdfPath : join(aside, 'out.pdf')
@@ -346,8 +284,6 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
           const placed =
             aside === null ? pdfPath : await placeBeside(ctx.root, realRoot, pdfRel, made)
           const { size } = await stat(placed)
-          // The vault's path as given or as resolved: an absolute `out` may
-          // name either.
           const vaultPath = vaultPathOf(ctx.root, placed) ?? vaultPathOf(realRoot, placed)
           return { pdfPath: placed, vaultPath, bytes: size, warnings }
         } finally {
@@ -358,9 +294,6 @@ export function pdfCapabilities(deps: PdfCapabilityDeps) {
         [`${vaultPath ?? pdfPath} (${sizeText(bytes)})`, ...warnings].join('\n'),
     }),
 
-    // The signatures made in the viewer, as the library's serialized list.
-    // Not vault-scoped: one list per machine and person, kept out of every
-    // vault because a vault is a shared repo.
     'pdf.signatures': cap({
       doors: ['ui'],
       params: noParams,

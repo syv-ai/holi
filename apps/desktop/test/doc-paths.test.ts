@@ -3,23 +3,9 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, test } from 'vitest'
 
-/**
- * Every repository file a docs page names in backticks exists. The docs go
- * stale when a file moves; this fails the move instead of a reader later.
- *
- * Only tokens that look like a path to a file are checked: a `/`, a file
- * extension, and none of the characters that make it a pattern, a URL or a
- * placeholder. A path is found if it resolves from the repository root, from
- * one of the source roots below, or beside the page that names it. Paths inside
- * a vault (`.holi/…`, `vault/…`) and the refactor notes, which record files that
- * were deleted, are not checked.
- */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const docs = join(root, 'docs')
 
-// A feature page names a plugin file from inside the plugin (`main/seed.ts`) or a
-// renderer file from inside its layer (`state/inbox.ts`), so each plugin and each
-// renderer layer is a root too.
 const PLUGINS = readdirSync(join(root, 'apps/desktop/src/plugins')).flatMap((id) => [
   `apps/desktop/src/plugins/${id}`,
   `apps/desktop/src/plugins/${id}/main`,

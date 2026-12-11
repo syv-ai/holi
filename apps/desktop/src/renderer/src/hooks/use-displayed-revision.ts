@@ -27,7 +27,6 @@ interface DisplayedRevisionOptions {
   matches: (capturedText: string) => boolean
 }
 
-/** Acknowledge a subscribed revision only when the visible editor already proves it displays it. */
 export function useDisplayedRevision({
   remote,
   path,
@@ -46,7 +45,6 @@ export function useDisplayedRevision({
   matchesRef.current = matches
   const generation = useRef(0)
 
-  // Layout cleanup invalidates pending work before a stale promise can observe the next render.
   useLayoutEffect(() => {
     const request = ++generation.current
     if (
@@ -81,13 +79,9 @@ export function useDisplayedRevision({
           })
           if (live && generation.current === request && store.get(activeRemoteAtom) === remote)
             invalidateUnread(store, remote)
-        } catch {
-          // Proof is best-effort; ordinary editing is independent of it.
-        }
+        } catch {}
       })
-      .catch(() => {
-        // A failed proof read never falls back to an unguarded editing read.
-      })
+      .catch(() => {})
     return () => {
       live = false
       generation.current = request + 1

@@ -1,7 +1,3 @@
-/**
- * A note's mermaid fences become diagrams for Typst, and one that will not
- * draw stays code.
- */
 import { describe, expect, it } from 'vitest'
 import { wikiLinksToText } from '@holi/shared'
 import { commentSafeString, drawMermaid, type DrawDiagrams } from '../main/mermaid'

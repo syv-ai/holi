@@ -58,8 +58,6 @@ function signalOwnedElectron(signal) {
     return null
   } catch (error) {
     if (error?.code === 'ESRCH') return null
-    // EPERM on the process group must not prevent signaling the known child.
-    // Never retry the group signal after the leader has exited: its id may be reused.
     if (error?.code === 'EPERM' && !childState?.exit) {
       try {
         child.kill(signal)
@@ -242,7 +240,6 @@ try {
     }
   })
   guard.stderr.on('data', (chunk) => {
-    // The helper is designed to emit only sanitized status; retain no native diagnostics.
     if (chunk.length) process.stderr.write('Clipboard guard emitted a diagnostic.\n')
   })
   const ready = await Promise.race([
@@ -426,9 +423,7 @@ try {
         const record = JSON.parse(await readFile(path, 'utf8'))
         record.cleanup = cleanup
         await writeFile(path, JSON.stringify(record, null, 2))
-      } catch {
-        // Keep whichever record exists when setup failed early.
-      }
+      } catch {}
     }
   }
   if (!guardCleanup.restoreConfirmed && guardCleanup.started)

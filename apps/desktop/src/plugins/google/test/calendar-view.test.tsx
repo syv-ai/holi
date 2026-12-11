@@ -1,9 +1,5 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
 import { emptyVaultSnapshot } from '@holi/shared'
-/**
- * The calendar view (ReUI's event calendar over Google): what it asks Google
- * for, what it draws, and which writes it sends through which capability.
- */
 import { act, fireEvent, render as renderUi, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { createStore, Provider } from 'jotai'
@@ -26,7 +22,6 @@ import type {
   EventAttachmentTarget,
 } from '../shared/event-attachments'
 
-/** The clock the view writes on when no settings file answers. */
 const clock = GOOGLE_INFO.settings?.find((s) => s.key === 'timeFormat')?.default as TimeFormat
 
 const renderCounts = vi.hoisted(() => ({ calendar: 0, timeSelect: 0 }))
@@ -60,8 +55,6 @@ vi.mock('../renderer/calendar/event-fields', async (importOriginal) => {
   }
   return {
     ...actual,
-    // Preserve the production memo boundary exactly; if production loses it,
-    // this adapter counts every parent-driven render instead.
     TimeSelect: isMemo ? React.memo(CountedTimeSelect) : CountedTimeSelect,
   }
 })
@@ -227,8 +220,6 @@ vi.mock('@/lib/trpc', () => ({
   },
 }))
 
-// Errors are toasts, never inline: the tests read what was raised, and a
-// toast's Retry is its action.
 const toastError = vi.hoisted(() => vi.fn())
 vi.mock('sonner', async (original) => {
   const actual = await original<typeof import('sonner')>()
@@ -238,7 +229,6 @@ vi.mock('sonner', async (original) => {
   }
   return { ...actual, toast: Object.assign(vi.fn(), actual.toast, { error }) }
 })
-/** The options of the error toast whose message matches, once it is raised. */
 const raised = (text: RegExp) =>
   waitFor(() => {
     const call = toastError.mock.calls.find(([message]) => text.test(String(message)))
@@ -415,7 +405,6 @@ describe('the calendar view', () => {
     fireEvent.wheel(root, { deltaX: 120, ctrlKey: true })
     expect(title()).toBe(before)
 
-    // One input burst, even when a slow render delays handling its events.
     for (let i = 0; i < 12; i++) {
       const event = new WheelEvent('wheel', {
         bubbles: true,
@@ -476,9 +465,6 @@ describe('the calendar view', () => {
         root.dispatchEvent(event)
       }
 
-      // The first page blocks the renderer. Let the armed quiet timer expire
-      // before dispatching the browser-queued remainder, whose timestamps show
-      // it still belongs to the original gesture.
       vi.useFakeTimers()
       try {
         dispatch(0, 30)
@@ -494,7 +480,6 @@ describe('the calendar view', () => {
         expect(Math.round((from - first) / 86_400_000)).toBe(7)
       })
 
-      // A later independent gesture has a timestamp gap after the busy period.
       dispatch(11 * 16 + stall + 1, 60)
       await waitFor(() => {
         const from = Date.parse((agendaMock.mock.calls.at(-1)![0] as { from: string }).from)
@@ -514,7 +499,6 @@ describe('the calendar view', () => {
     const window = agendaMock.mock.calls.at(-1)![0] as { from: string; to: string }
     expect(Date.parse(window.from)).toBeLessThanOrEqual(Date.parse(FOCUS.start))
     expect(Date.parse(window.to)).toBeGreaterThan(Date.parse(SYNC.end))
-    // The week starts on a Monday.
     expect(new Date(window.from).getDay()).toBe(1)
   })
 
@@ -722,7 +706,6 @@ describe('the calendar view', () => {
     const columns = container.querySelectorAll<HTMLElement>('[data-ec-day][data-ec-bounds-start]')
     const focusDay = new Date(FOCUS.start).setHours(0, 0, 0, 0)
     for (const column of columns) {
-      // Only the event's actual day sits under the pointer, regardless of weekday.
       const left = Number(column.dataset.ecDay) === focusDay ? 100 : 1000
       vi.spyOn(column, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 0, 100, 1440))
     }
@@ -755,8 +738,6 @@ describe('the calendar view', () => {
       }
     }
 
-    // A pending press is owner-scoped too: hiding before activation removes
-    // its global listeners, including the chip's trailing-click marker.
     dispatchPointer(focus, 'pointerdown', 31, 130, 540)
     rerender(<CalendarView visible={false} />)
     expectPointerListenersRemoved()
@@ -765,8 +746,6 @@ describe('the calendar view', () => {
     expect(document.querySelector('[data-slot="event-calendar-drag-carry"]')).toBeNull()
     expect(rescheduleMock).not.toHaveBeenCalled()
 
-    // A real drag creates the body-level carry and proposal. Hiding cleans both;
-    // a release after the calendar becomes visible again is stale and inert.
     rerender(<CalendarView visible />)
     dispatchPointer(focus, 'pointerdown', 32, 130, 540)
     dispatchPointer(window, 'pointermove', 32, 130, 600)
@@ -781,8 +760,6 @@ describe('the calendar view', () => {
     dispatchPointer(window, 'pointerup', 32, 130, 600)
     expect(rescheduleMock).not.toHaveBeenCalled()
 
-    // Blocked gestures (e.g. an event with guests) own cleanup even though no
-    // normal drag proposal is created.
     dispatchPointer(sync, 'pointerdown', 33, 130, 540)
     dispatchPointer(window, 'pointermove', 33, 130, 550)
     expect(document.body).toHaveClass('ec-drag-blocked')
@@ -791,7 +768,6 @@ describe('the calendar view', () => {
     expect(document.body).not.toHaveClass('ec-drag-blocked')
     dispatchPointer(window, 'pointerup', 33, 130, 550)
 
-    // A fresh gesture on the redisplayed calendar still works.
     rerender(<CalendarView visible />)
     dispatchPointer(focus, 'pointerdown', 34, 130, 540)
     dispatchPointer(window, 'pointermove', 34, 130, 900)
@@ -886,7 +862,6 @@ describe('the calendar view', () => {
     expect(Date.parse(sent['start'] as string)).toBe(Date.parse(FOCUS.start))
     expect(Date.parse(sent['end'] as string)).toBe(Date.parse(FOCUS.end))
     expect(sent['all-day']).toBeUndefined()
-    // Read again, so the grid shows what Google holds.
     await waitFor(() => expect(agendaMock).toHaveBeenCalled())
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
@@ -949,7 +924,6 @@ describe('the calendar view', () => {
 
     const title = await form.findByRole('textbox', { name: 'Title' })
     await user.clear(title)
-    // Per-key rendering is covered above; this test exercises draft discard.
     await user.paste('Changed title')
     await user.click(form.getByRole('combobox', { name: 'From' }))
     await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
@@ -1062,8 +1036,6 @@ describe('the calendar view', () => {
       expect(screen.queryByRole('dialog', { name: shared.title })).not.toBeInTheDocument()
       expect(eventAttachmentsMock).not.toHaveBeenCalled()
 
-      // Both accounts can see the same calendar and event ID. Only the row
-      // returned for this account may open its attachment actions.
       await act(async () => newAgenda.resolve([shared]))
       await user.click((await screen.findAllByText(shared.title))[0]!)
       expect(await screen.findByRole('dialog', { name: shared.title })).toBeInTheDocument()
@@ -1106,7 +1078,6 @@ describe('the calendar view', () => {
       }
     })
 
-    // Main learns of the new mapping while the renderer still holds account 1.
     mappedSub = '2'
     allAccountsMock.mockResolvedValue({
       accounts: [{ sub: mappedSub, email: ME }],
@@ -1387,7 +1358,7 @@ describe('the calendar view', () => {
     const search = picker.getByRole('searchbox')
 
     await user.click(search)
-    await user.tab() // Search button.
+    await user.tab()
     await user.tab()
     expect(agenda).toHaveFocus()
     await user.tab()
@@ -1468,7 +1439,6 @@ describe('the calendar view', () => {
       ...statusResult(ME, '1', ['https://www.googleapis.com/auth/drive']),
     })
     await user.click(within(partial).getByRole('button', { name: 'Open Connections' }))
-    // Mirror the shell parking Calendar when the Settings tab takes focus.
     view.rerender(shell(true))
     expect(partial).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: 'Team sync' })).not.toBeInTheDocument()
@@ -1636,7 +1606,6 @@ describe('the calendar view', () => {
       screen.queryByRole('button', { name: /revise selection|review sharing retry/i }),
     ).not.toBeInTheDocument()
 
-    // Google removes the file before the follow-up action; Holi can only read.
     current = []
     await user.click(screen.getByRole('button', { name: 'Check guest access' }))
     expect(await screen.findByText('No attachments')).toBeInTheDocument()
@@ -1830,7 +1799,6 @@ describe('the calendar view', () => {
 
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: 'Team sync' })).not.toBeInTheDocument()
-    // Drive access changes independently of the attachment list.
     hasGuestAccess = false
     await user.click((await screen.findAllByText('Team sync'))[0]!)
     expect(await screen.findByRole('button', { name: BRIEF.name })).toBeInTheDocument()
@@ -1888,7 +1856,6 @@ describe('the calendar view', () => {
     await confirmDriveFiles(user, [BRIEF.name])
     expect(await screen.findByText('Files attached')).toBeInTheDocument()
 
-    // Someone replaces the attachment in Calendar while the event card is closed.
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog', { name: 'Team sync' })).not.toBeInTheDocument()
     current = [attachmentOf(AGENDA)]
@@ -1977,8 +1944,6 @@ describe('the calendar view', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
     current = [HANDOUT]
-    // The first check still asks about both files from the visible list. Google
-    // confirms the new set, but not that all requested files are still present.
     checkEventFileAccessMock.mockResolvedValueOnce({
       attachments: current,
       attachmentsVerified: true,
@@ -2034,7 +1999,6 @@ describe('the calendar view', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(reason)
     expect(screen.queryByRole('button', { name: BRIEF.name })).not.toBeInTheDocument()
 
-    // Another writer attached the file; Calendar presence alone says nothing about guests.
     await act(async () => refreshed.resolve(current))
     expect(await screen.findByRole('button', { name: BRIEF.name })).toBeInTheDocument()
     const outcome = screen.getByRole('alert')
@@ -2123,8 +2087,6 @@ describe('the calendar view', () => {
       .mockResolvedValueOnce({ attachments: [], canAttach: true })
       .mockResolvedValue({ attachments, canAttach: true })
     driveFilesMock.mockResolvedValue({ files: [BRIEF] })
-    // Main refused the selection without writing because the exact Drive URL
-    // was already on the event without an ID.
     attachEventFilesMock.mockResolvedValue({
       attachments,
       attachmentStatus: 'failed',
@@ -2283,7 +2245,6 @@ describe('the calendar view', () => {
     await user.click(await screen.findByRole('button', { name: 'Add from Drive' }))
     const picker = within(await screen.findByRole('dialog', { name: 'Add from Google Drive' }))
     await user.click(await picker.findByRole('button', { name: 'Open Connections' }))
-    // Mirror the shell switching to Connections.
     view.rerender(<ConnectionsSection />)
     expect(await screen.findByText('What Holi may do')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reconnect' }))
@@ -2630,7 +2591,6 @@ describe('the calendar view', () => {
 
     fireEvent.pointerDown(viewButton, { button: 0, pointerId: 1 })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    // Native pointer activation focuses the outside target after pointer-down.
     viewButton.focus()
     expect(viewButton).toHaveFocus()
   })

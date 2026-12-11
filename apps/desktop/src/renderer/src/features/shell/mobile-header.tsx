@@ -7,8 +7,6 @@ import { MenuIcon, SearchIcon, PlusIcon } from 'lucide-react'
 
 const hiddenTitleBarItem = atom(false)
 
-/** Below md the sidebar lives in a sheet, so this bar repeats its header
-    and keeps search and a new document one tap away. */
 export function MobileHeader({
   onOpenSearch,
   onNewDocument,
@@ -23,7 +21,7 @@ export function MobileHeader({
   const TitleBarItem = itemVisible ? titleBarItem?.Component : undefined
   return (
     <div className="bg-background sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b px-3 sm:px-4">
-      {/* The sheet's own trigger: it wires aria-expanded and gets focus back on close. */}
+      {}
       <SheetTrigger asChild>
         <Button variant="ghost" size="icon-sm" aria-label="Open sidebar">
           <MenuIcon aria-hidden="true" />

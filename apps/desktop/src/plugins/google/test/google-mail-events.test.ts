@@ -224,7 +224,6 @@ describe('what adding an event sends to events.import', () => {
       'RRULE:FREQ=DAILY;COUNT=3',
     ]
     expect(plan(ics([series], 'PUBLISH', zone))).toHaveProperty('refusal')
-    // The same zone is fine for a single event: its instant is enough.
     const single = series.slice(0, 3)
     expect(plan(ics([single], 'PUBLISH', zone))).toMatchObject({
       body: { start: { dateTime: '2026-12-10T03:30:00.000Z' } },

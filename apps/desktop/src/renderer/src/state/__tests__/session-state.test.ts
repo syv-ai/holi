@@ -1,11 +1,3 @@
-/**
- * Who is signed in, as the renderer understands it.
- *
- * Three values, not two: `undefined` means "not asked yet" and `null` means
- * "asked, and nobody is". `App` branches on all three — it renders nothing at
- * all for `undefined` — so collapsing them leaves the window permanently blank
- * on a cold start rather than showing the sign-in.
- */
 import { createStore } from 'jotai'
 import { afterEach, describe, expect, it } from 'vitest'
 import { installFakeHoli, type FakeHoli } from '@/test/fake-holi'
@@ -30,9 +22,6 @@ describe('session', () => {
   })
 
   it('reports signed out as null, never as "not asked yet"', async () => {
-    // `auth.status` answers `{viewer: null}` for a machine with no keychain
-    // entry. Storing that as `undefined` would leave App rendering null
-    // forever, waiting for a load that already happened.
     holi = installFakeHoli(() => ({ viewer: null }))
     const store = createStore()
 
@@ -51,8 +40,6 @@ describe('session', () => {
     await store.set(signOutAtom)
 
     expect(store.get(sessionAtom)).toBeNull()
-    // Signing out drops the keychain entry, not the clones. A renderer
-    // that also cleared the vault list would imply the checkouts had gone.
     expect(holi.calls.map((c) => c.path)).toEqual(['auth.status', 'auth.signOut'])
   })
 })

@@ -1,15 +1,3 @@
-/**
- * A meeting while it records, laid out for a glance mid-call: the minutes in
- * the middle at a readable width, as the meeting's topics (`group-sections.tsx`),
- * following the newest unless the person scrolled up; the Tasks rail on the
- * right (`tasks-rail.tsx`); and the captions folded into a strip under the
- * minutes with the last two lines, until the person shows the whole
- * transcript as a column on the left (the choice is kept on this machine). A
- * topic is sent from a panel on the right (`send-panel.tsx`), and a task
- * opens in one (`task-panel.tsx`). In a narrow window the three are tabs.
- * What stops the meeting working (no speech key, a scribe that takes no
- * messages) shows under the header with what fixes it, and only then.
- */
 import type { PickableHoli } from '@holi/shared'
 import { useAtom, useAtomValue } from 'jotai'
 import { MessageSquareOff } from 'lucide-react'
@@ -27,19 +15,15 @@ import { TaskPanel } from './task-panel'
 import { TasksRail } from './tasks-rail'
 import { useWide } from './use-wide'
 
-/** Below this width the three columns become tabs. */
 const WIDE_PX = 900
 
 type Region = 'captions' | 'minutes' | 'tasks'
 
-/** How close to the bottom counts as at it: the minutes follow from there. */
 const FOLLOW_PX = 24
 
-/** Whether something stops the meeting working. */
 const hasProblems = (meeting: MeetingState): boolean =>
   meeting.blocked !== undefined || meeting.scribeUnreachable === true
 
-/** What stops the meeting working, with what fixes it. */
 export function MeetingProblems({ meeting }: { meeting: MeetingState }): React.JSX.Element {
   return (
     <>
@@ -57,13 +41,11 @@ export function MeetingProblems({ meeting }: { meeting: MeetingState }): React.J
   )
 }
 
-/** The topics, scrolled to the newest while the person has not scrolled up. */
 function MinutesColumn({
   meeting,
   strip,
 }: {
   meeting: MeetingState
-  /** The caption strip under the minutes, when the column is not shown. */
   strip: React.ReactNode
 }): React.JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
@@ -103,11 +85,9 @@ export function MeetingView({
   const wide = useWide(body, WIDE_PX)
   const [tab, setTab] = useState<Region>('minutes')
   const [showTranscript, setShowTranscript] = useAtom(showTranscriptAtom)
-  /** Shown for a quote's sake, without changing the kept choice. */
   const [peek, setPeek] = useState(false)
   const transcript = showTranscript || peek
   const highlight = useAtomValue(highlightAtom)
-  // A quote clicked on a task shows its line, in a narrow window too.
   useEffect(() => {
     if (highlight?.meetingId !== meeting.id) return
     setTab('captions')

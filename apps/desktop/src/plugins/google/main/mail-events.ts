@@ -1,16 +1,3 @@
-/**
- * Events a mail carries in a calendar file that are not an invitation to the
- * person: an event someone shared, a booking confirmation. Each becomes a card
- * in the reader that adds it to the primary calendar. An invitation to the
- * person stays with the invitation reader (`mail-invitation*.ts`), which
- * answers it instead.
- *
- * Adding is `events.import`, not `events.insert`: import keeps the file's UID
- * as the event's `iCalUID`, so the card can find the person's copy again by
- * that UID, and adding twice updates one event rather than making two. Import
- * never mails anyone, and the copy carries no attendees or organizer: it is
- * the person's own event.
- */
 import { CapabilityError } from '../../../main/plugin-api'
 import type { GoogleApi } from './api'
 import { PRIMARY_EVENTS, structuredConference, type RawEvent } from './calendar'
@@ -24,13 +11,11 @@ import { CalendarPartError, malformed, type CalendarTimes } from './mail-invitat
 import { googleEventUrl, providerConferenceUrl } from '../shared/meeting-links'
 import { canonicalIanaZone } from '../shared/time-zones'
 
-/** More than a thread sensibly shows as cards; the rest stay in the file. */
 const MAX_EVENTS = 10
 
 type CalendarEvents = ReturnType<typeof readCalendarEvents>
 type ParsedEvent = CalendarEvents['events'][number]
 
-/** One UID of one calendar part: the event, and any occurrences it changes. */
 type SharedEvent = {
   uid: string
   method: string | null
@@ -41,7 +26,6 @@ type SharedEvent = {
 
 type CalendarPart = { source: string; mimeMethod: string | undefined }
 
-/** The person's own copy on their primary calendar. */
 type InCalendar = { htmlLink: string | null; conferenceUrl: string | null }
 
 export type MailEvent = {
@@ -50,12 +34,10 @@ export type MailEvent = {
   start: string | null
   end: string | null
   allDay: boolean
-  /** Start and end are wall clocks without a zone. */
   floating: boolean
   location: string | null
   organizer: { email: string; name?: string } | null
   recurring: boolean
-  /** Why Holi can't add it, or null when it can. */
   refusal: string | null
   inCalendar: InCalendar | null
 }
@@ -74,12 +56,6 @@ type EventImport = {
   transparency?: 'transparent'
 }
 
-/**
- * An invitation to the person is a REQUEST that lists their address as a guest
- * and that someone else organises: they answer it. Any other live event in a
- * REQUEST, a PUBLISH or a methodless calendar is one they can add. A
- * cancellation, a reply or a cancelled event is neither.
- */
 function classifyCalendarEvent(
   method: string | null,
   event: { attendees: string[]; status: string | null; organizer: { email: string } | null },
@@ -114,12 +90,6 @@ function titleOf({ entry }: ParsedEvent): string {
   return text(entry.getFirstPropertyValue('summary')) ?? 'Untitled event'
 }
 
-/**
- * The events a thread's calendar parts offer to add, in mail order. A UID
- * delivered more than once (an inline part and its `.ics` twin, or a later
- * update) is its highest sequence, the later mail on a tie. An unreadable part
- * makes no card.
- */
 /** @public */
 export function sharedEventsIn(parts: CalendarPart[], email: string): SharedEvent[] {
   const byUid = new Map<string, SharedEvent>()
@@ -137,8 +107,6 @@ export function sharedEventsIn(parts: CalendarPart[], email: string): SharedEven
         byUid.set(incoming.uid, incoming)
         continue
       }
-      // Revisions belong to a recurrence scope. A newer master must not erase
-      // a separately delivered exception (or vice versa).
       const master =
         incoming.master &&
         (!earlier.master || incoming.master.identity.sequence >= earlier.master.identity.sequence)
@@ -184,18 +152,6 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
-/**
- * What `events.import` is sent, or why Holi can't add the event.
- *
- * A timed event keeps its instant and the zone it was written in, which
- * Google needs to repeat a series across a daylight-saving change. A zone the
- * file defines itself counts only when it matches the IANA zone of that name.
- * A floating time takes `localZone`, the zone this machine is in, as the
- * calendar view's writes do. Recurrence is kept, its RRULE, RDATE and EXDATE
- * lines as the file wrote them; a series that changes some of its
- * occurrences, or an occurrence without its series, is refused, since one
- * import can't carry them.
- */
 /** @public */
 export function importPlan(
   { uid, times, master, occurrences }: SharedEvent,
@@ -258,7 +214,6 @@ async function threadCalendarParts(
   const parts: CalendarPart[] = []
   for (const mail of messages) {
     for (const part of mail.parts) {
-      // Null is a part whose MIME declarations contradict each other.
       if (part.method === null) continue
       try {
         parts.push({ source: await part.read(), mimeMethod: part.method })
@@ -277,7 +232,6 @@ function ownCopy(event: RawEvent): InCalendar {
   }
 }
 
-/** The person's copy is the primary calendar's live event with this UID. */
 async function findOwnCopy(api: Pick<GoogleApi, 'get'>, uid: string): Promise<InCalendar | null> {
   let pageToken: string | undefined
   const seenTokens = new Set<string>()
@@ -296,7 +250,6 @@ async function findOwnCopy(api: Pick<GoogleApi, 'get'>, uid: string): Promise<In
   return null
 }
 
-/** The thread's addable events, each with the person's copy when there is one. */
 export async function readMailEvents(
   api: Pick<GoogleApi, 'get'>,
   threadId: string,
@@ -325,11 +278,6 @@ export async function readMailEvents(
   )
 }
 
-/**
- * Add one of the thread's events, named by its UID, to the primary calendar.
- * Main reads the thread again rather than taking the event from the renderer.
- * A copy already there is returned without a write.
- */
 export async function addMailEvent(
   api: Pick<GoogleApi, 'get' | 'postJson'>,
   threadId: string,
@@ -345,6 +293,5 @@ export async function addMailEvent(
   const existing = await findOwnCopy(api, uid)
   if (existing) return existing
   const created = await api.postJson<RawEvent>(`${PRIMARY_EVENTS}/import`, plan.body)
-  // An unreadable success still added it; the next read finds the copy.
   return created ? ownCopy(created) : { htmlLink: null, conferenceUrl: null }
 }

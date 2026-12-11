@@ -40,8 +40,6 @@ const settings = {
   warnings: [],
 }
 
-// Fixtures replace main-side data only. No production account, vault, provider,
-// credentials, router implementation or network client is initialized here.
 function capability(name: string, params: Record<string, unknown>): unknown {
   switch (name) {
     case 'google.status':

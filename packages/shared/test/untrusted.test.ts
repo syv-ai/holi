@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { fenceUntrusted } from '../src/untrusted'
 
-/** Every fence tag in `s`, opening and closing, as the agent would read them. */
 const tags = (s: string) => s.match(/<\s*\/?\s*untrusted\b[^>]*>/gi) ?? []
 
-/** The fence's id, read off its opening tag. */
 const idOf = (fenced: string) => /^<untrusted id="([0-9a-f]{16})"/.exec(fenced)?.[1]
 
 describe('fenceUntrusted', () => {

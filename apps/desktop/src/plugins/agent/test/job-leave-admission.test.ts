@@ -197,14 +197,11 @@ it
       if (!started.ok) throw new Error(started.message)
       if (phase === 'after GO') await vi.waitFor(() => access(marker))
       else if (phase === 'activation abort') {
-        // Neither the disposer nor a later microtask may be needed to fence GO.
         expect(drainAtFirstPublish).toBe(1)
         expect(drain).toHaveBeenCalledOnce()
         gates.hold = undefined
         await expect(access(marker)).rejects.toMatchObject({ code: 'ENOENT' })
       } else if (phase === 'direct Stop') {
-        // The adapter called Stop before returning the held-GO lease. Stop has
-        // to close that lease now and join this turn's proof, not the old exit.
         expect(drain).toHaveBeenCalledOnce()
         expect(stopped).toBe(false)
         expect(gates.goAttempts).toBe(0)

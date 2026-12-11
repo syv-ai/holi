@@ -1,12 +1,3 @@
-/**
- * The Google cache — what launching paints before Google answers.
- *
- * The tests that matter here are the two that would be a *breach* rather than
- * a bug: that connecting a second account cannot show the first account's
- * inbox, and that Disconnect leaves no file behind. Disconnect already revokes
- * at Google and clears the keychain; mail left on disk would make the button a
- * lie.
- */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync } from 'node:fs'
@@ -87,8 +78,6 @@ describe('GoogleCache', () => {
   it('returns null before anything has been cached', () => {
     cache.ensureShape()
 
-    // Null, not an empty list: "nothing cached" and "the inbox is empty" are
-    // different answers, and only one of them means "go and ask Google".
     expect(cache.readThreads('in:inbox|primary')).toBeNull()
     expect(cache.readAgenda('2026-08-04|primary')).toBeNull()
     expect(cache.historyId('in:inbox|primary')).toBeNull()
@@ -116,16 +105,11 @@ describe('GoogleCache', () => {
     cache.ensureShape()
     cache.writeThreads('in:inbox|primary', [thread('t1')])
 
-    // A cached answer belongs to the question that produced it. Serving the
-    // inbox for a search would be a list that quietly does not match its query.
     expect(cache.readThreads('from:jane|primary')).toBeNull()
     expect(cache.readThreads('in:inbox|promotions')).toBeNull()
   })
 
   it('keeps one account out of another by living in a different FILE', () => {
-    // The security-relevant one, and it used to be `useAccount`'s wipe. Per vault
-    // that wipe fired on every switch and cost a full re-fetch, so accounts are
-    // separated by file now and this is what guarantees it.
     const other = openGoogleCache(join(dir, 'google-cache-sub-b.db'))
     other.ensureShape()
 
@@ -145,7 +129,6 @@ describe('GoogleCache', () => {
 
     cache.ensureShape()
 
-    // Otherwise the cache would be empty on every vault switch and buy nothing.
     expect(cache.readThreads('in:inbox|primary')).toHaveLength(1)
   })
 
@@ -155,8 +138,6 @@ describe('GoogleCache', () => {
 
     cache.writeThreads('in:inbox|primary', many)
 
-    // Bounded, newest first: this is a "last N, refetch older" cache, not a
-    // mirror of the mailbox. Paging past the tail is a request, not a read.
     const cached = cache.readThreads('in:inbox|primary')!
     expect(cached).toHaveLength(500)
     expect(cached[0]!.id).toBe('t0')
@@ -169,8 +150,6 @@ describe('GoogleCache', () => {
 
     cache.writeThreads('in:inbox|primary', [thread('new')])
 
-    // A thread that has left the inbox must leave the cache with it, or the
-    // list grows things the mailbox no longer contains.
     expect(cache.readThreads('in:inbox|primary')!.map((t) => t.id)).toEqual(['new'])
   })
 
@@ -201,8 +180,6 @@ describe('GoogleCache', () => {
 
     cache.destroy()
 
-    // Disconnect promises exactly this. Emptying the tables would leave a file
-    // full of recoverable mail on a disk the user was told was clean.
     expect(existsSync(path)).toBe(false)
   })
 
@@ -212,8 +189,6 @@ describe('GoogleCache', () => {
 
     cache.destroy()
 
-    // Disconnect then reconnect is an ordinary thing to do inside one run of
-    // the app, and it must not need a restart to work.
     cache.ensureShape()
     expect(cache.readThreads('in:inbox|primary')).toBeNull()
     cache.writeThreads('in:inbox|primary', [thread('t2')])
@@ -224,8 +199,6 @@ describe('GoogleCache', () => {
     cache.close()
     await writeFile(path, 'this is not a database', 'utf8')
 
-    // The same stance as `token-store`: a bad file costs the cache, never the
-    // app. It must open, answer "nothing cached", and take writes again.
     const reopened = openGoogleCache(path)
     expect(() => reopened.ensureShape()).not.toThrow()
     expect(reopened.readThreads('in:inbox|primary')).toBeNull()
@@ -234,14 +207,6 @@ describe('GoogleCache', () => {
   })
 })
 
-/**
- * The row shape, which SQLite cannot see.
- *
- * `threads` and `agenda` hold whole objects as JSON, so changing a cached type
- * is invisible to the schema and invisible on read: the row parses fine and is
- * simply the wrong shape. It then breaks at the render, far from the change
- * that caused it — which is the failure this guard exists to prevent.
- */
 describe('shape version', () => {
   it('drops rows written by an older shape', () => {
     cache.ensureShape()
@@ -249,10 +214,6 @@ describe('shape version', () => {
     expect(cache.readThreads('inbox')).toHaveLength(1)
     cache.close()
 
-    // Stand where a user upgrading the app stands: rows still on disk, and a
-    // shape stamp from the release before. Written directly
-    // because no public method can produce it — the old build simply wrote a
-    // different value here.
     const raw = new DatabaseSync(path)
     raw.prepare("UPDATE meta SET value = '1' WHERE key = 'shape'").run()
     raw.close()
@@ -260,9 +221,6 @@ describe('shape version', () => {
     cache = openGoogleCache(path)
     cache.ensureShape()
 
-    // Wiped, not served. The rows would have parsed perfectly and been the
-    // wrong shape — `from` as a bare string where the UI now reads `.name` —
-    // and the failure would have surfaced at the render.
     expect(cache.readThreads('inbox')).toBeNull()
   })
 
@@ -272,28 +230,11 @@ describe('shape version', () => {
 
     cache.ensureShape()
 
-    // The guard must not wipe on every launch — that would turn the cache into
-    // an expensive way of doing nothing.
     expect(cache.readThreads('inbox')).toHaveLength(1)
   })
 })
 
-/**
- * One thread, changed everywhere it is cached.
- *
- * The key is `query|category` (`mail-sync.ts`), so a single thread lives in the
- * inbox list, the unread-filtered list, and any search that matched it. **The
- * bug these exist to forbid is patching only the list on screen** — clearing
- * bold in the inbox while the unread filter still lists the thread is worse
- * than not patching at all, because the two views now disagree and neither is
- * obviously the wrong one.
- *
- * The `id` column has been written since this file was created and read by
- * nothing. It is what makes reaching every list possible without enumerating
- * keys or parsing JSON.
- */
 describe('mutating one thread', () => {
-  /** The same thread in two lists, plus a bystander in each. */
   function seedTwoLists() {
     cache.ensureShape()
     cache.writeThreads('|', [thread('t1', { unread: true }), thread('t2', { unread: true })])
@@ -324,7 +265,6 @@ describe('mutating one thread', () => {
     cache.patchThread('t1', { added: ['STARRED'], removed: [] })
 
     expect(cache.readThreads('|')!.find((t) => t.id === 't1')!.starred).toBe(true)
-    // Untouched flags survive the round trip — the row is rewritten whole.
     expect(cache.readThreads('|')!.find((t) => t.id === 't1')!.unread).toBe(true)
   })
 

@@ -1,28 +1,3 @@
-/**
- * The agent's capabilities (docs/features/agent-sessions.md).
- *
- * **Sessions** are of two kinds, one list (docs/features/agent-sessions.md,
- * Providers): Claude Code's background sessions, named by their job id, and
- * the sessions Holi runs itself for a provider with no supervisor
- * (`pty-sessions.ts`), named by Holi's id. Each verb goes to the kind the id
- * names; one a kind cannot do is refused in words. **Terminals** are Holi's
- * PTYs, named by a terminal id: listed, attached, detached. Every verb acts in the open vault, and one asked about any other
- * vault is refused. What changes is pushed as the agent's events
- * (`sessions`, `terminals`, `pty-data`, `pty-exit`), and keystrokes and
- * resizes come back as events too, because they must keep their order.
- *
- * **Jobs** (`jobs.ts`) are a third kind, for a provider that runs a prompt
- * unattended without a supervisor: named by Holi's id, with no terminal.
- * **Fenced sessions** (`fenced.ts`) are sessions Holi runs in a folder of
- * its own, the same kind as the rest of its sessions.
- *
- * **Turns** are what the agent's last turns changed: a commit range each, so
- * the file list is asked of git every time rather than stored. A revert is a
- * write and a new commit, never a rewrite, the same rule history's restore
- * follows (docs/features/history.md).
- *
- * No `electron` import: this loads under plain Node in the tests.
- */
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { shownPathOrNull, merge3, vaultRelPath, type VaultRelPath } from '@holi/shared'
@@ -59,26 +34,19 @@ import { jobMayRead, type JobResult, type Jobs, type JobScope } from './jobs'
 import { openTurnLog, type TurnRecord } from './turn-log'
 import type { PtySessions } from './pty-sessions'
 
-/** One of the agents a session can run, as the new-session menu lists it. */
 export interface ProviderSummary {
   id: ProviderId
   label: string
-  /** Its CLI is on this machine. */
   installed: boolean
-  /** Its sessions can run with nobody watching (Holis, automations). */
   background: boolean
-  /** It can run a job: one prompt, unwatched, in a folder of Holi's. */
   jobs: boolean
-  /** It can provide native SessionStart document context. */
   documentContext: boolean
-  /** It has a picker of its earlier conversations to resume. */
   resumePicker: boolean
 }
 
 export const AGENT_NAMESPACES = ['agent'] as const
 
 export interface AgentCapabilitiesDeps {
-  /** The sessions of the open vault. */
   sessions: Pick<
     AgentSessions,
     | 'ensure'
@@ -94,7 +62,6 @@ export interface AgentCapabilitiesDeps {
     | 'respawn'
     | 'duplicate'
   >
-  /** The sessions Holi runs itself. */
   own: Pick<
     PtySessions,
     | 'sessions'
@@ -110,27 +77,17 @@ export interface AgentCapabilitiesDeps {
     | 'send'
     | 'stop'
   >
-  /** The jobs Holi runs for a provider with `jobs`. */
   jobs: Pick<Jobs, 'sessions' | 'has' | 'start' | 'message' | 'stop'>
-  /** Sessions Holi runs fenced to a folder, for a provider with `fenced`. */
   fenced: Pick<FencedSessions, 'start'>
-  /** This machine's agent for the vault (`agentProvider`): what a job runs
-   *  on when its caller does not say. */
   defaultProvider(): Promise<ProviderId>
-  /** Every provider, the background one first: this machine's harnesses,
-   *  read per call (`../harness/registry.ts`). */
   providers(): readonly AgentProvider[]
   terminals: Pick<AgentTerminals, 'list' | 'attach' | 'close' | 'claim'>
-  /** Snapshot display authority when a foreground capability is admitted. */
   presentationLease(): PresentationLease
-  /** The open vault's remote, or null with none open. */
   liveRemote(): string | null
-  /** Commit the open vault now. */
   commitNow(): Promise<unknown>
   trackMutation?<T>(work: () => Promise<T>): Promise<T>
   agentHistoryEnabled?: () => boolean | Promise<boolean>
   captureFinalization?: () => <T>(work: () => Promise<T>) => Promise<T>
-  /** Pi's per-job RPC supervisor; unlike Claude it is managed by Holi. */
   pi?: {
     stopOwned(id: string): Promise<ActionResult | null>
     sessions(): SessionSummary[]
@@ -149,8 +106,6 @@ export interface AgentCapabilitiesDeps {
 
 const notOpen = { ok: false as const, message: VAULT_NOT_OPEN }
 
-/** Far under Claude Code's own cap of about a million characters: a message
- *  is a note to a session, not a document. */
 const MAX_MESSAGE = 100_000
 const TURN_READ_BUDGET = { maxBuffer: 4 * 1024 * 1024, timeout: 10_000 }
 
@@ -158,7 +113,6 @@ function turnPathAllowed(path: string): boolean {
   return shownPathOrNull(path) !== null
 }
 
-/** An optional whole number, such as a terminal's columns. */
 function countParam(raw: Record<string, unknown>, key: string): number | undefined {
   const value = raw[key]
   if (value === undefined || value === null) return undefined
@@ -168,7 +122,6 @@ function countParam(raw: Record<string, unknown>, key: string): number | undefin
   return value
 }
 
-/** The size to open a terminal at, as the renderer last measured one. */
 function geometry(raw: Record<string, unknown>): Geometry {
   const cols = countParam(raw, 'cols')
   const rows = countParam(raw, 'rows')
@@ -178,7 +131,6 @@ function geometry(raw: Record<string, unknown>): Geometry {
   }
 }
 
-/** An optional provider id. */
 function providerParam(raw: Record<string, unknown>): ProviderId | undefined {
   const value = raw['provider']
   if (value === undefined || value === null) return undefined
@@ -201,16 +153,8 @@ const rangeParams = (raw: unknown): { base: string; end: string } => {
   return { base: endpoint('base'), end: endpoint('end') }
 }
 
-/** The most paths a job's scope names. */
 const MAX_SCOPE = 50
 
-/**
- * A job's scope: vault paths it reads, and paths or `folder/**` it writes.
- * Each must be a path a capability may read (never the agent surface, an
- * app's records, a secret or this machine's state) in no hidden folder
- * (`jobMayRead`: `.codex/` would configure the run), and a write names no
- * other wildcard.
- */
 function scopeParam(raw: Record<string, unknown>): JobScope {
   const scope = raw['scope']
   if (scope === null || typeof scope !== 'object') {
@@ -244,10 +188,7 @@ function scopeParam(raw: Record<string, unknown>): JobScope {
   }
 }
 
-/** A job's scope as Claude Code's permission rules: what a background
- *  session started for it is allowed without asking.
- * @public exported for its test
- */
+/** @public */
 export function scopeRules(scope: JobScope): string[] {
   return [
     ...scope.read.map((p) => `Read(./${p})`),
@@ -255,8 +196,6 @@ export function scopeRules(scope: JobScope): string[] {
   ]
 }
 
-/** A vault path, checked. The params keep it a plain string, as the renderer
- *  sends it; `run` brands it again. */
 function relPath(path: string): VaultRelPath {
   try {
     return vaultRelPath(path)
@@ -267,10 +206,6 @@ function relPath(path: string): VaultRelPath {
 
 export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
   const live = (ctx: CapabilityContext): boolean => deps.liveRemote() === ctx.remote
-  /** Whether a provider's sessions are the background kind. None named is
-   *  the background provider, which every caller before providers meant; one
-   *  named that is not on this machine is not, so it is refused where it is
-   *  started rather than run on Claude Code. */
   const isBackground = (id: ProviderId | undefined): boolean => {
     if (id === undefined) return true
     const p = deps.providers().find((x) => x.id === id)
@@ -292,8 +227,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       params: noParams,
       run: async (ctx): Promise<SessionSummary[]> => {
         if (!live(ctx)) return []
-        // Asked as the renderer mounts, and the vault may only just have
-        // opened: finish attaching to it first.
         await deps.sessions.ensure()
         return [
           ...deps.sessions.sessions(),
@@ -305,8 +238,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       text: (sessions) => sessions.map((s) => `${s.state}\t${s.name}`).join('\n'),
     }),
 
-    /** The vault's stopped background sessions, which History lists and
-     *  opening brings back. */
     'agent.history': cap({
       doors: ['ui'],
       params: noParams,
@@ -320,7 +251,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /** The agents a session can run, and which are on this machine. */
     'agent.providers': cap({
       doors: ['ui'],
       params: noParams,
@@ -346,10 +276,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx): Promise<TerminalSummary[]> => (live(ctx) ? deps.terminals.list() : []),
     }),
 
-    /** A terminal on the agents list, on one session with `attach`, on a
-     *  copy of a conversation (Claude Code's session id) with `fork`, or on
-     *  Claude Code's `/login` for the vault with `login`: a session Holi
-     *  runs, since once signed in it is a working one (`pty-sessions.ts`). */
     'agent.open': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -375,7 +301,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           return started.ok ? { ok: true, terminalId: started.terminalId } : started
         }
         if (args.attach !== undefined && deps.jobs.has(args.attach)) return jobOnly
-        // A session Holi runs is its own terminal: that one, never a second.
         if (
           args.attach !== undefined &&
           deps.pi?.sessions().some((session) => session.id === args.attach)
@@ -394,8 +319,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           const reopened = await deps.own.reopen(args.attach, args, lease)
           return reopened.ok ? { ok: true, terminalId: reopened.terminalId } : reopened
         }
-        // Anything else is a background session's job id, which reaches
-        // `claude attach` as an argument: nothing else gets that far.
         if (args.attach !== undefined && !JOB_ID.test(args.attach)) {
           throw new CapabilityError('BAD_REQUEST', `not a session id: ${args.attach}`)
         }
@@ -403,10 +326,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /** A new session of `provider` (the background one when omitted) and
-     *  its terminal. A `prompt` is its first turn; without one it waits for
-     *  yours. `resume` picks up one of the provider's conversations, by its
-     *  id or `pick` for the provider's own picker. */
     'agent.start': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -461,22 +380,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /**
-     * A background session whose first turn is `prompt`, with no terminal:
-     * how a plugin built on the agent runs Claude Code (a Holi's send, an
-     * automation's run), from its main side through `ctx.call`, once it has
-     * approved what runs. `model`, `allow`, `deny` (Claude Code permission
-     * rules it may never use, `--disallowedTools`, which beat any allow in
-     * any scope, the vault's included), `system` (appended to Claude Code's
-     * system prompt) and `mcpConfig` (an absolute path to an MCP JSON
-     * config, `--mcp-config`, additive to the vault's own) are that
-     * approval's. A Pi run takes no rules; instead `tools: 'none'` runs it
-     * with no tools at all (`NO_TOOLS`), so it can only answer, and `keep`
-     * keeps it between turns until it is stopped, for a caller that reads
-     * each answer (`agent.reply`). The UI door alone, never
-     * the CLI's: a session could otherwise start another with rules of its
-     * own choosing.
-     */
     'agent.launch': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -553,18 +456,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /**
-     * One prompt run with nobody watching, by `provider` (this machine's
-     * agent when omitted), touching either its `scope` (the files it reads
-     * and the paths, or `folder/**`, it writes) or the vault under `allow`,
-     * Claude Code permission rules (a Holi's or an automation's run). A
-     * provider with `background` runs it as a background session allowed
-     * exactly that; one with `jobs` runs it sandboxed (`jobs.ts`), in a folder
-     * of Holi's whose writes are copied back, or in the vault with only the
-     * folders `allow` names writable, refused when a rule is not one. Any
-     * other provider is refused, never run on another agent. The UI door
-     * alone, as `agent.launch`.
-     */
     'agent.job': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -616,8 +507,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           return deps.jobs.start({
             provider,
             ...args,
-            // A run in the vault names a model for Claude Code (a Holi's
-            // `model`): another agent runs on its own default.
             ...(model === undefined || !('scope' in where) ? {} : { model }),
             ...where,
             ...(system === undefined ? {} : { system }),
@@ -631,16 +520,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /**
-     * A session the person can watch, answer and add to, whose first turn is
-     * `prompt`, touching only its `scope` (as `agent.job`): Create vault
-     * app's. A provider with `background` runs it as a background session
-     * allowed exactly that scope; one with `fenced` runs it in its terminal
-     * in a folder of Holi's (sandboxed there on Codex, not on Pi, which runs
-     * with the person's own permissions), and what it wrote is copied back as each turn
-     * ends and when it exits (`fenced.ts`). Any other is refused, never run
-     * on another agent. The UI door alone, as `agent.launch`.
-     */
     'agent.scoped': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -692,8 +571,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /** Whether Holi has a terminal open on the session: someone may be
-     *  watching it, so it is not to be stopped from under them. */
     'agent.watched': cap({
       doors: ['ui'],
       params: idParams,
@@ -701,10 +578,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         live(ctx) && (deps.own.has(id) || deps.sessions.watched(id)),
     }),
 
-    /** Put text in a session's input, unsent: a live one by id, or `'new'`,
-     *  a new session of `provider`. Refused, back to the sender with the text
-     *  still in the box, when that session ended between being picked and
-     *  being sent to. */
     'agent.send': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -743,11 +616,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /**
-     * What a Pi run's last completed turn answered: how a plugin that runs
-     * one with no tools (`agent.launch` with `tools: 'none'`) hears it. Null
-     * before its first answer. The UI door alone, as the launch is.
-     */
     'agent.reply': cap({
       doors: ['ui'],
       params: (raw) => ({ session: stringParam(paramsObject(raw), 'session') }),
@@ -760,15 +628,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /**
-     * Add a message to a running session's conversation through its inbox
-     * socket (`claude/messaging.ts`): it starts a turn when the session is
-     * idle, and is read after the tool call in flight when it is working.
-     * Nothing is typed into a terminal, so a person's half-written prompt is
-     * left alone. Sent once, never retried. A job in the vault (`jobs.ts`)
-     * takes it as its next turn on the agent's thread, queued while a turn
-     * runs: it cannot be read mid-turn.
-     */
     'agent.message': cap({
       doors: ['ui', 'cli'],
       cli: {
@@ -791,13 +650,10 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
       run: async (ctx, { session, text }): Promise<{ ok: true }> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
-        // A job takes it as its next turn, queued while one runs.
         if (deps.jobs.has(session)) {
           deps.jobs.message(session, text)
           return { ok: true }
         }
-        // A session Holi runs in a terminal has no inbox, and typing into
-        // the person's terminal is not this.
         if (deps.own.has(session)) {
           throw new CapabilityError(
             'UNAVAILABLE',
@@ -825,9 +681,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /** A fresh process for the same conversation (`claude respawn`), or a
-     *  closed session Holi ran brought back on its conversation (`codex
-     *  resume`) under the same id. A live one of those is not restarted. */
     'agent.respawn': cap({
       doors: ['ui'],
       params: idParams,
@@ -856,7 +709,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /** A background copy of the conversation, and a terminal on it. */
     'agent.duplicate': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -876,8 +728,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /** A renderer is taking over a terminal: its replayable state, and its
-     *  data tap opens. */
     'agent.attach': cap({
       doors: ['ui'],
       params: idParams,
@@ -888,8 +738,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /** Detach: ends the window, never the session. A session Holi runs is
-     *  its terminal, so its stays open until the session is stopped. */
     'agent.detach': cap({
       doors: ['ui'],
       params: idParams,
@@ -900,16 +748,12 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /** This machine's turn records for the vault, newest first. */
     'agent.turns': cap({
       doors: ['ui'],
       params: noParams,
       run: (ctx): Promise<TurnRecord[]> => openTurnLog(ctx.root).list(),
     }),
 
-    /** The files one turn changed, with line counts. Empty rather than an
-     *  error when the range's shas are gone: a turn record outlives the
-     *  commits it names. */
     'agent.turnFiles': cap({
       doors: ['ui'],
       params: rangeParams,
@@ -919,9 +763,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         ),
     }),
 
-    /** One file's before and after across the turn. Either side is `''` when
-     *  the turn added or deleted the file, so the diff reads as a pure add or
-     *  delete instead of failing. */
     'agent.turnDiff': cap({
       doors: ['ui'],
       params: (raw) => {
@@ -946,18 +787,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       },
     }),
 
-    /**
-     * Write the text the reviewer resolved to, and commit it; or, with
-     * `delete`, remove a file the turn created: taking a turn back leaves the
-     * vault as it was before it, not with an empty file in its place.
-     *
-     * `base`, when given, is the text the review was built from (the file at
-     * the turn's end). The file may have changed since (the person typing, a
-     * teammate's pull, the agent's next turn): those changes are kept by a
-     * three-way merge, and when they overlap what the reviewer kept nothing
-     * is written (CONFLICT), so a revert never takes back work the review
-     * never showed.
-     */
     'agent.revert': cap({
       doors: ['ui'],
       writes: true,
@@ -977,8 +806,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       run: async (ctx, args): Promise<{ ok: true }> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
         const rel = relPath(args.path)
-        // Bind the commit to the admitting activation before revocation or any
-        // lock wait, not to whichever vault is displayed when it eventually runs.
         const finalize = deps.captureFinalization?.() ?? (<T>(work: () => Promise<T>) => work())
         const mutation = async (): Promise<{ ok: true } | { refusal: CapabilityError }> => {
           let mutationStarted = false
@@ -994,7 +821,6 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
               const abs = await writableFile(ctx, rel)
               let conflict = false
               await withFileLock(abs, async () => {
-                // A file the turn deleted is absent on disk and empty in the review.
                 const current = await readFile(abs, 'utf8').catch(
                   (error: NodeJS.ErrnoException) => {
                     if (error.code === 'ENOENT') return ''

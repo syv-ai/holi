@@ -79,17 +79,13 @@ describe('vault-files', () => {
     expect(isIgnoredPath('.DS_Store')).toBe(true)
     expect(isIgnoredPath('notes/a.md')).toBe(false)
     expect(isIgnoredPath('.claude/settings.json')).toBe(false)
-    // A bare USER.md is ordinary content now — no special case.
     expect(isIgnoredPath('USER.md')).toBe(false)
   })
 
   it('isWatchIgnoredPath: local files stay unwatched, except the theme and a personal app', () => {
-    // A personal app is written by the agent and must appear live; pruning
-    // its folder would hide it until the periodic heal.
     expect(isWatchIgnoredPath('Home.local.app')).toBe(false)
     expect(isWatchIgnoredPath('Me/Home.local.app/index.html')).toBe(false)
     expect(isWatchIgnoredPath(THEME_LOCAL_FILE)).toBe(false)
-    // Rewritten every agent turn: watching it would storm the rescan loop.
     expect(isWatchIgnoredPath('.holi/state/context.local.json')).toBe(true)
     expect(isWatchIgnoredPath('USER.local.md')).toBe(true)
     expect(isWatchIgnoredPath('Home.local.app/node_modules/x.js')).toBe(true)
@@ -103,7 +99,6 @@ describe('vault-files', () => {
     expect(isNonContentPath('.DS_Store')).toBe(true)
     expect(isNonContentPath('node_modules/x/y.js')).toBe(true)
     expect(isNonContentPath('.git/HEAD')).toBe(true)
-    // Local-only files ARE content the store surfaces (git keeps them uncommitted).
     expect(isNonContentPath('.holi/settings/theme.local.yaml')).toBe(false)
     expect(isNonContentPath('USER.local.md')).toBe(false)
     expect(isNonContentPath('notes/a.md')).toBe(false)
@@ -116,7 +111,7 @@ describe('vault-files', () => {
     expect(await listFiles(root)).toEqual(['sub/b.md'])
     await removeDocFile(root, vaultRelPath('sub/b.md'))
     expect(await listFiles(root)).toEqual([])
-    await removeDocFile(root, vaultRelPath('sub/b.md')) // idempotent
+    await removeDocFile(root, vaultRelPath('sub/b.md'))
   })
 
   it('listFiles walks nested dirs and returns /-separated rels', async () => {

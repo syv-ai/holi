@@ -22,10 +22,6 @@ describe('parseStamp', () => {
     })
   })
 
-  // The old reminder grammar's two forms are the ones most likely to turn up in
-  // a file written before dates became stamps, so they are named here rather than left to
-  // "rubbish" — and they must be null, never a throw: an unparseable reminder is
-  // inert, and a thrown error would take the whole task file down with it.
   it('rejects everything that is not a stamp, without throwing', () => {
     for (const bad of ['1d', '2w', '2026-8-5', '2026-02-30', '2026-08-25T24:00', '', 'today']) {
       expect(parseStamp(bad), bad).toBeNull()

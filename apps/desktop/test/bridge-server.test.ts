@@ -9,7 +9,6 @@ import {
 import type { Dispatch } from '../src/main/capabilities/dispatch'
 import type { CliCommand } from '../src/main/capabilities/registry'
 
-/** POST to the running server; resolve with the status and (drained) body. */
 function post(
   port: number,
   path: string,
@@ -42,8 +41,6 @@ const LIST: CliCommand = {
 const argv = (...words: string[]) => words.map((w) => `argv=${encodeURIComponent(w)}`).join('&')
 
 async function rig(cli?: BridgeServerDeps['cli']) {
-  // The job ids the callback was handed, in order: a turn signal is only
-  // useful if it says WHICH session turned.
   const starts: string[] = []
   const ends: string[] = []
   const pids: Array<number | undefined> = []
@@ -73,8 +70,6 @@ describe('createBridgeServer', () => {
     const r = await rig()
     expect(r.port()).toBeGreaterThan(0)
     expect(r.token()).toMatch(/^[0-9a-f]{32}$/)
-    // Stable for the vault: this one is written into the clone's `.git/hooks`,
-    // so it has to keep working for as long as the app is running.
     expect(r.server.tokenForVault(VAULT)).toBe(r.token())
   })
 
@@ -84,9 +79,6 @@ describe('createBridgeServer', () => {
   })
 
   it('routes each token to ITS OWN vault, whatever else is open', async () => {
-    // The hazard: `runPreCommit` used to resolve `host.active()`, so a commit in
-    // vault A ran A's staged transforms against whichever vault was on screen —
-    // rewriting files in the wrong repo.
     const asked: string[] = []
     const r = await rig()
     r.server.route('/hooks/pre-commit', {
@@ -275,16 +267,12 @@ describe('createBridgeServer', () => {
       status: 204,
       body: '',
     })
-    // No job, no row to put it on; malformed JSON, nothing to read.
     await send(`t=${token}&job=`, JSON.stringify(status))
     expect(await send(`t=${token}&job=1234abcd`, '{')).toEqual({ status: 204, body: '' })
     expect(seen).toEqual([[VAULT, '1234abcd', status]])
   })
 
   it('drops a turn signal that names no session', async () => {
-    // With several sessions running there is no honest answer to "which one
-    // turned", and guessing would pause and resume the vault under a session
-    // that never ran. Still a 204: a body would enter Claude's context.
     const r = await rig()
     const res = await post(r.port(), `/turn/start?t=${r.token()}`)
     expect(res.status).toBe(204)
@@ -320,8 +308,6 @@ describe('createBridgeServer', () => {
 
 describe('routes and the capability door', () => {
   it('refuses a bad token before reading the body', async () => {
-    // A megabyte of body with the wrong token must be turned away on the
-    // headers, not accumulated first.
     const r = await rig()
     const res = await post(r.port(), '/turn/start?t=wrong', 'x'.repeat(1024 * 1024))
     expect(res.status).toBe(403)

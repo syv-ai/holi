@@ -1,9 +1,3 @@
-/**
- * The meeting profile editor: a new profile and an edited one are saved whole.
- *
- * Each test renders the whole tab, so each has 15 s, as `file-view.test.tsx`
- * does: a loaded machine is slow, not wrong.
- */
 import { render, screen, waitFor, within } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { Provider, createStore } from 'jotai'
@@ -19,8 +13,6 @@ vi.mock('@/lib/trpc', () => ({
 }))
 vi.mock('../renderer/audio/capture', () => ({ startCapture: vi.fn() }))
 
-/** Put text in a field at once: typing it a key at a time is slow enough
- *  in a dialog this size to outlast a test's timeout under load. */
 async function fill(field: HTMLElement, text: string): Promise<void> {
   await userEvent.click(field)
   await userEvent.paste(text)
@@ -64,7 +56,6 @@ test('a new profile is saved with its glossary, speech model and speaker numbers
   await fill(within(dialog).getByLabelText('Term 1'), 'Claude')
   await fill(within(dialog).getByLabelText('Heard as 1'), 'klot, klod')
   await userEvent.click(within(dialog).getByRole('radio', { name: 'English' }))
-  // The rest is folded under More settings.
   expect(within(dialog).queryByRole('radio', { name: 'Fast' })).toBeNull()
   await userEvent.click(within(dialog).getByRole('button', { name: 'More settings' }))
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Fast' }))

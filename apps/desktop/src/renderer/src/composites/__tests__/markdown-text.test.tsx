@@ -1,7 +1,3 @@
-/**
- * Someone else's Markdown, shown read-only: http(s) links open in the
- * browser, any other link is its words, and raw HTML is never HTML.
- */
 import { render, screen } from '@/test/render'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'

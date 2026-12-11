@@ -1,39 +1,24 @@
 import { atom } from 'jotai'
 import type { ReactNode } from 'react'
 
-/** How wide a plugin's dialog asks to be: one of the stock dialog's sizes. */
 type DialogSize = 'sm' | 'md' | 'lg' | 'xl'
 
-/**
- * The dialog that can be asked for: a plugin's, at the width `size` asks for.
- * `openDialogAtom` records the ask in `activeDialogAtom`, and the shell's
- * `DialogHost` draws it. `id` stays so a core dialog can join as a union.
- */
 export type ActiveDialog = {
-  /**
-   * A plugin's dialog. Core knows nothing of its content: the plugin renders
-   * it, and calls `close` when it is done.
-   */
   id: 'plugin'
   size: DialogSize
   render: (close: () => void) => ReactNode
 }
 
-/** The one dialog a plugin may open. */
 export type PluginDialog = ActiveDialog
 
-/** Null when nothing is open. */
 const activeDialogAtom = atom<ActiveDialog | null>(null)
 
-/** The dialog asked for, for the host to draw. */
 export const shownDialogAtom = atom((get) => get(activeDialogAtom))
 
-/** Close whatever dialog is open. */
 export const closeDialogAtom = atom(null, (_get, set) => {
   set(activeDialogAtom, null)
 })
 
-/** Close a plugin dialog only if it is still the one its owner opened. */
 export const closePluginDialogAtom = atom(
   null,
   (get, set, render: (close: () => void) => ReactNode) => {

@@ -15,7 +15,6 @@ export function credentialFailure(error, signal) {
   }
 }
 
-/** Record only command outcomes. Output, arguments and exception messages are not evidence. */
 export async function recordCredentialCommand(receipts, stage, work, signal) {
   const start = performance.now()
   const record = (result) =>

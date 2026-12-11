@@ -88,7 +88,6 @@ describe('merge/record', () => {
   })
 
   it('takes three versions of a record at the store size cap', async () => {
-    // URL-encoding can triple JSON, and the driver sends base, ours and theirs.
     const r = await rig()
     const big = JSON.stringify({ text: '"{}"'.repeat(60_000) })
     const res = await post(

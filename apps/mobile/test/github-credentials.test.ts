@@ -246,7 +246,6 @@ it.each(['cancel', 'sign-out', 'failed-sign-out', 'supersede', 'repeat-wait'])(
     })
     const waiting = auth.wait()
     await reached.promise
-    // Like fresh native adapters, these objects share storage but not JS identity.
     const store = openStore()
     if (action === 'failed-sign-out') {
       store.remove = () => {

@@ -1,11 +1,3 @@
-/**
- * The Holis plugin's main side (docs/features/holis.md): the vault's Holis,
- * their approvals and runs, and the commands their runs keep their memory
- * with. A send runs through the agent (`agent.launch`, `agent.job` on
- * Codex), which it requires.
- *
- * The plugin stays importable under plain Node.
- */
 import { join } from 'node:path'
 import { jsonFileStore, readVaultSettings, type MainPlugin } from '../../../main/plugin-api'
 import { HOLIS_INFO } from '../info'
@@ -32,16 +24,12 @@ export const holisMain: MainPlugin = {
         navigate: { name: 'holi-open', payload: { holi: n.id } },
       })
     }
-    // Which Holis this machine approved, and their runs: outside the vault,
-    // where the agent cannot approve its own (`holis.ts`).
     const holis = createHolis({
       store: jsonFileStore(join(ctx.userData, 'holis.json'), parseHolisFile),
       provider: async (root) => (await readVaultSettings(root)).agentProvider,
       launch: async ({ provider, allow, ...args }) =>
         (await (provider === 'codex'
-          ? // Codex runs it as a job in the vault, its writable folders the
-            // ones `allow` names (`agent.job`).
-            ctx.call('agent.job', {
+          ? ctx.call('agent.job', {
               ...args,
               provider,
               ...(allow === undefined ? {} : { allow }),

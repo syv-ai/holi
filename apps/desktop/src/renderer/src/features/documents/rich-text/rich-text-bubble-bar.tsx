@@ -14,7 +14,6 @@ import { RichTextToolbar } from './rich-text-toolbar'
 const FIRST_STOP = "[data-toolbar-item][tabindex='0']"
 const ANY_STOP = '[data-toolbar-item]:not([disabled]):not([data-disabled])'
 
-/** Asks a bubble plugin to show or hide its menu now. */
 export function setRichTextBubble(editor: Editor, pluginKey: string, action: 'show' | 'hide') {
   const { view } = editor
 
@@ -24,7 +23,6 @@ export function setRichTextBubble(editor: Editor, pluginKey: string, action: 'sh
   }
 }
 
-// Menus and popovers portal out, yet React still bubbles their events here.
 function fromOwnDom(event: { target: EventTarget; currentTarget: Element }) {
   return event.target instanceof Node && event.currentTarget.contains(event.target)
 }
@@ -33,13 +31,10 @@ interface RichTextBubbleBarProps {
   editor: Editor
   pluginKey: string
   label: string
-  /** Keeps the bar up while a field of its own holds focus. */
   holdOpen?: boolean
   children: ReactNode
 }
 
-/** The card a floating bar sits on: Alt+F10 reaches it from the text, Escape
- * goes back, and it lets go of its bubble once focus has left both. */
 export function RichTextBubbleBar({
   editor,
   pluginKey,
@@ -63,8 +58,6 @@ export function RichTextBubbleBar({
       pressingRef.current = false
     }
 
-    // A blur during a press on the bar is the bar's own doing. Any other blur
-    // lets the bar go, since a press it took earlier latched the plugin's guard.
     function handleBlur({ event }: { event: FocusEvent }) {
       const pressed = pressingRef.current
       const next = event.relatedTarget
@@ -89,7 +82,6 @@ export function RichTextBubbleBar({
       })
     }
 
-    // The WAI-ARIA editor convention; a connected bar may still belong to a parked editor.
     function handleShortcut(event: KeyboardEvent) {
       const bar = barRef.current
 
@@ -119,8 +111,6 @@ export function RichTextBubbleBar({
     if (!activity.focused && !editor.isDestroyed) setRichTextBubble(editor, pluginKey, 'hide')
   }, [activity, activity.focused, editor, pluginKey])
 
-  // A menu that opens on pointerdown cancels the mousedown a bubble listens
-  // for to survive the focus move, so a press on the bar itself is replayed.
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (!fromOwnDom(event)) return
 

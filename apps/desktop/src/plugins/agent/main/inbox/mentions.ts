@@ -1,8 +1,3 @@
-/**
- * A comment or a task that mentions the person, as an inbox entry
- * (docs/features/note-comments.md, docs/features/tasks.md). Core finds them
- * after a pull (`PluginCtx.onMention`); the inbox is where they wait to be read.
- */
 import { commentByline, loginOf } from '@holi/shared'
 import type { Mention } from '../../../../main/plugin-api'
 import type { InboxNotice } from './rules'

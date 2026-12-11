@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
 
-/** Fixed-height rows let refreshes retain the reader's exact place without animation. */
 export function useMailListViewport(
   visible: boolean,
   rowIds: readonly string[],
@@ -17,7 +16,6 @@ export function useMailListViewport(
     height: number
   } | null>(null)
 
-  // Reattach when the representative skeleton is replaced by a real row.
   useLayoutEffect(() => {
     const viewport = viewportRef.current?.querySelector<HTMLElement>(
       '[data-slot="scroll-area-viewport"]',

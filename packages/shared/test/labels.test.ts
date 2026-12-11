@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { allLabels, virtualLabels } from '../src/labels'
 import type { Task } from '../src/types'
 
-// `now` is a TIMED stamp — the overdue rule reads the clock, not just
-// the calendar. Mid-afternoon, so both sides of the day boundary are reachable.
 const NOW = '2026-07-14T14:00'
 const TODAY = NOW
 
@@ -67,11 +65,6 @@ describe('allLabels', () => {
   })
 })
 
-// ─────────────────────────────────────────────────────────────────────────
-// `due` may name an hour, and when it does, overdue means past that
-// minute. When it does not, overdue still means the DAY has passed — an
-// all-day task due today is not late at 00:01, which is the boundary the
-// day-granular rule got right and must keep getting right.
 describe('virtualLabels — a due date that names an hour', () => {
   it('is not overdue one minute before its time', () => {
     expect(virtualLabels(task({ due: '2026-07-14T14:01' }), NOW)).not.toContain('overdue')

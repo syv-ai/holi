@@ -1,10 +1,3 @@
-/**
- * Tasks' renderer side (docs/features/tasks.md). The board, its projects and
- * the task dialogs are the core Planning view's (`features/planning`),
- * which reaches the task files through this plugin's capabilities. The plugin
- * adds New task to the files list's New menu: it asks the title first, since a
- * task's name is its title and the file is named from it.
- */
 import { isBoardTaskPath } from '@holi/shared'
 import { capClient, type RendererPlugin } from '@/plugin-api'
 import type { PathClaim } from '@/plugin-api/types'

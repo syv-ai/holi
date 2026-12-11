@@ -67,10 +67,6 @@ import { senderIconUrl } from './sender-icon'
 import type { DraftSummary, MailState, ThreadSummary } from './use-mail'
 import { useMailListViewport } from './use-mail-list-viewport'
 
-// ── Filter Tabs ──
-
-/** The pills that narrow the inbox. Starred is Gmail's `is:starred`, the
- *  list's starred folder, so it and Unread are one or the other. */
 type FilterTab = 'all' | 'unread' | 'starred'
 
 const TABS: { id: FilterTab; label: string }[] = [
@@ -79,8 +75,6 @@ const TABS: { id: FilterTab; label: string }[] = [
   { id: 'starred', label: 'Starred' },
 ]
 
-/** Each Gmail tab's badge: a solid variant per tab, so a tab reads by its
- *  colour before its word. Primary and no tab say nothing. */
 const CATEGORY_BADGES = {
   social: 'success',
   promotions: 'warning',
@@ -95,8 +89,6 @@ function categoryChip(
   const label = CATEGORIES.find((c) => c.value === category)?.label
   return label === undefined ? null : { label, variant: CATEGORY_BADGES[category] }
 }
-
-// ── Mail Preview Item ──
 
 function MailRow({
   id,
@@ -145,8 +137,6 @@ function MailRow({
   )
 }
 
-/** A row's avatar. The icon is shown whole, inset, rather than cropped to the
- *  circle; the initials stay until it loads and stand in if it never does. */
 function SenderAvatar({ name, email }: { name: string; email: string }) {
   const icon = senderIconUrl(email)
   return (
@@ -184,7 +174,7 @@ function MailItem({
   const chip = categoryChip(thread.category)
   return (
     <MailRow id={thread.id} isSelected={isSelected} onClick={onClick} measureRef={measureRef}>
-      {/* Unread indicator */}
+      {}
       <div className="flex w-2 shrink-0 justify-center pt-3 md:pt-3.5">
         {thread.unread && (
           <span
@@ -195,12 +185,12 @@ function MailItem({
         )}
       </div>
 
-      {/* Avatar: the sender's site icon, else their initials */}
+      {}
       <SenderAvatar name={thread.from.name} email={thread.from.email} />
 
-      {/* Content */}
+      {}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Sender row */}
+        {}
         <div className="mb-1 flex items-center justify-between gap-1">
           <div className="flex min-w-0 items-center gap-1">
             <span
@@ -216,7 +206,7 @@ function MailItem({
             )}
           </div>
 
-          {/* Timestamp + icons */}
+          {}
           <div className="flex shrink-0 items-center gap-1">
             <Button
               type="button"
@@ -273,7 +263,7 @@ function MailItem({
           </div>
         </div>
 
-        {/* Subject */}
+        {}
         <div className="mb-1 grid">
           <p
             className={cn(
@@ -285,8 +275,7 @@ function MailItem({
           </p>
         </div>
 
-        {/* Preview, with Gmail's tab and the person's own labels at its end:
-            one line a badge's height, so every card is as tall as the next. */}
+        {}
         <div className="flex h-5 min-w-0 items-center gap-2">
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
           <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden">
@@ -347,7 +336,6 @@ function DraftItem({ draft, onClick }: { draft: DraftSummary; onClick: () => voi
   )
 }
 
-/** Loading, in the rows' own shape. */
 function MailSkeleton({ label, measureRef }: { label: string; measureRef?: Ref<HTMLDivElement> }) {
   return (
     <div role="status" aria-label={label}>
@@ -370,7 +358,6 @@ function MailSkeleton({ label, measureRef }: { label: string; measureRef?: Ref<H
   )
 }
 
-/** The list's empty, error and disconnected states, in the block's look. */
 function ListMessage({
   icon,
   title,
@@ -396,21 +383,15 @@ function ListMessage({
   )
 }
 
-// ── Mail List ──
-
 interface MailListProps {
   mail: MailState
-  /** The account menu, full width at the top of the column. */
   account: ReactNode
-  /** Switch mailbox from the mailbox menu. */
   onSelectFolder: (folder: MailFolder) => void
-  /** Change inbox/unread/starred state in one navigation transaction. */
   onSelectTab: (folder: MailFolder, unreadOnly: boolean) => void
   onCompose: () => void
   onOpenDraft: (draft: DraftSummary) => void
   onOpenConnections: () => void
   catchUp: CatchUpControl
-  /** What a row's context menu does to its thread. */
   threadActions: ThreadActions
   visible: boolean
   singleColumn?: boolean
@@ -439,8 +420,6 @@ export function MailList({
     mail.listScope,
     mail.reportVisibleRowCount ?? (() => {}),
   )
-  // A search sent from elsewhere (an address's Filter inbox to) shows in the
-  // field, adjusted while rendering rather than in an effect.
   const [shownSearch, setShownSearch] = useState(mail.searchQuery)
   if (shownSearch !== mail.searchQuery) {
     setShownSearch(mail.searchQuery)
@@ -448,10 +427,8 @@ export function MailList({
   }
   const [searchOpen, setSearchOpen] = useState(false)
   const searchId = useId()
-  /** Starred is a pill on the inbox, so the title still says Inbox. */
   const mailbox = MAILBOXES.find((m) => m.id === mail.folder) ?? MAILBOXES[0]!
   const inbox = mail.folder === 'inbox' && !mail.searching
-  /** Sent and Drafts have no unread or starred pills. */
   const filterable = mail.folder === 'inbox' || mail.folder === 'starred'
   const categoryLabel = CATEGORIES.find((c) => c.value === mail.category)?.label ?? 'All tabs'
 
@@ -472,7 +449,6 @@ export function MailList({
     setQuery('')
     mail.search('')
   }
-  /** The field stays while it holds a query or a search is showing. */
   const searchShown = searchOpen || query !== '' || mail.searching
   const toggleSearch = () => {
     if (!searchShown) return setSearchOpen(true)
@@ -480,8 +456,6 @@ export function MailList({
     if (query !== '' || mail.searching) clearSearch()
   }
 
-  // Why the last write did not stick, and why some threads are missing: a
-  // toast each, not a line above the list (docs/ui-system.md, States).
   useErrorToast('mail-write', mail.writeError, { onClose: mail.dismissWriteError })
   const partial =
     mail.list.kind === 'ready' && !mail.showsDrafts
@@ -510,8 +484,6 @@ export function MailList({
             label: partial.label,
             onClick: () => {
               void Promise.resolve(partial.retry()).finally(() => {
-                // Sonner dismisses action toasts. Re-show the still-current
-                // warning after the retry has published its result.
                 showPartialError()
               })
             },
@@ -667,7 +639,7 @@ export function MailList({
         </div>
         {list.nextPageToken !== null && (
           <div className="flex justify-center px-3 py-3">
-            {/* A button, not an infinite scroll: Gmail is rate limited. */}
+            {}
             <Button
               variant="outline"
               size="xs"
@@ -691,10 +663,10 @@ export function MailList({
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      {/* ── Account ── */}
+      {}
       <div className="border-border shrink-0 border-b p-2">{account}</div>
 
-      {/* ── Header: the mailbox is the title's menu ── */}
+      {}
       <div className="border-border flex h-(--header-height) shrink-0 items-center justify-between border-b px-3">
         <div className="flex min-w-0 items-center gap-2">
           <DropdownMenu key={`mailbox-${visible ? 'visible' : 'hidden'}`}>
@@ -733,10 +705,10 @@ export function MailList({
           )}
         </div>
 
-        {/* Header tools */}
+        {}
         <div className="flex items-center gap-0.5">
           {inbox && <CatchUpButton control={catchUp} visible={visible} />}
-          {/* Search: Gmail's own grammar, in a field that opens below */}
+          {}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -752,7 +724,7 @@ export function MailList({
             </TooltipTrigger>
             {visible && <TooltipContent>Search</TooltipContent>}
           </Tooltip>
-          {/* Refresh */}
+          {}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -772,7 +744,7 @@ export function MailList({
             {visible && <TooltipContent>Refresh</TooltipContent>}
           </Tooltip>
 
-          {/* Gmail's tabs: the inbox's own subdivisions */}
+          {}
           {inbox && (
             <DropdownMenu
               key={`category-${visible ? 'visible' : 'hidden'}`}
@@ -852,7 +824,7 @@ export function MailList({
               )}
             </Tooltip>
           )}
-          {/* Compose */}
+          {}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -884,9 +856,9 @@ export function MailList({
         />
       )}
 
-      {/* ── Filter Tabs + Mail Content ── */}
+      {}
       <Tabs value={tab} onValueChange={(v) => selectTab(v as FilterTab)} className="min-h-0 flex-1">
-        {/* Tab bar row: only on the inbox, where the pills apply */}
+        {}
         {filterable && (
           <div className="border-border/60 flex shrink-0 items-center overflow-x-auto border-b px-1.5 py-1.5 md:px-2">
             <TabsList>
@@ -911,12 +883,6 @@ export function MailList({
   )
 }
 
-/**
- * The search field, opened from the header's Search. It wraps to show the
- * whole query and grows to fit it: its box follows the text's measured
- * height through `motion-grow`, so a new line opens rather than jumps.
- * Enter sends Gmail's grammar; Escape clears, then closes.
- */
 function MailSearchField({
   id,
   query,
@@ -932,8 +898,6 @@ function MailSearchField({
   onSubmit: () => void
   onClear: () => void
   clearable: boolean
-  /** Opened by Search, so the caret goes there; not when a search arrives
-   *  from elsewhere. */
   focus: boolean
 }) {
   const field = useRef<HTMLDivElement>(null)
