@@ -31,7 +31,9 @@ export function communityPluginsSignature(files: readonly FileMeta[]): string {
       (f) =>
         f.path.startsWith(`${PLUGIN_PINS_DIR}/`) ||
         f.path === PLUGINS_FILE ||
-        f.path === PLUGINS_LOCAL_FILE,
+        f.path === PLUGINS_LOCAL_FILE ||
+        f.path === '.holi/settings/app.yaml' ||
+        f.path === '.holi/settings/app.local.yaml',
     )
     .map((f) => `${f.path}@${f.updatedAt}`)
     .join('|')
@@ -59,6 +61,8 @@ export interface PluginManifest {
   bin?: Record<string, string>
   check?: PluginCheck
   cli?: PluginCli
+  sidebar?: { label: string; icon: string; serve: string[] }
+  agent?: { allow: string[] }
 }
 
 export interface PluginCli {
@@ -166,6 +170,8 @@ export function parsePluginManifest(json: unknown, path = ''): Parsed<PluginMani
     bin,
     check,
     cli,
+    sidebar,
+    agent,
   } = json
   const opens = json.opens ?? []
 
@@ -208,12 +214,53 @@ export function parsePluginManifest(json: unknown, path = ''): Parsed<PluginMani
     apps === undefined &&
     skills === undefined &&
     bin === undefined &&
-    cli === undefined
+    cli === undefined &&
+    sidebar === undefined
   )
     problems.push(
       'the plugin must do something: list opens, give a folder, or ship apps, skills or commands',
     )
   if (setup !== undefined) problems.push(...commandProblems('setup', setup, []))
+  const sidebarIcons = new Set([
+    'plug',
+    'rss',
+    'newspaper',
+    'book-open',
+    'layout-dashboard',
+    'globe',
+    'inbox',
+    'calendar',
+    'mail',
+    'bookmark',
+    'music',
+    'chart-no-axes-combined',
+  ])
+  if (sidebar !== undefined) {
+    const value = isRecord(sidebar) ? sidebar : {}
+    if (!isOneLine(value.label, 80))
+      problems.push('sidebar.label must be a non-empty one-line label')
+    if (
+      value.icon !== undefined &&
+      (typeof value.icon !== 'string' || !sidebarIcons.has(value.icon))
+    )
+      problems.push('sidebar.icon must be a supported bundled icon')
+    if (
+      !isStringList(value.serve) ||
+      value.serve.length === 0 ||
+      value.serve.some((arg) =>
+        (arg.match(PLACEHOLDER) ?? []).some((found) => !['{vault}', '{port}'].includes(found)),
+      )
+    )
+      problems.push('sidebar.serve must be a non-empty argv using only {vault} and {port}')
+    else if (!value.serve.some((arg) => arg.includes('{port}')))
+      problems.push('sidebar.serve must pass {port}')
+  }
+  if (agent !== undefined) {
+    const value = isRecord(agent) ? agent : {}
+    if (!isStringList(value.allow) || value.allow.some((rule) => !isOneLine(rule, 200)))
+      problems.push('agent.allow must be a list of one-line rules')
+  }
+
   if (opensSomething || serve !== undefined)
     problems.push(...commandProblems('serve', serve, ['{port}']))
   if (
@@ -296,6 +343,18 @@ export function parsePluginManifest(json: unknown, path = ''): Parsed<PluginMani
   if (check !== undefined) {
     const c = check as { run: string[]; hint: string }
     manifest.check = { run: [...c.run], hint: c.hint.trim() }
+  }
+  if (sidebar !== undefined) {
+    const value = sidebar as { label: string; icon?: string; serve: string[] }
+    manifest.sidebar = {
+      label: value.label.trim(),
+      icon: value.icon ?? 'plug',
+      serve: [...value.serve],
+    }
+  }
+  if (agent !== undefined) {
+    const value = agent as { allow: string[] }
+    manifest.agent = { allow: [...value.allow] }
   }
   if (cli !== undefined) {
     const c = cli as { run: string[]; verbs: Record<string, string> }

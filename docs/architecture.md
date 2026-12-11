@@ -87,11 +87,15 @@ acquisition publish a notes browser and vault identity together and select Notes
 a failed or cancelled switch preserves the prior usable browser. The native shell
 provides a read-only notes library with recent and favourite collections, folder and
 note navigation, note metadata actions and distinct content and metadata recovery.
-Settings and vault selection are native pages above the current browser page, so Back
-returns to the same page; replacing vault identity resets browser navigation. A cancelled
-iOS edge swipe leaves the current page and its pending note read intact. Committed
-departure cancels the read, and a vault switch disposes the old browser. Collections
-refresh their metadata on return without replacing their lists.
+Its native search field matches note paths and bodies across the selected vault; results
+retain full relative paths and unreadable notes are reported without hiding matches.
+Browsing and search lists remain separate so clearing a query restores browsing and
+returning from a note preserves search results and position. Settings and vault selection
+are native pages above the current browser page, so Back returns to the same page;
+replacing vault identity resets browser navigation. A cancelled iOS edge swipe leaves
+the current page and its pending note read intact. Committed departure cancels the read,
+and a vault switch disposes the old browser. Collections refresh their metadata on return
+without replacing their lists.
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated
 repository and branch discovery, and native vault acquisition. Views receive sanitized
@@ -292,8 +296,15 @@ scheme and sends a link out of it to the browser. A plugin's own code sits in `m
 ([google](features/google.md)), vault apps ([vault apps](features/vault-apps.md)) and
 community plugins ([community plugins](features/community-plugins.md)), which hosts
 plugins from other repositories as processes it runs, never as code it loads. A renderer
-plugin may give its claims as an atom, for claims that follow what main tells it, and a
-plugin may register a frame origin with the window guard (`ctx.frameOrigin`). A seed
+plugin may give its claims and sidebar apps as atoms, for contributions that follow what main
+tells it, and may register a frame origin with the window guard (`ctx.frameOrigin`). A community
+manifest can contribute a sidebar server without claiming a file. Its backend may delegate
+owned runs through the configured agent only after separate vault/install/provider-bound approval.
+A private route lease on the existing bridge supplies a serve-generation credential, never a
+vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,
+installation replacement and approval revocation also drain owned runs. See
+[ADR 0008](adr/0008-community-plugin-agent-delegation.md) and
+[community plugins](features/community-plugins.md#delegating-agent-runs). A seed
 contribution can own a path prefix (`owns`): the agent owns `.claude/`. Another plugin
 seeds there only by declaring it adds to the agent, which `install` checks at boot. The
 agent is built in, so what is added there is seeded whenever the adding plugin runs. The
@@ -498,9 +509,13 @@ See [agent-sessions](features/agent-sessions.md),
   references to exact in-memory URLs. A module that imports CSS waits for the stylesheet
   link to load; the browser applies nested imports and their qualifiers. CSP and the
   offline session admit only the current publication’s exact URLs for their designated
-  request classes. The host attaches the view only after module linking and the first
-  React commit. Readiness comes from the host, not a document marker or message from
-  vault code. The diagnostics lease owns `presentExecution` and `executionState` for the
+  request classes. The guest is created with logical `show: true` so runtime rendering
+  and native media-query changes can settle while it remains physically detached; this
+  does not promise a usable detached viewport. The host attaches the view only after
+  module linking, the first React commit, runtime two-animation-frame settlement and
+  `flushSync`, with current theme, bounds and currentness checked before attachment.
+  Readiness comes from the host, not a document marker or message from vault code
+  ([MDX startup](adr/0016-mdx-detached-render-startup.md)). The diagnostics lease owns `presentExecution` and `executionState` for the
   exact publication. Epochs increase across the lease; revisions order intents in one
   epoch. A hidden intent retires that epoch even during startup, and retrying an error
   takes a new epoch. The host samples current bounds and theme before attachment and

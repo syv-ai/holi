@@ -22,6 +22,7 @@ import {
   paramsObject,
   flagParam,
   readVaultSettings,
+  installedInfos,
   writeVaultSettings,
   withFileLock,
   stringParam,
@@ -31,6 +32,7 @@ import {
   type CapabilityTable,
 } from '../../../main/plugin-api'
 import type { Checks, CheckResult } from './checks'
+import type { createCommunityAgentDelegation, AgentDelegationGrant } from './agent-delegation'
 import type { ConsentStore } from './consent'
 import {
   listReleases,
@@ -74,6 +76,7 @@ type PluginStatus =
   'not-installed' | 'pin-differs' | 'needs-consent' | 'needs-setup' | 'setup-failed' | 'ready'
 
 export interface PluginRow {
+  agentApproval?: AgentDelegationGrant
   syncError?: string
   syncBackups?: string[]
   id: string
@@ -82,6 +85,8 @@ export interface PluginRow {
   opens: string[]
   folder?: { suffix: string; entry: string }
   status: PluginStatus
+  sidebar?: PluginManifest['sidebar']
+  agent?: PluginManifest['agent']
   on: boolean
   running: boolean
   pin: { repo: string; path: string; version: string; commit: string } | null
@@ -100,6 +105,7 @@ export interface PluginRow {
 }
 
 export interface CommunityDeps {
+  delegation?: ReturnType<typeof createCommunityAgentDelegation>
   store: InstallStore
   consent: ConsentStore
   supervisor: Supervisor
@@ -119,6 +125,7 @@ export interface CommunityDeps {
   live?: () => boolean
   run?<T>(work: () => Promise<T>): Promise<T>
   searchPath?(): string
+  drainAgents?(id: string): Promise<void>
 }
 
 export interface AttachmentAdmission {
@@ -201,6 +208,8 @@ function rowOf(
     ...(manifest.folder === undefined ? {} : { folder: manifest.folder }),
     status,
     on,
+    sidebar: manifest.sidebar,
+    agent: manifest.agent,
     running: on && status === 'ready',
     pin:
       pin === null
@@ -251,7 +260,7 @@ async function pluginEntries(
     only === undefined ? deps.store.list() : deps.store.get(only).then((i) => (i ? [i] : [])),
     readVaultSettings(root),
   ])
-  const communityOn = resolvePlugins(settings.plugins, [COMMUNITY_INFO]).running.has(
+  const communityOn = resolvePlugins(settings.plugins, installedInfos()).running.has(
     COMMUNITY_INFO.id,
   )
   const byId = new Map<string, Install>()
@@ -284,6 +293,7 @@ async function pluginEntries(
         check,
         folderAdoptionToken,
       )
+      row.running = communityOn && on && !localOff.has(id) && status === 'ready'
       const cleanupError = installProgramFailure(deps.store, id)
       if (cleanupError) row.check = { ok: false, hint: cleanupError.message }
       return {
@@ -447,7 +457,47 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
     'community.list': cap({
       doors: ['ui'],
       params: noParams,
-      run: async (ctx) => listPlugins(ctx.root, deps),
+      run: async (ctx) => {
+        ensureContext(ctx)
+        const rows = await listPlugins(ctx.root, deps)
+        return Promise.all(
+          rows.map(async (row) => ({
+            ...row,
+            ...(row.agent && deps.delegation
+              ? { agentApproval: await deps.delegation.approval(row.id) }
+              : {}),
+          })),
+        )
+      },
+    }),
+
+    'community.agentGrant': cap({
+      doors: ['ui'],
+      params: (raw: unknown) => {
+        const p = paramsObject(raw)
+        return { id: stringParam(p, 'id'), token: stringParam(p, 'token') }
+      },
+      run: async (ctx, { id, token }) => {
+        ensureContext(ctx)
+        if (!deps.delegation)
+          throw new CapabilityError('UNAVAILABLE', 'Agent delegation is unavailable')
+        await deps.delegation.grant(id, token)
+        ensureContext(ctx)
+        await deps.supervisor.stopAll((key) => key.startsWith(`${ctx.root}\0${id}\0`))
+        deps.emit(ctx.remote, 'commands', null)
+      },
+    }),
+    'community.agentRevoke': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: async (ctx, { id }) => {
+        ensureContext(ctx)
+        if (!deps.delegation)
+          throw new CapabilityError('UNAVAILABLE', 'Agent delegation is unavailable')
+        await deps.delegation.revoke(id)
+        ensureContext(ctx)
+        deps.emit(ctx.remote, 'commands', null)
+      },
     }),
 
     'community.search': cap({
@@ -1005,6 +1055,18 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       doors: ['ui'],
       params: pathParam,
       run: (ctx, { path }) => servers.acquire(ctx, path),
+    }),
+
+    'community.sidebarAcquire': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: (ctx, { id }) => servers.sidebarAcquire(ctx, id),
+    }),
+
+    'community.sidebarServer': cap({
+      doors: ['ui'],
+      params: idParams,
+      run: (ctx, { id }) => servers.sidebarServer(ctx, id),
     }),
 
     'community.release': cap({

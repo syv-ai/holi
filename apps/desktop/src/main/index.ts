@@ -391,6 +391,7 @@ async function main(): Promise<void> {
     openAppDoor: (opener, remote) => capabilityHost.openAppDoor(opener, remote),
     appFrames,
     route: (path, route, remote) => bridge.route(path, route, remote),
+    privateRoute: (path, handler, signal) => bridge.privateRoute(path, handler, signal),
     binDir: (remote) => vaultCli.forRemote(remote),
     githubToken: () => session.token(),
     frameOrigin: acquireFrameOrigin,

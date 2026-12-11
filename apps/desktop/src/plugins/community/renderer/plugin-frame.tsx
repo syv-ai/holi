@@ -1,5 +1,5 @@
 import { useAtomValue, useStore } from 'jotai'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { pluginServerOrigin, servedFile } from '@holi/shared'
 import {
   activeRemoteAtom,
@@ -29,7 +29,7 @@ type Phase =
       lease: string
       remote: string
       remoteRevision: number
-      path: string
+      target: { kind: 'file'; path: string } | { kind: 'sidebar'; id: string }
       rowId: string
       rowIdentity: string
       attempt: number
@@ -39,9 +39,11 @@ type Phase =
 
 export function PluginFrame({
   path,
+  sidebarId,
   visible = true,
 }: {
-  path: string
+  path?: string
+  sidebarId?: string
   visible?: boolean
 }): React.JSX.Element {
   const remote = useAtomValue(activeRemoteAtom)
@@ -50,11 +52,26 @@ export function PluginFrame({
   const vimEnabled = useAtomValue(vimCodeEditingAtom)
   const rowsError = useAtomValue(rowsErrorAtom)
   const store = useStore()
-  const server: ServerState | undefined = useAtomValue(serversAtom)[path]
+  const target = useMemo(
+    () =>
+      sidebarId === undefined
+        ? { kind: 'file' as const, path: path! }
+        : { kind: 'sidebar' as const, id: sidebarId },
+    [path, sidebarId],
+  )
+  const targetKey = target.kind === 'file' ? target.path : `\0sidebar\0${target.id}`
+  const server: ServerState | undefined = useAtomValue(serversAtom)[targetKey]
   const currentRows = rows?.remote === remote ? rows.rows : []
-  const row = servingRow(currentRows, path)
+  const row =
+    target.kind === 'sidebar'
+      ? (currentRows.find((item) => item.id === target.id && item.running) ?? null)
+      : servingRow(currentRows, target.path)
   const unavailableRow =
-    row === null ? (currentRows.find((item) => servedFile(item, path) !== null) ?? null) : null
+    row === null
+      ? target.kind === 'sidebar'
+        ? (currentRows.find((item) => item.id === target.id) ?? null)
+        : (currentRows.find((item) => servedFile(item, target.path) !== null) ?? null)
+      : null
   const rowId = row?.id
   const rowIdentity = JSON.stringify([
     row?.pin,
@@ -78,7 +95,7 @@ export function PluginFrame({
     phase.kind === 'running' &&
     phase.remote === remote &&
     phase.remoteRevision === remoteRevision &&
-    phase.path === path &&
+    JSON.stringify(phase.target) === JSON.stringify(target) &&
     phase.rowId === row?.id &&
     phase.rowIdentity === rowIdentity &&
     phase.attempt === attempt
@@ -141,7 +158,10 @@ export function PluginFrame({
     let live = true
     setPhase({ kind: 'starting' })
     setLoadedKey(null)
-    const acquired = communityCap.acquire(remote, { path })
+    const acquired =
+      target.kind === 'file'
+        ? communityCap.acquire(remote, { path: target.path })
+        : communityCap.sidebarAcquire(remote, { id: target.id })
     acquired.then(
       ({ port, lease }) =>
         live &&
@@ -151,7 +171,7 @@ export function PluginFrame({
           lease,
           remote,
           remoteRevision,
-          path,
+          target,
           rowId,
           rowIdentity,
           attempt,
@@ -166,7 +186,7 @@ export function PluginFrame({
         .then(({ lease }) => communityCap.release(remote, { lease }))
         .catch(() => undefined)
     }
-  }, [remote, path, attempt, eligible, rowId, rowIdentity, remoteRevision])
+  }, [remote, target, attempt, eligible, rowId, rowIdentity, remoteRevision])
 
   const exited = server?.state === 'exited' ? server : null
   const name = row?.name ?? unavailableRow?.name ?? 'The plugin'
@@ -178,7 +198,7 @@ export function PluginFrame({
         ref={setFrame}
         key={documentKey!}
         src={`${pluginServerOrigin(running.port)}/`}
-        aria-label={`${name}: ${path}`}
+        aria-label={`${name}: ${target.kind === 'file' ? target.path : 'sidebar'}`}
         inert={!visible}
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
         allow="fullscreen; clipboard-read; clipboard-write"
@@ -209,7 +229,7 @@ export function PluginFrame({
           ) : stopped === null ? (
             <>
               Starting <span className="text-foreground">{name}</span> for{' '}
-              <span className="font-mono">{path}</span>…
+              <span className="font-mono">{target.kind === 'file' ? target.path : 'sidebar'}</span>…
             </>
           ) : (
             <>

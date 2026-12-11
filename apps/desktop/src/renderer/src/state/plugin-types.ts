@@ -324,7 +324,7 @@ export interface RendererPlugin {
   rail?: readonly RailItem[]
   settingsSections?: readonly SettingsSection[]
   agentsMode?: AgentsMode
-  sidebarApps?: readonly SidebarApp[]
+  sidebarApps?: readonly SidebarApp[] | Atom<readonly SidebarApp[]>
   arcadeCast?: Atom<readonly ArcadeCastMember[]>
   agentsSlot?: AgentsSlot
   documentSession?: DocumentSessionSlot

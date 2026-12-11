@@ -38,10 +38,12 @@ import * as community from '../main/capabilities'
 import { createChecks } from '../main/checks'
 import * as fetch from '../main/fetch'
 import { communityMain } from '../main/index'
+import { AGENT_INFO } from '../../agent/info'
 import { communityOwner, reserveInstall } from '../main/owner'
 import { runCheck, runSetup } from '../main/setup'
 import type { Install } from '../main/store'
 import { createSupervisor } from '../main/supervisor'
+import { installCommunityCatalogue } from './catalogue'
 
 vi.mock('../../../main/plugin-api', async (actual) => ({
   ...(await actual<typeof import('../../../main/plugin-api')>()),
@@ -52,6 +54,7 @@ const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
 const listeners = new Set<Server>()
 let dir: string
 beforeEach(async () => {
+  installCommunityCatalogue()
   dir = await mkdtemp(join(tmpdir(), 'holi-ordinary-owned-'))
   Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
 })
@@ -424,7 +427,7 @@ async function installation(command: 'setup' | 'check') {
       run: (work) => attachment.run(work),
       git: { url: () => '', token: () => null },
       token: () => null,
-      firstPartyIds: () => [],
+      firstPartyIds: () => ['agent', 'community', 'pdf'],
       bridgeScript: () => null,
       emit() {},
       searchPath: () => '',
@@ -598,6 +601,9 @@ async function ownedVault(userData: string, name: string, ids: string[]) {
       return unregister
     },
     emit,
+    hear: () => () => {},
+    activationSignal: new AbortController().signal,
+    reportDrainFailure() {},
     frameOrigin: () => () => {},
     onSnapshot: (callback: typeof onSnapshot) => {
       onSnapshot = callback
@@ -1328,6 +1334,7 @@ async function coreHostedCommunity(userData: string) {
   const idle = () => () => {}
   const host = createPluginHost({
     plugins: [
+      { info: AGENT_INFO, activate: () => () => {} },
       {
         ...communityMain,
         async activate(ctx) {

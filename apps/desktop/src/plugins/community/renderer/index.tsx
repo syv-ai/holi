@@ -1,6 +1,21 @@
 import { atom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
-import { Puzzle, X } from 'lucide-react'
+import {
+  BookOpen,
+  Calendar,
+  Globe,
+  Inbox,
+  LayoutDashboard,
+  Mail,
+  Newspaper,
+  Plug,
+  Rss,
+  Bookmark,
+  Music,
+  ChartNoAxesCombined,
+  Puzzle,
+  X,
+} from 'lucide-react'
 import { isPluginFolder, opensPath } from '@holi/shared'
 import {
   activeRemoteAtom,
@@ -12,6 +27,7 @@ import {
   type Surface,
 } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
+import type { SidebarApp } from '@/plugin-api'
 import { Spinner } from '@/components/ui/spinner'
 import { IconButton } from '@/composites/icon-button'
 import { COMMUNITY_INFO } from '../info'
@@ -37,6 +53,21 @@ const documentName = (path: string, suffix: string) =>
   path.slice(path.lastIndexOf('/') + 1).slice(0, -suffix.length)
 
 let openStore: PluginStore | null = null
+
+const COMMUNITY_ICONS = {
+  plug: Plug,
+  rss: Rss,
+  newspaper: Newspaper,
+  'book-open': BookOpen,
+  'layout-dashboard': LayoutDashboard,
+  globe: Globe,
+  inbox: Inbox,
+  calendar: Calendar,
+  mail: Mail,
+  bookmark: Bookmark,
+  music: Music,
+  'chart-no-axes-combined': ChartNoAxesCombined,
+} as const
 
 const claimsAtom = atom((get): readonly PathClaim[] => {
   const running = (get(rowsAtom)?.rows ?? []).filter((r) => r.running)
@@ -72,6 +103,46 @@ const claimsAtom = atom((get): readonly PathClaim[] => {
   }
   return claims
 })
+
+const sidebarViews = new Map<string, Pick<SidebarApp, 'render' | 'visible'>>()
+const sidebarAppsAtom = atom((get): readonly SidebarApp[] => {
+  const read = get(rowsAtom)
+  const rows = read?.remote === get(activeRemoteAtom) ? read.rows : []
+  return rows.flatMap((row, order) => {
+    if (row.sidebar === undefined) return []
+    const Icon = COMMUNITY_ICONS[row.sidebar.icon as keyof typeof COMMUNITY_ICONS]
+    if (Icon === undefined) return []
+    let view = sidebarViews.get(row.id)
+    if (!view) {
+      const id = row.id
+      view = {
+        render: ({ visible }) => <PluginSidebarView id={id} visible={visible ?? true} />,
+        visible: atom((get) => {
+          const read = get(rowsAtom)
+          return (
+            read?.remote === get(activeRemoteAtom) &&
+            read.rows.some((row) => row.id === id && row.running)
+          )
+        }),
+      }
+      sidebarViews.set(id, view)
+    }
+    return [
+      {
+        id: `community-${row.id}`,
+        label: row.sidebar.label,
+        icon: Icon,
+        order: 100 + order,
+        ...view,
+        keepMounted: true,
+      },
+    ]
+  })
+})
+
+function PluginSidebarView({ id, visible }: { id: string; visible: boolean }) {
+  return <PluginFrame sidebarId={id} visible={visible} />
+}
 
 const DOCUMENT_SURFACE: Surface = {
   kind: SURFACE,
@@ -270,6 +341,7 @@ function WaitingNotice(): React.JSX.Element | null {
 export const communityRenderer: RendererPlugin = {
   info: COMMUNITY_INFO,
   claims: claimsAtom,
+  sidebarApps: sidebarAppsAtom,
   surfaces: [DOCUMENT_SURFACE],
   sidebarSection: WaitingNotice,
   settingsSections: [
@@ -293,8 +365,14 @@ export const communityRenderer: RendererPlugin = {
   events: {
     server: ({ remote, payload }, store) => {
       if (remote !== store.get(activeRemoteAtom)) return
-      const { path, state } = payload as { path: string; state: ServerState }
-      store.set(serversAtom, (all) => ({ ...all, [path]: state }))
+      const { id, path, sidebar, state } = payload as {
+        id?: string
+        path?: string
+        sidebar?: boolean
+        state: ServerState
+      }
+      const key = sidebar ? `\0sidebar\0${id}` : path!
+      store.set(serversAtom, (all) => ({ ...all, [key]: state }))
     },
     'setup-log': ({ remote, payload }, store) => {
       if (remote !== store.get(activeRemoteAtom)) return

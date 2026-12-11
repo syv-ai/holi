@@ -1,5 +1,5 @@
 import { atom, useAtomValue } from 'jotai'
-import { useMemo, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import { AppWindowIcon, SquareKanbanIcon } from 'lucide-react'
 
 import {
@@ -9,18 +9,14 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
 import type { SidebarApp } from '@/plugin-api'
-import { runningPluginsAtom, enabledPluginsAtom, surfacesAtom } from '@/state/plugins'
+import { sidebarAppsAtom, enabledPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { taskDueAttentionAtom } from '@/state/tasks'
 import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
 import { railLabel, railTooltip } from './rail-tooltip'
 
 export function useSidebarApps(): readonly SidebarApp[] {
-  const plugins = useAtomValue(runningPluginsAtom)
-  return useMemo(
-    () => plugins.flatMap((plugin) => plugin.sidebarApps ?? []).sort((a, b) => a.order - b.order),
-    [plugins],
-  )
+  return useAtomValue(sidebarAppsAtom)
 }
 
 const LISTED = atom(true)
@@ -70,7 +66,7 @@ function SidebarAppItem({
   )
 }
 
-const APP_ORDER = ['Mail', 'Calendar', 'Board', 'Apps', 'Meetings'] as const
+const APP_ORDER = ['mail', 'calendar', 'board', 'apps', 'meetings'] as const
 
 export function SidebarApps({
   lead,
@@ -97,13 +93,13 @@ export function SidebarApps({
       ? `${attention.open} open tasks`
       : undefined
   const boardLabel = railLabel('Board', boardStatus)
-  const appByName = new Map(apps.map((app) => [app.label, app]))
+  const appById = new Map(apps.map((app) => [app.id, app]))
 
   return (
     <SidebarMenu layout="wrap">
       {lead}
-      {APP_ORDER.map((name) => {
-        const app = appByName.get(name)
+      {APP_ORDER.map((id) => {
+        const app = appById.get(id)
         if (app !== undefined) {
           return (
             <SidebarAppItem
@@ -114,9 +110,9 @@ export function SidebarApps({
             />
           )
         }
-        if (name === 'Board' && tasksOn) {
+        if (id === 'board' && tasksOn) {
           return (
-            <SidebarMenuItem key={name}>
+            <SidebarMenuItem key={id}>
               <SidebarMenuButton
                 tooltip={railTooltip('Board', boardStatus, 'board.open')}
                 isActive={activeId === BOARD_KEY}
@@ -138,9 +134,9 @@ export function SidebarApps({
             </SidebarMenuItem>
           )
         }
-        if (name === 'Apps' && appsOn) {
+        if (id === 'apps' && appsOn) {
           return (
-            <SidebarMenuItem key={name}>
+            <SidebarMenuItem key={id}>
               <SidebarMenuButton
                 tooltip={railTooltip('Apps', undefined)}
                 isActive={activeId === APPS_KEY}
@@ -159,7 +155,7 @@ export function SidebarApps({
         return null
       })}
       {apps
-        .filter((app) => !APP_ORDER.includes(app.label as (typeof APP_ORDER)[number]))
+        .filter((app) => !APP_ORDER.includes(app.id as (typeof APP_ORDER)[number]))
         .map((app) => (
           <SidebarAppItem
             key={app.id}

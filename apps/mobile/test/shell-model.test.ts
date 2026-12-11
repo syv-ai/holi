@@ -80,6 +80,43 @@ describe('mobile shell model', () => {
     expect(shell.getState()).toMatchObject({ vault: selected, vaultLoading: false })
   })
 
+  it('retains the active browser on failed vault switches and retires it after a committed switch', async () => {
+    let fail = false
+    const disposed: string[] = []
+    const { shell } = shellFor(memoryStore(), async () => response(async () => deviceReply), {
+      openVault: (selection) =>
+        fail ? Promise.reject(new Error('offline')) : Promise.resolve(selection),
+      notesFor: (selection) => {
+        const browser = createNotesBrowser({
+          entries: async () => [],
+          read: async () => {
+            throw new Error('missing')
+          },
+        })
+        const dispose = browser.dispose
+        browser.dispose = () => {
+          disposed.push(selection.remote)
+          dispose()
+        }
+        return browser
+      },
+    })
+    await shell.restore()
+    const active = shell.getState().browser
+    fail = true
+    expect(await shell.openVault({ remote: 'owner/failed', branch: 'main' })).toBeNull()
+    expect(shell.getState().browser).toBe(active)
+    expect(disposed).toEqual([])
+    fail = false
+    expect(await shell.openVault({ remote: 'owner/next', branch: 'main' })).toEqual({
+      remote: 'owner/next',
+      branch: 'main',
+    })
+    expect(disposed).toEqual(['owner/repo'])
+    shell.dispose()
+    expect(disposed).toEqual(['owner/repo', 'owner/next'])
+  })
+
   it('discovers pushable repositories, requires a returned branch, and activates only after acquisition', async () => {
     const store = memoryStore('token')
     const repository = {

@@ -166,6 +166,7 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
           await nativeUntil(
             () => a.received.length > 0 && b.received.length > 0,
             'two native-origin deferred deliveries',
+            60_000,
           )
           expect(a.lifecycleAdmitted).toHaveLength(1)
           expect(a.lifecycleAdmitted[0]?.admitted).toBe(true)

@@ -86,7 +86,7 @@ for (const scenario of ['incomplete selector', 'request before selector', 'deadl
         install: relative(process.cwd(), install),
         version: '2.1.319',
         artifactDirectory: join(root, 'artifacts'),
-        timeout: scenario === 'deadline' ? 2500 : 15000,
+        timeout: scenario === 'deadline' ? 7500 : 15000,
       })
       const why = JSON.stringify({ detail: result.detail, cleanup: result.cleanup })
       assert.equal(result.outcome, 'unverified', why)

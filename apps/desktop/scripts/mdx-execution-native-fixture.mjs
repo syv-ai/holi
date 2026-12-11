@@ -19,7 +19,8 @@ export function Counter() {
     )
     return () => { query.removeEventListener('change', theme); animation.cancel() }
   }, [])
-  return <section data-theme={dark ? 'dark' : 'light'} style={{
+  const firstTheme = useRef(dark ? 'dark' : 'light')
+  return <section data-theme={dark ? 'dark' : 'light'} data-first-theme={firstTheme.current} style={{
     background:dark ? '#172339' : '#eff6ff', color:dark ? '#e5f1ff' : '#122644',
     fontFamily:'system-ui', padding:'28px', minHeight:'220px', borderRadius:'12px',
   }}>

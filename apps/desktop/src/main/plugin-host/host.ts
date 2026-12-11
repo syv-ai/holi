@@ -14,6 +14,8 @@ import type {
   AppCtx,
   AppFrameLeases,
   BridgeRoute,
+  PrivateRouteHandler,
+  PrivateRouteLease,
   Disposer,
   LiveVault,
   MainPlugin,
@@ -51,6 +53,7 @@ export interface PluginHostDeps {
   openAppDoor(opener: AppDoorOpener, remote: string): AppDoor
   appFrames?: AppFrameLeases
   route(path: string, route: BridgeRoute, remote: string): () => void
+  privateRoute?(path: string, handler: PrivateRouteHandler, signal: AbortSignal): PrivateRouteLease
   binDir(remote: string): string | Promise<string>
   githubToken(): string | null
   frameOrigin(origin: string): () => void
@@ -510,6 +513,14 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       route: (path, route) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         return keep(deps.route(path, route, remote))
+      },
+      privateRoute: (path, handler) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        if (deps.privateRoute === undefined)
+          throw new Error('private bridge routes are unavailable')
+        const lease = deps.privateRoute(path, handler, controller.signal)
+        keep(lease.dispose)
+        return lease
       },
       binDir: () => resolvedBinDir,
       githubToken: deps.githubToken,

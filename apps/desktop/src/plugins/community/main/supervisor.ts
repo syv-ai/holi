@@ -24,6 +24,7 @@ interface ServeSpec {
   argv(port: number): string[]
   cwd: string
   env(port: number): NodeJS.ProcessEnv
+  prepare?(): Promise<{ env: NodeJS.ProcessEnv; dispose(): void }>
   fingerprint?: string
   signal?: AbortSignal
   authorizeSpawn?<T>(runSpawn: () => T): Promise<T>
@@ -75,6 +76,9 @@ interface Server {
   unframe: () => void
   stopped: boolean
   stopping: Promise<void> | null
+  preparedEnv: NodeJS.ProcessEnv | undefined
+  disposePreparation: (() => void) | null
+  preparationDisposed: boolean
 }
 
 function canConnect(port: number, host: string): Promise<boolean> {
@@ -147,6 +151,14 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
 
   const current = (key: string, server: Server) => servers.get(key) === server
 
+  const disposePreparation = (server: Server) => {
+    if (server.preparationDisposed || server.disposePreparation === null) return
+    server.preparationDisposed = true
+    const dispose = server.disposePreparation
+    server.disposePreparation = null
+    dispose()
+  }
+
   const unframe = (server: Server) => {
     server.unframe()
     server.unframe = () => {}
@@ -161,6 +173,7 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
   const stop = (key: string, server: Server, reason?: string): Promise<void> => {
     if (server.stopping !== null) return server.stopping
     server.stopped = true
+    disposePreparation(server)
     unframe(server)
     server.wake()
     if (current(key, server)) {
@@ -192,7 +205,7 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
       if (server.log.length > LOG_LINES) server.log.splice(0, server.log.length - LOG_LINES)
     })
     const [command, ...args] = spec.argv(server.port)
-    const env = spec.env(server.port)
+    const env = { ...spec.env(server.port), ...(server.preparedEnv ?? {}) }
     assertStarting(key, server, spec)
     const child = spawnOwnedProgram(command!, args, {
       cwd: spec.cwd,
@@ -237,6 +250,7 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
     server.exited = joined.then(
       ({ code, signal, error, ownership }) => {
         finishOutput()
+        disposePreparation(server)
         exitMessage = error
           ? `could not run ${command}: ${error.message}`
           : ownership === 'not-started'
@@ -258,6 +272,7 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
       },
       (error: unknown) => {
         finishOutput()
+        disposePreparation(server)
         if (current(key, server))
           set(key, server, { state: 'failed', log: [...server.log], message: String(error) })
         throw error
@@ -276,11 +291,21 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
   const start = async (key: string, server: Server, spec: ServeSpec): Promise<{ port: number }> => {
     let exitMessage: () => string | undefined
     try {
+      if (spec.prepare !== undefined) {
+        const prepared = await spec.prepare()
+        server.preparedEnv = prepared.env
+        server.disposePreparation = prepared.dispose
+        if (cancelled(server, spec) || !current(key, server)) {
+          disposePreparation(server)
+          throw new CapabilityError('FORBIDDEN', 'the server was stopped before it started')
+        }
+      }
       server.port = await reserveFreePort(reserved, deps.firstPort)
       assertStarting(key, server, spec)
       const runSpawn = () => launch(key, server, spec)
       exitMessage = spec.authorizeSpawn ? await spec.authorizeSpawn(runSpawn) : runSpawn()
     } catch (error) {
+      disposePreparation(server)
       if (!cancelled(server, spec) && current(key, server))
         set(key, server, { state: 'failed', log: [...server.log], message: String(error) })
       if (server.stopping === null) retire(key, server)
@@ -416,6 +441,9 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
       unframe: () => {},
       stopped: false,
       stopping: null,
+      disposePreparation: null,
+      preparationDisposed: false,
+      preparedEnv: undefined,
     }
     instances.set(server, key)
     servers.set(key, server)

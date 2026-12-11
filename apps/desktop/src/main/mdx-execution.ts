@@ -111,16 +111,42 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
       }
       const assertCurrent = () => void requirePlacement()
       let appliedTheme: MdxExecutionTheme | undefined
+      let settleRender: (() => Promise<void>) | undefined
       const syncTheme = async (after?: (placement: MdxExecutionPlacement) => void) => {
-        for (;;) {
-          const next = requirePlacement()
-          if (next.theme === appliedTheme) return after?.(next)
-          await view!.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-            features: [{ name: 'prefers-color-scheme', value: next.theme }],
-          })
-          assertCurrent()
-          appliedTheme = next.theme
+        const contents = view!.webContents
+        const throttling = contents.getBackgroundThrottling()
+        let stable = requirePlacement()
+        contents.setBackgroundThrottling(false)
+        try {
+          for (;;) {
+            const next = requirePlacement()
+            if (next.theme !== appliedTheme) {
+              await contents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+                features: [{ name: 'prefers-color-scheme', value: next.theme }],
+              })
+              assertCurrent()
+              appliedTheme = next.theme
+            }
+            const before = requirePlacement()
+            if (before.theme !== appliedTheme) continue
+            const bounds = { ...before.bounds }
+            view!.setBounds(bounds)
+            if (settleRender) await settleRender()
+            stable = requirePlacement()
+            if (
+              stable.theme !== appliedTheme ||
+              stable.bounds.x !== bounds.x ||
+              stable.bounds.y !== bounds.y ||
+              stable.bounds.width !== bounds.width ||
+              stable.bounds.height !== bounds.height
+            )
+              continue
+            break
+          }
+        } finally {
+          if (!contents.isDestroyed()) contents.setBackgroundThrottling(throttling)
         }
+        return after?.(stable)
       }
 
       const setup = Promise.resolve().then(async () => {
@@ -153,24 +179,23 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded('guest proxy configuration', () => guestSession.setProxy({ mode: 'direct' }))
         assertCurrent()
 
-        const guest = new WebContentsView({
-          webPreferences: {
-            session: guestSession,
-            sandbox: true,
-            contextIsolation: true,
-            nodeIntegration: false,
-            webSecurity: true,
-            devTools: false,
-            disableDialogs: true,
-            navigateOnDragDrop: false,
-            spellcheck: false,
-            autoplayPolicy: 'user-gesture-required',
-            disableBlinkFeatures: 'FileSystemAccessLocal',
-            additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
-          },
-        })
+        const webPreferences: Electron.WebPreferences & { show: boolean } = {
+          show: true,
+          session: guestSession,
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          webSecurity: true,
+          devTools: false,
+          disableDialogs: true,
+          navigateOnDragDrop: false,
+          spellcheck: false,
+          autoplayPolicy: 'user-gesture-required',
+          disableBlinkFeatures: 'FileSystemAccessLocal',
+          additionalArguments: ['--blink-settings=dnsPrefetchingEnabled=false'],
+        }
+        const guest = new WebContentsView({ webPreferences })
         view = guest
-        guest.setVisible(false)
         guest.setBounds(requirePlacement().bounds)
         const contents = guest.webContents
         const debug = contents.debugger
@@ -317,7 +342,7 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         })
         protocolInstalled = true
 
-        const { documentUrl, launchExpression } = program!
+        const { documentUrl, linkExpression, launchExpression, settleExpression } = program!
         documentState = 'pending'
         await bounded('document load', () => contents.loadURL(documentUrl))
         assertCurrent()
@@ -341,12 +366,24 @@ export function createMdxExecutionHost(getWindow: () => BrowserWindow | null): M
         await bounded(
           'module linking, first render and attachment',
           async () => {
+            const linked = await input.launch(linkExpression)
+            assertCurrent()
+            if (linked?.exceptionDetails || linked?.result?.value !== true)
+              throw new Error('MDX execution could not link its entry module')
+            await syncTheme()
+            assertCurrent()
             const rendered = await input.launch(launchExpression)
             assertCurrent()
             if (rendered?.exceptionDetails || rendered?.result?.value !== true)
               throw new Error('MDX execution did not complete its first render')
-            await syncTheme(({ bounds }) => {
-              guest.setBounds(bounds)
+            settleRender = async () => {
+              const settled = await input.launch(settleExpression)
+              assertCurrent()
+              if (settled?.exceptionDetails || settled?.result?.value !== true)
+                throw new Error('MDX execution theme did not settle')
+            }
+            await syncTheme(() => {
+              assertCurrent()
               added = true
               window.contentView.addChildView(guest)
               guest.setVisible(true)

@@ -151,7 +151,7 @@ jobs:
   release-build:
     if: github.event_name != 'workflow_dispatch'
     name: macOS release build
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup
@@ -642,10 +642,7 @@ jobs:
         run: pnpm --filter @holi/desktop exec node scripts/run-ipc-sender-native-smoke.mjs "$RUNNER_TEMP/holi-506-evidence"
 
       - name: Install native acceptance media tools
-        run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
-          fi
+        uses: ./.github/actions/setup-native-media
 
       - name: Run strict native child-hint acceptance
         run: |
@@ -678,14 +675,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: pnpm
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node apps/desktop/node_modules/electron/install.js
       - name: Install native acceptance media tools
-        run: |
-          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
-          fi
+        uses: ./.github/actions/setup-native-media
       - name: Execute the packaged local mdx graph
         id: execution
         run: HOLI_MDX_SMOKE_VIDEO=1 pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --execution-only "$RUNNER_TEMP/holi-970-evidence"

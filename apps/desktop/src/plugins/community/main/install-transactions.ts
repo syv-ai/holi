@@ -35,6 +35,7 @@ type InstallDeps = Pick<
   | 'mutate'
   | 'admit'
   | 'forgetChecks'
+  | 'drainAgents'
   | 'notifyMutation'
   | 'signal'
   | 'live'
@@ -96,7 +97,8 @@ export function installTransactions(
             const fingerprint = canonicalJson(install)
             const servers = deps.supervisor.stopAll((key) => serverKeyMatchesInstall(key, id))
             const checks = deps.forgetChecks?.(id) ?? deps.checks.forget(ctx.root, id)
-            return { install, fingerprint, joined: Promise.allSettled([servers, checks]) }
+            const agents = deps.drainAgents?.(id) ?? Promise.resolve()
+            return { install, fingerprint, joined: Promise.allSettled([servers, checks, agents]) }
           })
           for (const result of await joined) if (result.status === 'rejected') throw result.reason
           assertInstallProgramDrained(deps.store, id)

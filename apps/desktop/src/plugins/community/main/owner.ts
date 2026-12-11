@@ -27,9 +27,11 @@ export interface CommunityOwner {
       emit(remote: string, name: string, payload: unknown): void
       frameOrigin(origin: string): () => void
       forgetCheck?(id: string): Promise<void>
+      drainAgents?(id: string): Promise<void>
     },
   ): CommunityAttachment
   forgetChecks(id: string): Promise<void>
+  drainAgents(id: string): Promise<void>
   notifyMutation(): Promise<void>
   admit<T>(work: () => Promise<T>): Promise<T>
   mutate<T>(work: () => Promise<T>): Promise<T>
@@ -105,9 +107,11 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       frameOrigin(origin: string): () => void
       notifyMutation(): Promise<void>
       forgetCheck?(id: string): Promise<void>
+      drainAgents?(id: string): Promise<void>
       observer?: (signal: AbortSignal) => Promise<void>
     }
   >()
+  const agentDrains = new Set<(id: string) => Promise<void>>()
   let queue: Promise<unknown> = Promise.resolve()
   const admit = <T>(work: () => Promise<T>): Promise<T> => {
     const result = queue.then(work)
@@ -120,8 +124,10 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       const root = key.split('\0', 1)[0]!
       const attachment = attached.get(root)
       if (attachment?.isLive()) {
-        const [, id, path] = key.split('\0')
-        attachment.emit(attachment.remote, 'server', { id, path, state })
+        const [, id, marker] = key.split('\0')
+        if (key.split('\0').length === 4 && marker === 'sidebar')
+          attachment.emit(attachment.remote, 'server', { id, sidebar: true, state })
+        else attachment.emit(attachment.remote, 'server', { id, path: marker, state })
       }
     },
     frameOrigin(origin, key) {
@@ -136,6 +142,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
     supervisor,
     attach(root, remote, adapters) {
       if (attached.has(root)) throw new Error(`community attachment already active: ${root}`)
+      if (adapters.drainAgents) agentDrains.add(adapters.drainAgents)
       const controller = new AbortController()
       const signal = adapters.activationSignal
         ? AbortSignal.any([adapters.activationSignal, controller.signal])
@@ -160,7 +167,13 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
         },
         frameOrigin: adapters.frameOrigin,
         forgetCheck: adapters.forgetCheck,
+        drainAgents: adapters.drainAgents,
         observer: undefined as ((signal: AbortSignal) => Promise<void>) | undefined,
+        notifyMutation(): Promise<void> {
+          return attachment.refresh(async (signal) => {
+            if (!signal.aborted) await attachment.observer?.(signal)
+          })
+        },
         observeMutations(work: (signal: AbortSignal) => Promise<void>) {
           this.observer = work
         },
@@ -187,6 +200,7 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
           if (closing) return closing
           controller.abort()
           closing = (async () => {
+            let drained = false
             try {
               const servers = supervisor.stopAll((key) => key.startsWith(`${root}\0`))
               const [drain] = await Promise.allSettled([servers, ...pending])
@@ -195,7 +209,9 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
               const setupFailure = uncertainSetups.get(signal)
               if (setupFailure) throw setupFailure
               if (cleaned?.status === 'rejected') throw cleaned.reason
+              drained = true
             } finally {
+              if (drained && adapters.drainAgents) agentDrains.delete(adapters.drainAgents)
               if (attached.get(root) === attachment) attached.delete(root)
             }
           })()
@@ -208,10 +224,6 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
         forgetCheck?(id: string): Promise<void>
         notifyMutation(): Promise<void>
       }
-      attachment.notifyMutation = () =>
-        attachment.refresh(async (signal) => {
-          if (!signal.aborted) await attachment.observer?.(signal)
-        })
       attached.set(root, attachment)
       return attachment
     },
@@ -220,6 +232,10 @@ export function communityOwner(args: { userData: string }): CommunityOwner {
       const results = await Promise.allSettled(
         [...attached.values()].map((attachment) => attachment.forgetCheck?.(id)),
       )
+      for (const result of results) if (result.status === 'rejected') throw result.reason
+    },
+    async drainAgents(id) {
+      const results = await Promise.allSettled([...agentDrains].map((drain) => drain(id)))
       for (const result of results) if (result.status === 'rejected') throw result.reason
     },
     async notifyMutation() {

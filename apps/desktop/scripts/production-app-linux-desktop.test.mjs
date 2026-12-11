@@ -105,12 +105,16 @@ for (const outcome of [
   'changed-after-visible',
   'cancel-visible',
   'recorder-failure',
+  'delayed-window',
   'success',
 ]) {
+  const succeeds = outcome === 'success' || outcome === 'delayed-window'
   test(
-    outcome === 'success'
-      ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
-      : 'native banner refuses ' + outcome + ' without a pointer click',
+    outcome === 'delayed-window'
+      ? 'native banner interaction waits for the visible notification window before clicking'
+      : outcome === 'success'
+        ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
+        : 'native banner refuses ' + outcome + ' without a pointer click',
     {
       skip: process.platform !== 'linux',
       timeout: 5000,
@@ -127,6 +131,8 @@ for (const outcome of [
       let nextPid = 100
       let clicks = 0
       let ownerChanged = false
+      let bannerWindowVisible = outcome !== 'delayed-window'
+      let bannerMapping
       const title = 'Banner 12345678-1234-1234-1234-123456789abc'
       const body = 'Synthetic owned native notification'
       const reason = new Error('cancel while the banner is visible')
@@ -196,6 +202,10 @@ for (const outcome of [
             }
           if (command === 'xprop') return { stdout: 'WM_CLASS(STRING) = "dunst", "Dunst"\n' }
           if (command === 'xdotool') {
+            if (args[0] === 'search' && args.includes('--class')) {
+              if (args.includes('--sync')) await bannerMapping
+              if (!bannerWindowVisible) throw new Error('Linux desktop xdotool search exited 1: ')
+            }
             if (args[0] === 'search')
               return {
                 stdout: args.includes('106')
@@ -243,6 +253,13 @@ for (const outcome of [
           body,
           appPid: 200,
           publish: async () => {
+            if (outcome === 'delayed-window')
+              bannerMapping = new Promise((resolve) => {
+                setImmediate(() => {
+                  bannerWindowVisible = true
+                  resolve()
+                })
+              })
             records.get('dbus-monitor').stdout +=
               'method call time=2 sender=:1.4 interface=org.freedesktop.Notifications; member=Notify\n' +
               ' string "' +
@@ -258,7 +275,7 @@ for (const outcome of [
           },
           verifyOpened: async () => {},
         })
-        if (outcome === 'success') {
+        if (succeeds) {
           const interaction = await operation
           assert.equal(interaction.clicked, true)
           assert.equal(interaction.nativeForeground, true)
@@ -283,13 +300,13 @@ for (const outcome of [
                           ? /Desktop recorder exited during native interaction/
                           : (error) => error === reason,
           )
-        if (outcome !== 'success') assert.equal(clicks, 0)
+        if (!succeeds) assert.equal(clicks, 0)
         if (records.has('xterm'))
           assert(
             stopped.has(records.get('xterm').child.pid),
             'Owned neutral window was not drained',
           )
-        if (outcome === 'success')
+        if (succeeds)
           assert(
             stopped.has(records.get('xterm').child.pid),
             'Owned neutral window was not drained',

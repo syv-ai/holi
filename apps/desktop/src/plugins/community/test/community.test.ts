@@ -34,6 +34,7 @@ import {
   unlinkWhenOff,
 } from '../main/capabilities'
 import { COMMUNITY_INFO } from '../info'
+import { AGENT_INFO } from '../../agent/info'
 import { createChecks } from '../main/checks'
 import { createConsentStore } from '../main/consent'
 import { listVersions } from '../main/fetch'
@@ -43,6 +44,7 @@ import { createInstallStore } from '../main/store'
 import { createSupervisor, type ServerState } from '../main/supervisor'
 import { seedApps } from '../main/skills'
 import { skillTransactionFs } from '../main/skill-transaction'
+import { installCommunityCatalogue } from './catalogue'
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
@@ -149,6 +151,7 @@ async function turnOn() {
 }
 
 beforeEach(async () => {
+  installCommunityCatalogue()
   dir = await realpath(await mkdtemp(join(tmpdir(), 'holi-community-')))
   vault = join(dir, 'vault')
   userData = join(dir, 'userData')
@@ -770,10 +773,10 @@ describe('commands', () => {
     const settings = (on: boolean) =>
       writeFile(join(vault, '.holi/settings/plugins.yaml'), `plugins:\n  community: ${on}\n`)
     await settings(true)
-    await unlinkWhenOff(vault, [COMMUNITY_INFO])
+    await unlinkWhenOff(vault, [AGENT_INFO, COMMUNITY_INFO])
     expect(existsSync(join(folder, 'dashctl'))).toBe(true)
     await settings(false)
-    await unlinkWhenOff(vault, [COMMUNITY_INFO])
+    await unlinkWhenOff(vault, [AGENT_INFO, COMMUNITY_INFO])
     expect(existsSync(join(folder, 'dashctl'))).toBe(false)
   })
 

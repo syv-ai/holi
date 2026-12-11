@@ -1008,6 +1008,8 @@
               {
                 source: process.env.HOLI_553_SHA,
                 sourceHash: process.env.HOLI_553_SOURCE_HASH,
+                capturedAt: new Date().toISOString(),
+                operationLedger: hintOperationSnapshot(),
                 error: String(error),
                 previousSnapshot: previous,
                 snapshots: hintSnapshots.slice(-4),
