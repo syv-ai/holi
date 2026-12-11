@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
 import { createMdxDiagnostics } from '../src/main/mdx-diagnostics'
+import type { MdxResources } from '../src/main/mdx-resources'
+import { toEnvelope } from '../src/main/trpc-call'
 
 const roots: string[] = []
 const identity = {
@@ -24,6 +26,7 @@ async function fixture(
     context?: () => typeof identity | null
     authorize?: (candidate: typeof identity) => boolean
     retireResourceOwner?: (owner: object) => void
+    inspect?: MdxResources['inspect']
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'holi-mdx-diagnostics-'))
@@ -42,7 +45,7 @@ async function fixture(
       return {}
     },
     retireResourceOwner: overrides.retireResourceOwner ?? (() => {}),
-    inspect: async () => ({ diagnostics: [], dependencies: [] }),
+    inspect: overrides.inspect ?? (async () => ({ diagnostics: [], dependencies: [] })),
   })
   return { diagnostics, root, revoke: () => (allowed = false), ownerCurrent: () => ownerCurrent }
 }
@@ -51,6 +54,30 @@ afterEach(async () => {
 })
 
 describe('MDX diagnostics lease acquisition', () => {
+  test('keeps compiler failure private while retaining it as the main-process cause', async () => {
+    const marker = 'private compiler marker'
+    const { diagnostics } = await fixture({
+      inspect: async () => {
+        throw new Error(marker)
+      },
+    })
+    const { lease } = await diagnostics.acquire({
+      remote: identity.remote,
+      path: 'docs/page.mdx',
+      context: 'token',
+    })
+    const request = diagnostics.compileModules({ lease, generation: 1, source: '# Page' })
+    const failure = await request.catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe('MDX module compilation unavailable')
+    expect((failure as Error).cause).toBeInstanceOf(Error)
+    expect(((failure as Error).cause as Error).message).toBe(marker)
+    expect(await toEnvelope(Promise.reject(failure))).toEqual({
+      ok: false,
+      message: 'MDX module compilation unavailable',
+    })
+    diagnostics.close()
+  })
   test('resource owners recheck file identity without waiting for the watcher', async () => {
     const { diagnostics, root, ownerCurrent } = await fixture()
     const { lease } = await diagnostics.acquire({

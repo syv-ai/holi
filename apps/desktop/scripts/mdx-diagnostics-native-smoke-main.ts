@@ -29,6 +29,7 @@ import { createNativeMdxScenarios } from './mdx-diagnostics-native-scenarios'
 import { createMdxTrustStore } from '../src/main/mdx-trust'
 import { createMdxExecutionHost } from '../src/main/mdx-execution'
 import { createMdxExecutionProbes } from './mdx-execution-native-probes'
+import { classifyMdxFailure, observeMdxFailure } from './mdx-private-observation'
 
 const {
   HOLI_MDX_SMOKE_PROFILE,
@@ -117,18 +118,80 @@ let inspectionHold: {
   claimed: boolean
 } | null = null
 
+const ownerOrdinals = new WeakMap<object, number>()
+let nextOwnerOrdinal = 0
+let pendingInspections = 0
+const diagnosticEvent = (event: Record<string, string | number | boolean | null>) => {
+  try {
+    console.error(`[holi-mdx-diagnostic] ${JSON.stringify(event)}`)
+  } catch {}
+}
 const observedCompiler: typeof compiler = {
   ...compiler,
+  createOwner(isCurrent) {
+    const ordinal = ++nextOwnerOrdinal
+    const owner = compiler.createOwner(async () => {
+      const current = await isCurrent()
+      if (!current) {
+        diagnosticEvent({ event: 'owner-currentness', ordinal, current: false })
+      }
+      return current
+    })
+    ownerOrdinals.set(owner, ordinal)
+    diagnosticEvent({ event: 'owner-created', ordinal })
+    return owner
+  },
+  retireOwner(owner) {
+    const ordinal = ownerOrdinals.get(owner) ?? 0
+    diagnosticEvent({ event: 'owner-retired', ordinal, retired: true })
+    compiler.retireOwner(owner)
+  },
+  invalidate() {
+    diagnosticEvent({ event: 'compiler-invalidated', ordinal: 0, current: false })
+    compiler.invalidate()
+  },
   async inspect(...args) {
     inspectedSources += 1
-    const result = await compiler.inspect(...args)
-    const held = inspectionHold
-    if (held && !held.claimed && args[3] === 'js') {
-      held.claimed = true
-      held.admitted.resolve()
-      await held.release.promise
+    const ordinal = ownerOrdinals.get(args[0]) ?? 0
+    const started = performance.now()
+    pendingInspections += 1
+    diagnosticEvent({
+      event: 'inspection-start',
+      ordinal,
+      mode: args[4]?.emitArtifact ? 'artifact' : 'diagnostics',
+      pending: pendingInspections,
+      elapsedMs: 0,
+    })
+    try {
+      const result = await compiler.inspect(...args)
+      const held = inspectionHold
+      if (held && !held.claimed && args[3] === 'js') {
+        held.claimed = true
+        held.admitted.resolve()
+        await held.release.promise
+      }
+      return result
+    } catch (error) {
+      observeMdxFailure(diagnosticEvent, () => ({
+        event: 'inspection-error',
+        ordinal,
+        mode: args[4]?.emitArtifact ? 'artifact' : 'diagnostics',
+        pending: pendingInspections,
+        elapsedMs: Math.round(performance.now() - started),
+        classification: classifyMdxFailure(error, args[2]),
+        aborted: args[2]?.aborted ?? false,
+      }))
+      throw error
+    } finally {
+      pendingInspections -= 1
+      diagnosticEvent({
+        event: 'inspection-end',
+        ordinal,
+        mode: args[4]?.emitArtifact ? 'artifact' : 'diagnostics',
+        pending: pendingInspections,
+        elapsedMs: Math.round(performance.now() - started),
+      })
     }
-    return result
   },
 }
 
@@ -726,8 +789,37 @@ app
       },
       showItemInFolder: () => {},
     })
+    const observedRouter = new Proxy(router, {
+      get(target, property, receiver) {
+        if (property !== 'createCaller') return Reflect.get(target, property, receiver)
+        return (context: Parameters<typeof router.createCaller>[0]) =>
+          router.createCaller(context, {
+            onError({ error, path }) {
+              observeMdxFailure(diagnosticEvent, () => {
+                if (path !== 'mdxTrust.compileModules') return null
+                const code = error.code
+                return {
+                  event: 'procedure-error',
+                  procedure: 'mdxTrust.compileModules',
+                  classification: classifyMdxFailure(error),
+                  code:
+                    typeof code === 'string' &&
+                    ['BAD_REQUEST', 'FORBIDDEN', 'NOT_FOUND', 'INTERNAL_SERVER_ERROR'].includes(
+                      code,
+                    )
+                      ? code
+                      : 'unknown',
+                  ordinal: 0,
+                  pending: pendingInspections,
+                  elapsedMs: 0,
+                }
+              })
+            },
+          })
+      },
+    }) as typeof router
     registerIpc({
-      router,
+      router: observedRouter,
       rootFor: async (requested) => (requested === remote ? vault : null),
       authorizeSender,
     })
