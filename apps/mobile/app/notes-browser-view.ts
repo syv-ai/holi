@@ -1,4 +1,5 @@
 import {
+  AccessibilityRole,
   AccessibilityState,
   type EventData,
   type Frame,
@@ -41,7 +42,17 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true) =
     automationText: id,
     onTap,
     isEnabled,
-    accessibilityState: isEnabled ? undefined : AccessibilityState.Disabled,
+    ...(id === 'note-favourite'
+      ? { accessible: true, accessibilityRole: AccessibilityRole.Button }
+      : {}),
+    accessibilityState:
+      id === 'note-favourite'
+        ? isEnabled
+          ? AccessibilityState.Unchecked
+          : AccessibilityState.Disabled
+        : isEnabled
+          ? undefined
+          : AccessibilityState.Disabled,
     style: { ...dynamicType, minHeight: 44 },
   })
 const label = (text: string, id: string) =>
