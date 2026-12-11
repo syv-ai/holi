@@ -21,7 +21,7 @@ export function MeetingsSurface({
 }): React.JSX.Element {
   const shown = useAtomValue(shownMeetingIdAtom)
   const hosted = useSidebarHosted()
-  const sidebarShown = useSidebarShown()
+  const sidebarShown = useSidebarShown(MEETINGS_APP)
 
   if (id !== undefined && id !== '') {
     return (

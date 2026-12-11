@@ -81,7 +81,7 @@ import { AppSidebar } from '@/features/sidebar/app-sidebar'
 import { NavigationRail } from '@/features/sidebar/navigation-rail'
 import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
 import { SidebarHostsProvider } from '@/features/sidebar/sidebar-hosts'
-import { FILES, sidebarFront } from '@/features/sidebar/sidebar-front'
+import { FILES, SETTINGS, sidebarFront } from '@/features/sidebar/sidebar-front'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
 import { HostHintLayer } from './host-hint-layer'
@@ -522,7 +522,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
               visible={visible}
               focused={isFocused}
               settingsNavInSidebar={
-                isFocused && settingsActive && !showFilesForReveal && !isMobile && sidebarOpen
+                isFocused && settingsActive && front.id === SETTINGS && !isMobile && sidebarOpen
               }
               onOpen={openTabKey}
               onOpenBeside={(id) =>
@@ -623,7 +623,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onOpenChange={toggleSidebar}
       className="bg-background text-foreground h-svh min-h-0 w-full"
     >
-      <SidebarHostsProvider hosted={!isMobile} shown={!isMobile && sidebarOpen}>
+      <SidebarHostsProvider hosted={!isMobile} shown={!isMobile && sidebarOpen} front={front.id}>
         {retained.content}
         {isMobile ? (
           <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>

@@ -24,7 +24,7 @@ function MailView() {
 function Shell({ front, hosted = true }: { front: string; hosted?: boolean }) {
   return (
     <Provider store={createStore()}>
-      <SidebarHostsProvider hosted={hosted} shown={hosted}>
+      <SidebarHostsProvider hosted={hosted} shown={hosted} front={front}>
         <nav aria-label="Sidebar">
           <SidebarStack
             front={front}

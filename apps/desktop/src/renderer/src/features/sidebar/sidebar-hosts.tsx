@@ -16,6 +16,7 @@ type Hosts = Readonly<Record<string, Partial<Record<Slot, HTMLElement>>>>
 interface SidebarHostsValue {
   hosted: boolean
   shown: boolean
+  front: string
   hosts: Hosts
   register: (id: string, slot: Slot, el: HTMLElement | null) => void
 }
@@ -25,11 +26,13 @@ const SidebarHostsContext = createContext<SidebarHostsValue | null>(null)
 export function SidebarHostsProvider({
   hosted,
   shown,
+  front,
   children,
 }: {
   hosted: boolean
 
   shown: boolean
+  front: string
   children: ReactNode
 }) {
   const [hosts, setHosts] = useState<Hosts>({})
@@ -43,8 +46,8 @@ export function SidebarHostsProvider({
     })
   }, [])
   const value = useMemo(
-    () => ({ hosted, shown, hosts, register }),
-    [hosted, shown, hosts, register],
+    () => ({ hosted, shown, front, hosts, register }),
+    [hosted, shown, front, hosts, register],
   )
   return <SidebarHostsContext.Provider value={value}>{children}</SidebarHostsContext.Provider>
 }
@@ -72,9 +75,9 @@ export function useSidebarHosted(): boolean {
   return useContext(SidebarHostsContext)?.hosted ?? false
 }
 
-export function useSidebarShown(): boolean {
+export function useSidebarShown(app: string): boolean {
   const context = useContext(SidebarHostsContext)
-  return (context?.hosted ?? false) && (context?.shown ?? false)
+  return (context?.hosted ?? false) && (context?.shown ?? false) && context?.front === app
 }
 
 export function SidebarPortal({

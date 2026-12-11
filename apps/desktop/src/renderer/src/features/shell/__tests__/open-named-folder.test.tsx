@@ -6,7 +6,7 @@ import {
   emptyVaultSnapshot,
   type ResolvedVaultSettings,
 } from '@holi/shared'
-import { act, fireEvent, render, screen, waitFor } from '@/test/render'
+import { act, fireEvent, render, screen, waitFor, within } from '@/test/render'
 import { coreContributionAtom } from '@/state/plugins'
 import { vaultSettingsAtom } from '@/state/settings'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
@@ -261,12 +261,23 @@ test('Reveal in Files from a page with its own sidebar brings the files forward'
   expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull()
 })
 
-test('Show vault brings the files forward until another tab comes forward', async () => {
+test.each([
+  [
+    'Show vault',
+    () => fireEvent.keyDown(window, { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true }),
+  ],
+  ['Reveal in Files', () => act(() => vault.store.set(revealInFilesAtom, 'kunder'))],
+])('%s keeps Settings navigation usable while Files is shown', async (_name, showFiles) => {
   const store = directoryShell()
   await screen.findByRole('navigation', { name: 'Settings' })
-  fireEvent.keyDown(window, { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true })
+  showFiles()
   expect(await screen.findByRole('treeitem', { name: 'kunder' })).toBeInTheDocument()
-  expect(screen.queryByRole('navigation', { name: 'Settings' })).toBeNull()
+  const settings = document.querySelector<HTMLElement>('[data-pane="holi:settings"]')!
+  expect(settings).toBeVisible()
+  const picker = within(settings).getByRole('combobox', { name: 'Settings page' })
+  await userEvent.click(picker)
+  await userEvent.keyboard('{ArrowDown}{Enter}')
+  expect(picker).not.toHaveTextContent('General')
 
   await userEvent.click(await screen.findByRole('tab', { name: 'Preview' }))
   act(() => store.set(openTabAtom, { kind: 'settings' }))

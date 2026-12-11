@@ -75,16 +75,18 @@ function Shell({
   store,
   open,
   id,
+  front = MEETINGS_APP,
 }: {
   store: ReturnType<typeof createStore>
   open: boolean
   id?: string
+  front?: string
 }) {
   return (
     <Provider store={store}>
-      <SidebarHostsProvider hosted shown={open}>
+      <SidebarHostsProvider hosted shown={open} front={front}>
         <nav aria-label="Sidebar">
-          <SidebarStack front={MEETINGS_APP} apps={[MEETINGS_APP]} core={{}} />
+          <SidebarStack front={front} apps={[MEETINGS_APP]} core={{}} />
         </nav>
         <main aria-label="View">
           <MeetingsSurface {...(id === undefined ? {} : { id })} />
@@ -111,6 +113,23 @@ test('the sidebar holds the setup and the one Record, which uses the title typed
   await waitFor(() => expect(store.get(recorderAtom).phase).toBe('recording'))
   expect(calls('meeting.start')).toEqual([{ profileId: 'planning', title: 'Planning' }])
 }, 15_000)
+
+test('recording controls remain reachable when another app comes to the sidebar front', async () => {
+  const store = storeFor()
+  const { rerender } = render(<Shell store={store} open />)
+  const sidebar = screen.getByRole('navigation', { name: 'Sidebar' })
+  await userEvent.click(await within(sidebar).findByRole('button', { name: 'Record' }))
+  await within(sidebar).findByRole('button', { name: 'Stop' })
+
+  rerender(<Shell store={store} open front="files" />)
+
+  const view = screen.getByRole('main', { name: 'View' })
+  const stop = await within(view).findByRole('button', { name: 'Stop' })
+  expect(within(view).getByRole('heading', { name: 'Planning call' })).toBeInTheDocument()
+  expect(within(view).getByRole('combobox', { name: 'Profile' })).toBeInTheDocument()
+  await userEvent.click(stop)
+  expect(await within(view).findByRole('button', { name: 'Record' })).toBeInTheDocument()
+})
 
 test('a folded sidebar gives the view its setup and Record back', async () => {
   const store = storeFor()
