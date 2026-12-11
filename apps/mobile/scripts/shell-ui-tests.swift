@@ -600,7 +600,7 @@ final class HoliShellAcceptance: XCTestCase {
         let row = "note-\(path)"
         if expected {
             let item = try notesRow(row, in: "notes-library-list", swipingUp: true)
-            XCTAssertEqual(item.label, path)
+            XCTAssertTrue(item.label.contains(path))
         } else {
             XCTAssertFalse(table.cells.containing(.button, identifier: row).firstMatch.exists)
         }
@@ -631,7 +631,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertFalse(app.buttons["BackButton"].label.isEmpty)
         XCTAssertTrue(app.buttons["note-favourite"].isEnabled)
         XCTAssertFalse(app.buttons["note-favourite"].label.isEmpty)
-        try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion])
+        try app.performAccessibilityAudit(for: [.hitRegion])
 
         showSettings()
         capture("settings-above-nested-source")

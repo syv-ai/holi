@@ -553,14 +553,14 @@ See [agent-sessions](features/agent-sessions.md),
 
 `pnpm dev` runs the app and `pnpm --filter @holi/desktop build` builds it with
 electron-vite. `pnpm --filter @holi/desktop package:mac` packages it with
-electron-builder (`apps/desktop/electron-builder.yml`); CI publishes a signed, notarized
-build as a GitHub release whenever the version changes, and the installed app updates
-itself from there ([updates](features/updates.md)). There is no Docker, database or
+electron-builder (`apps/desktop/electron-builder.yml`); `.github/workflows/release.yml`
+publishes stable and dev releases and offers a manual artifact-only preview. CI also
+contains the path-gated mobile iOS compatibility jobs. The installed app updates itself
+from published feeds ([updates](features/updates.md)). There is no Docker, database or
 compose file.
 
-Every structural rule is a tool, and `.github/workflows/ci.yml` runs them all on each
-push and pull request: `pnpm typecheck`, `pnpm lint` (layers, styling, motion, the
-plugin seam), `pnpm knip`, `pnpm rulecast` (names and folders), `pnpm test` and the
-commit-message check. The rationale for isolation, sequential watcher tests and explicit tooling entries is
-[ADR 0015](adr/0015-hermetic-verification.md). A rule that is not in CI does not exist;
-[renderer](renderer.md#rules) lists who owns which.
+The repository has four workflow files: CI, Release, Pages deployment and pull-request
+author assignment. CI runs structural rules and tests on pull requests and main pushes;
+[renderer](renderer.md#rules) lists who owns each rule. The rationale for isolation,
+sequential watcher tests and explicit tooling entries is
+[ADR 0015](adr/0015-hermetic-verification.md).

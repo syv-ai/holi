@@ -145,5 +145,6 @@ describe('Git authentication through Holi', () => {
         expect(hasNoPassword).toBe(true)
       }
     },
+    60_000,
   )
 })

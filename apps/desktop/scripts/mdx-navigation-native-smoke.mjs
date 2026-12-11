@@ -15,7 +15,7 @@ export function Counter() {
     const animation = dot.current.animate([{transform:'translateX(0px)'},{transform:'translateX(160px)'}],{duration:900,iterations:Infinity,direction:'alternate'})
     return () => animation.cancel()
   },[])
-  return <section><p>{label}</p><button id="counter" onClick={event => { if(event.isTrusted) setCount(count+1) }}>Count: {count}</button><span id="animation" ref={dot} style={{display:'inline-block'}}>●</span><button id="synthetic-active" onClick={event => { window.syntheticActivation = {trusted:event.isTrusted, active:navigator.userActivation.isActive}; document.querySelector('#target').click() }}>Synthetic anchor under active gesture</button></section>
+  return <section><p>{label}</p><button id="counter" onClick={event => { if(event.isTrusted) setCount(count+1) }}>Count: {count}</button><span id="animation" ref={dot} style={{display:'inline-block',pointerEvents:'none'}}>●</span><button id="synthetic-active" onClick={event => { window.syntheticActivation = {trusted:event.isTrusted, active:navigator.userActivation.isActive}; document.querySelector('#target').click() }}>Synthetic anchor under active gesture</button></section>
 }`,
     'notes/nav/child.mdx': '## Imported child\n',
     'notes/nav/target.mdx': '# Destination\n\n## Target café\n\nActual target source.\n',
@@ -278,6 +278,32 @@ export async function runNavigationNativeAcceptance(
       return {binding};
     })()`,
     )
+    report.decorationOverlap = await guestEval(
+      guest,
+      `(() => {
+        const target = document.querySelector('#synthetic-active');
+        const decoration = document.querySelector('#animation');
+        target.scrollIntoView({block:'center'});
+        const animation = decoration.getAnimations()[0];
+        animation.pause();
+        animation.currentTime = 0;
+        const targetRect = target.getBoundingClientRect();
+        const decorationRect = decoration.getBoundingClientRect();
+        const offset = targetRect.x + targetRect.width / 2 - (decorationRect.x + decorationRect.width / 2);
+        animation.currentTime = Math.max(0, Math.min(900, offset / 160 * 900));
+        const hit = document.elementFromPoint(
+          Math.round(targetRect.x + targetRect.width / 2),
+          Math.round(targetRect.y + targetRect.height / 2),
+        );
+        return {
+          overlaps: decoration.getBoundingClientRect().right > targetRect.x && decoration.getBoundingClientRect().left < targetRect.right,
+          hit: hit?.id ?? null,
+          target: target.id,
+        };
+      })()`,
+    )
+    assert.equal(report.decorationOverlap.overlaps, true)
+    assert.equal(report.decorationOverlap.hit, 'synthetic-active')
     await input(guest, '#synthetic-active')
     assert.deepEqual(await guestEval(guest, 'window.syntheticActivation'), {
       trusted: true,
