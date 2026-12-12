@@ -123,6 +123,9 @@ for (const outcome of [
   'suppression-cancel-settling',
   'late-foreground-notification',
   'unexpected-after-interaction',
+  'focus-app',
+  'focus-foreign-owner',
+  'focus-ambiguous-app',
   'success',
 ]) {
   const succeeds = [
@@ -133,21 +136,23 @@ for (const outcome of [
     'unexpected-after-interaction',
   ].includes(outcome)
   test(
-    outcome === 'late-foreground-notification'
-      ? 'native banner rejects a late notification during foreground verification'
-      : outcome === 'unexpected-after-interaction'
-        ? 'post-click repeat refuses a late unrelated native publication'
-        : outcome.startsWith('suppression-')
-          ? 'notification suppression verifies ' + outcome.slice('suppression-'.length)
-          : outcome === 'silent-burst'
-            ? 'native banner keeps one publication for a distinct-notice burst'
-            : outcome === 'delayed-first-notification'
-              ? 'native banner waits for its first publication before checking burst suppression'
-              : outcome === 'delayed-window'
-                ? 'native banner interaction waits for the visible notification window before clicking'
-                : outcome === 'success'
-                  ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
-                  : 'native banner refuses ' + outcome + ' without a pointer click',
+    outcome.startsWith('focus-')
+      ? 'native foreground ownership: ' + outcome
+      : outcome === 'late-foreground-notification'
+        ? 'native banner rejects a late notification during foreground verification'
+        : outcome === 'unexpected-after-interaction'
+          ? 'post-click repeat refuses a late unrelated native publication'
+          : outcome.startsWith('suppression-')
+            ? 'notification suppression verifies ' + outcome.slice('suppression-'.length)
+            : outcome === 'silent-burst'
+              ? 'native banner keeps one publication for a distinct-notice burst'
+              : outcome === 'delayed-first-notification'
+                ? 'native banner waits for its first publication before checking burst suppression'
+                : outcome === 'delayed-window'
+                  ? 'native banner interaction waits for the visible notification window before clicking'
+                  : outcome === 'success'
+                    ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
+                    : 'native banner refuses ' + outcome + ' without a pointer click',
     {
       skip: process.platform !== 'linux',
       timeout: 5000,
@@ -164,6 +169,8 @@ for (const outcome of [
       const stopped = new Set()
       let nextPid = 100
       let clicks = 0
+      let activations = 0
+      let activeWindow = '77'
       let ownerChanged = false
       let bannerWindowVisible = outcome !== 'delayed-window'
       let bannerMapping
@@ -215,6 +222,8 @@ for (const outcome of [
           if (command === 'xauth') return { stdout: '' }
           if (command === 'readlink') return { stdout: 'pid:[123]\n' }
           if (command === '/helper') {
+            if (args[0] === '88')
+              return { stdout: (outcome === 'focus-foreign-owner' ? 999 : 200) + '\n' }
             if (outcome === 'missing-owner') throw new Error('XRes client PID unavailable')
             const pid =
               outcome === 'foreign-owner' || (outcome === 'changed-after-visible' && ownerChanged)
@@ -250,6 +259,8 @@ for (const outcome of [
               if (args.includes('--sync')) await bannerMapping
               if (!bannerWindowVisible) throw new Error('Linux desktop xdotool search exited 1: ')
             }
+            if (args[0] === 'search' && args.includes('200'))
+              return { stdout: outcome === 'focus-ambiguous-app' ? '88\n89\n' : '88\n' }
             if (args[0] === 'search')
               return {
                 stdout: args.includes('106')
@@ -258,7 +269,7 @@ for (const outcome of [
                     ? '44\n45\n'
                     : '44\n',
               }
-            if (args[0] === 'getactivewindow') return { stdout: '77\n' }
+            if (args[0] === 'getactivewindow') return { stdout: activeWindow + '\n' }
             if (args[0] === 'getwindowpid') {
               if (outcome === 'late-foreground-notification')
                 records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
@@ -266,7 +277,11 @@ for (const outcome of [
             }
             if (args[0] === 'getwindowgeometry')
               return { stdout: 'X=0\nY=0\nWIDTH=500\nHEIGHT=200\n' }
-            if (args[0] === 'windowactivate') return { stdout: '' }
+            if (args[0] === 'windowactivate') {
+              activations += 1
+              activeWindow = args.at(-1)
+              return { stdout: '' }
+            }
             if (args[0] === 'mousemove') {
               clicks += 1
               return { stdout: '' }
@@ -295,6 +310,23 @@ for (const outcome of [
           evidence,
           xresHelper: '/helper',
         })
+        if (outcome.startsWith('focus-')) {
+          const operation = desktop.focusApp(200, controller.signal)
+          if (outcome === 'focus-app') {
+            const focused = await operation
+            assert.equal(focused.window, '88')
+            assert.equal(focused.appPid, 200)
+            assert.equal(focused.nativeForeground, true)
+            assert.equal(activeWindow, '88')
+          } else {
+            await assert.rejects(
+              operation,
+              /XRes owner is not production main|Expected one visible production app window/,
+            )
+            assert.equal(activations, 0)
+          }
+          return
+        }
         if (outcome.startsWith('suppression-')) {
           const operation = desktop.verifyNoNotification(async () => {
             const monitor = records.get('dbus-monitor')

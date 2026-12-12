@@ -317,6 +317,34 @@ export async function startOwnedLinuxDesktop({
       }
     },
     verifyNoNotification,
+    async focusApp(appPid, localSignal = signal) {
+      assert(Number.isInteger(appPid) && appPid > 0)
+      const bounded = AbortSignal.any([signal, localSignal, AbortSignal.timeout(10000)])
+      const found = await execute(
+        'xdotool',
+        ['search', '--onlyvisible', '--pid', String(appPid)],
+        bounded,
+      )
+      const windows = found.stdout.trim().split(/\s+/u).filter(Boolean)
+      assert.equal(windows.length, 1, 'Expected one visible production app window')
+      const window = windows[0]
+      assert.match(window, /^\d+$/u)
+      const verifyOwner = async () =>
+        assert.equal(
+          Number((await execute(xresHelper, [window], bounded)).stdout.trim()),
+          appPid,
+          'XRes owner is not production main',
+        )
+      await verifyOwner()
+      await execute('xdotool', ['windowactivate', '--sync', window], bounded)
+      assert.equal(
+        (await execute('xdotool', ['getactivewindow'], bounded)).stdout.trim(),
+        window,
+        'Production app did not take native focus',
+      )
+      await verifyOwner()
+      return { window, appPid, nativeForeground: true, ownerMethod: 'XRes 1.2 kernel client PID' }
+    },
     async interaction({
       title,
       body,

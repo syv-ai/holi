@@ -605,11 +605,21 @@ export async function runProductionInboxScenario({
       })
       return { selector: `li[data-inbox-entry=${JSON.stringify(entry.id)}] > button`, title: name }
     }
-    const first = await notify(title, 'Synthetic notice from the owned alpha vault', sessionId)
-    assert.match(first, /^(notified|added to the inbox)$/)
-    const repeat = await notify(title, 'Synthetic notice from the owned alpha vault', sessionId)
+    const focusedWindow = desktop ? await desktop.focusApp(inspect.pid, signal) : null
+    const publishFirst = () =>
+      notify(title, 'Synthetic notice from the owned alpha vault', sessionId)
+    const first = desktop
+      ? await desktop.verifyNoNotification(publishFirst, signal)
+      : await publishFirst()
+    if (desktop) assert.equal(first, 'added to the inbox')
+    else assert.match(first, /^(notified|added to the inbox)$/)
+    const repeat = desktop
+      ? await desktop.verifyNoNotification(publishFirst, signal)
+      : await publishFirst()
     assert.equal(repeat, 'already in the inbox, not repeated')
     const row = await notice(title, sessionId)
+    if (desktop)
+      result.focusedNotice = { title, result: first, repeated: repeat, nativeFocus: focusedWindow }
     await openInbox()
     await wait('one exact rendered notice row', () =>
       evaluate(`(() => {
@@ -642,25 +652,6 @@ export async function runProductionInboxScenario({
     result.canonicalTabs.reopened = 1
     await capture('reopened-terminal')
     if (desktop) {
-      const focusedTitle = `Focused ${randomUUID()}`
-      const focusedResult = await desktop.verifyNoNotification(
-        async () => notify(focusedTitle, 'Focused synthetic inbox-only notice', sessionId),
-        signal,
-      )
-      assert.equal(focusedResult, 'added to the inbox')
-      assert.equal(
-        await desktop.verifyNoNotification(
-          () => notify(focusedTitle, 'Focused synthetic inbox-only notice', sessionId),
-          signal,
-        ),
-        'already in the inbox, not repeated',
-      )
-      const focusedRows = (await cap('inbox')).entries.filter(
-        (entry) => entry.title === focusedTitle,
-      )
-      assert.equal(focusedRows.length, 1, 'Focused notice must have exactly one Inbox entry')
-      assert.equal(focusedRows[0].session, sessionId)
-      result.focusedNotice = { title: focusedTitle, result: focusedResult, entries: focusedRows }
       await click('close canonical tab before native banner', {
         selector: `${tab} button[aria-label^="Close "]`,
       })
