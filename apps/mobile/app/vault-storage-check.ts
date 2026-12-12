@@ -75,7 +75,11 @@ export async function runVaultStorageCheck(
     missingParentRejected = true
   }
   if (!missingParentRejected) throw new Error('Missing parent was created')
-  if ((await existingParentsOnly.entries()).some(({ path }) => path.startsWith('missing-parent/')))
+  if (
+    (await existingParentsOnly.entries()).some(
+      ({ path }) => path === 'missing-parent' || path.startsWith('missing-parent/'),
+    )
+  )
     throw new Error('Missing parent creation left filesystem entries')
 
   if (text((await first.read(created.path)).bytes) !== text(original))
