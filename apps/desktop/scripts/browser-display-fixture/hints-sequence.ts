@@ -994,7 +994,7 @@
       ]
       return calls.find(([pattern]) => pattern.test(expression))?.[1]
     }
-    const originalSendCommand = page.debugger.sendCommand.bind(page.debugger)
+    const nativeFrameSendCommand = page.debugger.sendCommand.bind(page.debugger)
     page.debugger.sendCommand = ((method: string, ...args: any[]) => {
       const params = args[0]
       let stage: string | undefined
@@ -1024,7 +1024,7 @@
           contextId: params?.contextId ?? null,
           uniqueContextId: params?.uniqueContextId ?? null,
         },
-        () => originalSendCommand(method, ...args),
+        () => nativeFrameSendCommand(method, ...args),
       )
     }) as typeof page.debugger.sendCommand
     const originalIsolatedWorld = page.executeJavaScriptInIsolatedWorld.bind(page)
