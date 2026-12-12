@@ -941,6 +941,74 @@
   hintMark('installed-kbd-light-dark-and-custom-theme-presentation-matches-page')
 
   if (process.env.HOLI_758_CHILD_HINTS === '1') {
+    const frameOperationLedger: any[] = []
+    const pendingFrameOperations = new Set<any>()
+    const recordFrameOperation = (
+      method: string,
+      metadata: Record<string, unknown>,
+      invoke: () => any,
+    ) => {
+      const event: any = { method, ...metadata, enteredAt: performance.now(), outcome: 'pending' }
+      frameOperationLedger.push(event)
+      if (frameOperationLedger.length > 512) frameOperationLedger.shift()
+      pendingFrameOperations.add(event)
+      try {
+        return Promise.resolve(invoke()).then(
+          (result) => {
+            event.outcome = 'fulfilled'
+            event.settledAt = performance.now()
+            pendingFrameOperations.delete(event)
+            return result
+          },
+          (error) => {
+            event.outcome = 'rejected'
+            event.error = String(error).slice(0, 300)
+            event.settledAt = performance.now()
+            pendingFrameOperations.delete(event)
+            throw error
+          },
+        )
+      } catch (error) {
+        event.outcome = 'rejected'
+        event.error = String(error).slice(0, 300)
+        event.settledAt = performance.now()
+        pendingFrameOperations.delete(event)
+        throw error
+      }
+    }
+    const originalSendCommand = page.debugger.sendCommand.bind(page.debugger)
+    page.debugger.sendCommand = ((method: string, ...args: any[]) => {
+      const params = args[0]
+      const expression = typeof params?.expression === 'string' ? params.expression : ''
+      const stage = /hints|discover/i.test(expression)
+        ? 'hints-discover'
+        : /prepare/i.test(expression)
+          ? 'prepare'
+          : /frame|owner/i.test(expression)
+            ? 'measureFrameOwner'
+            : undefined
+      return recordFrameOperation(
+        method,
+        { stage, sessionId: args[1] ?? null, frameId: params?.frameId ?? null },
+        () => originalSendCommand(method, ...args),
+      )
+    }) as typeof page.debugger.sendCommand
+    const originalIsolatedWorld = page.executeJavaScriptInIsolatedWorld.bind(page)
+    page.executeJavaScriptInIsolatedWorld = ((...args: any[]) => {
+      const source = args[1]?.map((item: any) => item.code ?? '').join(' ') ?? ''
+      return recordFrameOperation(
+        'executeJavaScriptInIsolatedWorld',
+        {
+          stage: /hints|discover/i.test(source)
+            ? 'hints-discover'
+            : /prepare/i.test(source)
+              ? 'prepare'
+              : 'page-evaluation',
+          worldId: args[0],
+        },
+        () => originalIsolatedWorld(...args),
+      )
+    }) as typeof page.executeJavaScriptInIsolatedWorld
     const previousNonce = (
       sent.findLast((event) => event.remote === 'A' && event.name === 'vim-mode')?.payload as
         { nonce?: string } | undefined
@@ -1010,6 +1078,10 @@
                 sourceHash: process.env.HOLI_553_SOURCE_HASH,
                 capturedAt: new Date().toISOString(),
                 operationLedger: hintOperationSnapshot(),
+                frameOperationLedger: {
+                  events: frameOperationLedger,
+                  pending: [...pendingFrameOperations],
+                },
                 error: String(error),
                 previousSnapshot: previous,
                 snapshots: hintSnapshots.slice(-4),
