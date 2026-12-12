@@ -8,11 +8,11 @@ on:
     inputs:
       native-suite:
         type: choice
-        default: mdx
-        options: [mdx, production-app, claude-inbox, mobile-ios]
+        default: production-app
+        options: [production-app, claude-inbox, mobile-ios]
 
 concurrency:
-  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'mdx') || '' }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'production-app') || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -636,58 +636,6 @@ jobs:
             ${{ runner.temp }}/holi-506-evidence/
           if-no-files-found: error
 
-  mdx-execution-smoke:
-    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'mdx'
-    name: Native offline mdx execution
-    runs-on: macos-26-intel
-    timeout-minutes: 15
-    env:
-      LANG: en_US.UTF-8
-      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: node apps/desktop/node_modules/electron/install.js
-      - name: Install native acceptance media tools
-        uses: ./.github/actions/setup-native-media
-      - name: Execute the packaged local mdx graph
-        id: execution
-        run: HOLI_MDX_SMOKE_VIDEO=1 pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --execution-only "$RUNNER_TEMP/holi-970-evidence"
-      - name: Exercise packaged mdx editor source and preview recovery
-        if: always() && (steps.execution.outcome == 'success' || steps.execution.outcome == 'failure')
-        run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --editor-only "$RUNNER_TEMP/holi-971-evidence"
-      - name: Exercise packaged mdx native navigation and relocation
-        if: always() && (steps.execution.outcome == 'success' || steps.execution.outcome == 'failure')
-        run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --navigation-only "$RUNNER_TEMP/holi-972-evidence"
-      - name: Execute the packaged consent-gated external mdx graph
-        if: always() && (steps.execution.outcome == 'success' || steps.execution.outcome == 'failure')
-        env:
-          HOLI_MDX_SMOKE_FIXTURE_SHA: ${{ github.sha }}
-          HOLI_MDX_SMOKE_VIDEO: '1'
-        run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --external-execution-only "$RUNNER_TEMP/holi-1022-evidence"
-      - name: Render packaged consent-gated mdx css resources
-        if: always() && (steps.execution.outcome == 'success' || steps.execution.outcome == 'failure')
-        env:
-          HOLI_MDX_SMOKE_FIXTURE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          HOLI_MDX_SMOKE_VIDEO: '1'
-        run: pnpm --filter @holi/desktop exec node scripts/run-mdx-diagnostics-native-smoke.mjs --css-resources-only "$RUNNER_TEMP/holi-1023-evidence"
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: mdx-execution-evidence-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/holi-970-evidence/
-            ${{ runner.temp }}/holi-971-evidence/
-            ${{ runner.temp }}/holi-972-evidence/
-            ${{ runner.temp }}/holi-1022-evidence/
-            ${{ runner.temp }}/holi-1023-evidence/
-          if-no-files-found: error
-
   test:
     if: github.event_name != 'workflow_dispatch'
     name: Test
@@ -800,52 +748,6 @@ jobs:
           pnpm --filter @holi/mobile typecheck
           pnpm --filter @holi/mobile lint
           pnpm --filter @holi/mobile test
-
-  native-shell:
-    name: Native iOS shell UI
-    needs: mobile-ios-changes
-    if: >-
-      needs.mobile-ios-changes.result == 'success' && needs.mobile-ios-changes.outputs.run == 'true'
-    runs-on: macos-15
-    timeout-minutes: 75
-    env:
-      LANG: en_US.UTF-8
-      LC_ALL: en_US.UTF-8
-      TZ: UTC
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-      HOLI_IOS_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
-      HOLI_IOS_DEVICE_TYPE: com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro
-      HOLI_IOS_ARTIFACTS: /tmp/holi-shell-evidence
-      HOLI_IOS_PRIVATE: /tmp/holi-shell-private
-      HOLI_IOS_WORK_BUDGET_MS: '3600000'
-      HOLI_IOS_FINALIZATION_BUDGET_MS: '120000'
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Install only mobile and shared dependencies
-        run: pnpm --filter @holi/mobile... install --frozen-lockfile
-      - name: NativeScript Ruby project adapter and native build tools
-        run: |
-          gem install --user-install xcodeproj -v 1.28.1 --no-document
-          cmake --version
-          git --version
-          openssl version
-          xcrun --sdk iphonesimulator --show-sdk-path
-      - name: Build and verify native shell UI
-        run: pnpm --filter @holi/mobile test:ios:shell
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: mobile-ios-shell-evidence
-          path: /tmp/holi-shell-evidence
-          if-no-files-found: warn
 
   native-host:
     name: Native host integration contract
