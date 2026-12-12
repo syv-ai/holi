@@ -84,6 +84,7 @@ import {
   createFolderAtom,
   createNoteAtom,
   activeRemoteAtom,
+  openedRemoteAtom,
   vaultNavigationKeyAtom,
   deleteManyAtom,
   heldBackAtom,
@@ -137,6 +138,8 @@ export function FilesSection({
   const store = useStore()
   const mounted = useRef(true)
   const loaded = useAtomValue(snapshotLoadedAtom)
+  const activeRemote = useAtomValue(activeRemoteAtom)
+  const openedRemote = useAtomValue(openedRemoteAtom)
   const openFailure = useAtomValue(vaultOpenFailureAtom)
   const openFailed = openFailure !== null
   const retryVaultOpen = useSetAtom(retryVaultOpenAtom)
@@ -1086,7 +1089,7 @@ export function FilesSection({
                     onRetry={() => void retryVaultOpen()}
                   />
                 </div>
-              ) : !loaded ? (
+              ) : !loaded || (activeRemote !== null && openedRemote !== activeRemote) ? (
                 <div aria-busy="true" aria-label="Loading files">
                   {Array.from({ length: 6 }, (_, index) => (
                     <SidebarMenuSkeleton key={index} showIcon />
