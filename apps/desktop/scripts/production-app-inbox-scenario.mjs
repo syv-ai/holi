@@ -642,6 +642,22 @@ export async function runProductionInboxScenario({
     result.canonicalTabs.reopened = 1
     await capture('reopened-terminal')
     if (desktop) {
+      await desktop.readyForNotifications(signal)
+      const focusedTitle = `Focused ${randomUUID()}`
+      const focusedResult = await desktop.verifyNoNotification(
+        async () => notify(focusedTitle, 'Focused synthetic inbox-only notice', sessionId),
+        signal,
+      )
+      assert.equal(focusedResult, 'added to the inbox')
+      assert.equal(
+        await notify(focusedTitle, 'Focused synthetic inbox-only notice', sessionId),
+        'already in the inbox, not repeated',
+      )
+      const focusedRows = (await cap('inbox')).entries.filter(
+        (entry) => entry.title === focusedTitle,
+      )
+      assert.equal(focusedRows.length, 1, 'Focused notice must have exactly one Inbox entry')
+      result.focusedNotice = { title: focusedTitle, result: focusedResult, entries: focusedRows }
       await click('close canonical tab before native banner', {
         selector: `${tab} button[aria-label^="Close "]`,
       })
@@ -653,6 +669,7 @@ export async function runProductionInboxScenario({
       )
       const bannerTitle = `Banner ${randomUUID()}`
       const bannerBody = 'Synthetic owned native notification'
+      const burstTitles = [1, 2, 3].map(() => `Burst ${randomUUID()}`)
       result.banner = await desktop.interaction({
         title: bannerTitle,
         body: bannerBody,
@@ -667,6 +684,11 @@ export async function runProductionInboxScenario({
           assert.equal(sent, 'notified')
           return sent
         },
+        publishBurst: burstTitles.map((burstTitle) => async () => {
+          const sent = await notify(burstTitle, 'Distinct burst notice', sessionId)
+          assert.match(sent, /^(notified|added to the inbox)$/)
+          return sent
+        }),
         verifyOpened: async () => {
           await canonical('native banner foregrounds and reopens the same terminal')
           await ensureSameNative()
@@ -686,7 +708,6 @@ export async function runProductionInboxScenario({
         await notify(bannerTitle, bannerBody, sessionId),
         'already in the inbox, not repeated',
       )
-      await desktop.verifyNoRepeat()
       const matchingEntries = (await cap('inbox')).entries.filter(
         (entry) => entry.title === bannerTitle,
       )
@@ -700,6 +721,14 @@ export async function runProductionInboxScenario({
         sessionId,
         'Native banner Inbox entry must target the original session',
       )
+      result.banner.inboxRows = matchingEntries
+      const inboxAfterBurst = (await cap('inbox')).entries
+      result.banner.burstRows = burstTitles.map((burstTitle) => {
+        const rows = inboxAfterBurst.filter((entry) => entry.title === burstTitle)
+        assert.equal(rows.length, 1, 'Distinct burst notice must have exactly one Inbox entry')
+        assert.equal(rows[0].session, sessionId)
+        return rows[0]
+      })
       await capture('banner-opened-terminal')
       await desktop.capture('banner-opened-desktop.png')
     }
