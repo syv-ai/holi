@@ -1426,12 +1426,12 @@ test('document actions omit the legacy session action while the robot remains av
   const user = userEvent.setup()
   store.set(installedPluginsAtom, [
     {
-      ...AGENT_PLUGIN,
+      ...store.get(installedPluginsAtom)[0],
       info: { id: 'stand-in', label: 'Stand-in', builtIn: true },
       agentsSlot: { start: vi.fn(async () => ({ ok: true })) },
     } as never,
   ])
-  open('# Plan\\n')
+  open('# Plan\n')
   await editorBox()
   expect(screen.getByRole('button', { name: 'Start document session' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Document actions' }))
