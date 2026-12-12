@@ -28,12 +28,20 @@ export async function startOwnedLinuxDesktop({
       outputLimit: 65536,
       label: `Linux desktop ${command}${['xdotool', 'xprop'].includes(command) ? ' ' + args[0] : ''}`,
     })
+  const pause = async (ms, localSignal) => {
+    try {
+      await sleep(ms, undefined, { signal: localSignal })
+    } catch (error) {
+      localSignal.throwIfAborted()
+      throw error
+    }
+  }
   const poll = async (observe, localSignal) => {
     for (;;) {
       localSignal.throwIfAborted()
       const value = await observe()
       if (value) return value
-      await sleep(50, undefined, { signal: localSignal })
+      await pause(50, localSignal)
     }
   }
   const bus = owned.start('dbus-daemon', ['--session', '--nofork', '--print-address=1'], {
@@ -102,8 +110,9 @@ export async function startOwnedLinuxDesktop({
   ).stdout.trim()
   assert.equal(daemonPidNamespace, display.pidNamespace, 'Daemon and display PID namespaces differ')
   let monitor
+  let monitorReady
+  let expectedNotifications = 0
   let recorder
-  let notificationCount
   const recorderAlive = () => {
     assert(
       recorder && recorder.child.exitCode === null && recorder.child.signalCode === null,
@@ -133,13 +142,52 @@ export async function startOwnedLinuxDesktop({
     )
   }
   const notifications = () => {
-    assert(!monitor?.truncated, 'Notification monitor overflowed')
-    return (
-      monitor?.stdout
-        .split(/(?=method call time=)/u)
-        .slice(1)
-        .filter((part) => part.includes('member=Notify')) ?? []
-    )
+    assert(monitor, 'Notification monitor is not running')
+    assert.equal(monitor.child.exitCode, null, 'Notification monitor exited')
+    assert.equal(monitor.child.signalCode, null, 'Notification monitor was signalled')
+    assert(!monitor.truncated, 'Notification monitor overflowed')
+    return monitor.stdout
+      .split(/(?=method call time=)/u)
+      .slice(1)
+      .filter((part) => part.includes('member=Notify'))
+  }
+  const startMonitor = async (localSignal = signal) => {
+    if (monitorReady) return monitorReady
+    monitorReady = (async () => {
+      monitor = owned.start(
+        'dbus-monitor',
+        [
+          "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
+          "type='signal',interface='org.freedesktop.Notifications'",
+        ],
+        { env, outputLimit: 65536 },
+      )
+      await poll(
+        async () => {
+          if (monitor.child.exitCode !== null || monitor.child.signalCode !== null)
+            throw new Error('D-Bus monitor exited')
+          assert(!monitor.truncated, 'Notification monitor overflowed')
+          return monitor.stdout.includes('member=NameAcquired')
+        },
+        AbortSignal.any([signal, localSignal, AbortSignal.timeout(10000)]),
+      )
+    })()
+    await monitorReady
+    notifications()
+  }
+  const verifyNoNotification = async (publish, localSignal = signal) => {
+    assert.equal(typeof publish, 'function')
+    const bounded = AbortSignal.any([signal, localSignal])
+    bounded.throwIfAborted()
+    await startMonitor(bounded)
+    const before = notifications().length
+    assert.equal(before, expectedNotifications, 'Unexpected native notification before publication')
+    const result = await publish()
+    bounded.throwIfAborted()
+    await pause(300, bounded)
+    bounded.throwIfAborted()
+    assert.equal(notifications().length, before, 'Suppressed notice raised a native notification')
+    return result
   }
   const target = async (localSignal, waitForVisible = false) => {
     assert.equal(daemon.child.exitCode, null, 'Notification daemon exited before targeting')
@@ -268,18 +316,40 @@ export async function startOwnedLinuxDesktop({
         }
       }
     },
-    async verifyNoRepeat() {
-      await sleep(250, undefined, { signal })
-      assert.equal(
-        notifications().length,
-        notificationCount,
-        'Duplicate notice raised another native notification',
+    verifyNoNotification,
+    async focusApp(appPid, localSignal = signal) {
+      assert(Number.isInteger(appPid) && appPid > 0)
+      const bounded = AbortSignal.any([signal, localSignal, AbortSignal.timeout(10000)])
+      const found = await execute(
+        'xdotool',
+        ['search', '--onlyvisible', '--pid', String(appPid)],
+        bounded,
       )
+      const windows = found.stdout.trim().split(/\s+/u).filter(Boolean)
+      assert.equal(windows.length, 1, 'Expected one visible production app window')
+      const window = windows[0]
+      assert.match(window, /^\d+$/u)
+      const verifyOwner = async () =>
+        assert.equal(
+          Number((await execute(xresHelper, [window], bounded)).stdout.trim()),
+          appPid,
+          'XRes owner is not production main',
+        )
+      await verifyOwner()
+      await execute('xdotool', ['windowactivate', '--sync', window], bounded)
+      assert.equal(
+        (await execute('xdotool', ['getactivewindow'], bounded)).stdout.trim(),
+        window,
+        'Production app did not take native focus',
+      )
+      await verifyOwner()
+      return { window, appPid, nativeForeground: true, ownerMethod: 'XRes 1.2 kernel client PID' }
     },
     async interaction({
       title,
       body,
       publish,
+      publishBurst = [],
       appPid,
       onVisible,
       verifyOpened,
@@ -289,18 +359,7 @@ export async function startOwnedLinuxDesktop({
       assert.equal(body, 'Synthetic owned native notification')
       assert(Number.isInteger(appPid) && appPid > 0)
       const bounded = AbortSignal.any([signal, local, AbortSignal.timeout(30000)])
-      monitor = owned.start(
-        'dbus-monitor',
-        [
-          "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
-          "type='signal',interface='org.freedesktop.Notifications'",
-        ],
-        { env, outputLimit: 65536 },
-      )
-      await poll(async () => {
-        if (monitor.child.exitCode !== null) throw new Error('D-Bus monitor exited')
-        return monitor.stdout.includes('member=NameAcquired')
-      }, bounded)
+      await startMonitor(bounded)
       recorder = owned.start(
         'ffmpeg',
         [
@@ -361,6 +420,12 @@ export async function startOwnedLinuxDesktop({
         await execute('xdotool', ['windowactivate', '--sync', neutralWindow], bounded)
         const active = await execute('xdotool', ['getactivewindow'], bounded)
         assert.equal(active.stdout.trim(), neutralWindow, 'Owned neutral window did not take focus')
+        const notificationBaseline = notifications().length
+        assert.equal(
+          notificationBaseline,
+          expectedNotifications,
+          'Unexpected native notification before publication',
+        )
         const published = await publish()
         const message = await poll(async () => {
           const matches = notifications().filter(
@@ -379,6 +444,20 @@ export async function startOwnedLinuxDesktop({
         )
         assert.equal(await busPid('org.freedesktop.Notifications', bounded), daemon.child.pid)
         assert(message.includes('string "default"'), 'Notification has no default click action')
+        const verifyCount = () =>
+          assert.equal(
+            notifications().length,
+            notificationBaseline + 1,
+            'Unexpected native notification during banner interaction',
+          )
+        verifyCount()
+        expectedNotifications += 1
+        const burstResults = []
+        for (const publishNotice of publishBurst) {
+          bounded.throwIfAborted()
+          burstResults.push(await verifyNoNotification(publishNotice, bounded))
+          verifyCount()
+        }
         recorderAlive()
         const current = await target(bounded, true)
         await capture('banner-visible.png', bounded)
@@ -387,6 +466,7 @@ export async function startOwnedLinuxDesktop({
           title,
           body,
           published,
+          burstResults,
           senderPid: appPid,
           daemonPid: daemon.child.pid,
           windowOwner: { method: 'XRes 1.2 kernel client PID', pid: daemon.child.pid },
@@ -425,6 +505,7 @@ export async function startOwnedLinuxDesktop({
           'Native banner ownership changed before click',
         )
         bounded.throwIfAborted()
+        verifyCount()
         recorderAlive()
         const { X, Y, WIDTH, HEIGHT } = current.geometry
         await execute(
@@ -441,6 +522,7 @@ export async function startOwnedLinuxDesktop({
         )
         assert.equal(typeof verifyOpened, 'function', 'Foreground verification is required')
         await verifyOpened()
+        verifyCount()
         const foregroundWindow = await execute('xdotool', ['getactivewindow'], bounded)
         const activePid = await execute(
           'xdotool',
@@ -454,7 +536,7 @@ export async function startOwnedLinuxDesktop({
         )
         assert.equal(neutral.child.exitCode, null, 'Neutral window exited before foreground proof')
         recorderAlive()
-        notificationCount = notifications().length
+        verifyCount()
         return { ...receipt, clicked: true, nativeForeground: true }
       } finally {
         try {
