@@ -357,7 +357,13 @@ export async function runProductionInboxScenario({
           ],
           {
             cwd: root,
-            env: profile.env,
+            env: {
+              ...profile.env,
+              PATH: process.env.PATH ?? profile.env.PATH,
+              ...(process.env.LD_LIBRARY_PATH
+                ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH }
+                : {}),
+            },
             timeoutMs: waitMs,
             ...(signal.aborted ? {} : { signal }),
             label: 'encode native agent frames',
