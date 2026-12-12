@@ -14,29 +14,68 @@ function pending() {
 afterEach(cleanup)
 
 describe('a file drawn in a frame', () => {
-  it('shows a page’s shape until it is drawn', async () => {
+  it('acknowledges presentation only after drawing succeeds', async () => {
     const { draw, settle } = pending()
-    render(<InertFrame label="a.docx" failure="This document didn’t open" draw={draw} />)
+    const presented = vi.fn()
+    render(
+      <InertFrame
+        label="a.docx"
+        failure="This document didn’t open"
+        draw={draw}
+        generation={4}
+        presented={presented}
+        failed={vi.fn()}
+        retry={vi.fn()}
+      />,
+    )
     expect(screen.getByRole('status')).toBeTruthy()
+    expect(presented).not.toHaveBeenCalled()
     await act(async () => settle().resolve())
     expect(screen.queryByRole('status')).toBeNull()
+    expect(presented).toHaveBeenCalledWith(4)
   })
 
-  it('shows the error with Retry when drawing fails, and draws again on Retry', async () => {
+  it('reports failed presentation and delegates Retry to a fresh source request', async () => {
     const { draw, settle } = pending()
-    render(<InertFrame label="a.docx" failure="This document didn’t open" draw={draw} />)
-    await act(async () => settle().reject(new Error('It unpacks too large to open.')))
-    expect(screen.getByRole('alert').textContent).toContain('It unpacks too large to open.')
+    const failed = vi.fn()
+    const retry = vi.fn()
+    render(
+      <InertFrame
+        label="a.docx"
+        failure="This document didn’t open"
+        draw={draw}
+        generation={5}
+        presented={vi.fn()}
+        failed={failed}
+        retry={retry}
+      />,
+    )
+    await act(async () => settle().reject(new Error('The document did not render.')))
+    expect(screen.getByRole('alert').textContent).toContain('The document did not render.')
+    expect(failed).toHaveBeenCalledWith(5, 'The document did not render.')
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(draw).toHaveBeenCalledTimes(2)
-    expect(screen.getByRole('status')).toBeTruthy()
+    expect(retry).toHaveBeenCalledOnce()
+    expect(draw).toHaveBeenCalledOnce()
   })
 
-  it('aborts the draw when it goes', () => {
-    const { draw } = pending()
-    const { unmount } = render(<InertFrame label="a.docx" failure="x" draw={draw} />)
+  it('does not acknowledge a draw that completes after its source is retired', async () => {
+    const { draw, settle } = pending()
+    const presented = vi.fn()
+    const { unmount } = render(
+      <InertFrame
+        label="a.docx"
+        failure="x"
+        draw={draw}
+        generation={8}
+        presented={presented}
+        failed={vi.fn()}
+        retry={vi.fn()}
+      />,
+    )
     const signal = (draw.mock.calls[0] as unknown as [HTMLElement, AbortSignal])[1]
     unmount()
     expect(signal.aborted).toBe(true)
+    await act(async () => settle().resolve())
+    expect(presented).not.toHaveBeenCalled()
   })
 })

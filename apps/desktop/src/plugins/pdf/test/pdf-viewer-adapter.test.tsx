@@ -99,6 +99,100 @@ test('a disposed viewer cannot publish a late registry', async () => {
   expect(lifecycle.disconnected).toHaveBeenCalledTimes(1)
 })
 
+test('acknowledges a decoded base-page image inside the visible document content', async () => {
+  const mounted = render(<PdfViewerAdapter />)
+  const element = document.querySelector('holi-pdf-container')!
+  const root = element.shadowRoot!
+  const presented = vi.fn()
+  root.addEventListener('holi:pdf-page-presented', presented)
+  vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({
+    top: 0,
+    bottom: 700,
+    left: 0,
+    right: 1000,
+    width: 1000,
+    height: 700,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  })
+  const viewport = document.createElement('div')
+  viewport.className = 'bg-bg-app'
+  viewport.setAttribute('style', 'overflow: auto')
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({
+    top: 100,
+    bottom: 700,
+    left: 0,
+    right: 1000,
+    width: 1000,
+    height: 600,
+    x: 0,
+    y: 100,
+    toJSON: () => ({}),
+  })
+  const thumbnail = document.createElement('img')
+  Object.defineProperties(thumbnail, {
+    complete: { value: true },
+    naturalWidth: { value: 10 },
+    naturalHeight: { value: 10 },
+  })
+  const tiles = document.createElement('div')
+  tiles.className = 'page-tiles'
+  tiles.append(thumbnail)
+  const documentContent = document.createElement('div')
+  documentContent.id = 'document-content'
+  const baseImage = document.createElement('img')
+  Object.defineProperties(baseImage, {
+    complete: { value: true },
+    naturalWidth: { value: 800 },
+    naturalHeight: { value: 1000 },
+  })
+  Object.defineProperty(baseImage, 'src', { value: 'blob:pdf-page' })
+  const imageBounds = vi.spyOn(baseImage, 'getBoundingClientRect').mockReturnValue({
+    top: 10,
+    bottom: 90,
+    left: 10,
+    right: 510,
+    width: 500,
+    height: 500,
+    x: 10,
+    y: 10,
+    toJSON: () => ({}),
+  })
+  await waitFor(() => expect(element.isConnected).toBe(true))
+  await act(async () => root.append(tiles))
+  expect(presented).not.toHaveBeenCalled()
+  await act(async () => root.append(viewport))
+  await act(async () => viewport.append(documentContent))
+  expect(presented).not.toHaveBeenCalled()
+  const page = document.createElement('div')
+  page.style.position = 'absolute'
+  page.style.transformOrigin = '0 0'
+  page.style.transform = 'matrix(1, 0, 0, 1, 0, 0)'
+  const layer = document.createElement('div')
+  layer.style.position = 'relative'
+  page.append(layer)
+  await act(async () => {
+    documentContent.append(page)
+    layer.append(baseImage)
+  })
+  expect(presented).not.toHaveBeenCalled()
+  imageBounds.mockReturnValue({
+    top: 110,
+    bottom: 510,
+    left: 10,
+    right: 510,
+    width: 500,
+    height: 400,
+    x: 10,
+    y: 110,
+    toJSON: () => ({}),
+  })
+  await act(async () => root.dispatchEvent(new Event('holi:pdf-check-presentation')))
+  await waitFor(() => expect(presented).toHaveBeenCalledOnce())
+  mounted.unmount()
+})
+
 function viewportFixture() {
   const metrics = { scrollTop: 1453.5, scrollLeft: 20, width: 1000, height: 700 }
   const scrollTo = vi.fn(({ x, y }: { x: number; y: number }) => {
