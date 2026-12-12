@@ -163,7 +163,20 @@ export async function startOwnedLinuxDesktop({
         AbortSignal.any([signal, localSignal, AbortSignal.timeout(10000)]),
       )
     })()
-    return monitorReady
+    await monitorReady
+    notifications()
+  }
+  const verifyNoNotification = async (publish, localSignal = signal) => {
+    assert.equal(typeof publish, 'function')
+    const bounded = AbortSignal.any([signal, localSignal])
+    bounded.throwIfAborted()
+    await startMonitor(bounded)
+    const before = notifications().length
+    const result = await publish()
+    bounded.throwIfAborted()
+    await sleep(300, undefined, { signal: bounded })
+    assert.equal(notifications().length, before, 'Suppressed notice raised a native notification')
+    return result
   }
   const target = async (localSignal, waitForVisible = false) => {
     assert.equal(daemon.child.exitCode, null, 'Notification daemon exited before targeting')
@@ -292,18 +305,7 @@ export async function startOwnedLinuxDesktop({
         }
       }
     },
-    async readyForNotifications(localSignal = signal) {
-      await startMonitor(localSignal)
-    },
-    async verifyNoNotification(publish, localSignal = signal) {
-      assert.equal(typeof publish, 'function')
-      await startMonitor(localSignal)
-      const before = notifications().length
-      const result = await publish()
-      await sleep(300, undefined, { signal: localSignal })
-      assert.equal(notifications().length, before, 'Suppressed notice raised a native notification')
-      return result
-    },
+    verifyNoNotification,
     async interaction({
       title,
       body,
@@ -381,16 +383,6 @@ export async function startOwnedLinuxDesktop({
         assert.equal(active.stdout.trim(), neutralWindow, 'Owned neutral window did not take focus')
         const notificationBaseline = notifications().length
         const published = await publish()
-        const burstResults = []
-        for (const publishNotice of publishBurst) {
-          bounded.throwIfAborted()
-          burstResults.push(await this.verifyNoNotification(publishNotice, bounded))
-          assert.equal(
-            notifications().length,
-            notificationBaseline + 1,
-            'Distinct burst notice raised another native notification',
-          )
-        }
         const message = await poll(async () => {
           const matches = notifications().filter(
             (part) =>
@@ -408,6 +400,19 @@ export async function startOwnedLinuxDesktop({
         )
         assert.equal(await busPid('org.freedesktop.Notifications', bounded), daemon.child.pid)
         assert(message.includes('string "default"'), 'Notification has no default click action')
+        const verifyCount = () =>
+          assert.equal(
+            notifications().length,
+            notificationBaseline + 1,
+            'Unexpected native notification during banner interaction',
+          )
+        verifyCount()
+        const burstResults = []
+        for (const publishNotice of publishBurst) {
+          bounded.throwIfAborted()
+          burstResults.push(await verifyNoNotification(publishNotice, bounded))
+          verifyCount()
+        }
         recorderAlive()
         const current = await target(bounded, true)
         await capture('banner-visible.png', bounded)
@@ -455,6 +460,7 @@ export async function startOwnedLinuxDesktop({
           'Native banner ownership changed before click',
         )
         bounded.throwIfAborted()
+        verifyCount()
         recorderAlive()
         const { X, Y, WIDTH, HEIGHT } = current.geometry
         await execute(
@@ -471,6 +477,7 @@ export async function startOwnedLinuxDesktop({
         )
         assert.equal(typeof verifyOpened, 'function', 'Foreground verification is required')
         await verifyOpened()
+        verifyCount()
         const foregroundWindow = await execute('xdotool', ['getactivewindow'], bounded)
         const activePid = await execute(
           'xdotool',

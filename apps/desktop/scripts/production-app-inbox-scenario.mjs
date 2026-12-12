@@ -642,7 +642,6 @@ export async function runProductionInboxScenario({
     result.canonicalTabs.reopened = 1
     await capture('reopened-terminal')
     if (desktop) {
-      await desktop.readyForNotifications(signal)
       const focusedTitle = `Focused ${randomUUID()}`
       const focusedResult = await desktop.verifyNoNotification(
         async () => notify(focusedTitle, 'Focused synthetic inbox-only notice', sessionId),
@@ -650,13 +649,17 @@ export async function runProductionInboxScenario({
       )
       assert.equal(focusedResult, 'added to the inbox')
       assert.equal(
-        await notify(focusedTitle, 'Focused synthetic inbox-only notice', sessionId),
+        await desktop.verifyNoNotification(
+          () => notify(focusedTitle, 'Focused synthetic inbox-only notice', sessionId),
+          signal,
+        ),
         'already in the inbox, not repeated',
       )
       const focusedRows = (await cap('inbox')).entries.filter(
         (entry) => entry.title === focusedTitle,
       )
       assert.equal(focusedRows.length, 1, 'Focused notice must have exactly one Inbox entry')
+      assert.equal(focusedRows[0].session, sessionId)
       result.focusedNotice = { title: focusedTitle, result: focusedResult, entries: focusedRows }
       await click('close canonical tab before native banner', {
         selector: `${tab} button[aria-label^="Close "]`,
@@ -705,7 +708,10 @@ export async function runProductionInboxScenario({
       result.banner.foreground = true
       result.banner.canonicalTabs = await countTabs()
       assert.equal(
-        await notify(bannerTitle, bannerBody, sessionId),
+        await desktop.verifyNoNotification(
+          () => notify(bannerTitle, bannerBody, sessionId),
+          signal,
+        ),
         'already in the inbox, not repeated',
       )
       const matchingEntries = (await cap('inbox')).entries.filter(
@@ -731,6 +737,20 @@ export async function runProductionInboxScenario({
       })
       await capture('banner-opened-terminal')
       await desktop.capture('banner-opened-desktop.png')
+      await openInbox()
+      await wait('all distinct burst notices rendered in the Inbox', () =>
+        evaluate(`(() => {
+          const rows = [...document.querySelectorAll('li[data-inbox-entry]')].filter(row => row.checkVisibility());
+          return ${JSON.stringify(burstTitles)}.every(title => rows.filter(row => [...row.querySelectorAll('button span')].some(span => span.children.length === 0 && span.textContent === title)).length === 1);
+        })()`),
+      )
+      await capture('burst-inbox-notices')
+      await click(
+        'return from burst Inbox to the original session',
+        await notice(bannerTitle, sessionId),
+      )
+      await canonical('burst Inbox retains the same canonical terminal and focus')
+      await ensureSameNative()
     }
     const outputBefore = (await observed()).sequence
     assert(await focused(), 'xterm lost input focus before the native key')

@@ -106,15 +106,39 @@ for (const outcome of [
   'cancel-visible',
   'recorder-failure',
   'delayed-window',
+  'silent-burst',
+  'delayed-first-notification',
+  'unexpected-burst',
+  'monitor-exit-visible',
+  'monitor-signal-visible',
+  'monitor-overflow-visible',
+  'unexpected-visible',
+  'suppression-ready',
+  'suppression-unexpected',
+  'suppression-exit',
+  'suppression-signal',
+  'suppression-overflow',
+  'suppression-root-cancel',
   'success',
 ]) {
-  const succeeds = outcome === 'success' || outcome === 'delayed-window'
+  const succeeds = [
+    'success',
+    'delayed-window',
+    'silent-burst',
+    'delayed-first-notification',
+  ].includes(outcome)
   test(
-    outcome === 'delayed-window'
-      ? 'native banner interaction waits for the visible notification window before clicking'
-      : outcome === 'success'
-        ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
-        : 'native banner refuses ' + outcome + ' without a pointer click',
+    outcome.startsWith('suppression-')
+      ? 'notification suppression verifies ' + outcome.slice('suppression-'.length)
+      : outcome === 'silent-burst'
+        ? 'native banner keeps one publication for a distinct-notice burst'
+        : outcome === 'delayed-first-notification'
+          ? 'native banner waits for its first publication before checking burst suppression'
+          : outcome === 'delayed-window'
+            ? 'native banner interaction waits for the visible notification window before clicking'
+            : outcome === 'success'
+              ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
+              : 'native banner refuses ' + outcome + ' without a pointer click',
     {
       skip: process.platform !== 'linux',
       timeout: 5000,
@@ -126,6 +150,7 @@ for (const outcome of [
       await mkdir(runtime)
       await mkdir(evidence)
       const controller = new AbortController()
+      const lifetime = new AbortController()
       const records = new Map()
       const stopped = new Set()
       let nextPid = 100
@@ -163,6 +188,12 @@ for (const outcome of [
                     ? 'frame=1\n'
                     : '',
             truncated: false,
+          }
+          if (command === 'dbus-monitor' && outcome === 'suppression-ready') {
+            record.stdout = ''
+            setImmediate(() => {
+              record.stdout = 'signal time=1 member=NameAcquired\n'
+            })
           }
           records.set(command, record)
           return record
@@ -242,11 +273,37 @@ for (const outcome of [
       try {
         desktop = await startOwnedLinuxDesktop({
           owned,
-          signal: new AbortController().signal,
+          signal: lifetime.signal,
           runtime,
           evidence,
           xresHelper: '/helper',
         })
+        if (outcome.startsWith('suppression-')) {
+          const operation = desktop.verifyNoNotification(async () => {
+            const monitor = records.get('dbus-monitor')
+            assert(
+              monitor.stdout.includes('member=NameAcquired'),
+              'Published before monitor readiness',
+            )
+            if (outcome === 'suppression-unexpected')
+              monitor.stdout += 'method call time=2 member=Notify\n'
+            if (outcome === 'suppression-exit') monitor.child.exitCode = 1
+            if (outcome === 'suppression-signal') monitor.child.signalCode = 'SIGTERM'
+            if (outcome === 'suppression-overflow') monitor.truncated = true
+            if (outcome === 'suppression-root-cancel') lifetime.abort(reason)
+            return 'added to the inbox'
+          }, controller.signal)
+          if (outcome === 'suppression-ready') assert.equal(await operation, 'added to the inbox')
+          else
+            await assert.rejects(
+              operation,
+              outcome === 'suppression-root-cancel'
+                ? (error) => error === reason
+                : /Suppressed notice raised|monitor exited|monitor was signalled|monitor overflowed/,
+            )
+          assert.equal(clicks, 0)
+          return
+        }
         const operation = desktop.interaction({
           signal: controller.signal,
           title,
@@ -260,16 +317,37 @@ for (const outcome of [
                   resolve()
                 })
               })
-            records.get('dbus-monitor').stdout +=
-              'method call time=2 sender=:1.4 interface=org.freedesktop.Notifications; member=Notify\n' +
-              ' string "' +
-              title +
-              '"\n string "' +
-              body +
-              '"\n string "default"\n'
+            const deliver = () => {
+              records.get('dbus-monitor').stdout +=
+                'method call time=2 sender=:1.4 interface=org.freedesktop.Notifications; member=Notify\n' +
+                ' string "' +
+                title +
+                '"\n string "' +
+                body +
+                '"\n string "default"\n'
+            }
+            if (outcome === 'delayed-first-notification') setImmediate(deliver)
+            else deliver()
             return 'notified'
           },
+          publishBurst: ['silent-burst', 'delayed-first-notification', 'unexpected-burst'].includes(
+            outcome,
+          )
+            ? [
+                async () => {
+                  if (outcome === 'unexpected-burst')
+                    records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
+                  return 'added to the inbox'
+                },
+              ]
+            : [],
           onVisible: () => {
+            if (outcome === 'unexpected-visible')
+              records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
+            if (outcome === 'monitor-exit-visible') records.get('dbus-monitor').child.exitCode = 1
+            if (outcome === 'monitor-signal-visible')
+              records.get('dbus-monitor').child.signalCode = 'SIGTERM'
+            if (outcome === 'monitor-overflow-visible') records.get('dbus-monitor').truncated = true
             if (outcome === 'changed-after-visible') ownerChanged = true
             if (outcome === 'cancel-visible') controller.abort(reason)
           },
@@ -298,7 +376,13 @@ for (const outcome of [
                         ? /XRes owner is not Dunst/
                         : outcome === 'recorder-failure'
                           ? /Desktop recorder exited during native interaction/
-                          : (error) => error === reason,
+                          : outcome === 'unexpected-visible'
+                            ? /Unexpected native notification/
+                            : outcome === 'unexpected-burst'
+                              ? /Suppressed notice raised|Distinct burst notice raised/
+                              : outcome.startsWith('monitor-')
+                                ? /monitor exited|monitor was signalled|monitor overflowed/
+                                : (error) => error === reason,
           )
         if (!succeeds) assert.equal(clicks, 0)
         if (records.has('xterm'))
