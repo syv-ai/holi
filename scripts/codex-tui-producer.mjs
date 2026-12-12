@@ -49,7 +49,7 @@ const codexTuiScreen = async (raw) => {
       }
     })
     const buffer = terminal.buffer.active
-    return Array.from({ length: buffer.length }, (_, row) => {
+    const rows = Array.from({ length: buffer.length }, (_, row) => {
       const line = buffer.getLine(row)
       return line
         ? Array.from(
@@ -57,7 +57,8 @@ const codexTuiScreen = async (raw) => {
             (_, column) => line.getCell(column)?.getChars() ?? '',
           ).join('')
         : ''
-    }).join(' ')
+    })
+    return { rows, cursorRow: buffer.cursorY }
   } finally {
     terminal.dispose()
   }
@@ -170,10 +171,14 @@ export async function inspectCodexTuiEvidence(bytes, receipt, identity) {
       const raw = Buffer.from(entry.rawBase64 ?? '', 'base64')
       const offset = returns[2].outputOffset
       if (!Number.isSafeInteger(offset) || offset > raw.length) return false
-      const screen = normalizedOutput(Buffer.from(await codexTuiScreen(raw.subarray(0, offset))))
+      const { rows, cursorRow } = await codexTuiScreen(raw.subarray(0, offset))
+      const composer = normalizedOutput(Buffer.from(rows[cursorRow] ?? ''))
+      const screen = normalizedOutput(Buffer.from(rows.join(' ')))
       return (
+        cursorRow >= rows.length - 6 &&
+        composer.startsWith('›replywithashortfixtureacknowledgement.') &&
         screen.includes('askcodextodoanything') &&
-        screen.includes('replywithashortfixtureacknowledgement.') &&
+        !screen.includes('esctointerrupt') &&
         !screen.includes('working') &&
         !screen.includes('workedfor')
       )

@@ -26,9 +26,14 @@ function protocol() {
     const composer = promptSubmission
       ? 'Ask Codex to do anything Reply with a short fixture acknowledgement. ⚠1 warning · f2 to view'
       : ''
-    const promptOffset = Buffer.byteLength(`${folderPrompt}${renderedHooksPrompt}${composer}`)
+    const terminalFrame = promptSubmission
+      ? `\x1b[2J\x1b[HAsk Codex to do anything\x1b[38;1H› Reply with a short fixture acknowledgement.`
+      : ''
+    const promptOffset = Buffer.byteLength(
+      `${folderPrompt}${renderedHooksPrompt}${composer}${terminalFrame}`,
+    )
     const raw = Buffer.from(
-      `${folderPrompt}${renderedHooksPrompt}${composer}${approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer'}`,
+      `${folderPrompt}${renderedHooksPrompt}${composer}${terminalFrame}${approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer'}`,
     )
     const conversationId = `conversation-${serial}`
     return {
@@ -127,13 +132,31 @@ test('an explicit prompt submission requires an observed idle composer', async (
   const invalid = Buffer.from(
     raw
       .toString('utf8')
-      .replace(
+      .replaceAll(
         'Reply with a short fixture acknowledgement.',
         ' '.repeat('Reply with a short fixture acknowledgement.'.length),
       ),
   )
   native.rawBase64 = invalid.toString('base64')
   native.sha256 = createHash('sha256').update(invalid).digest('hex')
+  assert.equal((await inspect(proof, identity)).complete, false)
+})
+
+test('a prompt in transcript history cannot certify an editable composer submission', async () => {
+  const { proof, identity } = protocol()
+  const native = proof.scenarios[0].contexts[0].native[0]
+  const original = Buffer.from(native.rawBase64, 'base64')
+  const raw = Buffer.from(
+    original
+      .toString('utf8')
+      .replace(
+        '\x1b[38;1H› Reply with a short fixture acknowledgement.',
+        '\x1b[7;1H› Reply with a short fixture acknowledgement.\x1b[38;1H',
+      ),
+  )
+  native.rawBase64 = raw.toString('base64')
+  native.sha256 = createHash('sha256').update(raw).digest('hex')
+  native.inputs[3].outputOffset += raw.length - original.length
   assert.equal((await inspect(proof, identity)).complete, false)
 })
 

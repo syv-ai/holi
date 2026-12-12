@@ -95,6 +95,10 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
       )
       expect(context.providerLaunches[0]).toMatchObject({ session: id })
       expect(context.providerLaunches[0]?.generation).toBe(context.snapshot().native[0]?.generation)
+      await nativeUntil(
+        () => context.terminals.snapshot(terminal).fixtureConsents.length === 2,
+        'native owned folder and hook consent',
+      )
       const prompt = 'Reply with a short fixture acknowledgement.'
       const screen = new xterm.Terminal({
         cols: 120,
@@ -112,20 +116,22 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
           screenOffset = bytes.length
           await new Promise<void>((resolve) => screen.write(fresh, resolve))
           const buffer = screen.buffer.active
-          const current = compact(
-            Array.from({ length: buffer.length }, (_, row) => {
-              const line = buffer.getLine(row)
-              return line
-                ? Array.from(
-                    { length: line.length },
-                    (_, column) => line.getCell(column)?.getChars() ?? '',
-                  ).join('')
-                : ''
-            }).join(' '),
-          )
+          const rows = Array.from({ length: buffer.length }, (_, row) => {
+            const line = buffer.getLine(row)
+            return line
+              ? Array.from(
+                  { length: line.length },
+                  (_, column) => line.getCell(column)?.getChars() ?? '',
+                ).join('')
+              : ''
+          })
+          const current = compact(rows.join(' '))
+          const composer = compact(rows[buffer.cursorY] ?? '')
           return (
             current.includes('askcodextodoanything') &&
-            current.includes(compact(prompt)) &&
+            buffer.cursorY >= buffer.length - 6 &&
+            composer.startsWith('›' + compact(prompt)) &&
+            !current.includes('esctointerrupt') &&
             !current.includes('working') &&
             !current.includes('workedfor')
           )
