@@ -97,11 +97,11 @@ test('a file version that changes during its initial read is loaded after that r
   )
 })
 
-test('an image opens as an image', () => {
+test('an image opens from the bytes read for its current file', async () => {
   setup('assets/logo.png')
-  expect(screen.getByRole('img', { name: 'logo.png' })).toHaveAttribute(
+  expect(await screen.findByRole('img', { name: 'logo.png' })).toHaveAttribute(
     'src',
-    'holi-vault://vault/assets/logo.png',
+    expect.stringMatching(/^blob:/),
   )
 })
 

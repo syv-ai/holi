@@ -18,6 +18,10 @@ interface FrameProps {
   css?: string
   draw: (body: HTMLElement, signal: AbortSignal) => Promise<void>
   onInternalLink?: (href: string, doc: Document) => void
+  generation: number
+  presented(generation: number): void
+  failed(generation: number, message?: string): void
+  retry(): void
 }
 
 export function InertFrame({
@@ -26,20 +30,9 @@ export function InertFrame({
 }: FrameProps & {
   failure: string
 }) {
-  const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState<string | null>(null)
-  if (error !== null)
-    return (
-      <ErrorState
-        title={failure}
-        message={error}
-        onRetry={() => {
-          setError(null)
-          setAttempt((n) => n + 1)
-        }}
-      />
-    )
-  return <Frame key={attempt} {...frame} onError={setError} />
+  if (error !== null) return <ErrorState title={failure} message={error} onRetry={frame.retry} />
+  return <Frame {...frame} onError={setError} />
 }
 
 function Frame({
@@ -48,7 +41,15 @@ function Frame({
   draw,
   onInternalLink,
   onError,
-}: FrameProps & { onError: (message: string) => void }) {
+  generation,
+  presented,
+  failed,
+}: FrameProps & {
+  onError: (message: string) => void
+  generation: number
+  presented(generation: number): void
+  failed(generation: number, message?: string): void
+}) {
   const ref = useRef<HTMLIFrameElement>(null)
   const mode = useAtomValue(activeModeAtom)
   const [drawn, setDrawn] = useState(false)
@@ -56,6 +57,10 @@ function Frame({
   const cssRef = useRef(css)
   const internalRef = useRef(onInternalLink)
   const errorRef = useRef(onError)
+  const failedRef = useRef(failed)
+  const generationRef = useRef(generation)
+  failedRef.current = failed
+  generationRef.current = generation
 
   useLayoutEffect(() => {
     const frame = ref.current
@@ -80,8 +85,11 @@ function Frame({
         if (!abort.signal.aborted) setDrawn(true)
       },
       (err: unknown) => {
-        if (!abort.signal.aborted)
-          errorRef.current(err instanceof Error ? err.message : String(err))
+        if (!abort.signal.aborted) {
+          const message = err instanceof Error ? err.message : String(err)
+          failedRef.current(generationRef.current, message)
+          errorRef.current(message)
+        }
       },
     )
     return () => {
@@ -90,6 +98,10 @@ function Frame({
       unforward()
     }
   }, [])
+
+  useLayoutEffect(() => {
+    if (drawn) presented(generation)
+  }, [drawn, generation, presented])
 
   useLayoutEffect(() => {
     const root = ref.current?.contentDocument?.documentElement

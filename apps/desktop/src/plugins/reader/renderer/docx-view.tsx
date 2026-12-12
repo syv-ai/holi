@@ -19,16 +19,28 @@ function fitToWidth(body: HTMLElement, pages: HTMLElement): void {
 export function DocxView({
   bytes,
   name,
+  generation,
+  presented,
+  failed,
+  retry,
 }: {
   bytes: Uint8Array<ArrayBuffer>
   name: string
   path: string
+  generation: number
+  presented(generation: number): void
+  failed(generation: number, message?: string): void
+  retry(): void
 }) {
   return (
     <InertFrame
       label={name}
       css={DOCX_CSS}
       failure="This document didn’t open"
+      generation={generation}
+      presented={presented}
+      failed={failed}
+      retry={retry}
       onInternalLink={(href, doc) => {
         if (href.startsWith('#'))
           doc.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView()
@@ -51,6 +63,8 @@ export function DocxView({
           renderAltChunks: false,
           experimental: false,
         })
+        const page = pages.querySelector('section.docx')
+        if (page === null) throw new Error('No document pages were rendered.')
         fit()
       }}
     />
