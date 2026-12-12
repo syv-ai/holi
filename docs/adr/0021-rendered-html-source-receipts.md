@@ -1,4 +1,4 @@
-# 0020: Rendered HTML source receipts
+# 0021: Rendered HTML source receipts
 
 - Status: Accepted
 - Date: 2026-12-12

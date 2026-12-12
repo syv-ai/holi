@@ -46,6 +46,7 @@ import { createUnreadReceipts } from './vault/unread'
 import { repositoryPublicationSnapshot } from './managed-commit-provenance'
 import { subscriptionChanges } from './vault/subscription-changes'
 import { createSubscriptionReceipts } from './vault/subscription-receipts'
+import type { createSubscriptionDisplayOwners } from './vault/subscription-display-owners'
 import { fileCards, type FileCard } from './vault/file-cards'
 import { copyNotes } from './vault/copy'
 import { importFiles } from './vault/import-files'
@@ -157,6 +158,7 @@ export type VaultMembership =
   | { kind: 'live'; owned: boolean; canAdmin: boolean; accessVia: string | null; others: string[] }
 
 export interface RouterDeps {
+  subscriptionDisplayOwners?: Pick<ReturnType<typeof createSubscriptionDisplayOwners>, 'resolve'>
   registry: VaultRegistry
   userData?: string
   openPastedHoliLink?: (
@@ -2203,7 +2205,7 @@ export function createRouter(deps: RouterDeps) {
   })
 
   async function captureDisplay<T extends { receipt: string | null; revision: string | null }>(
-    input: { remote: string; path: string },
+    input: { remote: string; path: string; ownerToken?: string },
     capture: (args: Parameters<typeof subscriptionReceipts.capture>[0]) => Promise<T>,
   ) {
     if (subscriptions === null)
@@ -2216,6 +2218,19 @@ export function createRouter(deps: RouterDeps) {
       throw new TRPCError({
         code: 'PRECONDITION_FAILED',
         message: 'The vault changed; retry in the active vault.',
+      })
+    const ownerGuard =
+      input.ownerToken === undefined
+        ? undefined
+        : (deps.subscriptionDisplayOwners?.resolve(input.ownerToken, {
+            remote: active.remote,
+            root: active.root,
+            path: input.path,
+          }) ?? null)
+    if (ownerGuard === null)
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'The display owner is invalid or expired.',
       })
     const accountId = deps.session.viewer?.accountId ?? null
     const accountGeneration = deps.session.generation
@@ -2231,6 +2246,7 @@ export function createRouter(deps: RouterDeps) {
       path: input.path,
       scope,
       valid: () =>
+        (ownerGuard === undefined || ownerGuard()) &&
         deps.host.active() === active &&
         vaultOpenRevision === openRevision &&
         completedVaultOpenRevision === openRevision &&
@@ -2241,6 +2257,7 @@ export function createRouter(deps: RouterDeps) {
     })
     const currentSeen = await seenRevisions?.get(active.remote, input.path)
     if (
+      (ownerGuard !== undefined && !ownerGuard()) ||
       (currentSeen?.seen ?? null) !== priorSeen ||
       !scopeSnapshot?.isCurrent() ||
       deps.host.active() !== active ||
@@ -2376,7 +2393,17 @@ export function createRouter(deps: RouterDeps) {
           ),
         ),
       fingerprintForDisplay: t.procedure
-        .input(fields({ remote: 'string', path: 'string', publication: 'string?' }))
+        .input((raw) => {
+          const parsed = fields({
+            remote: 'string',
+            path: 'string',
+            publication: 'string?',
+            ownerToken: 'string?',
+          })(raw)
+          if ((raw as Record<string, unknown>).ownerToken === null)
+            throw new Error('ownerToken must be a string')
+          return parsed
+        })
         .query(async ({ input }) => {
           const { fingerprint, receipt, revision } = await captureDisplay(
             input,

@@ -88,6 +88,52 @@ describe('vault storage with real directories', () => {
     expect(await readFile(join(outside, 'escape.md'), 'utf8')).toBe('outside')
   })
 
+  it('creates only beneath existing parents when requested and preserves collisions', async () => {
+    const base = await root()
+    const existing = join(base, 'existing')
+    await mkdir(existing)
+    const store = createVaultStorage(
+      nodeFiles,
+      { remote: 'holi/existing-parents', root: base },
+      { createParents: false },
+    )
+    await store.create('root.md', new TextEncoder().encode('root note'))
+    await store.create('existing/note.md', new TextEncoder().encode('created'))
+    expect(await readFile(join(existing, 'note.md'), 'utf8')).toBe('created')
+    await symlink(existing, join(base, 'linked'))
+    for (const path of ['linked/no.md', 'Existing/no.md', 'root.md/no.md', 'existing/note.md'])
+      await expect(store.create(path, new Uint8Array())).rejects.toThrow()
+    expect(await readFile(join(existing, 'note.md'), 'utf8')).toBe('created')
+    await expect(store.create('missing/note.md', new TextEncoder().encode('no'))).rejects.toThrow()
+    expect(await readdir(base)).not.toContain('missing')
+    const racingStore = createVaultStorage(
+      createNodeFiles(async (phase) => {
+        if (phase === 'publish') await writeFile(join(existing, 'racing.md'), 'another writer')
+      }),
+      { remote: 'holi/create-race', root: base },
+      { createParents: false },
+    )
+    await expect(
+      racingStore.create('existing/racing.md', new TextEncoder().encode('overwrite')),
+    ).rejects.toThrow()
+    expect(await readFile(join(existing, 'racing.md'), 'utf8')).toBe('another writer')
+  })
+
+  it('does not recreate a parent removed while a creation is staged', async () => {
+    const base = await root()
+    const parent = join(base, 'selected')
+    await mkdir(parent)
+    const store = createVaultStorage(
+      createNodeFiles(async (phase) => {
+        if (phase === 'publish') await rm(parent, { recursive: true })
+      }),
+      { remote: 'holi/removed-parent', root: base },
+      { createParents: false },
+    )
+    await expect(store.create('selected/note.md', new Uint8Array([1]))).rejects.toThrow()
+    expect(await readdir(base)).not.toContain('selected')
+  })
+
   it('keeps local documents readable and writable while hiding them from listing', async () => {
     const base = await root()
     const store = createVaultStorage(nodeFiles, { remote: 'holi/local', root: base })

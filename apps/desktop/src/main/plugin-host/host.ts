@@ -34,6 +34,7 @@ import { ensureSeeded, withoutOwned } from '../vault/seed/seed'
 import type { SeedContribution, SeedResult } from '../vault/seed/types'
 import { readVaultSettings } from '../vault/settings'
 import type { ActivityWrite } from '../activity/log'
+import { captureRendererDocument } from '../mdx-document-lifetime'
 
 /** @public */
 export type OpenVault = LiveVault &
@@ -56,6 +57,12 @@ export interface PluginHostDeps {
   privateRoute?(path: string, handler: PrivateRouteHandler, signal: AbortSignal): PrivateRouteLease
   binDir(remote: string): string | Promise<string>
   githubToken(): string | null
+  issueSubscriptionDisplayOwner?(input: {
+    remote: string
+    root: string
+    path: string
+    valid: () => boolean
+  }): { token: string; dispose: () => void }
   frameOrigin(origin: string): () => void
   notify(notice: Notice): boolean
   navigate?(plugin: string, remote: string, name: string, payload: unknown): void
@@ -430,6 +437,10 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       vault.pause(reason)
       return release
     }
+    const displayOwners = new Set<() => void>()
+    keep(() => {
+      for (const dispose of displayOwners) dispose()
+    })
     const ctx: PluginCtx = {
       activationSignal: controller.signal,
       invalidateActivation: lease.cancel,
@@ -445,6 +456,34 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       presentationLease: () => {
         const epoch = displayEpoch
         return () => valid() && displayed === remote && displayEpoch === epoch
+      },
+      issueSubscriptionDisplayOwner: ({ path, valid: ownerValid }) => {
+        if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
+        const win = ctx.window()
+        if (win === null) throw new Error('no Holi window for the displayed vault')
+        if (!deps.issueSubscriptionDisplayOwner)
+          throw new Error('subscription display ownership is unavailable')
+        const presentation = ctx.presentationLease()
+        const documentCurrent = captureRendererDocument(win.webContents)
+        const owner = deps.issueSubscriptionDisplayOwner({
+          remote,
+          root,
+          path,
+          valid: () =>
+            valid() &&
+            presentation() &&
+            ctx.window() === win &&
+            !win.isDestroyed() &&
+            documentCurrent() &&
+            ownerValid(),
+        })
+        const dispose = (): void => {
+          displayOwners.delete(dispose)
+          owner.dispose()
+        }
+        if (displayOwners.size >= 512) displayOwners.values().next().value!()
+        displayOwners.add(dispose)
+        return { token: owner.token, dispose }
       },
       onDisplayChange: (cb) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)

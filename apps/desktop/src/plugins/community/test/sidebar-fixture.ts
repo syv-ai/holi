@@ -74,6 +74,7 @@ export async function sidebarFixture(
       },
       emit() {},
       hear: () => () => {},
+      on: () => () => {},
       frameOrigin: () => () => {},
       call: options.call,
       privateRoute: (path: string, handler: PrivateRouteHandler) => {

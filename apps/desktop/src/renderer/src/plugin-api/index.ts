@@ -59,6 +59,7 @@ export {
   readyVaultAtom,
   /** @public */ activeRemoteRevisionValueAtom,
   historyEpochsAtom,
+  historyEpoch,
   snapshotAtom,
   /** @public */ snapshotLoadedAtom,
   syncStateAtom,
@@ -82,7 +83,15 @@ export {
   /** @public */ HoliArcade,
 } from '@/composites/arcade/holi-arcade'
 export { sessionAtom } from '@/state/session'
-export { forgetAgentLabelsAtom, useAgentLabel } from '@/state/document-runs'
+export {
+  forgetAgentLabelsAtom,
+  useAgentLabel,
+  documentRunsAtom,
+  documentUpgradesAtom,
+  locksDocument,
+} from '@/state/document-runs'
+export { invalidateUnread } from '@/state/unread'
+export { subscriptionEpochAtom } from '@/state/subscriptions'
 export {
   activeVaultSettingsAtom,
   agentProviderSettingAtom,

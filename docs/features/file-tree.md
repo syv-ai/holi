@@ -82,7 +82,7 @@ only a proved committed revision actually displayed in a visible, unlocked view.
 Rendered HTML matches a native-completed document’s served-byte fingerprint; MDX
 Preview matches the exact compiled source of its ready native presentation. Hidden
 source buffers, iframe load alone and obsolete publications cannot acknowledge
-newer changes ([rendered-source receipts](../adr/0020-rendered-html-source-receipts.md)).
+newer changes ([rendered-source receipts](../adr/0021-rendered-html-source-receipts.md)).
 Subscriptions and retained seen revisions are machine-local main-process state,
 keyed by vault remote; the shell-mounted unread projection follows the active vault.
 Cached subscription controls stay usable during background snapshot refreshes; initial
