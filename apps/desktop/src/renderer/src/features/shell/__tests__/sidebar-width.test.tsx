@@ -411,11 +411,11 @@ describe('sidebar width consumer', () => {
     },
   )
 
-  it('remembers a keyboard-resized collapse without losing the expanded width', async () => {
+  it.each([0, 48])('remembers keyboard folds with navigation rail width %s', async (railWidth) => {
     installLayoutAdapter()
     groupWidth = 1000
     localStorage.setItem('holi.sidebar.width', '280')
-    const view = renderHarness()
+    const view = renderHarness(null, createSettingsStore(), railWidth)
     deliverLayout()
     fireEvent.keyDown(screen.getByRole('separator'), { key: 'Enter' })
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
@@ -424,13 +424,21 @@ describe('sidebar width consumer', () => {
     expect(localStorage.getItem('holi.sidebar.width')).toBe('280')
     view.unmount()
 
-    renderHarness()
+    const collapsed = renderHarness(null, createSettingsStore(), railWidth)
     deliverLayout()
     expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
-    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBe(48)
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBe(
+      railWidth ? 0 : 48,
+    )
     fireEvent.keyDown(screen.getByRole('separator'), { key: 'Enter' })
     await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
     deliverLayout()
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(280, 0)
+    collapsed.unmount()
+
+    renderHarness(null, createSettingsStore(), railWidth)
+    deliverLayout()
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
     expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(280, 0)
   })
 

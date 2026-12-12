@@ -119,13 +119,14 @@ export function useSidebarFold(app: string | null, railWidth = 0) {
 
   function onLayoutChanged(_layout: unknown, meta: { isUserInteraction: boolean }) {
     if (!meta.isUserInteraction) return
-    const percentage = sidebarPanel.current?.getSize().asPercentage
-    if (percentage === undefined || groupExtent.current === null) return
-    const open = percentage > (RAIL_THRESHOLD / groupExtent.current) * 100
+    const panel = sidebarPanel.current
+    if (!panel) return
+    const open = !panel.isCollapsed()
     try {
       localStorage.setItem(OPEN_KEY, String(open))
     } catch {}
-    if (!open) return
+    if (!open || groupExtent.current === null) return
+    const percentage = panel.getSize().asPercentage
     widthRef.current = (percentage / 100) * groupExtent.current
     writeStoredSize(WIDTH_KEY, widthRef.current)
   }
