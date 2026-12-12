@@ -3,7 +3,6 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
-import xterm from '@xterm/headless'
 import { describe, expect, it } from 'vitest'
 import { createBridgeServer } from '../../../main/bridge/server'
 import { createCodexTuiContext, nativeUntil } from './fixtures/codex-tui-context'
@@ -99,53 +98,7 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
         () => context.terminals.snapshot(terminal).fixtureConsents.length === 2,
         'native owned folder and hook consent',
       )
-      const prompt = 'Reply with a short fixture acknowledgement.'
-      const screen = new xterm.Terminal({
-        cols: 120,
-        rows: 40,
-        allowProposedApi: true,
-        scrollback: 0,
-      })
-      let screenOffset = 0
-      try {
-        await nativeUntil(async () => {
-          if (context.model.requests.length > 0) return true
-          const output = context.terminals.snapshot(terminal).output
-          const bytes = Buffer.from(output)
-          const fresh = bytes.subarray(screenOffset)
-          screenOffset = bytes.length
-          await new Promise<void>((resolve) => screen.write(fresh, resolve))
-          const buffer = screen.buffer.active
-          const rows = Array.from({ length: buffer.length }, (_, row) => {
-            const line = buffer.getLine(row)
-            return line
-              ? Array.from(
-                  { length: line.length },
-                  (_, column) => line.getCell(column)?.getChars() ?? '',
-                ).join('')
-              : ''
-          })
-          const current = compact(rows.join(' '))
-          const composer = compact(rows[buffer.cursorY] ?? '')
-          return (
-            current.includes('askcodextodoanything') &&
-            buffer.cursorY >= buffer.length - 6 &&
-            composer.startsWith('›' + compact(prompt)) &&
-            !current.includes('esctointerrupt') &&
-            !current.includes('working') &&
-            !current.includes('workedfor')
-          )
-        }, 'native initial prompt readiness')
-        if (context.model.requests.length === 0) {
-          await context.terminals.write(terminal, '\r')
-          await nativeUntil(
-            () => context.model.requests.length > 0,
-            'native initial prompt submission',
-          )
-        }
-      } finally {
-        screen.dispose()
-      }
+      await nativeUntil(() => context.model.requests.length > 0, 'native initial turn request')
       return terminal
     }
     const completed = async (context: Context) => {
@@ -202,6 +155,7 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
             compact(context.terminals.snapshot(terminal).output).includes('youcanceledtherequest'),
           'native approval cancellation',
         )
+        expect(context.terminals.snapshot(terminal).inputs).toEqual(['\r', '\x1b[B', '\r', '\x1b'])
         await context.sessions.stop(id)
         expect(context.sessions.sessions()).toEqual([])
         expect(attentionBeforeCancel).toBe('needs-you')

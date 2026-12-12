@@ -426,13 +426,9 @@ enabled = false
   }
 }
 
-export async function nativeUntil(
-  predicate: () => boolean | Promise<boolean>,
-  description: string,
-  timeout = 20_000,
-) {
+export async function nativeUntil(predicate: () => boolean, description: string, timeout = 20_000) {
   const deadline = Date.now() + timeout
-  while (!(await predicate())) {
+  while (!predicate()) {
     if (Date.now() >= deadline) throw new Error(`Native TUI deadline: ${description}`)
     await delay(20)
   }

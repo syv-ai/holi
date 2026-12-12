@@ -13,7 +13,7 @@ function protocol() {
     root: '/tmp/holi-codex-tui-proof-synthetic',
   }
   let serial = 100
-  const context = (approval = false, promptSubmission = false) => {
+  const context = (approval = false) => {
     const consentRoot = `${identity.root}/context-${serial}/vault`
     const folderPrompt = 'Trust this folder? 1. Trust and continue 2. Quit'
     const hooksPrompt =
@@ -23,17 +23,8 @@ function protocol() {
       .replace('<count> hooks are new or changed', '2 hooks are new or changed')
       .replace('Hooks need review', 'Hooks \x1b[2;10Heed review')
     const hooksOffset = folderOffset + Buffer.byteLength(renderedHooksPrompt)
-    const composer = promptSubmission
-      ? 'Ask Codex to do anything Reply with a short fixture acknowledgement. ⚠1 warning · f2 to view'
-      : ''
-    const terminalFrame = promptSubmission
-      ? `\x1b[2J\x1b[HAsk Codex to do anything\x1b[38;1H› Reply with a short fixture acknowledgement.`
-      : ''
-    const promptOffset = Buffer.byteLength(
-      `${folderPrompt}${renderedHooksPrompt}${composer}${terminalFrame}`,
-    )
     const raw = Buffer.from(
-      `${folderPrompt}${renderedHooksPrompt}${composer}${terminalFrame}${approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer'}`,
+      `${folderPrompt}${renderedHooksPrompt}${approval ? '\x1b]9;Approval requested\x07You canceled the request' : 'native fixture answer'}`,
     )
     const conversationId = `conversation-${serial}`
     return {
@@ -58,7 +49,6 @@ function protocol() {
             { hex: '0d', outputOffset: folderOffset },
             { hex: '1b5b42', outputOffset: hooksOffset },
             { hex: '0d', outputOffset: hooksOffset },
-            ...(promptSubmission ? [{ hex: '0d', outputOffset: promptOffset }] : []),
             ...(approval ? [{ hex: '1b', outputOffset: folderOffset }] : []),
           ],
           fixtureConsents: [
@@ -95,7 +85,7 @@ function protocol() {
     classification: 'pass',
     cleanup: { bridgeClosed: true, contextsRemoved: true, nativeDrained: true },
     scenarios: [
-      { name: 'success', status: 'pass', contexts: [context(false, true)] },
+      { name: 'success', status: 'pass', contexts: [context()] },
       { name: 'approval-cancel', status: 'pass', contexts: [context(true)] },
       { name: 'closed-session-notify', status: 'pass', contexts: [context(), context()] },
       { name: 'leave-isolation', status: 'pass', contexts: [context(), context()] },
@@ -116,51 +106,15 @@ function inspect(proof, identity, receiptChanges = {}) {
   return inspectCodexTuiEvidence(bytes, receipt, identity)
 }
 
-test('complete synthetic wire protocol validates consumer evidence and final settlement', async () => {
+test('complete synthetic wire protocol validates consumer evidence and final settlement', () => {
   const { proof, identity } = protocol()
-  assert.equal((await inspect(proof, identity)).complete, true)
-  assert.equal((await inspect(proof, identity)).settled, true)
+  assert.equal(inspect(proof, identity).complete, true)
+  assert.equal(inspect(proof, identity).settled, true)
   proof.scenarios[0].contexts[0].requestCount = 0
-  assert.equal((await inspect(proof, identity)).complete, false)
+  assert.equal(inspect(proof, identity).complete, false)
 })
 
-test('an explicit prompt submission requires an observed idle composer', async () => {
-  const { proof, identity } = protocol()
-  const native = proof.scenarios[0].contexts[0].native[0]
-  assert.equal((await inspect(proof, identity)).complete, true)
-  const raw = Buffer.from(native.rawBase64, 'base64')
-  const invalid = Buffer.from(
-    raw
-      .toString('utf8')
-      .replaceAll(
-        'Reply with a short fixture acknowledgement.',
-        ' '.repeat('Reply with a short fixture acknowledgement.'.length),
-      ),
-  )
-  native.rawBase64 = invalid.toString('base64')
-  native.sha256 = createHash('sha256').update(invalid).digest('hex')
-  assert.equal((await inspect(proof, identity)).complete, false)
-})
-
-test('a prompt in transcript history cannot certify an editable composer submission', async () => {
-  const { proof, identity } = protocol()
-  const native = proof.scenarios[0].contexts[0].native[0]
-  const original = Buffer.from(native.rawBase64, 'base64')
-  const raw = Buffer.from(
-    original
-      .toString('utf8')
-      .replace(
-        '\x1b[38;1H› Reply with a short fixture acknowledgement.',
-        '\x1b[7;1H› Reply with a short fixture acknowledgement.\x1b[38;1H',
-      ),
-  )
-  native.rawBase64 = raw.toString('base64')
-  native.sha256 = createHash('sha256').update(raw).digest('hex')
-  native.inputs[3].outputOffset += raw.length - original.length
-  assert.equal((await inspect(proof, identity)).complete, false)
-})
-
-test('partial or skipped scenarios cannot establish acceptance even with a settlement receipt', async () => {
+test('partial or skipped scenarios cannot establish acceptance even with a settlement receipt', () => {
   for (const change of [
     (proof) => proof.scenarios.pop(),
     (proof) => {
@@ -178,29 +132,29 @@ test('partial or skipped scenarios cannot establish acceptance even with a settl
   ]) {
     const { proof, identity } = protocol()
     change(proof)
-    assert.equal((await inspect(proof, identity)).complete, false)
+    assert.equal(inspect(proof, identity).complete, false)
   }
 })
 
-test('fixture consents require observed prompts and exact choices in their owned synthetic root', async () => {
+test('fixture consents require observed prompts and exact choices in their owned synthetic root', () => {
   const { proof, identity } = protocol()
   const native = proof.scenarios[0].contexts[0].native[0]
   const [folderConsent, hooksConsent] = native.fixtureConsents
-  assert.equal((await inspect(proof, identity)).complete, true)
+  assert.equal(inspect(proof, identity).complete, true)
   folderConsent.root = '/tmp/foreign/context-1/vault'
-  assert.equal((await inspect(proof, identity)).complete, false)
+  assert.equal(inspect(proof, identity).complete, false)
   folderConsent.root = `${identity.root}/context-100/vault`
   folderConsent.prompt = 'Trust another folder'
-  assert.equal((await inspect(proof, identity)).complete, false)
+  assert.equal(inspect(proof, identity).complete, false)
   folderConsent.prompt = 'Trust this folder? 1. Trust and continue 2. Quit'
   folderConsent.input = 'y'
-  assert.equal((await inspect(proof, identity)).complete, false)
+  assert.equal(inspect(proof, identity).complete, false)
   folderConsent.input = '\r'
   native.fixtureConsents.pop()
-  assert.equal((await inspect(proof, identity)).complete, false)
+  assert.equal(inspect(proof, identity).complete, false)
   native.fixtureConsents.push(hooksConsent)
   native.inputs = [{ hex: '0d', outputOffset: folderConsent.outputOffset }]
-  assert.equal((await inspect(proof, identity)).complete, false)
+  assert.equal(inspect(proof, identity).complete, false)
   native.inputs = [
     { hex: '0d', outputOffset: folderConsent.outputOffset },
     { hex: '1b5b42', outputOffset: hooksConsent.outputOffset },
@@ -210,7 +164,7 @@ test('fixture consents require observed prompts and exact choices in their owned
   native.rawBase64 = folderOnly.toString('base64')
   native.sha256 = createHash('sha256').update(folderOnly).digest('hex')
   hooksConsent.outputOffset = folderOnly.length
-  assert.equal((await inspect(proof, identity)).complete, false)
+  assert.equal(inspect(proof, identity).complete, false)
   const bothPrompts = Buffer.from(
     `Trust this folder? 1. Trust and continue 2. Quit${hooksConsent.prompt}`,
   )
@@ -222,23 +176,20 @@ test('fixture consents require observed prompts and exact choices in their owned
     { hex: '0d', outputOffset: folderConsent.outputOffset },
     { hex: '0d', outputOffset: hooksConsent.outputOffset },
   ]
-  assert.equal((await inspect(proof, identity)).complete, false)
+  assert.equal(inspect(proof, identity).complete, false)
 })
 
-test('foreign identity, tampered bytes and missing physical receipts fail closed', async () => {
+test('foreign identity, tampered bytes and missing physical receipts fail closed', () => {
   const { proof, identity } = protocol()
-  await assert.rejects(inspect(proof, { ...identity, nonce: 'foreign' }))
-  assert.equal(
-    (await inspect(proof, identity, { sha256: 'not-the-artifact-digest' })).settled,
-    false,
-  )
+  assert.throws(() => inspect(proof, { ...identity, nonce: 'foreign' }))
+  assert.equal(inspect(proof, identity, { sha256: 'not-the-artifact-digest' }).settled, false)
   proof.owners.push({ removed: false, nativeDrained: false })
-  assert.equal((await inspect(proof, identity)).settled, false)
+  assert.equal(inspect(proof, identity).settled, false)
   proof.owners.pop()
   proof.scenarios[0].contexts[0].native[0].receipt.drained = false
-  assert.equal((await inspect(proof, identity)).settled, false)
-  assert.equal((await inspect(proof, identity)).complete, false)
-  await assert.rejects(inspectCodexTuiEvidence(Buffer.alloc(4 * 1024 * 1024 + 1), {}, identity))
+  assert.equal(inspect(proof, identity).settled, false)
+  assert.equal(inspect(proof, identity).complete, false)
+  assert.throws(() => inspectCodexTuiEvidence(Buffer.alloc(4 * 1024 * 1024 + 1), {}, identity))
 })
 
 test('unavailable package command preserves diagnostics and removes an unadmitted runtime', async (t) => {
