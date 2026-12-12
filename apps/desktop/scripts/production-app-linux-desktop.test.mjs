@@ -119,6 +119,10 @@ for (const outcome of [
   'suppression-signal',
   'suppression-overflow',
   'suppression-root-cancel',
+  'suppression-cancel-ready',
+  'suppression-cancel-settling',
+  'late-foreground-notification',
+  'unexpected-after-interaction',
   'success',
 ]) {
   const succeeds = [
@@ -126,19 +130,24 @@ for (const outcome of [
     'delayed-window',
     'silent-burst',
     'delayed-first-notification',
+    'unexpected-after-interaction',
   ].includes(outcome)
   test(
-    outcome.startsWith('suppression-')
-      ? 'notification suppression verifies ' + outcome.slice('suppression-'.length)
-      : outcome === 'silent-burst'
-        ? 'native banner keeps one publication for a distinct-notice burst'
-        : outcome === 'delayed-first-notification'
-          ? 'native banner waits for its first publication before checking burst suppression'
-          : outcome === 'delayed-window'
-            ? 'native banner interaction waits for the visible notification window before clicking'
-            : outcome === 'success'
-              ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
-              : 'native banner refuses ' + outcome + ' without a pointer click',
+    outcome === 'late-foreground-notification'
+      ? 'native banner rejects a late notification during foreground verification'
+      : outcome === 'unexpected-after-interaction'
+        ? 'post-click repeat refuses a late unrelated native publication'
+        : outcome.startsWith('suppression-')
+          ? 'notification suppression verifies ' + outcome.slice('suppression-'.length)
+          : outcome === 'silent-burst'
+            ? 'native banner keeps one publication for a distinct-notice burst'
+            : outcome === 'delayed-first-notification'
+              ? 'native banner waits for its first publication before checking burst suppression'
+              : outcome === 'delayed-window'
+                ? 'native banner interaction waits for the visible notification window before clicking'
+                : outcome === 'success'
+                  ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
+                  : 'native banner refuses ' + outcome + ' without a pointer click',
     {
       skip: process.platform !== 'linux',
       timeout: 5000,
@@ -188,6 +197,10 @@ for (const outcome of [
                     ? 'frame=1\n'
                     : '',
             truncated: false,
+          }
+          if (command === 'dbus-monitor' && outcome === 'suppression-cancel-ready') {
+            record.stdout = ''
+            setImmediate(() => lifetime.abort(reason))
           }
           if (command === 'dbus-monitor' && outcome === 'suppression-ready') {
             record.stdout = ''
@@ -246,7 +259,11 @@ for (const outcome of [
                     : '44\n',
               }
             if (args[0] === 'getactivewindow') return { stdout: '77\n' }
-            if (args[0] === 'getwindowpid') return { stdout: '200\n' }
+            if (args[0] === 'getwindowpid') {
+              if (outcome === 'late-foreground-notification')
+                records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
+              return { stdout: '200\n' }
+            }
             if (args[0] === 'getwindowgeometry')
               return { stdout: 'X=0\nY=0\nWIDTH=500\nHEIGHT=200\n' }
             if (args[0] === 'windowactivate') return { stdout: '' }
@@ -291,13 +308,19 @@ for (const outcome of [
             if (outcome === 'suppression-signal') monitor.child.signalCode = 'SIGTERM'
             if (outcome === 'suppression-overflow') monitor.truncated = true
             if (outcome === 'suppression-root-cancel') lifetime.abort(reason)
+            if (outcome === 'suppression-cancel-settling')
+              setImmediate(() => lifetime.abort(reason))
             return 'added to the inbox'
           }, controller.signal)
           if (outcome === 'suppression-ready') assert.equal(await operation, 'added to the inbox')
           else
             await assert.rejects(
               operation,
-              outcome === 'suppression-root-cancel'
+              [
+                'suppression-root-cancel',
+                'suppression-cancel-ready',
+                'suppression-cancel-settling',
+              ].includes(outcome)
                 ? (error) => error === reason
                 : /Suppressed notice raised|monitor exited|monitor was signalled|monitor overflowed/,
             )
@@ -359,6 +382,13 @@ for (const outcome of [
           assert.equal(interaction.nativeForeground, true)
           assert.equal(interaction.windowOwner.method, 'XRes 1.2 kernel client PID')
           assert.equal(clicks, 1)
+          if (outcome === 'unexpected-after-interaction') {
+            records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
+            await assert.rejects(
+              desktop.verifyNoNotification(async () => 'already in the inbox, not repeated'),
+              /Unexpected native notification/,
+            )
+          }
         } else
           await assert.rejects(
             operation,
@@ -376,15 +406,17 @@ for (const outcome of [
                         ? /XRes owner is not Dunst/
                         : outcome === 'recorder-failure'
                           ? /Desktop recorder exited during native interaction/
-                          : outcome === 'unexpected-visible'
+                          : outcome === 'late-foreground-notification'
                             ? /Unexpected native notification/
-                            : outcome === 'unexpected-burst'
-                              ? /Suppressed notice raised|Distinct burst notice raised/
-                              : outcome.startsWith('monitor-')
-                                ? /monitor exited|monitor was signalled|monitor overflowed/
-                                : (error) => error === reason,
+                            : outcome === 'unexpected-visible'
+                              ? /Unexpected native notification/
+                              : outcome === 'unexpected-burst'
+                                ? /Suppressed notice raised|Distinct burst notice raised/
+                                : outcome.startsWith('monitor-')
+                                  ? /monitor exited|monitor was signalled|monitor overflowed/
+                                  : (error) => error === reason,
           )
-        if (!succeeds) assert.equal(clicks, 0)
+        if (!succeeds) assert.equal(clicks, outcome === 'late-foreground-notification' ? 1 : 0)
         if (records.has('xterm'))
           assert(
             stopped.has(records.get('xterm').child.pid),

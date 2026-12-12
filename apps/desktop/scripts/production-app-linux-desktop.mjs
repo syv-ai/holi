@@ -28,12 +28,20 @@ export async function startOwnedLinuxDesktop({
       outputLimit: 65536,
       label: `Linux desktop ${command}${['xdotool', 'xprop'].includes(command) ? ' ' + args[0] : ''}`,
     })
+  const pause = async (ms, localSignal) => {
+    try {
+      await sleep(ms, undefined, { signal: localSignal })
+    } catch (error) {
+      localSignal.throwIfAborted()
+      throw error
+    }
+  }
   const poll = async (observe, localSignal) => {
     for (;;) {
       localSignal.throwIfAborted()
       const value = await observe()
       if (value) return value
-      await sleep(50, undefined, { signal: localSignal })
+      await pause(50, localSignal)
     }
   }
   const bus = owned.start('dbus-daemon', ['--session', '--nofork', '--print-address=1'], {
@@ -103,6 +111,7 @@ export async function startOwnedLinuxDesktop({
   assert.equal(daemonPidNamespace, display.pidNamespace, 'Daemon and display PID namespaces differ')
   let monitor
   let monitorReady
+  let expectedNotifications = 0
   let recorder
   const recorderAlive = () => {
     assert(
@@ -172,9 +181,11 @@ export async function startOwnedLinuxDesktop({
     bounded.throwIfAborted()
     await startMonitor(bounded)
     const before = notifications().length
+    assert.equal(before, expectedNotifications, 'Unexpected native notification before publication')
     const result = await publish()
     bounded.throwIfAborted()
-    await sleep(300, undefined, { signal: bounded })
+    await pause(300, bounded)
+    bounded.throwIfAborted()
     assert.equal(notifications().length, before, 'Suppressed notice raised a native notification')
     return result
   }
@@ -382,6 +393,11 @@ export async function startOwnedLinuxDesktop({
         const active = await execute('xdotool', ['getactivewindow'], bounded)
         assert.equal(active.stdout.trim(), neutralWindow, 'Owned neutral window did not take focus')
         const notificationBaseline = notifications().length
+        assert.equal(
+          notificationBaseline,
+          expectedNotifications,
+          'Unexpected native notification before publication',
+        )
         const published = await publish()
         const message = await poll(async () => {
           const matches = notifications().filter(
@@ -407,6 +423,7 @@ export async function startOwnedLinuxDesktop({
             'Unexpected native notification during banner interaction',
           )
         verifyCount()
+        expectedNotifications += 1
         const burstResults = []
         for (const publishNotice of publishBurst) {
           bounded.throwIfAborted()
@@ -491,6 +508,7 @@ export async function startOwnedLinuxDesktop({
         )
         assert.equal(neutral.child.exitCode, null, 'Neutral window exited before foreground proof')
         recorderAlive()
+        verifyCount()
         return { ...receipt, clicked: true, nativeForeground: true }
       } finally {
         try {
