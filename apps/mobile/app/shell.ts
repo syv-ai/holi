@@ -59,7 +59,6 @@ export function createShellView(
         navigationPending = true
         try {
           start(frame)
-          if (frame.navigationQueueIsEmpty()) navigationPending = false
         } catch (error) {
           navigationPending = false
           throw error
