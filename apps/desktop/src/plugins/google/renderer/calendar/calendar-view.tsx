@@ -202,7 +202,22 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const [requestResume, setRequestResume] = useState(0)
 
   const [date, setDate] = useState<Date>(() => new Date())
-  const [railCollapsed, setRailCollapsed] = useState(false)
+  const [railCollapsed, setRailCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('holi.calendar.rail-collapsed') === 'true'
+    } catch {
+      return false
+    }
+  })
+  const toggleRail = useCallback(() => {
+    setRailCollapsed((collapsed) => {
+      const next = !collapsed
+      try {
+        localStorage.setItem('holi.calendar.rail-collapsed', String(next))
+      } catch {}
+      return next
+    })
+  }, [])
 
   const absentSince = useRef<number | null>(null)
   useEffect(() => {
@@ -871,7 +886,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
                   className="hidden @min-[64rem]/calendar-host:inline-flex"
                   label={railCollapsed ? 'Show calendar rail' : 'Hide calendar rail'}
                   aria-pressed={!railCollapsed}
-                  onClick={() => setRailCollapsed((collapsed) => !collapsed)}
+                  onClick={toggleRail}
                   size="icon"
                 >
                   {railCollapsed ? (
