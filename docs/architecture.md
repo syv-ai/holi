@@ -36,6 +36,11 @@ entrypoint.
 
 ### Mobile native Git preparation
 
+Mobile vault storage creates files exclusively. Callers that must stay inside an
+existing folder opt into `createParents: false` when constructing storage; the native
+adapter refuses missing or unsafe ancestors and revalidates the path after staging.
+Other callers retain automatic parent creation.
+
 `apps/mobile/App_Resources/iOS/src/HoliNativeGit.m` prepares integrations with libgit2
 in an owned `HoliGitSnapshot`. `HoliGitIntegration` owns publication and recovery
 through the existing journal and integration file modules. The mobile authorizer checks
