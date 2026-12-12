@@ -303,9 +303,9 @@ export function FilesSection({
       setSubscriptionData(null)
       return
     }
-    if (!loaded) return
+    if (!loaded || activeRemote !== files.remote || openedRemote !== files.remote) return
     void loadSubscriptions(files.remote)
-  }, [files.remote, loaded, openFailed, loadSubscriptions])
+  }, [files.remote, loaded, activeRemote, openedRemote, openFailed, loadSubscriptions])
 
   const setSubscription = useSetAtom(setSubscriptionAtom)
 
@@ -1021,7 +1021,7 @@ export function FilesSection({
           </DropdownMenu>
         </div>
       </div>{' '}
-      {unreadError !== null ? (
+      {unreadError !== null && activeRemote !== null && openedRemote === activeRemote ? (
         <div className="flex items-center gap-2 px-2 py-1 text-xs text-destructive" role="status">
           <span className="min-w-0 flex-1">{unreadError}</span>
           <Button
