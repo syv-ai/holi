@@ -20,7 +20,7 @@ export const LINK_PATH_CLAIM: PathClaim = {
   match: isLinkFilePath,
   create: {
     id: 'link',
-    label: 'New Link',
+    label: 'New link',
     placeholder: 'Paste a web address',
     asksName: true,
     fromUrl: true,
