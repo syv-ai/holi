@@ -820,6 +820,33 @@ describe('subscriptions IPC', () => {
     ).rejects.toThrow()
   })
 
+  it('acknowledges captured binary bytes while leaving a later commit unread', async () => {
+    const { caller, host, session } = await realRepo('assets')
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const active = host.active()!
+    const path = 'assets/display.bin'
+    await writeFile(join(active.root, path), Buffer.from([0xff, 0x00, 0x80]))
+    const first = await gitCommit(active.root, [path], 'first binary')
+    const display = await caller.subscriptions.fingerprintForDisplay({ remote: REMOTE, path })
+    expect(display).toEqual({
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+      receipt: expect.any(String),
+      revision: first,
+    })
+    await writeFile(join(active.root, path), Buffer.from([0xfe, 0x00, 0x80]))
+    const later = await gitCommit(active.root, [path], 'later binary')
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, path, receipt: display.receipt! }),
+    ).resolves.toMatchObject({ seen: first })
+    const changes = await caller.subscriptions.changes({ remote: REMOTE, path: 'assets' })
+    expect(changes.changes).toContainEqual(
+      expect.objectContaining({ sha: later, path, reviewed: false }),
+    )
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, path, receipt: display.receipt! }),
+    ).rejects.toThrow()
+  })
+
   it('acknowledges only committed displays and never regresses an already-seen revision', async () => {
     const { caller, host, session, userData } = await realRepo('notes')
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })

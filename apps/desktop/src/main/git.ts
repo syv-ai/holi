@@ -185,7 +185,6 @@ export interface GitRepo {
     path: string,
     executionBudget?: { maxBuffer: number; timeout: number },
   ): Promise<string>
-  readReceiptText(revision: string, path: string): Promise<string>
   receiptMatchesBytes(revision: string, path: string, bytes: Buffer): Promise<boolean>
   commit(sha: string): Promise<Commit | null>
   changedFiles(sha: string): Promise<string[]>
@@ -996,48 +995,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return res.stdout
   }
 
-  async function readReceiptText(revision: string, path: string): Promise<string> {
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(revision)) throw new GitHistoricalObjectError()
-    if (
-      path === '' ||
-      path.startsWith('/') ||
-      path.includes('\\') ||
-      path.split('/').some((part) => !part || part === '.' || part === '..')
-    )
-      throw new GitHistoricalPathMissingError()
-    const deadline = Date.now() + 1000
-    let remaining = 1024 * 1024
-    const env = {
-      ...opts.env,
-      GIT_NO_REPLACE_OBJECTS: '1',
-      GIT_NO_LAZY_FETCH: '1',
-      GIT_TERMINAL_PROMPT: '0',
-    }
-    const run = async (args: string[]) => {
-      const timeout = deadline - Date.now()
-      if (timeout <= 0) throw new GitResourceError('time')
-      const result = await runGitOnce(root, args, {
-        ...opts,
-        env,
-        executionBudget: { maxBuffer: remaining, timeout },
-      })
-      remaining -= Buffer.byteLength(result.stdout) + Buffer.byteLength(result.stderr)
-      if (remaining < 0) throw new GitResourceError('output')
-      return result
-    }
-    const endpoint = await run(['--no-replace-objects', 'cat-file', '-e', `${revision}^{commit}`])
-    if (!endpoint.ok) throw new GitHistoricalObjectError()
-    const result = await run([
-      '--no-replace-objects',
-      '--literal-pathspecs',
-      'show',
-      '--end-of-options',
-      `${revision}:${path}`,
-    ])
-    if (!result.ok) throw new GitHistoricalPathMissingError()
-    return result.stdout
-  }
-
   async function receiptMatchesBytes(
     revision: string,
     path: string,
@@ -1733,7 +1690,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     status,
     log,
     show,
-    readReceiptText,
     receiptMatchesBytes,
     changedFiles,
     commit,

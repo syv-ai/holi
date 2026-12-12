@@ -26,13 +26,7 @@ export function createSubscriptionReceipts() {
     path: string
     scope: SubscriptionScope | null
     valid: () => boolean
-    read: (resolved: string) => Promise<{ text?: string; fingerprint?: string; bytes: Buffer }>
-  }): Promise<{
-    text?: string
-    fingerprint?: string
-    receipt: string | null
-    revision: string | null
-  }> {
+  }): Promise<{ bytes: Buffer; receipt: string | null; revision: string | null }> {
     const { path, scope } = args
     let remote: string
     try {
@@ -67,10 +61,8 @@ export function createSubscriptionReceipts() {
       throw new Error('This path cannot be displayed as subscribed content.')
     const resolved = await exactPath(args.root, path)
     if (resolved === null) throw new Error('The subscribed file does not exist.')
-    const content = await args.read(resolved)
-    const display =
-      content.text === undefined ? { fingerprint: content.fingerprint } : { text: content.text }
-    const noReceipt = { ...display, receipt: null, revision: null }
+    const bytes = await readFile(resolved)
+    const noReceipt = { bytes, receipt: null, revision: null }
     if (!valid() || !scope || scope.baseline === null) return noReceipt
     let head
     try {
@@ -81,7 +73,7 @@ export function createSubscriptionReceipts() {
     if (!valid() || head.kind !== 'commit') return noReceipt
     try {
       if (!(await args.repo.isAncestor(scope.baseline, head.sha))) return noReceipt
-      if (!(await args.repo.receiptMatchesBytes(head.sha, path, content.bytes)) || !valid())
+      if (!(await args.repo.receiptMatchesBytes(head.sha, path, bytes)) || !valid())
         return noReceipt
       const token = randomBytes(24).toString('base64url')
       if (receipts.size >= 512) receipts.delete(receipts.keys().next().value!)
@@ -93,7 +85,7 @@ export function createSubscriptionReceipts() {
         scope: JSON.stringify(scope),
         valid,
       })
-      return { ...display, receipt: token, revision: head.sha }
+      return { bytes, receipt: token, revision: head.sha }
     } catch {
       return noReceipt
     }
@@ -107,13 +99,8 @@ export function createSubscriptionReceipts() {
       scope: SubscriptionScope | null
       valid: () => boolean
     }): Promise<{ text: string; receipt: string | null; revision: string | null }> {
-      return (await captureContent({
-        ...args,
-        read: async (resolved) => {
-          const bytes = await readFile(resolved)
-          return { text: bytes.toString('utf8'), bytes }
-        },
-      })) as { text: string; receipt: string | null; revision: string | null }
+      const { bytes, receipt, revision } = await captureContent(args)
+      return { text: bytes.toString('utf8'), receipt, revision }
     },
     async captureFingerprint(args: {
       repo: GitRepo
@@ -123,14 +110,8 @@ export function createSubscriptionReceipts() {
       scope: SubscriptionScope | null
       valid: () => boolean
     }): Promise<{ fingerprint: string; receipt: string | null; revision: string | null }> {
-      const result = await captureContent({
-        ...args,
-        read: async (resolved) => {
-          const bytes = await readFile(resolved)
-          return { fingerprint: createHash('sha256').update(bytes).digest('hex'), bytes }
-        },
-      })
-      return result as { fingerprint: string; receipt: string | null; revision: string | null }
+      const { bytes, receipt, revision } = await captureContent(args)
+      return { fingerprint: createHash('sha256').update(bytes).digest('hex'), receipt, revision }
     },
     consume(
       token: string,
