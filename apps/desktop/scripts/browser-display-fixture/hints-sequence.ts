@@ -943,11 +943,16 @@
   if (process.env.HOLI_758_CHILD_HINTS === '1') {
     const frameOperationLedger: any[] = []
     const pendingFrameOperations = new Set<any>()
+    let omittedFrameOperations = 0
     const recordFrameOperation = (
       method: string,
       metadata: Record<string, unknown>,
       invoke: () => any,
     ) => {
+      if (pendingFrameOperations.size >= 512) {
+        omittedFrameOperations += 1
+        return invoke()
+      }
       const event: any = { method, ...metadata, enteredAt: performance.now(), outcome: 'pending' }
       frameOperationLedger.push(event)
       if (frameOperationLedger.length > 512) frameOperationLedger.shift()
@@ -976,20 +981,49 @@
         throw error
       }
     }
+    const operationStage = (expression: string) => {
+      if (/globalThis\.__holiPage\s*=/.test(expression)) return 'bootstrap'
+      const calls: [RegExp, string][] = [
+        [/^__holiPage\.hints\.discover\(/, 'hints-discover'],
+        [/^__holiPage\.hints\.currentCapture\(/, 'hints-current-capture'],
+        [/^__holiPage\.hints\.enableChild\(/, 'hints-enable-child'],
+        [/^__holiPage\.hints\.present\(/, 'hints-present'],
+        [/^__holiPage\.hints\.poll\(/, 'hints-poll'],
+        [/^__holiPage\.hints\.clear\(/, 'hints-clear'],
+        [/^__holiPage\.vim\.configure\(/, 'vim-configure'],
+      ]
+      return calls.find(([pattern]) => pattern.test(expression))?.[1]
+    }
     const originalSendCommand = page.debugger.sendCommand.bind(page.debugger)
     page.debugger.sendCommand = ((method: string, ...args: any[]) => {
       const params = args[0]
-      const expression = typeof params?.expression === 'string' ? params.expression : ''
-      const stage = /hints|discover/i.test(expression)
-        ? 'hints-discover'
-        : /prepare/i.test(expression)
-          ? 'prepare'
-          : /frame|owner/i.test(expression)
-            ? 'measureFrameOwner'
-            : undefined
+      let stage: string | undefined
+      if (method === 'Runtime.callFunctionOn') {
+        const declaration = params?.functionDeclaration
+        if (
+          typeof declaration === 'string' &&
+          /^function measureFrameOwner\(input\)/.test(declaration)
+        ) {
+          const operation = params?.arguments?.[0]?.value?.observation?.operation
+          stage =
+            operation === 'observe' || operation === 'release'
+              ? `frame-observation-${operation}`
+              : 'measureFrameOwner'
+        }
+      } else {
+        const expression = params?.expression
+        if (typeof expression === 'string') stage = operationStage(expression)
+      }
       return recordFrameOperation(
         method,
-        { stage, sessionId: args[1] ?? null, frameId: params?.frameId ?? null },
+        {
+          stage,
+          sessionId: args[1] ?? null,
+          frameId: params?.frameId ?? null,
+          executionContextId: params?.executionContextId ?? null,
+          contextId: params?.contextId ?? null,
+          uniqueContextId: params?.uniqueContextId ?? null,
+        },
         () => originalSendCommand(method, ...args),
       )
     }) as typeof page.debugger.sendCommand
@@ -998,14 +1032,7 @@
       const source = args[1]?.map((item: any) => item.code ?? '').join(' ') ?? ''
       return recordFrameOperation(
         'executeJavaScriptInIsolatedWorld',
-        {
-          stage: /hints|discover/i.test(source)
-            ? 'hints-discover'
-            : /prepare/i.test(source)
-              ? 'prepare'
-              : 'page-evaluation',
-          worldId: args[0],
-        },
+        { stage: operationStage(source) ?? 'page-evaluation', worldId: args[0] },
         () => originalIsolatedWorld(...args),
       )
     }) as typeof page.executeJavaScriptInIsolatedWorld
@@ -1051,6 +1078,31 @@
       page.mainFrame.processId,
       'cross-origin fixture did not become an OOPIF',
     )
+    const wrappedNativeFrames = new Set<any>()
+    const instrumentNativeFrameProbes = () => {
+      const frames = new Set([page.mainFrame, ...page.mainFrame.framesInSubtree])
+      for (const frame of frames) {
+        if (wrappedNativeFrames.has(frame)) continue
+        wrappedNativeFrames.add(frame)
+        const original = frame.executeJavaScript
+        frame.executeJavaScript = function (...args: any[]) {
+          const code = args[0]
+          const isOwnedProbe =
+            typeof code === 'string' &&
+            /^debugger;\s*\/\/# sourceURL=holi-frame-probe:\/\//.test(code)
+          if (!isOwnedProbe) return original.apply(this, args)
+          return recordFrameOperation(
+            'WebFrameMain.executeJavaScript',
+            {
+              stage: 'native-frame-probe',
+              processId: frame.processId,
+              routingId: frame.routingId,
+            },
+            () => original.apply(this, args),
+          )
+        }
+      }
+    }
     const labelsForChildren = async (previous: any) => {
       await until(() => {
         const snapshot = hintSnapshots.at(-1)
@@ -1081,6 +1133,7 @@
                 frameOperationLedger: {
                   events: frameOperationLedger,
                   pending: [...pendingFrameOperations],
+                  omittedOperations: omittedFrameOperations,
                 },
                 error: String(error),
                 previousSnapshot: previous,
@@ -1127,7 +1180,26 @@
       await requestPageHints()
       return labelsForChildren(previous)
     }
+    instrumentNativeFrameProbes()
     let labels = await requestDirect()
+    writeFileSync(
+      join(evidence, 'direct-child-hints-first-discovery.json'),
+      JSON.stringify(
+        {
+          source: process.env.HOLI_553_SHA,
+          sourceHash: process.env.HOLI_553_SOURCE_HASH,
+          capturedAt: new Date().toISOString(),
+          operationLedger: hintOperationSnapshot(),
+          frameOperationLedger: {
+            events: frameOperationLedger,
+            pending: [...pendingFrameOperations],
+            omittedOperations: omittedFrameOperations,
+          },
+        },
+        null,
+        2,
+      ),
+    )
     assert(
       ['Same-origin sibling 0', 'Same-origin sibling 1', 'Child cross-a', 'Child cross-b'].every(
         (name) => labels.some((target: any) => target.label === name),
