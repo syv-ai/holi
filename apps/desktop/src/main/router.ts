@@ -2199,6 +2199,58 @@ export function createRouter(deps: RouterDeps) {
       }),
   })
 
+  async function captureDisplay<T extends { receipt: string | null; revision: string | null }>(
+    input: { remote: string; path: string },
+    capture: (args: Parameters<typeof subscriptionReceipts.capture>[0]) => Promise<T>,
+  ) {
+    if (subscriptions === null)
+      throw new TRPCError({
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'Subscriptions are unavailable.',
+      })
+    const active = activeOrThrow()
+    if (active.remote !== input.remote)
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'The vault changed; retry in the active vault.',
+      })
+    const accountId = deps.session.viewer?.accountId ?? null
+    const accountGeneration = deps.session.generation
+    const openRevision = vaultOpenRevision
+    const scopeSnapshot = subscriptions.coveringScopeNow(active.remote, input.path)
+    const scope = scopeSnapshot?.scope ?? null
+    const checkpoint = await seenRevisions?.get(active.remote, input.path)
+    const priorSeen = checkpoint?.seen ?? null
+    const captured = await capture({
+      repo: active.repo,
+      root: active.root,
+      remote: active.remote,
+      path: input.path,
+      scope,
+      valid: () =>
+        deps.host.active() === active &&
+        vaultOpenRevision === openRevision &&
+        completedVaultOpenRevision === openRevision &&
+        accountId !== null &&
+        (deps.session.viewer?.accountId ?? null) === accountId &&
+        deps.session.generation === accountGeneration &&
+        scopeSnapshot?.isCurrent() === true,
+    })
+    const currentSeen = await seenRevisions?.get(active.remote, input.path)
+    if (
+      (currentSeen?.seen ?? null) !== priorSeen ||
+      !scopeSnapshot?.isCurrent() ||
+      deps.host.active() !== active ||
+      vaultOpenRevision !== openRevision ||
+      completedVaultOpenRevision !== openRevision ||
+      accountId === null ||
+      (deps.session.viewer?.accountId ?? null) !== accountId ||
+      deps.session.generation !== accountGeneration
+    )
+      return { ...captured, receipt: null, revision: null, priorSeen: null }
+    return { ...captured, priorSeen: captured.revision === null ? null : priorSeen }
+  }
+
   return t.router({
     holiLinks: t.router({
       openPasted: t.procedure.input(fields({ url: 'string' })).mutation(({ input }) =>
@@ -2248,53 +2300,15 @@ export function createRouter(deps: RouterDeps) {
         }),
       readForDisplay: t.procedure
         .input(fields({ remote: 'string', path: 'string' }))
+        .query(({ input }) => captureDisplay(input, subscriptionReceipts.capture)),
+      fingerprintForDisplay: t.procedure
+        .input(fields({ remote: 'string', path: 'string' }))
         .query(async ({ input }) => {
-          if (subscriptions === null)
-            throw new TRPCError({
-              code: 'INTERNAL_SERVER_ERROR',
-              message: 'Subscriptions are unavailable.',
-            })
-          const active = activeOrThrow()
-          if (active.remote !== input.remote)
-            throw new TRPCError({
-              code: 'PRECONDITION_FAILED',
-              message: 'The vault changed; retry in the active vault.',
-            })
-          const accountId = deps.session.viewer?.accountId ?? null
-          const accountGeneration = deps.session.generation
-          const openRevision = vaultOpenRevision
-          const scopeSnapshot = subscriptions.coveringScopeNow(active.remote, input.path)
-          const scope = scopeSnapshot?.scope ?? null
-          const checkpoint = await seenRevisions?.get(active.remote, input.path)
-          const priorSeen = checkpoint?.seen ?? null
-          const captured = await subscriptionReceipts.capture({
-            repo: active.repo,
-            root: active.root,
-            remote: active.remote,
-            path: input.path,
-            scope,
-            valid: () =>
-              deps.host.active() === active &&
-              vaultOpenRevision === openRevision &&
-              completedVaultOpenRevision === openRevision &&
-              accountId !== null &&
-              (deps.session.viewer?.accountId ?? null) === accountId &&
-              deps.session.generation === accountGeneration &&
-              scopeSnapshot?.isCurrent() === true,
-          })
-          const currentSeen = await seenRevisions?.get(active.remote, input.path)
-          if (
-            (currentSeen?.seen ?? null) !== priorSeen ||
-            !scopeSnapshot?.isCurrent() ||
-            deps.host.active() !== active ||
-            vaultOpenRevision !== openRevision ||
-            completedVaultOpenRevision !== openRevision ||
-            accountId === null ||
-            (deps.session.viewer?.accountId ?? null) !== accountId ||
-            deps.session.generation !== accountGeneration
+          const { fingerprint, receipt, revision } = await captureDisplay(
+            input,
+            subscriptionReceipts.captureFingerprint,
           )
-            return { text: captured.text, receipt: null, revision: null, priorSeen: null }
-          return { ...captured, priorSeen: captured.revision === null ? null : priorSeen }
+          return { fingerprint, receipt, revision }
         }),
       acknowledgeDisplay: t.procedure
         .input(fields({ remote: 'string', path: 'string', receipt: 'string' }))
