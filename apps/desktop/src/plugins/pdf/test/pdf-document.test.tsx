@@ -69,6 +69,10 @@ vi.mock('@/lib/trpc', () => ({
       read: { query: (input: unknown) => seam.read(input) },
       write: { mutate: (input: unknown) => seam.write(input) },
     },
+    subscriptions: {
+      fingerprintForDisplay: { query: async () => null },
+      acknowledgeDisplay: { mutate: async () => undefined },
+    },
     cap: {
       run: {
         mutate: ({ name, paramsJson }: { name: string; paramsJson?: string }) =>
@@ -275,8 +279,11 @@ import { PdfDocument } from '../renderer/pdf-document'
 let store: ReturnType<typeof createStore>
 let urlCounter = 0
 
-function snapshotWith(updatedAt: string) {
-  return { ...emptyVaultSnapshot(), files: [{ path: PATH, updatedAt }] }
+function snapshotWith(updatedAt: string, contentVersion?: string) {
+  return {
+    ...emptyVaultSnapshot(),
+    files: [{ path: PATH, updatedAt, ...(contentVersion === undefined ? {} : { contentVersion }) }],
+  }
 }
 
 beforeEach(() => {
@@ -395,19 +402,19 @@ test('stays invisible through its own loading states and arrives with the first 
   expect(viewer).toHaveClass('opacity-0')
   expect(viewer).not.toHaveClass('motion-in-fade')
 
-  const page = document.createElement('img')
-  seam.shadow!.append(page)
   act(() => {
-    page.dispatchEvent(new Event('load'))
+    seam.shadow!.dispatchEvent(new Event('holi:pdf-page-presented'))
   })
   expect(viewer).toHaveClass('motion-in-fade')
   expect(viewer).not.toHaveClass('opacity-0')
 })
 
-test('arrives anyway when no page ever paints, so an error is never invisible', async () => {
+test('a slow render can reveal the viewer without acknowledging presentation', async () => {
   mount({ revealAfterMs: 10 })
   const viewer = await screen.findByTestId('pdf')
   await waitFor(() => expect(viewer).toHaveClass('motion-in-fade'))
+  expect(seam.read).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 
 test('opens at fit-width, held to 150% where that would overshoot, once', async () => {
@@ -651,6 +658,22 @@ test('an in-flight save survives hiding and its own mtime suppresses a reload', 
   await waitFor(() => expect(seam.read).toHaveBeenCalledTimes(2))
 })
 
+test('an unmatched refresh during an annotation save reloads after the write resolves', async () => {
+  let finishWrite!: (value: { updatedAt: string }) => void
+  seam.write.mockReturnValue(new Promise((resolve) => (finishWrite = resolve)))
+  mount()
+  await screen.findByTestId('pdf')
+  act(() => seam.annotationCb!())
+  await waitFor(() => expect(seam.write).toHaveBeenCalledTimes(1))
+
+  act(() => store.set(snapshotAtom, snapshotWith('T3')))
+  finishWrite({ updatedAt: 'T2' })
+  await waitFor(() => expect(seam.read).toHaveBeenCalledTimes(2))
+  await waitFor(() =>
+    expect(screen.getByTestId('pdf')).toHaveAttribute('data-pdf-src', 'blob:holi/2'),
+  )
+})
+
 test('an annotation-save failure is caught without closing the viewer', async () => {
   const error = new Error('disk unavailable')
   seam.write.mockRejectedValue(error)
@@ -674,7 +697,7 @@ test('its own write is not a reason to reload; a foreign change is', async () =>
   act(() => seam.annotationCb!())
   await waitFor(() => expect(seam.write).toHaveBeenCalledTimes(1))
 
-  act(() => store.set(snapshotAtom, snapshotWith('T2')))
+  act(() => store.set(snapshotAtom, snapshotWith('T2', 'own-save-digest')))
   await new Promise((r) => setTimeout(r, 0))
   expect(seam.read).toHaveBeenCalledTimes(1)
   expect(screen.getByTestId('pdf')).toHaveAttribute('data-pdf-src', 'blob:holi/1')
@@ -755,9 +778,12 @@ test('two displayed PDFs keep each other’s keyboard shortcuts; hiding one sile
       </>
     </Provider>,
   )
-  const viewers = await screen.findAllByTestId('pdf')
+  await waitFor(() => expect(screen.getAllByTestId('pdf')).toHaveLength(2))
+  const viewers = screen.getAllByTestId('pdf')
   fireEvent.keyDown(viewers[0]!, { key: 'h' })
-  expect(seam.keyboardExecutions).toEqual([{ owner: 'blob:holi/1', id: 'h' }])
+  expect(seam.keyboardExecutions).toEqual([
+    { owner: viewers[0]!.getAttribute('data-pdf-src'), id: 'h' },
+  ])
   expect(seam.seen).not.toContain('h')
 
   seam.seen.length = 0
@@ -773,7 +799,9 @@ test('two displayed PDFs keep each other’s keyboard shortcuts; hiding one sile
   expect(seam.seen).not.toContain('h')
   seam.keyboardExecutions.length = 0
   fireEvent.keyDown(viewers[0]!, { key: 'h' })
-  expect(seam.keyboardExecutions).toEqual([{ owner: 'blob:holi/1', id: 'h' }])
+  expect(seam.keyboardExecutions).toEqual([
+    { owner: viewers[0]!.getAttribute('data-pdf-src'), id: 'h' },
+  ])
   expect(seam.seen).not.toContain('h')
 })
 
@@ -954,11 +982,14 @@ test('a hidden earlier instance cannot steal a later displayed PDF shortcut', as
       </>
     </Provider>,
   )
-  const viewers = await screen.findAllByTestId('pdf')
+  await waitFor(() => expect(screen.getAllByTestId('pdf')).toHaveLength(2))
+  const viewers = screen.getAllByTestId('pdf')
 
   fireEvent.keyDown(viewers[1]!, { key: 'h' })
 
-  expect(seam.keyboardExecutions).toEqual([{ owner: 'blob:holi/2', id: 'h' }])
+  expect(seam.keyboardExecutions).toEqual([
+    { owner: viewers[1]!.getAttribute('data-pdf-src'), id: 'h' },
+  ])
   expect(seam.seen).not.toContain('h')
 })
 
@@ -980,7 +1011,9 @@ test('a PDF opened after another viewer registered its listener owns its shortcu
   await waitFor(() => expect(screen.getAllByTestId('pdf')).toHaveLength(2))
   const viewers = screen.getAllByTestId('pdf')
   fireEvent.keyDown(viewers[1]!, { key: 'h' })
-  expect(seam.keyboardExecutions).toEqual([{ owner: 'blob:holi/2', id: 'h' }])
+  expect(seam.keyboardExecutions).toEqual([
+    { owner: viewers[1]!.getAttribute('data-pdf-src'), id: 'h' },
+  ])
 })
 
 test('editable fields and unrecognized or disabled shortcuts pass through', async () => {
@@ -1003,7 +1036,6 @@ test('editable fields and unrecognized or disabled shortcuts pass through', asyn
 })
 
 test('a disabled displayed PDF shortcut cannot fall through to another viewer listener', async () => {
-  seam.disabledCommands['blob:holi/2'] = ['meta+z']
   const mounted = render(
     <Provider store={store}>
       <>
@@ -1012,7 +1044,9 @@ test('a disabled displayed PDF shortcut cannot fall through to another viewer li
       </>
     </Provider>,
   )
-  const viewers = await screen.findAllByTestId('pdf')
+  await waitFor(() => expect(screen.getAllByTestId('pdf')).toHaveLength(2))
+  const viewers = screen.getAllByTestId('pdf')
+  seam.disabledCommands[viewers[1]!.getAttribute('data-pdf-src')!] = ['meta+z']
 
   fireEvent.keyDown(viewers[1]!, { key: 'z', metaKey: true })
   expect(seam.keyboardExecutions).toEqual([])
@@ -1027,8 +1061,8 @@ test('a disabled displayed PDF shortcut cannot fall through to another viewer li
     </Provider>,
   )
   const splitViewers = await screen.findAllByTestId('pdf')
-  delete seam.disabledCommands['blob:holi/2']
-  seam.disabledCommands['blob:holi/1'] = ['meta+z']
+  delete seam.disabledCommands[splitViewers[1]!.getAttribute('data-pdf-src')!]
+  seam.disabledCommands[splitViewers[0]!.getAttribute('data-pdf-src')!] = ['meta+z']
   seam.seen.length = 0
   fireEvent.keyDown(splitViewers[0]!, { key: 'z', metaKey: true })
   expect(seam.keyboardExecutions).toEqual([])
@@ -1044,12 +1078,15 @@ test('a displayed split member executes its shortcut once, regardless of focus',
       </>
     </Provider>,
   )
-  const viewers = await screen.findAllByTestId('pdf')
+  await waitFor(() => expect(screen.getAllByTestId('pdf')).toHaveLength(2))
+  const viewers = screen.getAllByTestId('pdf')
 
   fireEvent.keyDown(viewers[1]!, { key: 'h' })
 
   expect(seam.execute).toHaveBeenCalledTimes(1)
-  expect(seam.keyboardExecutions).toEqual([{ owner: 'blob:holi/2', id: 'h' }])
+  expect(seam.keyboardExecutions).toEqual([
+    { owner: viewers[1]!.getAttribute('data-pdf-src'), id: 'h' },
+  ])
 })
 
 test('a disabled viewer command is not claimed, so ⌘P still reaches Holi', async () => {

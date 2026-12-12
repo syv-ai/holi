@@ -17,7 +17,11 @@ import { freezeBuffers } from '@/lib/buffer-registry'
 test('an HTML display is published through a ready fingerprint, not iframe load alone', async () => {
   read.mockResolvedValue('<html></html>')
   historyList.mockResolvedValue([])
-  fingerprintForDisplay.mockResolvedValue({ fingerprint: 'fingerprint-a', receipt: 'receipt' })
+  fingerprintForDisplay.mockResolvedValue({
+    fingerprint: 'fingerprint-a',
+    receipt: 'receipt',
+    revision: 'revision-a',
+  })
   htmlState.mockResolvedValue({ fingerprint: 'fingerprint-a' })
   setup('page.html')
   await waitFor(() =>
@@ -37,7 +41,11 @@ test('iframe loading without native success never acknowledges committed content
   read.mockResolvedValue('<h1>waiting</h1>')
   historyList.mockResolvedValue([])
   htmlState.mockResolvedValue({ fingerprint: null })
-  fingerprintForDisplay.mockResolvedValue({ fingerprint: 'source', receipt: 'current' })
+  fingerprintForDisplay.mockResolvedValue({
+    fingerprint: 'source',
+    receipt: 'current',
+    revision: 'revision-a',
+  })
   setup('page.html')
   await waitFor(() => expect(document.querySelector('iframe')).not.toBeNull())
   fireEvent.load(document.querySelector('iframe')!)
@@ -49,7 +57,11 @@ test('an older rendered HTML document cannot acknowledge newer committed bytes',
   read.mockResolvedValue('<h1>newer</h1>')
   historyList.mockResolvedValue([])
   htmlState.mockResolvedValue({ fingerprint: 'old-rendering' })
-  fingerprintForDisplay.mockResolvedValue({ fingerprint: 'new-commit', receipt: 'newer' })
+  fingerprintForDisplay.mockResolvedValue({
+    fingerprint: 'new-commit',
+    receipt: 'newer',
+    revision: 'revision-b',
+  })
   setup('page.html')
   await waitFor(() => expect(document.querySelector('iframe')).not.toBeNull())
   fireEvent.load(document.querySelector('iframe')!)
@@ -61,7 +73,7 @@ test('an agent lock rejects an HTML receipt already in flight', async () => {
   read.mockResolvedValue('<h1>content</h1>')
   historyList.mockResolvedValue([])
   htmlState.mockResolvedValue({ fingerprint: 'rendered' })
-  let finish!: (value: { fingerprint: string; receipt: string }) => void
+  let finish!: (value: { fingerprint: string; receipt: string; revision: string | null }) => void
   fingerprintForDisplay.mockReturnValue(
     new Promise((resolve) => {
       finish = resolve
@@ -71,7 +83,9 @@ test('an agent lock rejects an HTML receipt already in flight', async () => {
   await waitFor(() => expect(fingerprintForDisplay).toHaveBeenCalled())
   const release = freezeBuffers()
   try {
-    await act(async () => finish({ fingerprint: 'rendered', receipt: 'stale' }))
+    await act(async () =>
+      finish({ fingerprint: 'rendered', receipt: 'stale', revision: 'revision-a' }),
+    )
     expect(acknowledgeDisplay).not.toHaveBeenCalled()
   } finally {
     release()

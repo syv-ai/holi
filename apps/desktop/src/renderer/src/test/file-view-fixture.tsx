@@ -25,9 +25,11 @@ export const readForDisplay = vi.fn(async (_input?: unknown) => ({
   text: '',
   receipt: null as string | null,
 }))
-export const fingerprintForDisplay = vi.fn(async () => ({
+export const binaryRead = vi.fn(async (_input: unknown) => new Uint8Array([1, 2, 3]))
+export const fingerprintForDisplay = vi.fn(async (_input: unknown) => ({
   fingerprint: '',
   receipt: null as string | null,
+  revision: null as string | null,
 }))
 export const acknowledgeDisplay = vi.fn(async (_input: unknown) => ({}))
 export const htmlAcquire = vi.fn(async (_input: unknown) => ({
@@ -90,9 +92,10 @@ vi.mock('@/lib/trpc', () => ({
     },
     subscriptions: {
       readForDisplay: { query: (input: unknown) => readForDisplay(input) },
-      fingerprintForDisplay: { query: () => fingerprintForDisplay() },
+      fingerprintForDisplay: { query: (input: unknown) => fingerprintForDisplay(input) },
       acknowledgeDisplay: { mutate: (input: unknown) => acknowledgeDisplay(input) },
     },
+    files: { read: { query: (input: unknown) => binaryRead(input) } },
     notes: {
       read: { query: (input: unknown) => read(input) },
       write: { mutate: (input: unknown) => write(input) },
@@ -151,7 +154,10 @@ vi.mock('@/lib/trpc', () => ({
 afterEach(() => {
   read.mockReset()
   readForDisplay.mockReset().mockResolvedValue({ text: '', receipt: null })
-  fingerprintForDisplay.mockReset().mockResolvedValue({ fingerprint: '', receipt: null })
+  binaryRead.mockReset().mockResolvedValue(new Uint8Array([1, 2, 3]))
+  fingerprintForDisplay
+    .mockReset()
+    .mockResolvedValue({ fingerprint: '', receipt: null, revision: null })
   acknowledgeDisplay.mockClear()
   htmlAcquire.mockReset().mockResolvedValue({ nonce: 'html-visit', url: 'holi-page://page' })
   htmlState.mockReset().mockResolvedValue({ fingerprint: null })
