@@ -128,7 +128,7 @@ function SidebarWidthHarness({
       <ResizablePanelGroup orientation="horizontal" onLayoutChanged={fold.onLayoutChanged}>
         <ResizablePanel
           panelRef={fold.sidebarPanel}
-          defaultSize={fold.defaultWidth}
+          defaultSize={fold.initialPanelSize}
           minSize={208}
           maxSize={360}
           collapsible
@@ -208,6 +208,7 @@ afterEach(() => {
   }
   observers.clear()
   localStorage.removeItem('holi.sidebar.width')
+  localStorage.removeItem('holi.sidebar.open')
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -373,6 +374,85 @@ describe('sidebar width consumer', () => {
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
     expectWidthsToAlign()
     expect(localStorage.getItem('holi.sidebar.width')).toBeNull()
+    expect(localStorage.getItem('holi.sidebar.open')).toBeNull()
+  })
+
+  it.each([0, 48])(
+    'restores collapse and width with navigation rail width %s',
+    async (railWidth) => {
+      installLayoutAdapter()
+      groupWidth = 1000
+      localStorage.setItem('holi.sidebar.width', '280')
+      const view = renderHarness(null, createSettingsStore(), railWidth)
+      deliverLayout()
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+      await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+      expect(localStorage.getItem('holi.sidebar.open')).toBe('false')
+      expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBe(
+        railWidth ? 0 : 48,
+      )
+      view.unmount()
+
+      const collapsed = renderHarness(null, createSettingsStore(), railWidth)
+      deliverLayout()
+      expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+      expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBe(
+        railWidth ? 0 : 48,
+      )
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Expand sidebar' }))
+      await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+      expect(localStorage.getItem('holi.sidebar.open')).toBe('true')
+      expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(280, 0)
+      collapsed.unmount()
+
+      renderHarness(null, createSettingsStore(), railWidth)
+      deliverLayout()
+      expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
+    },
+  )
+
+  it('remembers a keyboard-resized collapse without losing the expanded width', async () => {
+    installLayoutAdapter()
+    groupWidth = 1000
+    localStorage.setItem('holi.sidebar.width', '280')
+    const view = renderHarness()
+    deliverLayout()
+    fireEvent.keyDown(screen.getByRole('separator'), { key: 'Enter' })
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
+    deliverLayout()
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    expect(localStorage.getItem('holi.sidebar.width')).toBe('280')
+    view.unmount()
+
+    renderHarness()
+    deliverLayout()
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBe(48)
+  })
+
+  it('does not save app-driven collapse over the user preference', async () => {
+    installLayoutAdapter()
+    groupWidth = 1000
+    localStorage.setItem('holi.sidebar.open', 'true')
+    const view = renderHarness(null)
+    deliverLayout()
+    view.rerender(
+      <Provider store={createSettingsStore()}>
+        <SidebarWidthHarness app="calendar" />
+      </Provider>,
+    )
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
+    expect(localStorage.getItem('holi.sidebar.open')).toBe('true')
+    view.rerender(
+      <Provider store={createSettingsStore()}>
+        <SidebarWidthHarness />
+      </Provider>,
+    )
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 320)))
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeVisible()
+    expect(localStorage.getItem('holi.sidebar.open')).toBe('true')
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(248, 0)
   })
 
   it('spans the navigation rail in the title band and folds the sidebar to nothing beside it', async () => {

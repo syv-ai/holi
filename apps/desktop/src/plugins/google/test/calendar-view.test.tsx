@@ -292,6 +292,7 @@ beforeEach(async () => {
 afterEach(() => {
   // @ts-expect-error — as above.
   delete window.holi
+  localStorage.removeItem('holi.calendar.rail-collapsed')
 })
 
 describe('mapping Google onto the calendar', () => {
@@ -327,6 +328,24 @@ describe('mapping Google onto the calendar', () => {
 })
 
 describe('the calendar view', () => {
+  test('keeps the calendar rail hidden after a fresh mount', async () => {
+    const user = userEvent.setup()
+    const first = render(<CalendarView />)
+    const toggle = await screen.findByRole('button', { name: 'Hide calendar rail' })
+    await user.click(toggle)
+    expect(screen.getByRole('button', { name: 'Show calendar rail' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    first.unmount()
+
+    render(<CalendarView />)
+    expect(await screen.findByRole('button', { name: 'Show calendar rail' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+  })
+
   test('uses pane-width containers for the rail and toolbar controls', async () => {
     const { container } = render(<CalendarView />)
     const host = container.querySelector<HTMLElement>('[class*="@container/calendar-host"]')!

@@ -10,6 +10,7 @@ export const SIDEBAR_MAX_WIDTH = 360
 const RAIL_THRESHOLD = 190
 
 const WIDTH_KEY = 'holi.sidebar.width'
+const OPEN_KEY = 'holi.sidebar.open'
 
 const SETTLE_MS = 280
 
@@ -17,9 +18,16 @@ const readSidebarWidth = () =>
   readStoredSize(WIDTH_KEY, SIDEBAR_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
 
 export function useSidebarFold(app: string | null, railWidth = 0) {
-  const [sidebarOpen, setSidebarOpen] = useState(true)
-
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try {
+      return localStorage.getItem(OPEN_KEY) !== 'false'
+    } catch {
+      return true
+    }
+  })
   const [defaultWidth] = useState(readSidebarWidth)
+  const [initialPanelSize] = useState(() => (sidebarOpen ? defaultWidth : railWidth > 0 ? 0 : 48))
+  const restoreInitialWidth = useRef(!sidebarOpen)
   const [sidebarWidth, setSidebarWidth] = useState(defaultWidth)
 
   const [animate, setAnimate] = useState(false)
@@ -55,14 +63,22 @@ export function useSidebarFold(app: string | null, railWidth = 0) {
     }, SETTLE_MS)
   }
 
-  function togglePanel() {
+  function togglePanel(savePreference = true) {
     const panel = sidebarPanel.current
     if (!panel) return
     const next = panel.isCollapsed()
     fadeRef.current?.setAttribute('data-state', next ? 'open' : 'collapsed')
 
     settleOpen(next)
-    if (next) panel.expand()
+    if (savePreference) {
+      try {
+        localStorage.setItem(OPEN_KEY, String(next))
+      } catch {}
+    }
+    if (next && restoreInitialWidth.current) {
+      restoreInitialWidth.current = false
+      panel.resize(`${widthRef.current}px`)
+    } else if (next) panel.expand()
     else panel.collapse()
   }
 
@@ -104,13 +120,12 @@ export function useSidebarFold(app: string | null, railWidth = 0) {
   function onLayoutChanged(_layout: unknown, meta: { isUserInteraction: boolean }) {
     if (!meta.isUserInteraction) return
     const percentage = sidebarPanel.current?.getSize().asPercentage
-    if (
-      percentage === undefined ||
-      groupExtent.current === null ||
-      percentage <= (RAIL_THRESHOLD / groupExtent.current) * 100
-    ) {
-      return
-    }
+    if (percentage === undefined || groupExtent.current === null) return
+    const open = percentage > (RAIL_THRESHOLD / groupExtent.current) * 100
+    try {
+      localStorage.setItem(OPEN_KEY, String(open))
+    } catch {}
+    if (!open) return
     widthRef.current = (percentage / 100) * groupExtent.current
     writeStoredSize(WIDTH_KEY, widthRef.current)
   }
@@ -121,9 +136,9 @@ export function useSidebarFold(app: string | null, railWidth = 0) {
     const panel = sidebarPanel.current
     if (was === null && app !== null) {
       openBeforeApp.current = !!panel && !panel.isCollapsed()
-      if (openBeforeApp.current) togglePanel()
+      if (openBeforeApp.current) togglePanel(false)
     } else if (was !== null && app === null) {
-      if (openBeforeApp.current && panel?.isCollapsed()) togglePanel()
+      if (openBeforeApp.current && panel?.isCollapsed()) togglePanel(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [app])
@@ -132,6 +147,7 @@ export function useSidebarFold(app: string | null, railWidth = 0) {
     sidebarOpen,
     sidebarWidth,
     defaultWidth,
+    initialPanelSize,
     animate,
     sidebarPanel,
     fadeRef,
