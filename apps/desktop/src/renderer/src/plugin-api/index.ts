@@ -81,7 +81,14 @@ export {
   /** @public */ HoliArcade,
 } from '@/composites/arcade/holi-arcade'
 export { sessionAtom } from '@/state/session'
-export { forgetAgentLabelsAtom, useAgentLabel } from '@/state/document-runs'
+export {
+  forgetAgentLabelsAtom,
+  useAgentLabel,
+  documentRunsAtom,
+  documentUpgradesAtom,
+  locksDocument,
+} from '@/state/document-runs'
+export { invalidateUnread } from '@/state/unread'
 export {
   activeVaultSettingsAtom,
   agentProviderSettingAtom,

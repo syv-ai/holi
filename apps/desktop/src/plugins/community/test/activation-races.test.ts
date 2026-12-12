@@ -106,6 +106,7 @@ async function harness() {
       },
       emit: (_target: string, name: string, payload: unknown) => events.push({ name, payload }),
       hear: () => () => {},
+      on: () => () => {},
       activationSignal: new AbortController().signal,
       reportDrainFailure() {},
       frameOrigin: (origin: string) => {

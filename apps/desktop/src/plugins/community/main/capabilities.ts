@@ -1,3 +1,4 @@
+import type { createRenderDisplays } from './render-displays'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, realpath, readdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -117,6 +118,8 @@ export interface CommunityDeps {
   firstPartyIds(): readonly string[]
   emit(remote: string, name: string, payload: unknown): void
   bridgeScript(): string | null
+  renderBridgeScript?(): string | null
+  renderDisplays?: ReturnType<typeof createRenderDisplays>
   scratch: string
   checks: Checks
   mutate<T>(work: () => Promise<T>): Promise<T>
@@ -1066,6 +1069,19 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       doors: ['ui'],
       params: idParams,
       run: (ctx, { id }) => installs.remove(ctx, id),
+    }),
+
+    'community.renderDisplay': cap({
+      doors: ['ui'],
+      params: (raw: unknown) => {
+        const p = paramsObject(raw)
+        return { id: stringParam(p, 'id'), lease: stringParam(p, 'lease') }
+      },
+      run: (ctx, input) => {
+        if (!deps.renderDisplays)
+          throw new CapabilityError('FORBIDDEN', 'render display is unavailable')
+        return deps.renderDisplays.open(ctx, input)
+      },
     }),
 
     'community.acquire': cap({

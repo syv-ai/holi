@@ -193,6 +193,33 @@ Vim hints, scoped to their visible controls; text editing and
 custom overlay handling remain protected. See
 [ADR 0009](../adr/0009-community-frame-browser-navigation.md).
 
+**Rendered-source subscriptions.** A file plugin can opt into source display reporting by
+serving `HOLI_RENDER_BRIDGE_SCRIPT` as a same-origin browser ES module. Its named export
+`createRenderSourceReporter()` returns `pending(renderGeneration)`,
+`installed({ renderGeneration, fingerprint })`, `failed(renderGeneration)` and `dispose()`.
+Use monotonically increasing positive render generations and report installed only after
+that entry's source has committed to the rendered view. The fingerprint is lowercase
+SHA-256 of the exact entry bytes. Failure or a new pending render retires prior evidence;
+dispose reports failure before dropping its listener.
+
+The module announces `{type: 'holi:render-source:ready', version: 1}`. Holi sends
+`{type: 'holi:render-source:handshake', version: 1, nonce, frameGeneration}` and the module
+replies with `{type: 'holi:render-source:report', version: 1, nonce, frameGeneration,
+renderGeneration, status, fingerprint?}`. Only installed reports include a fingerprint.
+The module authenticates its parent, replies to its origin, caches the latest state for a
+fresh handshake and does nothing privileged outside Holi.
+
+Holi authenticates the current iframe window and exact loopback origin. Only an explicitly
+visible, non-inert file frame can capture source, through an owner bound to the exact
+acquired server lease and current installation authorization. Holi compares its own entry
+fingerprint before consuming its existing subscription receipt. For `talk.deck`, this
+acknowledges `talk.deck/slides.md`, not sibling files. Load, server readiness, missing
+reporters and sidebar frames never mark content read. Pending/failure, malformed or stale
+reports and frame, visibility, lock, upgrade, account, vault, policy or server lifetime
+changes revoke pending evidence through publication. The iframe receives no subscription
+receipt, owner token or host capability. This is a consented producer assertion, not OS
+attestation; see [ADR 0020](../adr/0020-community-render-source-displays.md).
+
 **Updates.** Holi asks GitHub for each release-installed plugin's newest release tag when a
 vault opens, hourly while it stays open, and freshly when the settings section opens (main caches
 a repository's tags for an hour, one read for every plugin in it). A newer one is offered as **Update to <version>…** on the

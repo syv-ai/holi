@@ -55,7 +55,7 @@ export async function rig(
   files: Record<string, string> = {},
   auth?: StoredAuth,
   overridesOrPrepare:
-    | (Pick<RouterDeps, 'seed' | 'opened'> & {
+    | (Partial<Pick<RouterDeps, 'seed' | 'opened'>> & {
         reconcile?: RouterDeps['plugins']['reconcile']
         setDisplayed?: RouterDeps['plugins']['setDisplayed']
         prepareClone?: RouterDeps['prepareClone']
@@ -102,8 +102,8 @@ export async function rig(
   capabilities.register(
     VAULT_NAMESPACES,
     vaultCapabilities({
-      updateSkills: async () => ({ summary: '', conflicts: null }),
-      pendingSkills: async () => [],
+      updateSkills: async () => ({ summary: '', conflicts: null, changed: [] }),
+      skillsStatus: async () => ({ pending: [], release: null, autoUpdate: false }),
       open: () => {},
       screenshot: async () => new Uint8Array(),
     }),

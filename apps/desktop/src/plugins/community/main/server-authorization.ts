@@ -22,7 +22,13 @@ type ServerContext = Pick<CapabilityContext, 'root' | 'remote' | 'assertCurrent'
 
 type ServerDeps = Pick<
   CommunityDeps,
-  'store' | 'consent' | 'supervisor' | 'checks' | 'bridgeScript' | 'delegation'
+  | 'store'
+  | 'consent'
+  | 'supervisor'
+  | 'checks'
+  | 'bridgeScript'
+  | 'renderBridgeScript'
+  | 'delegation'
 >
 
 const fileServerKey = (root: string, id: string, path: string) => `${root}\0${id}\0${path}`
@@ -37,7 +43,18 @@ export function serverAuthorization(
   { admit, ensureContext, signal }: AttachmentAdmission,
   catalog: { pluginEntries: ReadPluginEntries; listPlugins: typeof listPlugins },
 ) {
-  const leases = new Map<string, () => Promise<void>>()
+  const leases = new Map<
+    string,
+    {
+      release: () => Promise<void>
+      active: boolean
+      current: () => boolean
+      entry: string | null
+      root: string
+      remote: string
+      authorize: () => Promise<unknown>
+    }
+  >()
   const sidebars = new Set<string>()
 
   const authorize = async (
@@ -69,6 +86,7 @@ export function serverAuthorization(
     const { row, install, pin } = entry
     const file = kind === 'file' ? await resolveRelative(ctx.root, servedFile(row, path!)!) : null
     const bridge = deps.bridgeScript()
+    const renderBridge = deps.renderBridgeScript?.() ?? null
     const cwd = deps.store.codeDir(install)
     let manifestError: string | undefined
     if (kind === 'sidebar') {
@@ -84,6 +102,7 @@ export function serverAuthorization(
     const command = kind === 'sidebar' ? row.sidebar!.serve : install.manifest.serve!
     return {
       id: row.id,
+      entry: kind === 'file' ? servedFile(row, path!) : null,
       background: row.sidebar?.background === true,
       ...(manifestError === undefined ? {} : { error: manifestError }),
       spec: {
@@ -96,6 +115,7 @@ export function serverAuthorization(
           kind,
           file,
           bridge,
+          renderBridge,
           ...(manifestError === undefined ? {} : { manifestError }),
         }),
         argv: (port: number) =>
@@ -109,6 +129,7 @@ export function serverAuthorization(
             ...(file === null ? {} : { HOLI_FILE: file }),
             HOLI_PORT: String(port),
             ...(bridge === null ? {} : { HOLI_BRIDGE_SCRIPT: bridge }),
+            ...(renderBridge === null ? {} : { HOLI_RENDER_BRIDGE_SCRIPT: renderBridge }),
           }),
       },
     }
@@ -136,7 +157,7 @@ export function serverAuthorization(
       assertInstallLaunchable(deps.store, serverId)
     }
     const admitted = await admit(async () => {
-      const { id: serverId, spec } = await authorizeCurrent()
+      const { id: serverId, spec, entry } = await authorizeCurrent()
       assertAdmission(serverId)
       const key =
         kind === 'sidebar'
@@ -165,7 +186,7 @@ export function serverAuthorization(
         })
         return attempt.ready
       })
-      return { id: serverId, assertSameGrant, ready }
+      return { id: serverId, entry, assertSameGrant, ready }
     })
     const acquired = await admitted.ready
     try {
@@ -173,7 +194,21 @@ export function serverAuthorization(
         admitted.assertSameGrant(await authorizeCurrent())
         if (!acquired.isCurrentAndRunning()) throw changed()
         const lease = randomUUID()
-        leases.set(lease, acquired.release)
+        const metadata = {
+          release: acquired.release,
+          active: true,
+          current: () =>
+            leases.get(lease) === metadata &&
+            metadata.active &&
+            !signal?.aborted &&
+            !installIsReserved(deps.store, admitted.id) &&
+            acquired.isCurrentAndRunning(),
+          entry: admitted.entry,
+          root: ctx.root,
+          remote: ctx.remote,
+          authorize: async () => admitted.assertSameGrant(await authorizeCurrent()),
+        }
+        leases.set(lease, metadata)
         return { id: admitted.id, port: acquired.port, lease }
       })
     } catch (error) {
@@ -197,9 +232,28 @@ export function serverAuthorization(
   const release = async (lease: string) => {
     const release = leases.get(lease)
     if (release === undefined) return
-    await release()
-    leases.delete(lease)
+    release.active = false
+    await release.release()
+    if (leases.get(lease) === release) leases.delete(lease)
   }
+  const displayEntry = (ctx: ServerContext, lease: string) =>
+    admit(async () => {
+      ensureContext(ctx)
+      const metadata = leases.get(lease)
+      if (
+        !metadata ||
+        !metadata.entry ||
+        metadata.root !== ctx.root ||
+        metadata.remote !== ctx.remote ||
+        !metadata.current()
+      )
+        throw new CapabilityError('FORBIDDEN', 'file server lease is no longer current')
+      await metadata.authorize()
+      ensureContext(ctx)
+      if (!metadata.current())
+        throw new CapabilityError('FORBIDDEN', 'file server lease is no longer current')
+      return { path: metadata.entry, valid: metadata.current }
+    })
   const state = async (ctx: ServerContext, path: string): Promise<ServerState | null> => {
     const rows = await catalog.listPlugins(ctx.root, deps)
     for (const row of rows.filter((r) => servedFile(r, path) !== null)) {
@@ -259,6 +313,7 @@ export function serverAuthorization(
 
   return {
     acquire,
+    displayEntry,
     sidebarAcquire,
     sidebarServer,
     release,
