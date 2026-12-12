@@ -163,7 +163,9 @@ export function useMdxDiagnostics(input: Input) {
                   target.dispatch(setDiagnostics(target.state, mapped))
                   owner.compiledGeneration = next
                   setArtifactPublication(
-                    artifact ? { reference: { lease: owner.id, ...artifact }, current } : null,
+                    artifact
+                      ? { reference: { lease: owner.id, ...artifact }, current, source }
+                      : null,
                   )
                   setState(
                     mapped.length ? { kind: 'syntax-error', diagnostics } : { kind: 'clean' },
@@ -344,6 +346,7 @@ export function useMdxDiagnostics(input: Input) {
     requested: requested && Boolean(source.trim()),
     host: input.preview?.host ?? noPreviewHost,
     publication: artifactPublication,
+    source,
     remote,
     path,
     retryRevision: previewRetry,
@@ -361,7 +364,7 @@ export function useMdxDiagnostics(input: Input) {
             }
           : !artifactPublication?.current()
             ? { kind: 'loading' }
-            : guestState
+            : guestState.state
   const retryPreview = useCallback(() => {
     setArtifactPublication(null)
     setPreviewRetry((value) => value + 1)
@@ -374,6 +377,7 @@ export function useMdxDiagnostics(input: Input) {
     retry: retryPreview,
     resources,
     preview: previewState,
+    displayed: guestState.displayed,
   }
 }
 
