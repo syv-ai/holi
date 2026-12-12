@@ -243,6 +243,14 @@ function mount({
   return { run, makeLink, onOpen, store }
 }
 
+test('files stay in their loading state until the selected vault is open', async () => {
+  const { store } = mount()
+  act(() => store.set(openedRemoteAtom, null))
+
+  expect(screen.getByLabelText('Loading files')).toBeInTheDocument()
+  expect(screen.queryByText('No files yet. Drop some here, or start one.')).toBeNull()
+})
+
 test('unread files and closed folders expose their status to assistive technology', async () => {
   unreadQuery.mockResolvedValue({
     paths: ['kunder/brief.md'],
