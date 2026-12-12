@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect } from 'react'
 import { useAtomValue, useStore } from 'jotai'
 import {
   activeRemoteAtom,
@@ -8,6 +8,9 @@ import {
   documentUpgradesAtom,
   locksDocument,
   invalidateUnread,
+  historyEpoch,
+  historyEpochsAtom,
+  subscriptionEpochAtom,
   trpc,
 } from '@/plugin-api'
 import { communityCap } from './community-cap'
@@ -32,7 +35,6 @@ export function useRenderedSource({
   frameGeneration: number
   version: unknown
 }): void {
-  const [visibilityEpoch, setVisibilityEpoch] = useState(0)
   const store = useStore()
   const remote = useAtomValue(activeRemoteAtom)
   const revision = useAtomValue(activeRemoteRevisionValueAtom)
@@ -85,56 +87,67 @@ export function useRenderedSource({
       }
       return Array.from(frame.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0)
     }
-    const stop = observeRenderedSource({
-      frame,
-      origin,
-      frameGeneration,
-      visible,
-      retire,
-      installed: (fingerprint) => {
-        retire()
-        const id = crypto.randomUUID()
-        evidence = id
-        const current = () => evidence === id && visible()
-        void communityCap
-          .renderDisplay(remote, { id, lease })
-          .then(async ({ path, ownerToken }) => {
-            if (!current() || path !== entry) {
-              if (evidence === id) retire()
-              return
-            }
-            const captured = await trpc.subscriptions.fingerprintForDisplay.query({
-              remote,
-              path,
-              ownerToken,
+    let stop: (() => void) | null = null
+    let epoch = historyEpoch(store.get(historyEpochsAtom), entry)
+    let subscriptionEpoch = store.get(subscriptionEpochAtom)
+    const observe = () =>
+      observeRenderedSource({
+        frame,
+        origin,
+        frameGeneration,
+        visible,
+        retire,
+        installed: (fingerprint) => {
+          retire()
+          const id = crypto.randomUUID()
+          evidence = id
+          const current = () => evidence === id && visible()
+          void communityCap
+            .renderDisplay(remote, { id, lease })
+            .then(async ({ path, ownerToken }) => {
+              if (!current() || path !== entry) {
+                if (evidence === id) retire()
+                return
+              }
+              const captured = await trpc.subscriptions.fingerprintForDisplay.query({
+                remote,
+                path,
+                ownerToken,
+              })
+              if (!current() || captured.fingerprint !== fingerprint || !captured.receipt) {
+                if (evidence === id) retire()
+                return
+              }
+              await trpc.subscriptions.acknowledgeDisplay.mutate({
+                remote,
+                path,
+                receipt: captured.receipt,
+              })
+              if (current()) invalidateUnread(store, remote)
             })
-            if (!current() || captured.fingerprint !== fingerprint || !captured.receipt) {
+            .catch(() => {
               if (evidence === id) retire()
-              return
-            }
-            await trpc.subscriptions.acknowledgeDisplay.mutate({
-              remote,
-              path,
-              receipt: captured.receipt,
             })
-            if (current()) invalidateUnread(store, remote)
-          })
-          .catch(() => {
-            if (evidence === id) retire()
-          })
-      },
-    })
+        },
+      })
+    const suspend = () => {
+      stop?.()
+      stop = null
+    }
     const check = () => {
-      if (!visible()) {
-        live = false
-        stop()
-      }
+      if (!visible()) suspend()
+      else if (!stop) stop = observe()
     }
-    const visibilityChanged = () => {
+    const historyChanged = () => {
+      const nextEpoch = historyEpoch(store.get(historyEpochsAtom), entry)
+      const nextSubscription = store.get(subscriptionEpochAtom)
+      if (epoch === nextEpoch && subscriptionEpoch === nextSubscription) return
+      epoch = nextEpoch
+      subscriptionEpoch = nextSubscription
+      suspend()
       check()
-      setVisibilityEpoch((epoch) => epoch + 1)
     }
-    document.addEventListener('visibilitychange', visibilityChanged)
+    document.addEventListener('visibilitychange', check)
     const observer = new MutationObserver(check)
     observer.observe(document.documentElement, {
       attributes: true,
@@ -149,10 +162,15 @@ export function useRenderedSource({
       documentRunsAtom,
       documentUpgradesAtom,
     ].map((atom) => store.sub(atom, check))
+    subscriptions.push(
+      store.sub(historyEpochsAtom, historyChanged),
+      store.sub(subscriptionEpochAtom, historyChanged),
+    )
+    check()
     return () => {
       live = false
-      stop()
-      document.removeEventListener('visibilitychange', visibilityChanged)
+      suspend()
+      document.removeEventListener('visibilitychange', check)
       observer.disconnect()
       subscriptions.forEach((unsubscribe) => unsubscribe())
     }
@@ -170,6 +188,5 @@ export function useRenderedSource({
     blocked,
     store,
     version,
-    visibilityEpoch,
   ])
 }

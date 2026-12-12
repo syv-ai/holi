@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -62,76 +63,116 @@ describe('subscription display owners', () => {
 })
 
 describe('plugin display owner registration', () => {
-  it.each(['display', 'window', 'activation', 'dispose'] as const)(
-    'retires captured guards when their %s lifetime ends',
-    async (change) => {
-      const root = await mkdtemp(join(tmpdir(), 'subscription-owner-host-'))
-      const owners = createSubscriptionDisplayOwners()
-      let context: PluginCtx | undefined
-      let destroyed = false
-      const window = { isDestroyed: () => destroyed } as BrowserWindow
-      const vault: OpenVault = {
-        remote: 'test/vault',
-        root,
-        pause: () => {},
-        resume: () => {},
-        drainSync: async () => {},
-        commitNow: async () => null,
-        repo: { head: async () => null },
-      }
-      const host = createPluginHost({
-        plugins: [
-          {
-            info: { id: 'display-test', label: 'Display test', default: true },
-            activate: (ctx) => {
-              context = ctx
-              return () => {}
-            },
+  it.each([
+    'display',
+    'window',
+    'activation',
+    'dispose',
+    'navigation',
+    'navigation-pending',
+    'crash',
+    'destroyed',
+    'child',
+    'same-document',
+  ] as const)('scopes captured guards to their %s lifetime', async (change) => {
+    const root = await mkdtemp(join(tmpdir(), 'subscription-owner-host-'))
+    const owners = createSubscriptionDisplayOwners()
+    let context: PluginCtx | undefined
+    let destroyed = false
+    const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const window = {
+      isDestroyed: () => destroyed,
+      webContents: contents,
+    } as unknown as BrowserWindow
+    const vault: OpenVault = {
+      remote: 'test/vault',
+      root,
+      pause: () => {},
+      resume: () => {},
+      drainSync: async () => {},
+      commitNow: async () => null,
+      repo: { head: async () => null },
+    }
+    const host = createPluginHost({
+      plugins: [
+        {
+          info: { id: 'display-test', label: 'Display test', default: true },
+          activate: (ctx) => {
+            context = ctx
+            return () => {}
           },
-        ],
-        registry: { register: () => () => {} },
-        userData: root,
-        coreSeeds: [],
-        active: () => vault,
-        rootFor: async () => root,
-        events: { send: () => {}, listen: () => () => {}, liveRemote: () => host.displayed() },
-        openAppDoor: () => {
-          throw new Error('not used')
         },
-        route: () => () => {},
-        binDir: () => '/holi/bin',
-        githubToken: () => null,
-        frameOrigin: () => () => {},
-        notify: () => false,
-        focused: () => false,
-        window: () => window,
-        issueSubscriptionDisplayOwner: (input) => owners.issue(input),
+      ],
+      registry: { register: () => () => {} },
+      userData: root,
+      coreSeeds: [],
+      active: () => vault,
+      rootFor: async () => root,
+      events: { send: () => {}, listen: () => () => {}, liveRemote: () => host.displayed() },
+      openAppDoor: () => {
+        throw new Error('not used')
+      },
+      route: () => () => {},
+      binDir: () => '/holi/bin',
+      githubToken: () => null,
+      frameOrigin: () => () => {},
+      notify: () => false,
+      focused: () => false,
+      window: () => window,
+      issueSubscriptionDisplayOwner: (input) => owners.issue(input),
+    })
+    try {
+      host.setDisplayed(vault.remote)
+      await host.reconcile(vault, 'open')
+      expect(context).toBeDefined()
+      const owner = context!.issueSubscriptionDisplayOwner({
+        path: 'slides.deck',
+        valid: () => true,
       })
-      try {
+      const guard = owners.resolve(owner.token, {
+        remote: vault.remote,
+        root,
+        path: 'slides.deck',
+      })!
+      expect(guard()).toBe(true)
+      if (change === 'display') {
+        host.setDisplayed('other/vault')
         host.setDisplayed(vault.remote)
-        await host.reconcile(vault, 'open')
-        expect(context).toBeDefined()
-        const owner = context!.issueSubscriptionDisplayOwner({
-          path: 'slides.deck',
-          valid: () => true,
+      } else if (change === 'window') destroyed = true
+      else if (change === 'activation') context!.invalidateActivation()
+      else if (
+        change === 'navigation' ||
+        change === 'navigation-pending' ||
+        change === 'child' ||
+        change === 'same-document'
+      ) {
+        contents.emit('did-start-navigation', {
+          isMainFrame: change !== 'child',
+          isSameDocument: change === 'same-document',
         })
-        const guard = owners.resolve(owner.token, {
-          remote: vault.remote,
-          root,
-          path: 'slides.deck',
-        })!
-        expect(guard()).toBe(true)
-        if (change === 'display') {
-          host.setDisplayed('other/vault')
-          host.setDisplayed(vault.remote)
-        } else if (change === 'window') destroyed = true
-        else if (change === 'activation') context!.invalidateActivation()
-        else owner.dispose()
-        expect(guard()).toBe(false)
-      } finally {
-        await host.stopAll()
-        await rm(root, { recursive: true, force: true })
-      }
-    },
-  )
+        if (change === 'navigation') {
+          contents.emit('did-navigate', {}, 'file:///holi/index.html', -1, '')
+          const replacement = context!.issueSubscriptionDisplayOwner({
+            path: 'slides.deck',
+            valid: () => true,
+          })
+          expect(
+            owners.resolve(replacement.token, {
+              remote: vault.remote,
+              root,
+              path: 'slides.deck',
+            })?.(),
+          ).toBe(true)
+        }
+      } else if (change === 'crash') {
+        contents.emit('render-process-gone', {}, { reason: 'crashed' })
+        contents.emit('did-navigate', {}, 'file:///holi/index.html', -1, '')
+      } else if (change === 'destroyed') contents.emit('destroyed')
+      else owner.dispose()
+      expect(guard()).toBe(change === 'child' || change === 'same-document')
+    } finally {
+      await host.stopAll()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
 })

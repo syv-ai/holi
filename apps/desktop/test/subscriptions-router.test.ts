@@ -1,3 +1,6 @@
+import { EventEmitter } from 'node:events'
+import type { WebContents } from 'electron'
+import { captureRendererDocument } from '../src/main/mdx-document-lifetime'
 import { execFile } from 'node:child_process'
 import type { execFileSync as ExecFileSync } from 'node:child_process'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -876,52 +879,70 @@ describe('subscriptions IPC', () => {
     ).resolves.toMatchObject({ receipt: expect.any(String) })
   })
 
-  it.each(['after capture', 'during persistence'] as const)(
-    'does not publish a seen revision when the owner retires %s',
-    async (when) => {
-      const owners = createSubscriptionDisplayOwners()
-      const { caller, active, session, userData } = await realRepo('assets', owners)
-      Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
-      const path = 'assets/display.bin'
-      await writeFile(join(active.root, path), Buffer.from([0xff, 0x00]))
-      const first = await gitCommit(active.root, [path], 'binary')
-      const ordinary = await caller.subscriptions.fingerprintForDisplay({ remote: REMOTE, path })
-      await caller.subscriptions.acknowledgeDisplay({
-        remote: REMOTE,
-        path,
-        receipt: ordinary.receipt!,
-      })
-      const file = join(userData, 'subscription-seen.json')
-      const before = await readFile(file, 'utf8')
-      await writeFile(join(active.root, path), Buffer.from([0xfe, 0x00]))
-      await gitCommit(active.root, [path], 'changed binary')
-      const owner = owners.issue({ remote: REMOTE, root: active.root, path, valid: () => true })
-      const display = await caller.subscriptions.fingerprintForDisplay({
-        remote: REMOTE,
-        path,
-        ownerToken: owner.token,
-      })
-      expect(display.receipt).toBeTruthy()
-      if (when === 'after capture') owner.dispose()
-      else {
-        const ancestry = active.repo.isAncestor.bind(active.repo)
-        active.repo.isAncestor = async (ancestor, descendant) => {
-          const result = await ancestry(ancestor, descendant)
-          if (ancestor === display.revision) owner.dispose()
-          return result
-        }
+  it.each([
+    'after capture',
+    'during persistence',
+    'navigation during persistence',
+    'crash during persistence',
+    'destruction during persistence',
+  ] as const)('does not publish a seen revision when the owner retires %s', async (when) => {
+    const owners = createSubscriptionDisplayOwners()
+    const { caller, active, session, userData } = await realRepo('assets', owners)
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const path = 'assets/display.bin'
+    await writeFile(join(active.root, path), Buffer.from([0xff, 0x00]))
+    const first = await gitCommit(active.root, [path], 'binary')
+    const ordinary = await caller.subscriptions.fingerprintForDisplay({ remote: REMOTE, path })
+    await caller.subscriptions.acknowledgeDisplay({
+      remote: REMOTE,
+      path,
+      receipt: ordinary.receipt!,
+    })
+    const file = join(userData, 'subscription-seen.json')
+    const before = await readFile(file, 'utf8')
+    await writeFile(join(active.root, path), Buffer.from([0xfe, 0x00]))
+    await gitCommit(active.root, [path], 'changed binary')
+    const contents = new EventEmitter()
+    const owner = owners.issue({
+      remote: REMOTE,
+      root: active.root,
+      path,
+      valid: captureRendererDocument(contents as unknown as WebContents),
+    })
+    const retire = () => {
+      if (when === 'navigation during persistence') {
+        contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+        contents.emit('did-navigate', {}, 'file:///holi/index.html', -1, '')
+      } else if (when === 'crash during persistence')
+        contents.emit('render-process-gone', {}, { reason: 'crashed' })
+      else if (when === 'destruction during persistence') contents.emit('destroyed')
+      else owner.dispose()
+    }
+    const display = await caller.subscriptions.fingerprintForDisplay({
+      remote: REMOTE,
+      path,
+      ownerToken: owner.token,
+    })
+    expect(display.receipt).toBeTruthy()
+    if (when === 'after capture') retire()
+    else {
+      const ancestry = active.repo.isAncestor.bind(active.repo)
+      active.repo.isAncestor = async (ancestor, descendant) => {
+        const result = await ancestry(ancestor, descendant)
+        if (ancestor === display.revision) retire()
+        return result
       }
-      await expect(
-        caller.subscriptions.acknowledgeDisplay({
-          remote: REMOTE,
-          path,
-          receipt: display.receipt!,
-        }),
-      ).rejects.toThrow()
-      expect(await readFile(file, 'utf8')).toBe(before)
-      expect(await createSeenRevisions(file).get(REMOTE, path)).toMatchObject({ seen: first })
-    },
-  )
+    }
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({
+        remote: REMOTE,
+        path,
+        receipt: display.receipt!,
+      }),
+    ).rejects.toThrow()
+    expect(await readFile(file, 'utf8')).toBe(before)
+    expect(await createSeenRevisions(file).get(REMOTE, path)).toMatchObject({ seen: first })
+  })
 
   it('persists the captured older commit for a live owned receipt and consumes it once', async () => {
     const owners = createSubscriptionDisplayOwners()

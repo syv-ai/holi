@@ -1,7 +1,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@/test/render'
 import { Provider, createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { activeRemoteAtom, sessionAtom, documentRunsAtom, documentUpgradesAtom } from '@/plugin-api'
+import {
+  activeRemoteAtom,
+  sessionAtom,
+  documentRunsAtom,
+  documentUpgradesAtom,
+  historyEpochsAtom,
+  subscriptionEpochAtom,
+} from '@/plugin-api'
 import { PluginFrame } from '../renderer/plugin-frame'
 import { rowsAtom, type PluginRow } from '../renderer/state'
 import { createRenderSourceReporter } from '../shared/render-source.js'
@@ -280,3 +287,129 @@ test('the producer reporter authenticates its parent and replays latest state on
     Object.defineProperty(window, 'parent', original)
   }
 })
+
+test.each(['ancestor-modal', 'own-hidden', 'own-style', 'inert', 'document', 'lock', 'retained'])(
+  'a source hidden by %s can install again only with fresh evidence after restoration',
+  async (kind) => {
+    const captured = pending<{ fingerprint: string; receipt: string; revision: string }>()
+    mocks.capture.mockReturnValueOnce(captured.promise)
+    const h = await fixture()
+    h.report()
+    await waitFor(() => expect(mocks.capture).toHaveBeenCalled())
+    const old = h.messages
+      .filter((message) => message.type === 'holi:render-source:handshake')
+      .at(-1)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get')
+    const change = (hidden: boolean) => {
+      if (kind === 'ancestor-modal') {
+        if (hidden) h.frame.parentElement!.setAttribute('aria-hidden', 'true')
+        else h.frame.parentElement!.removeAttribute('aria-hidden')
+      }
+      if (kind === 'own-hidden') h.frame.hidden = hidden
+      if (kind === 'own-style') h.frame.style.display = hidden ? 'none' : ''
+      if (kind === 'inert') h.frame.toggleAttribute('inert', hidden)
+      if (kind === 'document') {
+        visibility.mockReturnValue(hidden ? 'hidden' : 'visible')
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+      if (kind === 'retained') h.view.rerender(h.tree(!hidden))
+      if (kind === 'lock')
+        h.store.set(documentUpgradesAtom, new Set(hidden ? ['talk.deck/slides.md'] : []))
+    }
+    await act(async () => change(true))
+    await act(async () =>
+      captured.resolve({ fingerprint, receipt: 'stale-hidden', revision: 'commit' }),
+    )
+    expect(mocks.acknowledge).not.toHaveBeenCalled()
+    await act(async () => change(false))
+    h.report({ nonce: old.nonce, frameGeneration: old.frameGeneration })
+    await act(async () => {})
+    expect(mocks.acknowledge).not.toHaveBeenCalled()
+    h.report()
+    await waitFor(() =>
+      expect(mocks.acknowledge).toHaveBeenCalledWith({
+        remote,
+        path: 'talk.deck/slides.md',
+        receipt: 'private-receipt',
+      }),
+    )
+  },
+)
+
+test.each(['history', 'subscription'])(
+  '%s availability requires fresh producer evidence before retrying an uncommitted installation',
+  async (kind) => {
+    mocks.capture.mockResolvedValueOnce({ fingerprint, receipt: null, revision: null })
+    const h = await fixture()
+    h.report()
+    await act(async () => {})
+    expect(mocks.acknowledge).not.toHaveBeenCalled()
+    h.report()
+    act(() => h.store.set(historyEpochsAtom, { all: 0, byPath: { 'unrelated.md': 1 } }))
+    await act(async () => {})
+    expect(mocks.capture).toHaveBeenCalledTimes(1)
+    expect(mocks.acknowledge).not.toHaveBeenCalled()
+    const old = h.messages
+      .filter((message) => message.type === 'holi:render-source:handshake')
+      .at(-1)
+    act(() => {
+      if (kind === 'history') h.store.set(historyEpochsAtom, { all: 1, byPath: {} })
+      else h.store.set(subscriptionEpochAtom, 1)
+    })
+    h.report({ nonce: old.nonce, frameGeneration: old.frameGeneration })
+    await act(async () => {})
+    expect(mocks.acknowledge).not.toHaveBeenCalled()
+    h.report()
+    await waitFor(() =>
+      expect(mocks.acknowledge).toHaveBeenCalledWith({
+        remote,
+        path: 'talk.deck/slides.md',
+        receipt: 'private-receipt',
+      }),
+    )
+    await act(async () => {})
+    expect(mocks.acknowledge).toHaveBeenCalledTimes(1)
+  },
+)
+
+test('history advancing during capture rejects its receipt and requires a newly correlated installation', async () => {
+  const captured = pending<{ fingerprint: string; receipt: string; revision: string }>()
+  mocks.capture.mockReturnValueOnce(captured.promise)
+  const h = await fixture()
+  h.report()
+  await waitFor(() => expect(mocks.capture).toHaveBeenCalled())
+  act(() => h.store.set(historyEpochsAtom, { all: 1, byPath: {} }))
+  await act(async () =>
+    captured.resolve({ fingerprint, receipt: 'superseded-history', revision: 'older' }),
+  )
+  expect(mocks.acknowledge).not.toHaveBeenCalled()
+  h.report()
+  await waitFor(() =>
+    expect(mocks.acknowledge).toHaveBeenCalledWith({
+      remote,
+      path: 'talk.deck/slides.md',
+      receipt: 'private-receipt',
+    }),
+  )
+})
+
+test.each(['hidden', 'failed', 'replaced'])(
+  'history retry cannot acknowledge a %s producer',
+  async (kind) => {
+    mocks.capture.mockResolvedValueOnce({ fingerprint, receipt: null, revision: null })
+    const h = await fixture()
+    h.report()
+    await act(async () => {})
+    const old = h.messages
+      .filter((message) => message.type === 'holi:render-source:handshake')
+      .at(-1)
+    if (kind === 'hidden') await act(async () => h.frame.setAttribute('aria-hidden', 'true'))
+    if (kind === 'replaced') act(() => fireEvent.load(h.frame))
+    if (kind === 'failed') h.report({ status: 'failed', fingerprint: undefined })
+    act(() => h.store.set(historyEpochsAtom, { all: 1, byPath: {} }))
+    h.report({ nonce: old.nonce, frameGeneration: old.frameGeneration })
+    if (kind === 'failed') h.report({ status: 'failed', fingerprint: undefined })
+    await act(async () => {})
+    expect(mocks.acknowledge).not.toHaveBeenCalled()
+  },
+)
