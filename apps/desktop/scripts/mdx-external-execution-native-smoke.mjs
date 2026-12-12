@@ -268,19 +268,33 @@ export async function runExternalExecutionNativeAcceptance(
     await click(allow(raw))
     await openResources(allow(redirect))
   } catch (error) {
-    try {
-      const diagnostic = await Promise.race([
-        (async () => ({
-          input: await evaluate('window.__mdxConsentInput ?? []'),
-          status: await status(),
-          probeCurrent: await probe('current'),
-          window: await ui.windowStatus(page),
-        }))(),
-        new Promise((resolve) => setTimeout(() => resolve({ timedOut: true }), 4000)),
-      ])
-      report.rawApprovalFailure = diagnostic
-    } catch (diagnosticError) {
-      report.rawApprovalFailure = { diagnosticError: String(diagnosticError).slice(0, 500) }
+    const deadline = performance.now() + 4000
+    const diagnostic = (report.rawApprovalFailure = { queries: {} })
+    const queries = [
+      ['input', () => evaluate('window.__mdxConsentInput ?? []')],
+      ['status', status],
+      ['probeCurrent', () => probe('current')],
+      ['window', () => ui.windowStatus(page, deadline)],
+    ]
+    for (const [name, query] of queries) {
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) {
+        diagnostic.timedOut = true
+        break
+      }
+      try {
+        diagnostic.queries[name] = await ui.untilDeadline(
+          query,
+          deadline,
+          `approval failure ${name}`,
+        )
+      } catch (diagnosticError) {
+        diagnostic.queries[name] = { error: String(diagnosticError).slice(0, 500) }
+        if (performance.now() >= deadline) {
+          diagnostic.timedOut = true
+          break
+        }
+      }
     }
     throw error
   }
