@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { lstat, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
+import type { createHtmlPages } from './html-page-lifetime'
 import { join } from 'node:path'
 import { initTRPC, TRPCError } from '@trpc/server'
 import { resolveRelative } from '@holi/shared/path-safety-node'
@@ -172,6 +173,8 @@ export interface RouterDeps {
   onMdxDiagnosticsClose?: (close: () => void) => void
   mdxCompiler?: MdxResources
   mdxExecutionHost?: MdxExecutionHost
+  htmlPages?: ReturnType<typeof createHtmlPages>
+  htmlPageOwner?: () => number | null
   showPath?: (remote: string, path: string, options: { heading?: string }) => void
   host: VaultHost
   seed: (root: string) => Promise<SeedResult>
@@ -2251,7 +2254,47 @@ export function createRouter(deps: RouterDeps) {
     return { ...captured, priorSeen: captured.revision === null ? null : priorSeen }
   }
 
+  function htmlContext(remote: string, path: string) {
+    const active = activeOrThrow()
+    const owner = deps.htmlPageOwner?.()
+    if (!deps.htmlPages || owner == null || active.remote !== remote || !deps.session.viewer)
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'The HTML document context changed.',
+      })
+    return { owner, remote, root: active.root, path: vaultRelPath(path) }
+  }
+
   return t.router({
+    htmlPages: t.router({
+      acquire: t.procedure
+        .input(fields({ remote: 'string', path: 'string' }))
+        .mutation(({ input }) => {
+          const context = htmlContext(input.remote, input.path)
+          const active = deps.host.active()
+          const generation = deps.session.generation
+          const openRevision = vaultOpenRevision
+          return deps.htmlPages!.acquire(
+            context,
+            () =>
+              deps.host.active() === active &&
+              deps.session.generation === generation &&
+              deps.session.viewer !== null &&
+              vaultOpenRevision === openRevision &&
+              completedVaultOpenRevision === openRevision &&
+              deps.htmlPageOwner?.() === context.owner,
+          )
+        }),
+      state: t.procedure
+        .input(fields({ remote: 'string', path: 'string', nonce: 'string' }))
+        .query(({ input }) => ({
+          fingerprint: deps.htmlPages!.status(input.nonce, htmlContext(input.remote, input.path)),
+        })),
+      release: t.procedure.input(fields({ nonce: 'string' })).mutation(({ input }) => {
+        deps.htmlPages?.release(input.nonce)
+        return { ok: true as const }
+      }),
+    }),
     holiLinks: t.router({
       openPasted: t.procedure.input(fields({ url: 'string' })).mutation(({ input }) =>
         deps.openPastedHoliLink === undefined
@@ -2302,11 +2345,27 @@ export function createRouter(deps: RouterDeps) {
         .input(fields({ remote: 'string', path: 'string' }))
         .query(({ input }) => captureDisplay(input, subscriptionReceipts.capture)),
       fingerprintForDisplay: t.procedure
-        .input(fields({ remote: 'string', path: 'string' }))
+        .input(fields({ remote: 'string', path: 'string', publication: 'string?' }))
         .query(async ({ input }) => {
           const { fingerprint, receipt, revision } = await captureDisplay(
             input,
-            subscriptionReceipts.captureFingerprint,
+            input.publication === undefined
+              ? subscriptionReceipts.captureFingerprint
+              : async (args) => {
+                  const context = htmlContext(input.remote, input.path)
+                  const nonce = input.publication!
+                  const fingerprint = deps.htmlPages!.status(nonce, context)
+                  const captured = await subscriptionReceipts.captureFingerprint({
+                    ...args,
+                    valid: () =>
+                      args.valid() &&
+                      fingerprint !== null &&
+                      deps.htmlPages!.status(nonce, context) === fingerprint,
+                  })
+                  return captured.fingerprint === fingerprint
+                    ? captured
+                    : { ...captured, receipt: null, revision: null }
+                },
           )
           return { fingerprint, receipt, revision }
         }),

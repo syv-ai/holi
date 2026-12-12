@@ -642,7 +642,9 @@ function TextFileView({
           />
         </div>
       ) : null}
-      {mode === 'rendered' ? <HtmlPage path={path} version={refreshToken} /> : null}
+      {mode === 'rendered' ? (
+        <HtmlPage path={path} version={refreshToken} remote={remote} displayed={visible} />
+      ) : null}
       <div className="flex min-h-0 flex-1 flex-col" hidden={mode === 'rendered'}>
         {load.kind === 'error' ? (
           <ErrorState

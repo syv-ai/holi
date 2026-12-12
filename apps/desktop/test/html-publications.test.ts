@@ -20,7 +20,7 @@ describe('HTML publications', () => {
     const { publications, publication } = setup()
     const bytes = Buffer.from('<h1>hello</h1>')
 
-    expect(publication.url).toBe('holi-page://vault/pages%2Fone.html?publication=nonce')
+    expect(publication.url).toBe('holi-page://vault/pages/one.html?publication=nonce')
     expect(publications.admit('nonce', 7, 11)).toBe(true)
     expect(publications.finish('nonce', 11, bytes)).toBe(true)
     expect(publications.status('nonce', context)).toBe(

@@ -508,6 +508,12 @@ See [agent-sessions](features/agent-sessions.md),
   header's absence is what keeps apps out.
 - **An html file's page** runs its scripts in the same opaque sandbox, on core's
   `holi-page://`, which sends no CORS header either; see [editor](features/editor.md).
+- **Rendered HTML read receipts are native publication evidence.** The page protocol
+  captures its actual response bytes, correlated through the shared native request
+  listener with the owning window and frame. Exact current-frame completion, not
+  an iframe load callback, publishes a fingerprint. Context and navigation changes
+  retire the proof, including committed receipts already in flight
+  ([decision](adr/0020-rendered-html-source-receipts.md)).
 - **MDX compilation and execution are separate.** `mdx-resources` runs the compiler in a
   sandbox and takes its diagnostics and generated module text as data. Resource consent
   is scoped to the exact vault, GitHub remote, signed-in account and origin. Its purpose

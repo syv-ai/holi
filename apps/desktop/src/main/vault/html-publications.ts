@@ -23,7 +23,13 @@ export function createHtmlPublications(
   function retire(publication: Publication): void {
     publication.retired = true
     publication.fingerprint = null
-    if (publication.frameId !== null) frames.delete(publication.frameId)
+    if (publication.frameId !== null && frames.get(publication.frameId) === publication.nonce)
+      frames.delete(publication.frameId)
+  }
+
+  function urlFor(context: HtmlPublicationContext, nonce: string): string {
+    const path = context.path.split('/').map(encodeURIComponent).join('/')
+    return `holi-page://vault/${path}?publication=${encodeURIComponent(nonce)}`
   }
 
   return {
@@ -39,7 +45,7 @@ export function createHtmlPublications(
       publications.set(nonce, publication)
       return {
         nonce,
-        url: `holi-page://vault/${encodeURIComponent(context.path)}?publication=${nonce}`,
+        url: urlFor(context, nonce),
       }
     },
     admit(nonce: string, owner: number, frameId: number): boolean {
@@ -97,7 +103,10 @@ export function createHtmlPublications(
     },
     release(nonce: string): void {
       const publication = publications.get(nonce)
-      if (publication) retire(publication)
+      if (publication) {
+        retire(publication)
+        publications.delete(nonce)
+      }
     },
   }
 }

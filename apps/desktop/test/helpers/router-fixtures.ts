@@ -59,6 +59,8 @@ export async function rig(
         reconcile?: RouterDeps['plugins']['reconcile']
         setDisplayed?: RouterDeps['plugins']['setDisplayed']
         prepareClone?: RouterDeps['prepareClone']
+        htmlPages?: RouterDeps['htmlPages']
+        htmlPageOwner?: RouterDeps['htmlPageOwner']
       })
     | (() => Promise<void>) = {},
   onSeed: typeof seedVault = seedVault,
@@ -141,6 +143,8 @@ export async function rig(
     registry,
     session,
     host,
+    htmlPages: overrides.htmlPages,
+    htmlPageOwner: overrides.htmlPageOwner,
     userData: join(base, 'user-data'),
     vaultRoot: join(base, 'Holi'),
     prepareClone: overrides.prepareClone ?? (async () => {}),
