@@ -30,7 +30,12 @@ export interface NativeFiles {
     bytes: Uint8Array,
     expected: Uint8Array | null,
   ): Promise<void>
-  create(root: string, relativePath: string, bytes: Uint8Array): Promise<void>
+  create(
+    root: string,
+    relativePath: string,
+    bytes: Uint8Array,
+    options?: { createParents?: boolean },
+  ): Promise<void>
   privateList(root: string): Promise<string[]>
   privateRead(root: string, name: string): Promise<Uint8Array>
   privatePublish(
