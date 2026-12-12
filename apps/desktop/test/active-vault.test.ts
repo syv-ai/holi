@@ -528,14 +528,59 @@ describe('ActiveVault — commit', () => {
   })
 
   it('coalesces a burst into ONE commit', async () => {
-    const { dir } = await vault({ rescanDebounceMs: 30, commitQuietMs: 120 })
+    const origin = await makeRemote()
+    const dir = await makeClone(origin)
+    await sleep(QUIESCE)
     const before = await count(dir)
+    let onChange!: () => void
+    const watchSpy = vi.spyOn(vaultWatcher, 'watchVault').mockImplementation(async (args) => {
+      onChange = args.onChange
+      return { close: async () => {} }
+    })
+    const active = await openActiveVault({
+      claims: CLAIMS,
+      remote: 'syv-ai/notes',
+      repo: openRepo(dir),
+      onSnapshot: () => {},
+      onSyncState: () => {},
+      timings: {
+        rescanDebounceMs: 30,
+        commitQuietMs: 120,
+        healIntervalMs: 60_000,
+        pullIntervalMs: 60_000,
+      },
+    })
+    open.push(active)
+    watchSpy.mockRestore()
 
-    for (let i = 0; i < 10; i++) await writeFile(join(dir, `n${i}.md`), `${i}\n`, 'utf8')
-    await waitFor('the coalesced commit', async () => (await count(dir)) > before)
-    await sleep(SETTLE)
+    vi.useFakeTimers()
+    try {
+      for (let i = 0; i < 10; i++) {
+        await writeFile(join(dir, `n${i}.md`), `${i}\n`, 'utf8')
+        onChange()
+      }
+      await vi.advanceTimersByTimeAsync(30)
+      await vi.advanceTimersByTimeAsync(120)
+    } finally {
+      vi.useRealTimers()
+    }
 
-    expect(await count(dir)).toBe(before + 1)
+    await waitFor('the coalesced commit', async () => (await count(dir)) === before + 1)
+    expect(await plainGit(dir, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toEqual(
+      Array.from({ length: 10 }, (_, i) => `n${i}.md`).join('\n'),
+    )
+
+    await writeFile(join(dir, 'next.md'), 'next\n', 'utf8')
+    onChange()
+    vi.useFakeTimers()
+    try {
+      await vi.advanceTimersByTimeAsync(30)
+      await vi.advanceTimersByTimeAsync(120)
+    } finally {
+      vi.useRealTimers()
+    }
+    await waitFor('the subsequent commit', async () => (await count(dir)) === before + 2)
+    expect(await plainGit(dir, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toBe('next.md')
   })
 
   it('commits a file the watcher never reported', async () => {
