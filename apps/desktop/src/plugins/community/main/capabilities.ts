@@ -58,6 +58,7 @@ import {
 import { COMMUNITY_INFO } from '../info'
 import { linkCommands, linkedIn, unlinkCommands, type LinkedCommands } from './commands'
 import { installCommit, installOf, installTransactions } from './install-transactions'
+import type { createBackgroundServers } from './background-servers'
 import { serverAuthorization } from './server-authorization'
 import {
   assertInstallLaunchable,
@@ -105,6 +106,8 @@ export interface PluginRow {
 }
 
 export interface CommunityDeps {
+  servers?: ReturnType<typeof serverAuthorization>
+  background?: ReturnType<typeof createBackgroundServers>
   delegation?: ReturnType<typeof createCommunityAgentDelegation>
   store: InstallStore
   consent: ConsentStore
@@ -130,7 +133,7 @@ export interface CommunityDeps {
 
 export interface AttachmentAdmission {
   admit: NonNullable<CommunityDeps['admit']>
-  ensureContext(ctx: CapabilityContext): void
+  ensureContext(ctx: Pick<CapabilityContext, 'root' | 'remote' | 'assertCurrent'>): void
   signal?: AbortSignal
 }
 
@@ -423,12 +426,7 @@ export async function refreshInstalledPins(
   }
 }
 
-export function communityCapabilities(deps: CommunityDeps, now = () => Date.now()) {
-  const releasesOf = new Map<
-    string,
-    { at: number; releases: { path: string; version: string }[] }
-  >()
-
+function communityAdmission(deps: CommunityDeps) {
   const admit = deps.admit ?? (<T>(work: () => Promise<T>) => work())
 
   const signal = deps.signal
@@ -437,13 +435,27 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
       throw new CapabilityError('FORBIDDEN', 'community attachment is closed')
   }
 
-  const ensureContext = (ctx: CapabilityContext) => {
+  const ensureContext = (ctx: Pick<CapabilityContext, 'root' | 'remote' | 'assertCurrent'>) => {
     ensureLive()
     ctx.assertCurrent?.()
     if (deps.context && (ctx.root !== deps.context.root || ctx.remote !== deps.context.remote))
       throw new CapabilityError('FORBIDDEN', 'community attachment does not own this vault')
   }
 
+  return { admit, ensureLive, ensureContext, signal }
+}
+
+export function createCommunityServers(deps: CommunityDeps) {
+  return serverAuthorization(deps, communityAdmission(deps), { pluginEntries, listPlugins })
+}
+
+export function communityCapabilities(deps: CommunityDeps, now = () => Date.now()) {
+  const releasesOf = new Map<
+    string,
+    { at: number; releases: { path: string; version: string }[] }
+  >()
+
+  const { admit, ensureLive, ensureContext, signal } = communityAdmission(deps)
   const admission = { admit, ensureContext, signal }
   const installs = installTransactions(deps, admission, {
     listPlugins,
@@ -451,7 +463,7 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
     seedRunningApps,
     runChecks,
   })
-  const servers = serverAuthorization(deps, admission, { pluginEntries, listPlugins })
+  const servers = deps.servers ?? createCommunityServers(deps)
 
   const table = {
     'community.list': cap({
@@ -462,7 +474,7 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
         const rows = await listPlugins(ctx.root, deps)
         return Promise.all(
           rows.map(async (row) => ({
-            ...row,
+            ...(deps.background?.project(row) ?? row),
             ...(row.agent && deps.delegation
               ? { agentApproval: await deps.delegation.approval(row.id) }
               : {}),
@@ -484,6 +496,7 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
         await deps.delegation.grant(id, token)
         ensureContext(ctx)
         await deps.supervisor.stopAll((key) => key.startsWith(`${ctx.root}\0${id}\0`))
+        await deps.background?.reconcile()
         deps.emit(ctx.remote, 'commands', null)
       },
     }),
@@ -577,7 +590,11 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
     'community.check': cap({
       doors: ['ui'],
       params: idParams,
-      run: (ctx, { id }) => checkPlugin(ctx, id, deps, admission),
+      run: async (ctx, { id }) => {
+        const row = await checkPlugin(ctx, id, deps, admission)
+        await deps.background?.retry(id)
+        return deps.background?.project(row) ?? row
+      },
     }),
 
     'community.setupLog': cap({
@@ -1060,7 +1077,16 @@ export function communityCapabilities(deps: CommunityDeps, now = () => Date.now(
     'community.sidebarAcquire': cap({
       doors: ['ui'],
       params: idParams,
-      run: (ctx, { id }) => servers.sidebarAcquire(ctx, id),
+      run: async (ctx, { id }) => {
+        const acquired = await servers.sidebarAcquire(ctx, id)
+        try {
+          await deps.background?.retry(id)
+          return acquired
+        } catch (error) {
+          await servers.release(acquired.lease)
+          throw error
+        }
+      },
     }),
 
     'community.sidebarServer': cap({

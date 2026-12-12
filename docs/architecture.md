@@ -304,7 +304,16 @@ The source document, origin lease, window and displayed vault are rechecked befo
 invocation; no frame credential or generic capability bridge is introduced. Native
 community dialogs scope the existing Vim hints to their own controls. See
 [ADR 0009](adr/0009-community-frame-browser-navigation.md). A community
-manifest can contribute a sidebar server without claiming a file. Its backend may delegate
+manifest can contribute a sidebar server without claiming a file. With explicit
+`sidebar.background: true`, each active managed vault's community activation holds a
+lease on that same authorized server, independently of any displayed view. View leases
+share its process and port; no iframe, scheduler or separate runtime keeps it alive.
+Activation-owned intent cancellation and failure reporting live in
+`community/main/background-servers.ts`, while `server-authorization.ts` owns shared
+fingerprint admission and post-port revalidation. The existing supervisor and owner
+server events supply process ownership and exit observations. Ordinary refresh observes
+pending starts without awaiting readiness; disposal fences starts before joining cleanup.
+See [ADR 0019](adr/0019-community-background-sidebar-servers.md). Its backend may delegate
 owned runs through the configured agent only after separate vault/install/provider-bound approval.
 A private route lease on the existing bridge supplies a serve-generation credential, never a
 vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,
