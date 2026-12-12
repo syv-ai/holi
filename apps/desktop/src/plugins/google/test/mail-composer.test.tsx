@@ -10,7 +10,7 @@ import { undo, redo } from '@codemirror/commands'
 import { getCM } from '@replit/codemirror-vim'
 import { EditorView } from '@codemirror/view'
 import { MailComposer, type MailComposerHandle } from '../renderer/mail-composer'
-import { activeRemoteAtom, vimCodeEditingAtom } from '@/plugin-api'
+import { activeRemoteAtom, saveBeforeClosing, vimCodeEditingAtom } from '@/plugin-api'
 import type { ComposeIntent } from '../renderer/compose-intent'
 import type { ThreadMessage } from '../renderer/mail-types'
 
@@ -377,6 +377,47 @@ describe('leaving the composer', () => {
     editor.dispatch({ changes: { from: editor.state.doc.length, insert: ' latest' } })
     expect(await handle.current!.prepareToLeave()).toBe(true)
     expect(saveDraft.mock.calls.at(-1)![0]).toMatchObject({ mail: { body: 'body latest' } })
+  })
+
+  it('allows an unrelated tab close after a real composer save failure but protects Mail close', async () => {
+    const user = setup()
+    saveDraft.mockRejectedValue(new Error('not found in Google'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount()
+    await user.type(subjectField(), ' latest')
+    let unrelatedClosed = false
+    await saveBeforeClosing(
+      () => {
+        unrelatedClosed = true
+      },
+      true,
+      { remote: 'syv-ai/vault', paths: new Set(['Other.md']) },
+    )
+    expect(unrelatedClosed).toBe(true)
+    expect(subjectField()).toHaveValue('Re: Q2 budget latest')
+
+    await expect(
+      saveBeforeClosing(() => {}, true, {
+        remote: 'syv-ai/vault',
+        paths: new Set(['holi:app:mail']),
+      }),
+    ).rejects.toThrow('not found in Google')
+    expect(subjectField()).toHaveValue('Re: Q2 budget latest')
+    expect(subjectField()).toHaveValue('Re: Q2 budget latest')
+    error.mockRestore()
+  })
+
+  it('keeps dirty text when quit-time buffer flushing cannot save the draft', async () => {
+    const user = setup()
+    saveDraft.mockRejectedValue(new Error('not found in Google'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount()
+    await user.type(subjectField(), ' latest')
+
+    await expect(saveBeforeClosing(() => {}, true)).rejects.toThrow('not found in Google')
+    expect(subjectField()).toHaveValue('Re: Q2 budget latest')
+    await waitFor(() => expect(saveState()).toBe('Not saved'))
+    error.mockRestore()
   })
 
   it('keeps the composer when the leave save fails', async () => {

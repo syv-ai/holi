@@ -1,6 +1,6 @@
 type Flusher = () => Promise<void>
 
-export type BufferOwner = { remote: string; path: string }
+export type BufferOwner = { remote: string | null; path: string; tab?: string }
 export type BufferScope = { remote: string | null; paths: ReadonlySet<string> }
 
 export class BufferWriteError extends Error {
@@ -110,7 +110,11 @@ async function writeAll(
 ): Promise<void> {
   const selected = [...buffers].filter((buffer) => {
     if (scope === undefined || buffer.owner === undefined) return true
-    return buffer.owner.remote === scope.remote && scope.paths.has(buffer.owner.path)
+    return (
+      buffer.owner.remote === scope.remote &&
+      (scope.paths.has(buffer.owner.path) ||
+        (buffer.owner.tab !== undefined && scope.paths.has(buffer.owner.tab)))
+    )
   })
   const results = await Promise.allSettled(
     selected.map(async (b) => {

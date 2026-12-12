@@ -285,17 +285,19 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     while (current instanceof Error) {
       if (current instanceof BufferWriteError) {
         const owner = current.owner
-        const path = owner.remote === store.get(activeRemoteAtom) ? owner.path : null
+        const available = owner.remote === store.get(activeRemoteAtom)
+        const path = available ? owner.path : null
+        const destination = owner.tab ?? path
         toast.error(
           path ? `Could not close ${path}. Your changes are still open.` : 'Could not close tabs.',
           {
             description: `${current.message} Resolve the save issue in the editor before closing.`,
-            ...(path
+            ...(available && destination !== null
               ? {
                   action: {
-                    label: 'Open file',
+                    label: owner.tab === undefined ? 'Open file' : 'Open Mail',
                     onClick: () => {
-                      if (store.get(activeRemoteAtom) === owner.remote) openTabKey(path)
+                      if (store.get(activeRemoteAtom) === owner.remote) openTabKey(destination)
                     },
                   },
                 }
