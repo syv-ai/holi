@@ -13,6 +13,12 @@ export type MdxPreviewState =
 export type MdxPreviewPublication = {
   reference: Omit<MdxExecutionRef, 'epoch'>
   current: () => boolean
+  source: string
+}
+
+export type MdxDisplayedEvidence = {
+  source: string
+  current: () => boolean
 }
 
 const OVERLAY =
@@ -70,10 +76,11 @@ export function useMdxExecution(input: {
   requested: boolean
   host: RefObject<HTMLDivElement | null>
   publication: MdxPreviewPublication | null
+  source: string
   remote: string | null
   path: string
   retryRevision: number
-}): MdxPreviewState {
+}): { state: MdxPreviewState; displayed: MdxDisplayedEvidence | null } {
   const mode = useAtomValue(activeModeAtom)
   const store = useStore()
   const latest = useRef({ ...input, mode })
@@ -81,6 +88,8 @@ export function useMdxExecution(input: {
   const epoch = useRef(0)
   const [state, setState] = useState<MdxPreviewState>({ kind: 'loading' })
   const { requested, host, publication, retryRevision, remote, path } = input
+  const displayed = useRef<MdxDisplayedEvidence | null>(null)
+  const source = input.source
 
   useLayoutEffect(() => {
     if (!requested || !publication) return
@@ -95,6 +104,7 @@ export function useMdxExecution(input: {
       !stopped &&
       latest.current.requested &&
       latest.current.publication === publication &&
+      latest.current.source === publication.source &&
       publication.current()
     const update = (next: MdxPreviewState) => {
       if (valid())
@@ -120,6 +130,7 @@ export function useMdxExecution(input: {
       window.clearTimeout(polling?.timeout)
       polling = null
       placed = ''
+      displayed.current = null
       if (old) send(old, null)
     }
     const fail = (message: string) => {
@@ -174,7 +185,20 @@ export function useMdxExecution(input: {
                 ? 'The previous MDX preview could not be retired. Edit source or retry.'
                 : 'The MDX preview stopped after an execution error. Edit source or retry.',
             )
-          else update({ kind: result.kind === 'ready' ? 'ready' : 'loading' })
+          else {
+            update({ kind: result.kind === 'ready' ? 'ready' : 'loading' })
+            displayed.current =
+              result.kind === 'ready' && placed && boundsOf(host.current)
+                ? {
+                    source,
+                    current: () =>
+                      valid() &&
+                      reference === captured &&
+                      placed !== '' &&
+                      boundsOf(host.current) !== null,
+                  }
+                : null
+          }
         })
         .catch(() => {
           if (valid() && reference === captured)
@@ -232,7 +256,7 @@ export function useMdxExecution(input: {
       off?.()
       retire()
     }
-  }, [requested, host, publication, retryRevision, remote, path, store])
+  }, [requested, host, publication, source, retryRevision, remote, path, store])
 
-  return state
+  return { state, displayed: displayed.current?.current() ? displayed.current : null }
 }

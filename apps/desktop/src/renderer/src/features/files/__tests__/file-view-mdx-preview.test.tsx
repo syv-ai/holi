@@ -10,6 +10,8 @@ import {
   mdxResources,
   mdxStatus,
   read,
+  readForDisplay,
+  acknowledgeDisplay,
   setup,
   typeInto,
   write,
@@ -21,6 +23,7 @@ import userEvent from '@testing-library/user-event'
 import { act, screen, waitFor } from '@/test/render'
 import { EditorView } from '@codemirror/view'
 import { undo } from '@codemirror/commands'
+import { freezeBuffers } from '@/lib/buffer-registry'
 import { snapshotAtom } from '@/state/vaults'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -50,6 +53,93 @@ async function open() {
   await screen.findByText('Approved')
   return result
 }
+
+test('an MDX preview acknowledges its exact source only after native presentation is ready', async () => {
+  await open()
+  await preview()
+  await screen.findByLabelText('Loading preview')
+  acknowledgeDisplay.mockClear()
+  readForDisplay.mockResolvedValue({ text: '# Draft\n', receipt: 'mdx-source-receipt' })
+  await waitFor(() => expect(shown().length).toBeGreaterThan(0))
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith({
+      remote: 'syv-ai/site',
+      path: 'notes/page.mdx',
+      receipt: 'mdx-source-receipt',
+    }),
+  )
+})
+
+test('loading, failed and obsolete MDX presentations cannot acknowledge a receipt', async () => {
+  await open()
+  let finishCompile!: (value: {
+    diagnostics: []
+    artifact: { id: string; generation: number }
+  }) => void
+  mdxCompileModules.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishCompile = resolve
+      }),
+  )
+  await preview()
+  await waitFor(() => expect(finishCompile).toBeDefined())
+  acknowledgeDisplay.mockClear()
+  await source()
+  readForDisplay.mockResolvedValue({ text: '# Draft\n', receipt: 'must-not-ack' })
+  await act(async () =>
+    finishCompile({
+      diagnostics: [],
+      artifact: { id: 'obsolete', generation: mdxCompileModules.mock.calls.at(-1)![0].generation },
+    }),
+  )
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+
+  mdxExecutionState.mockResolvedValue({ kind: 'error', reason: 'guest' })
+  await preview()
+  await screen.findByRole('alert')
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+})
+
+test('hidden and frozen MDX source cannot acknowledge receipts', async () => {
+  const result = await open()
+  await preview()
+  await waitFor(() => expect(shown().length).toBeGreaterThan(0))
+  acknowledgeDisplay.mockClear()
+  await source()
+  readForDisplay.mockResolvedValue({ text: '# Draft\n', receipt: 'blocked' })
+  const release = freezeBuffers()
+  await waitFor(() =>
+    expect(document.querySelector('.cm-content')).toHaveAttribute('contenteditable', 'false'),
+  )
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+  release()
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith(
+      expect.objectContaining({
+        receipt: 'blocked',
+      }),
+    ),
+  )
+  acknowledgeDisplay.mockClear()
+  result.rerender(
+    <Provider store={lastStore}>
+      <FileView path="notes/page.mdx" visible={false} focused={false} />
+    </Provider>,
+  )
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+})
+
+test('a receipt for edited source is not acknowledged against the prior preview', async () => {
+  await open()
+  await preview()
+  await waitFor(() => expect(shown().length).toBeGreaterThan(0))
+  acknowledgeDisplay.mockClear()
+  readForDisplay.mockResolvedValue({ text: '# New source\n', receipt: 'new-source-receipt' })
+  await act(() => typeInto('# New source\n'))
+  await waitFor(() => expect(editor().state.doc.toString()).toBe('# New source\n'))
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
+})
 
 test('unapproved Source is editable and Preview cannot start executable compilation', async () => {
   mdxStatus.mockResolvedValue({ trusted: false, identityAvailable: true, context: 'unapproved' })
