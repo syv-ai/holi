@@ -164,6 +164,27 @@ describe('parsePluginManifest', () => {
     )
   })
 
+  it('preserves explicit background opt-ins and legacy omissions through manifests and pins', () => {
+    const plugin = {
+      id: 'mailbox',
+      name: 'Mailbox',
+      version: '1.0.0',
+      opens: [],
+      sidebar: { label: 'Mail', icon: 'plug', serve: ['node', 'server.mjs', '{port}'] },
+    }
+    for (const background of [true, false]) {
+      const manifest = { ...plugin, sidebar: { ...plugin.sidebar, background } }
+      expect(parsePluginManifest(manifest)).toEqual({ ok: true, value: manifest })
+      const pin = { ...manifest, repo: 'owner/mailbox', path: '', commit: 'a'.repeat(40) }
+      expect(parsePluginPin(JSON.parse(JSON.stringify(pin)))).toEqual({ ok: true, value: pin })
+    }
+    expect(parsePluginManifest(plugin)).toEqual({ ok: true, value: plugin })
+    for (const background of [null, 'true', 1, [], {}])
+      expect(
+        parsePluginManifest({ ...plugin, sidebar: { ...plugin.sidebar, background } }).ok,
+      ).toBe(false)
+  })
+
   it('validates static agent delegation rules', () => {
     const plugin = {
       id: 'mailbox',

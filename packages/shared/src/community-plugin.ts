@@ -61,7 +61,7 @@ export interface PluginManifest {
   bin?: Record<string, string>
   check?: PluginCheck
   cli?: PluginCli
-  sidebar?: { label: string; icon: string; serve: string[] }
+  sidebar?: { label: string; icon: string; serve: string[]; background?: boolean }
   agent?: { allow: string[] }
 }
 
@@ -237,6 +237,8 @@ export function parsePluginManifest(json: unknown, path = ''): Parsed<PluginMani
   ])
   if (sidebar !== undefined) {
     const value = isRecord(sidebar) ? sidebar : {}
+    if (value.background !== undefined && typeof value.background !== 'boolean')
+      problems.push('sidebar.background must be a boolean')
     if (!isOneLine(value.label, 80))
       problems.push('sidebar.label must be a non-empty one-line label')
     if (
@@ -345,11 +347,12 @@ export function parsePluginManifest(json: unknown, path = ''): Parsed<PluginMani
     manifest.check = { run: [...c.run], hint: c.hint.trim() }
   }
   if (sidebar !== undefined) {
-    const value = sidebar as { label: string; icon?: string; serve: string[] }
+    const value = sidebar as { label: string; icon?: string; serve: string[]; background?: boolean }
     manifest.sidebar = {
       label: value.label.trim(),
       icon: value.icon ?? 'plug',
       serve: [...value.serve],
+      ...(value.background === undefined ? {} : { background: value.background }),
     }
   }
   if (agent !== undefined) {

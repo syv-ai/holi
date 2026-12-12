@@ -59,6 +59,7 @@ export interface Supervisor {
   release(key: string): Promise<void>
   stopAll(which?: (key: string) => boolean): Promise<void>
   dispose(): Promise<void>
+  stopObsolete(key: string, fingerprint?: string): Promise<void>
   state(key: string): ServerState | null
 }
 
@@ -415,7 +416,8 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
   const admit = (key: string, spec: ServeSpec, readmit?: Readmit): ServerAdmission => {
     if (disposed) return { ready: Promise.reject(new Error('the supervisor is disposed')) }
     for (const [matches, error] of drains) if (matches(key)) return { ready: Promise.reject(error) }
-    const existing = servers.get(key)
+    const existing =
+      servers.get(key) ?? [...instances].find(([, ownedKey]) => ownedKey === key)?.[0]
     if (existing !== undefined) {
       if (existing.stopped || existing.ending) return { ready: afterDrain(key, existing, readmit) }
       if (existing.fingerprint !== spec.fingerprint)
@@ -462,6 +464,17 @@ export function createSupervisor(deps: SupervisorDeps): Supervisor {
     },
     stopAll: (which = () => true) =>
       stopAll(which, 'server stopped because its installation changed'),
+    async stopObsolete(key, fingerprint) {
+      const stopped = await Promise.allSettled(
+        [...instances]
+          .filter(
+            ([server, ownedKey]) =>
+              ownedKey === key && (fingerprint === undefined || server.fingerprint !== fingerprint),
+          )
+          .map(([server]) => stop(key, server, 'server stopped because its installation changed')),
+      )
+      for (const result of stopped) if (result.status === 'rejected') throw result.reason
+    },
     dispose() {
       if (disposal !== null) return disposal
       disposed = true

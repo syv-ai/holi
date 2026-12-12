@@ -242,6 +242,38 @@ sidebar servers have separate identities. The sidebar identity is namespaced by 
 its display label; a plugin named Mail cannot replace Mail. A stopped plugin is not listed, and
 an already-open destination explains unavailability and can be checked again after restoring it.
 
+A sidebar may opt in to background operation with `"background": true` inside `sidebar`.
+The field is strictly boolean; omitted or `false` keeps the server view-owned. Existing
+manifest omissions are preserved, so their identities and delegation grants do not change.
+An explicit field is part of the complete manifest identity and invalidates a prior
+delegation grant when added or changed.
+
+For an enabled, installed, consented and setup-ready plugin, the community activation
+holds a lease on its existing authorized sidebar server in each active managed vault.
+It starts without opening the view or creating an iframe or visible visit. A view takes
+its own lease on that exact process and port; closing it leaves the activation's lease.
+Each usable managed vault remains active independently of which vault is displayed.
+This is not a daemon, scheduler or a second runtime: the same sidebar argv, environment,
+readiness, authorization and supervisor apply. Nothing runs after Holi quits or that
+vault is removed.
+
+Disabling the plugin or Community, losing code consent, replacing its installation,
+pin or manifest, removing it, or disposing its vault cancels pending starts and stops
+the old exact server, including view leases. Replacement waits for owned teardown;
+unconfirmed native cleanup stays a failure rather than authorizing another process.
+Delegation reconciliation precedes replacement admission, without holding the machine
+mutation queue across readiness or provider drains. Granting agent access restarts a
+held background server so it receives the newly approved serve-generation credential.
+Background operation itself grants no agent access.
+
+Startup and unexpected exit failures appear through the existing row check hint and
+**Check again** action. Listing rows or refreshing snapshots never silently retries a
+failed identity. Check again, a changed identity, a new activation or a successful view
+start can recover it. The consent dialog shows the sidebar command and background
+lifetime; Settings retains that disclosure for trusted development folders too and
+explains that disabling the plugin stops it. Agent approval remains separate. See
+[ADR 0019](../adr/0019-community-background-sidebar-servers.md).
+
 Icons are bundled names, not URLs or supplied SVG: `plug` (the default), `rss`, `newspaper`,
 `book-open`, `layout-dashboard`, `globe`, `inbox`, `calendar`, `mail`, `bookmark`, `music`,
 and `chart-no-axes-combined`. The label is one non-empty line, at most 80 characters.
