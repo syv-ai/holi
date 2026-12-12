@@ -337,6 +337,44 @@ export async function runProductionInboxScenario({
     capture: { frames: [], video: null },
     cleanup: { confirmed: false, launchRequested: false },
   })
+  const encodeVideo = async () => {
+    const filename = `${native.provider}-native.webm`
+    await encodeScreencast(frames, {
+      root,
+      evidence: root,
+      filename,
+      run: (command, args) =>
+        run(
+          command,
+          [
+            '-nostdin',
+            '-loglevel',
+            'error',
+            ...args.slice(0, -1).map((arg) => (arg === '-fps_mode' ? '-vsync' : arg)),
+            '-fs',
+            String(16 * 1024 * 1024 + 1),
+            args.at(-1),
+          ],
+          {
+            cwd: root,
+            env: {
+              ...profile.env,
+              PATH: process.env.PATH ?? profile.env.PATH,
+              ...(process.env.LD_LIBRARY_PATH
+                ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH }
+                : {}),
+            },
+            timeoutMs: waitMs,
+            ...(signal.aborted ? {} : { signal }),
+            label: 'encode native agent frames',
+          },
+        ),
+    })
+    const { size } = await lstat(join(root, filename))
+    assert(size > 0 && size <= 16 * 1024 * 1024, 'Invalid native WebM size')
+    await copyFile(join(root, filename), join(evidence, filename), constants.COPYFILE_EXCL)
+    result.capture.video = filename
+  }
   try {
     await page.call('Page.enable')
     await page.call('Page.bringToFront')
@@ -863,6 +901,13 @@ export async function runProductionInboxScenario({
     } catch (error) {
       errors.push(error)
     }
+    if (signal.aborted && frames.length > 0) {
+      try {
+        await encodeVideo()
+      } catch (error) {
+        result.capture.videoError = error.message.slice(0, 300)
+      }
+    }
     if (errors.length) {
       const causes = [...(primaryError ? [primaryError] : []), ...errors]
       throw new AggregateError(
@@ -871,43 +916,15 @@ export async function runProductionInboxScenario({
       )
     }
   }
-  if (primaryError) throw primaryError
-  const filename = `${native.provider}-native.webm`
-  try {
-    await encodeScreencast(frames, {
-      root,
-      evidence: root,
-      filename,
-      run: (command, args) =>
-        run(
-          command,
-          [
-            '-nostdin',
-            '-loglevel',
-            'error',
-            ...args.slice(0, -1).map((arg) => (arg === '-fps_mode' ? '-vsync' : arg)),
-            '-fs',
-            String(16 * 1024 * 1024 + 1),
-            args.at(-1),
-          ],
-          {
-            cwd: root,
-            env: profile.env,
-            timeoutMs: waitMs,
-            signal,
-            label: 'encode native agent frames',
-          },
-        ),
-    })
-    const { size } = await lstat(join(root, filename))
-    assert(size > 0 && size <= 16 * 1024 * 1024, 'Invalid native WebM size')
-    await copyFile(join(root, filename), join(evidence, filename), constants.COPYFILE_EXCL)
-    result.capture.video = filename
-  } catch (error) {
-    signal.throwIfAborted()
-    result.capture.video = null
-    result.capture.fallback = `Production PNG sequence; WebM unavailable: ${error.message.slice(0, 300)}`
+  if (!signal.aborted) {
+    try {
+      await encodeVideo()
+    } catch (error) {
+      result.capture.video = null
+      result.capture.fallback = `Production PNG sequence; WebM unavailable: ${error.message.slice(0, 300)}`
+    }
   }
+  if (primaryError) throw primaryError
 }
 
 function terminalSays(output, text) {

@@ -2,7 +2,7 @@ import { act } from '@testing-library/react'
 import { createStore, Provider } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
-import { activeRemoteAtom } from '@/state/vaults'
+import { activeRemoteAtom, openedRemoteAtom } from '@/state/vaults'
 import { sessionAtom } from '@/state/session'
 import { subscriptionEpochAtom } from '@/state/subscriptions'
 import { documentRunsAtom } from '@/state/document-runs'
@@ -81,6 +81,7 @@ afterEach(() => {
 function setup() {
   const store = createStore()
   store.set(activeRemoteAtom, 'team/repo')
+  store.set(openedRemoteAtom, 'team/repo')
   store.set(sessionAtom, { login: 'ada' })
   stops.push(subscribeToUnread(store))
   const show = (visible = true, focused = true) => (
