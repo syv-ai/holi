@@ -233,6 +233,8 @@ export function PdfDocument({
   const [src, setSrc] = useState<string | null>(null)
   const [revealedSrc, setRevealedSrc] = useState<string | null>(null)
   const [presentationError, setPresentationError] = useState<string | null>(null)
+  const revealedRef = useRef(revealedSrc)
+  revealedRef.current = revealedSrc
   const [signatureColumn, setSignatureColumn] = useState<Element | null>(null)
   const [commentRows, setCommentRows] = useState<CommentRow[]>([])
   const [ask, setAsk] = useState<{
@@ -249,6 +251,10 @@ export function PdfDocument({
   const hostRef = useRef<HTMLDivElement>(null)
   const activityRef = useRef({ visible, focused })
   activityRef.current = { visible, focused }
+  const displayRef = useRef(display)
+  displayRef.current = display
+  const srcRef = useRef(src)
+  srcRef.current = src
   const viewerRef = useRef<PDFViewerRef>(null)
   const registryRef = useRef<PluginRegistry | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -323,65 +329,62 @@ export function PdfDocument({
     }
   }, [save])
 
-  const onInit = useCallback(
-    (container: HTMLElement) => {
-      const root = container.shadowRoot
-      if (root === null) return
-      const style = document.createElement('style')
-      style.textContent = PDF_SHADOW_CSS
-      root.append(style)
-      root.addEventListener('keydown', (event) => {
-        if (!(event instanceof KeyboardEvent) || event.key !== 'Escape') return
-        if (!(event.target instanceof Element) || !event.target.matches(SEARCH_FIELD)) return
-        const registry = registryRef.current
-        const commands = registry === null ? null : provided(registry, 'commands')
-        if (commands === null) return
-        event.stopPropagation()
-        commands.execute('panel:toggle-search')
-      })
-      let pendingFrame = false
-      new MutationObserver((records) => {
-        playSidebarLeaves(records)
-        if (pendingFrame) return
-        pendingFrame = true
-        requestAnimationFrame(() => {
-          pendingFrame = false
-          const rows = commentRowsIn(root)
-          setCommentRows((prev) =>
-            prev.length === rows.length && prev.every((p, i) => p.input === rows[i]!.input)
-              ? prev
-              : rows,
-          )
-        })
-      }).observe(root, { childList: true, subtree: true })
-      root.addEventListener('holi:pdf-page-presented', () => {
-        if (
-          !activityRef.current.visible ||
-          !activityRef.current.focused ||
-          src === null ||
-          display.source === null
+  const onInit = useCallback((container: HTMLElement) => {
+    const generation = displayRef.current.source?.generation
+    const sourceUrl = srcRef.current
+    const root = container.shadowRoot
+    if (root === null) return
+    const style = document.createElement('style')
+    style.textContent = PDF_SHADOW_CSS
+    root.append(style)
+    root.addEventListener('keydown', (event) => {
+      if (!(event instanceof KeyboardEvent) || event.key !== 'Escape') return
+      if (!(event.target instanceof Element) || !event.target.matches(SEARCH_FIELD)) return
+      const registry = registryRef.current
+      const commands = registry === null ? null : provided(registry, 'commands')
+      if (commands === null) return
+      event.stopPropagation()
+      commands.execute('panel:toggle-search')
+    })
+    let pendingFrame = false
+    new MutationObserver((records) => {
+      playSidebarLeaves(records)
+      if (pendingFrame) return
+      pendingFrame = true
+      requestAnimationFrame(() => {
+        pendingFrame = false
+        const rows = commentRowsIn(root)
+        setCommentRows((prev) =>
+          prev.length === rows.length && prev.every((p, i) => p.input === rows[i]!.input)
+            ? prev
+            : rows,
         )
-          return
-        setRevealedSrc(src)
-        display.presented(display.source.generation)
       })
-      root.addEventListener(
-        'error',
-        (event) => {
-          if (
-            !(event.target instanceof HTMLImageElement) ||
-            event.target.closest('.epdf-page') === null ||
-            src === null ||
-            display.source === null
-          )
-            return
-          display.failed(display.source.generation, 'A PDF page could not be rendered.')
-        },
-        true,
+    }).observe(root, { childList: true, subtree: true })
+    root.addEventListener('holi:pdf-page-presented', () => {
+      const currentDisplay = displayRef.current
+      const currentSrc = srcRef.current
+      if (
+        !activityRef.current.visible ||
+        !activityRef.current.focused ||
+        currentSrc === null ||
+        currentDisplay.source === null ||
+        currentDisplay.source.generation !== generation ||
+        currentSrc !== sourceUrl
       )
-    },
-    [src, display],
-  )
+        return
+      if (revealedRef.current !== currentSrc) {
+        setRevealedSrc(currentSrc)
+        return
+      }
+      currentDisplay.presented(currentDisplay.source.generation)
+    })
+    root.addEventListener('holi:pdf-display-error', (event) => {
+      const current = displayRef.current
+      if (current.source?.generation === generation && srcRef.current === sourceUrl)
+        current.failed(generation!, String((event as CustomEvent).detail))
+    })
+  }, [])
 
   const onReady = useCallback(
     (registry: PluginRegistry) => {
@@ -604,6 +607,13 @@ export function PdfDocument({
   }, [mode, src])
 
   useEffect(() => {
+    if (!visible || !focused) return
+    viewerRef.current?.container?.shadowRoot?.dispatchEvent(
+      new Event('holi:pdf-check-presentation'),
+    )
+  }, [visible, focused, src, display.presented, revealedSrc])
+
+  useEffect(() => {
     if (src === null || tookFocusRef.current || !visible || !focused) return
     tookFocusRef.current = true
     hostRef.current?.focus({ preventScroll: true })
@@ -612,8 +622,7 @@ export function PdfDocument({
   useEffect(() => {
     if (src === null || revealedSrc === src) return
     const timer = setTimeout(() => {
-      if (display.source !== null && visible && focused)
-        setPresentationError('The PDF page did not finish rendering.')
+      if (display.source !== null && visible && focused) setRevealedSrc(src)
     }, revealAfterMs)
     return () => clearTimeout(timer)
   }, [src, revealedSrc, revealAfterMs, display.source, visible, focused])

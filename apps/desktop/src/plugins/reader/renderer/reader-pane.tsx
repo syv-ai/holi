@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { fileRefreshToken } from '@holi/shared'
 import { useAtomValue } from 'jotai'
 import { ErrorState } from '@/composites/empty-state'
 import { activeRemoteAtom, snapshotAtom, useBinaryFileDisplay } from '@/plugin-api'
@@ -13,14 +14,19 @@ export function ReaderPane({
   visible: boolean
   focused: boolean
   children: (
-    source: { bytes: Uint8Array; generation: number },
+    source: { bytes: Uint8Array<ArrayBuffer>; generation: number },
     display: ReturnType<typeof useBinaryFileDisplay>,
   ) => ReactNode
 }) {
   const remote = useAtomValue(activeRemoteAtom)
-  const updatedAt =
-    useAtomValue(snapshotAtom).files.find((file) => file.path === path)?.updatedAt ?? null
-  const display = useBinaryFileDisplay({ remote, path, visible, focused, version: updatedAt })
+  const fileMeta = useAtomValue(snapshotAtom).files.find((file) => file.path === path)
+  const display = useBinaryFileDisplay({
+    remote,
+    path,
+    visible,
+    focused,
+    version: fileRefreshToken(fileMeta) ?? null,
+  })
   const file = display
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-background" data-reader={path}>

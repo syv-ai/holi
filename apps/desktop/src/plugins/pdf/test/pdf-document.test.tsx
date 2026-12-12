@@ -406,18 +406,12 @@ test('stays invisible through its own loading states and arrives with the first 
   expect(viewer).not.toHaveClass('opacity-0')
 })
 
-test('a timeout exposes Retry without presenting an unrendered page', async () => {
+test('a slow render can reveal the viewer without acknowledging presentation', async () => {
   mount({ revealAfterMs: 10 })
-  await screen.findByRole('alert')
-  expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible()
-  expect(screen.queryByTestId('pdf')).not.toBeInTheDocument()
-})
-
-test('Retry after a presentation timeout reloads fresh bytes', async () => {
-  mount({ revealAfterMs: 10 })
-  await screen.findByRole('alert')
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-  await waitFor(() => expect(seam.read).toHaveBeenCalledTimes(2))
+  const viewer = await screen.findByTestId('pdf')
+  await waitFor(() => expect(viewer).toHaveClass('motion-in-fade'))
+  expect(seam.read).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 
 test('opens at fit-width, held to 150% where that would overshoot, once', async () => {
@@ -765,7 +759,8 @@ test('two displayed PDFs keep each other’s keyboard shortcuts; hiding one sile
       </>
     </Provider>,
   )
-  const viewers = await screen.findAllByTestId('pdf')
+  await waitFor(() => expect(screen.getAllByTestId('pdf')).toHaveLength(2))
+  const viewers = screen.getAllByTestId('pdf')
   fireEvent.keyDown(viewers[0]!, { key: 'h' })
   expect(seam.keyboardExecutions).toEqual([{ owner: 'blob:holi/1', id: 'h' }])
   expect(seam.seen).not.toContain('h')
@@ -964,7 +959,8 @@ test('a hidden earlier instance cannot steal a later displayed PDF shortcut', as
       </>
     </Provider>,
   )
-  const viewers = await screen.findAllByTestId('pdf')
+  await waitFor(() => expect(screen.getAllByTestId('pdf')).toHaveLength(2))
+  const viewers = screen.getAllByTestId('pdf')
 
   fireEvent.keyDown(viewers[1]!, { key: 'h' })
 
@@ -1022,7 +1018,8 @@ test('a disabled displayed PDF shortcut cannot fall through to another viewer li
       </>
     </Provider>,
   )
-  const viewers = await screen.findAllByTestId('pdf')
+  await waitFor(() => expect(screen.getAllByTestId('pdf')).toHaveLength(2))
+  const viewers = screen.getAllByTestId('pdf')
 
   fireEvent.keyDown(viewers[1]!, { key: 'z', metaKey: true })
   expect(seam.keyboardExecutions).toEqual([])
@@ -1054,7 +1051,8 @@ test('a displayed split member executes its shortcut once, regardless of focus',
       </>
     </Provider>,
   )
-  const viewers = await screen.findAllByTestId('pdf')
+  await waitFor(() => expect(screen.getAllByTestId('pdf')).toHaveLength(2))
+  const viewers = screen.getAllByTestId('pdf')
 
   fireEvent.keyDown(viewers[1]!, { key: 'h' })
 

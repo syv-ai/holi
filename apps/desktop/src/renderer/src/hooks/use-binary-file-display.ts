@@ -1,26 +1,14 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { useStore } from 'jotai'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useAtomValue, useStore } from 'jotai'
 
 import { trpc } from '@/lib/trpc'
 import { invalidateUnread } from '@/state/unread'
 import { documentRunsAtom, locksDocument } from '@/state/document-runs'
-import {
-  activeRemoteAtom,
-  activeRemoteRevisionValueAtom,
-  historyEpoch,
-  historyEpochsAtom,
-} from '@/state/vaults'
+import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/state/vaults'
 import { sessionAtom } from '@/state/session'
 import { subscriptionEpochAtom } from '@/state/subscriptions'
 
-type BinarySource = { bytes: Uint8Array; generation: number }
-type BinaryDisplay = {
-  source: BinarySource | null
-  error: string | null
-  retry: () => void
-  presented: (generation: number) => void
-  failed: (generation: number, message?: string) => void
-}
+type BinarySource = { bytes: Uint8Array<ArrayBuffer>; generation: number }
 
 export function useBinaryFileDisplay({
   remote,
@@ -34,77 +22,104 @@ export function useBinaryFileDisplay({
   visible?: boolean
   focused?: boolean
   version?: string | null
-}): BinaryDisplay {
+}) {
   const store = useStore()
+  const activeRemote = useAtomValue(activeRemoteAtom)
+  const revision = useAtomValue(activeRemoteRevisionValueAtom)
+  const session = useAtomValue(sessionAtom)
+  const subscriptionEpoch = useAtomValue(subscriptionEpochAtom)
+  const locked = locksDocument(useAtomValue(documentRunsAtom)[path])
   const [attempt, setAttempt] = useState(0)
+  const [presentationRevision, setPresentationRevision] = useState(0)
   const [result, setResult] = useState<{ source: BinarySource | null; error: string | null }>({
     source: null,
     error: null,
   })
   const generation = useRef(0)
   const handle = useRef<{
-    id: number
+    source: BinarySource
     receipt: string | null
-    retired: boolean
-    remote: string
-    revision: number | null
-    session: unknown
-    subscriptionEpoch: number
-    epoch: number
+    current: () => boolean
+    acknowledged: boolean
   } | null>(null)
-  const acknowledged = useRef(new Set<number>())
-
-  const retire = useCallback(() => {
-    if (handle.current) handle.current.retired = true
-    handle.current = null
-  }, [])
+  const presentation = useMemo(
+    () => ({
+      live: visible && focused && !locked,
+      remote,
+      path,
+      version,
+      revision,
+      session,
+      subscriptionEpoch,
+      source: result.source,
+      presentationRevision,
+    }),
+    [
+      visible,
+      focused,
+      locked,
+      remote,
+      path,
+      version,
+      revision,
+      session,
+      subscriptionEpoch,
+      result.source,
+      presentationRevision,
+    ],
+  )
+  useLayoutEffect(
+    () => () => {
+      presentation.live = false
+    },
+    [presentation],
+  )
+  useLayoutEffect(() => {
+    let previous = locksDocument(store.get(documentRunsAtom)[path])
+    return store.sub(documentRunsAtom, () => {
+      const next = locksDocument(store.get(documentRunsAtom)[path])
+      if (next !== previous) {
+        previous = next
+        presentation.live = false
+        setPresentationRevision((value) => value + 1)
+      }
+    })
+  }, [store, path, presentation])
 
   useLayoutEffect(() => {
     const id = ++generation.current
-    retire()
+    handle.current = null
     setResult({ source: null, error: null })
-    const activeRemote = store.get(activeRemoteAtom)
-    const activeRevision = store.get(activeRemoteRevisionValueAtom)
-    const session = store.get(sessionAtom)
-    const epochs = store.get(historyEpochsAtom)
-    const epoch = historyEpoch(epochs, path)
-    const subscriptionEpoch = store.get(subscriptionEpochAtom)
+    if (!remote || activeRemote !== remote || session == null) return
+    let live = true
     const current = () =>
+      live &&
       generation.current === id &&
       store.get(activeRemoteAtom) === remote &&
-      store.get(activeRemoteRevisionValueAtom) === activeRevision &&
+      store.get(activeRemoteRevisionValueAtom) === revision &&
       store.get(sessionAtom) === session &&
-      store.get(subscriptionEpochAtom) === subscriptionEpoch &&
-      historyEpoch(store.get(historyEpochsAtom), path) === epoch
-    if (!remote || activeRemote !== remote || session == null) return retire
-    let live = true
+      store.get(subscriptionEpochAtom) === subscriptionEpoch
     void Promise.all([
       trpc.files.read.query({ remote, path }),
       trpc.subscriptions.fingerprintForDisplay.query({ remote, path }).catch(() => null),
     ])
       .then(async ([bytes, proof]) => {
-        if (!live || !current()) return
-        const source = new Uint8Array(bytes)
-        const digest = Array.from(
-          new Uint8Array(await crypto.subtle.digest('SHA-256', source)),
-          (byte) => byte.toString(16).padStart(2, '0'),
-        ).join('')
-        if (!live || !current()) return
-        const receipt = proof?.fingerprint === digest ? proof.receipt : null
-        handle.current = {
-          id,
-          receipt,
-          retired: false,
-          remote: remote!,
-          revision: activeRevision,
-          session,
-          subscriptionEpoch,
-          epoch,
-        }
-        setResult({ source: { bytes: source, generation: id }, error: null })
+        if (!current()) return
+        const source = { bytes: new Uint8Array(bytes), generation: id }
+        let receipt: string | null = null
+        try {
+          const digest = Array.from(
+            new Uint8Array(await crypto.subtle.digest('SHA-256', source.bytes)),
+            (byte) => byte.toString(16).padStart(2, '0'),
+          ).join('')
+          if (proof?.fingerprint === digest) receipt = proof.receipt
+        } catch {}
+        if (!current()) return
+        handle.current = { source, receipt, current, acknowledged: false }
+        setResult({ source, error: null })
       })
       .catch((error: unknown) => {
-        if (live && current())
+        if (current())
           setResult({
             source: null,
             error: error instanceof Error ? error.message : 'Unable to load this file.',
@@ -112,55 +127,41 @@ export function useBinaryFileDisplay({
       })
     return () => {
       live = false
-      retire()
-      generation.current = id + 1
+      handle.current = null
     }
-  }, [remote, path, version, visible, focused, attempt, store, retire])
+  }, [remote, path, version, attempt, activeRemote, revision, session, subscriptionEpoch, store])
 
-  const acknowledge = useCallback(
+  const presented = useCallback(
     (id: number) => {
-      const currentHandle = handle.current
+      const owned = handle.current
       if (
+        !presentation.live ||
         !visible ||
         !focused ||
-        currentHandle?.id !== id ||
-        currentHandle.retired ||
-        currentHandle.receipt === null ||
-        store.get(activeRemoteAtom) !== currentHandle.remote ||
-        store.get(activeRemoteRevisionValueAtom) !== currentHandle.revision ||
-        store.get(sessionAtom) !== currentHandle.session ||
-        store.get(subscriptionEpochAtom) !== currentHandle.subscriptionEpoch ||
-        historyEpoch(store.get(historyEpochsAtom), path) !== currentHandle.epoch ||
-        locksDocument(store.get(documentRunsAtom)[path]) ||
-        acknowledged.current.has(id)
+        locked ||
+        owned?.source.generation !== id ||
+        !owned.current() ||
+        !owned.receipt ||
+        owned.acknowledged ||
+        locksDocument(store.get(documentRunsAtom)[path])
       )
         return
-      acknowledged.current.add(id)
+      owned.acknowledged = true
       void trpc.subscriptions.acknowledgeDisplay
-        .mutate({ remote: remote!, path, receipt: currentHandle.receipt })
+        .mutate({ remote: remote!, path, receipt: owned.receipt })
         .then(() => {
-          if (handle.current === currentHandle && !currentHandle.retired)
-            invalidateUnread(store, remote!)
+          if (handle.current === owned && owned.current()) invalidateUnread(store, remote!)
         })
         .catch(() => {})
     },
-    [visible, focused, remote, path, store],
+    [presentation, visible, focused, locked, remote, path, store],
   )
-
-  const presented = useCallback((id: number) => acknowledge(id), [acknowledge])
-  const failed = useCallback(
-    (id: number, message = 'This image could not be decoded.') => {
-      if (handle.current?.id !== id) return
-      retire()
-      setResult({ source: null, error: message })
-    },
-    [retire],
-  )
-
-  return {
-    ...result,
-    retry: () => setAttempt((value) => value + 1),
-    presented,
-    failed,
-  }
+  const failed = useCallback((id: number, message = 'This file could not be displayed.') => {
+    const owned = handle.current
+    if (owned?.source.generation !== id || !owned.current()) return
+    handle.current = null
+    setResult({ source: null, error: message })
+  }, [])
+  const retry = useCallback(() => setAttempt((value) => value + 1), [])
+  return { ...result, retry, presented, failed }
 }

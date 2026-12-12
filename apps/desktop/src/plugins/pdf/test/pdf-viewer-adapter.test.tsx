@@ -99,7 +99,7 @@ test('a disposed viewer cannot publish a late registry', async () => {
   expect(lifecycle.disconnected).toHaveBeenCalledTimes(1)
 })
 
-test('reports presentation only for a rasterized visible document page', async () => {
+test('acknowledges a decoded base-page image inside the visible document content', async () => {
   const mounted = render(<PdfViewerAdapter />)
   const element = document.querySelector('holi-pdf-container')!
   const root = element.shadowRoot!
@@ -116,17 +116,25 @@ test('reports presentation only for a rasterized visible document page', async (
     y: 0,
     toJSON: () => ({}),
   })
-  const thumbnail = document.createElement('div')
-  thumbnail.className = 'epdf-thumbnail'
-  thumbnail.append(document.createElement('canvas'))
-  const page = document.createElement('div')
-  page.className = 'epdf-page'
-  const raster = document.createElement('canvas')
-  let alpha = 0
-  Object.defineProperty(raster, 'getContext', {
-    value: () => ({ getImageData: () => ({ data: [0, 0, 0, alpha] }) }),
+  const thumbnail = document.createElement('img')
+  Object.defineProperties(thumbnail, {
+    complete: { value: true },
+    naturalWidth: { value: 10 },
+    naturalHeight: { value: 10 },
   })
-  vi.spyOn(page, 'getBoundingClientRect').mockReturnValue({
+  const tiles = document.createElement('div')
+  tiles.className = 'page-tiles'
+  tiles.append(thumbnail)
+  const documentContent = document.createElement('div')
+  documentContent.id = 'document-content'
+  const baseImage = document.createElement('img')
+  Object.defineProperties(baseImage, {
+    complete: { value: true },
+    naturalWidth: { value: 800 },
+    naturalHeight: { value: 1000 },
+  })
+  Object.defineProperty(baseImage, 'src', { value: 'blob:pdf-page' })
+  vi.spyOn(baseImage, 'getBoundingClientRect').mockReturnValue({
     top: 10,
     bottom: 510,
     left: 10,
@@ -138,18 +146,20 @@ test('reports presentation only for a rasterized visible document page', async (
     toJSON: () => ({}),
   })
   await waitFor(() => expect(element.isConnected).toBe(true))
-  await act(async () => {
-    root.append(thumbnail)
-  })
+  await act(async () => root.append(tiles))
   expect(presented).not.toHaveBeenCalled()
-  await act(async () => {
-    page.append(raster)
-    root.append(page)
-  })
+  await act(async () => root.append(documentContent))
   expect(presented).not.toHaveBeenCalled()
+  const page = document.createElement('div')
+  page.style.position = 'absolute'
+  page.style.transformOrigin = '0 0'
+  page.style.transform = 'matrix(1, 0, 0, 1, 0, 0)'
+  const layer = document.createElement('div')
+  layer.style.position = 'relative'
+  page.append(layer)
   await act(async () => {
-    alpha = 255
-    raster.setAttribute('data-rendered', 'true')
+    documentContent.append(page)
+    layer.append(baseImage)
   })
   await waitFor(() => expect(presented).toHaveBeenCalledOnce())
   mounted.unmount()

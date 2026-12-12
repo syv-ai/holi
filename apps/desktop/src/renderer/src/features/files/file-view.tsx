@@ -691,41 +691,42 @@ function ImageFileView({
   const meta = useAtomValue(snapshotAtom).files.find((file) => file.path === path)
   const refreshToken = fileRefreshToken(meta)
   const display = useBinaryFileDisplay({ remote, path, visible, focused, version: refreshToken })
-  const [url, setUrl] = useState<string | null>(null)
+  const [asset, setAsset] = useState<{ url: string; generation: number } | null>(null)
+  const imageRef = useRef<HTMLImageElement>(null)
   useEffect(() => {
     if (!display.source) {
-      setUrl(null)
+      setAsset(null)
       return
     }
-    const bytes = display.source.bytes
-    const blob = new Blob(
-      [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
-      {
-        type: imageMime(path),
-      },
-    )
-    const next = URL.createObjectURL(blob)
-    setUrl(next)
-    return () => URL.revokeObjectURL(next)
+    const url = URL.createObjectURL(new Blob([display.source.bytes], { type: imageMime(path) }))
+    setAsset({ url, generation: display.source.generation })
+    return () => URL.revokeObjectURL(url)
   }, [display.source, path])
+  const installed = asset !== null && asset.generation === display.source?.generation ? asset : null
+  const { presented } = display
+  const loaded = useCallback(
+    (image: HTMLImageElement) => {
+      if (!installed || !visible || !focused || image.src !== installed.url) return
+      if (image.complete && image.naturalWidth > 0 && image.naturalHeight > 0)
+        presented(installed.generation)
+    },
+    [installed, visible, focused, presented],
+  )
+  useEffect(() => {
+    if (imageRef.current) loaded(imageRef.current)
+  }, [loaded])
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <FileHeader path={path} />
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-        {url ? (
+        {installed ? (
           <img
-            key={`${display.source?.generation}:${url}`}
-            src={url}
+            ref={imageRef}
+            key={installed.url}
+            src={installed.url}
             alt={basename(path)}
-            onLoad={(event) => {
-              const image = event.currentTarget
-              const generation = display.source?.generation
-              if (generation === undefined) return
-              if (image.currentSrc === url && image.naturalWidth > 0 && image.naturalHeight > 0)
-                display.presented(generation)
-              else display.failed(generation)
-            }}
-            onError={() => display.source && display.failed(display.source.generation)}
+            onLoad={(event) => loaded(event.currentTarget)}
+            onError={() => display.failed(installed.generation, 'This image could not be decoded.')}
             className="max-h-full max-w-full rounded-md object-contain outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
           />
         ) : display.error ? (

@@ -26,7 +26,7 @@ export function ReaderView({
       {(source, display) => (
         <Suspense fallback={<ReaderLoading />}>
           <View
-            bytes={new Uint8Array(source.bytes)}
+            bytes={source.bytes}
             generation={source.generation}
             presented={display.presented}
             failed={display.failed}
