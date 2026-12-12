@@ -8,16 +8,32 @@ const EpubView = lazy(() => import('./epub-view').then((m) => ({ default: m.Epub
 
 const VIEWS = { docx: DocxView, pptx: PptxView, epub: EpubView } as const
 
-export function ReaderView({ path }: { path: string }) {
+export function ReaderView({
+  path,
+  visible = true,
+  focused = visible,
+}: {
+  path: string
+  visible?: boolean
+  focused?: boolean
+}) {
   const format = readableDoc(path)
   if (format === null) return null
   const View = VIEWS[format]
   const name = path.slice(path.lastIndexOf('/') + 1)
   return (
-    <ReaderPane path={path}>
-      {(bytes) => (
+    <ReaderPane path={path} visible={visible} focused={focused}>
+      {(source, display) => (
         <Suspense fallback={<ReaderLoading />}>
-          <View bytes={bytes} name={name} path={path} />
+          <View
+            bytes={source.bytes}
+            generation={source.generation}
+            presented={display.presented}
+            failed={display.failed}
+            retry={display.retry}
+            name={name}
+            path={path}
+          />
         </Suspense>
       )}
     </ReaderPane>
