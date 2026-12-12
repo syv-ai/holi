@@ -84,6 +84,7 @@ import {
   createFolderAtom,
   createNoteAtom,
   activeRemoteAtom,
+  openedRemoteAtom,
   vaultNavigationKeyAtom,
   deleteManyAtom,
   heldBackAtom,
@@ -137,6 +138,8 @@ export function FilesSection({
   const store = useStore()
   const mounted = useRef(true)
   const loaded = useAtomValue(snapshotLoadedAtom)
+  const activeRemote = useAtomValue(activeRemoteAtom)
+  const openedRemote = useAtomValue(openedRemoteAtom)
   const openFailure = useAtomValue(vaultOpenFailureAtom)
   const openFailed = openFailure !== null
   const retryVaultOpen = useSetAtom(retryVaultOpenAtom)
@@ -300,9 +303,9 @@ export function FilesSection({
       setSubscriptionData(null)
       return
     }
-    if (!loaded) return
+    if (!loaded || activeRemote !== files.remote || openedRemote !== files.remote) return
     void loadSubscriptions(files.remote)
-  }, [files.remote, loaded, openFailed, loadSubscriptions])
+  }, [files.remote, loaded, activeRemote, openedRemote, openFailed, loadSubscriptions])
 
   const setSubscription = useSetAtom(setSubscriptionAtom)
 
@@ -1018,7 +1021,7 @@ export function FilesSection({
           </DropdownMenu>
         </div>
       </div>{' '}
-      {unreadError !== null ? (
+      {unreadError !== null && activeRemote !== null && openedRemote === activeRemote ? (
         <div className="flex items-center gap-2 px-2 py-1 text-xs text-destructive" role="status">
           <span className="min-w-0 flex-1">{unreadError}</span>
           <Button
@@ -1086,7 +1089,7 @@ export function FilesSection({
                     onRetry={() => void retryVaultOpen()}
                   />
                 </div>
-              ) : !loaded ? (
+              ) : !loaded || (activeRemote !== null && openedRemote !== activeRemote) ? (
                 <div aria-busy="true" aria-label="Loading files">
                   {Array.from({ length: 6 }, (_, index) => (
                     <SidebarMenuSkeleton key={index} showIcon />

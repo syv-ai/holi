@@ -1,7 +1,12 @@
 import { atom, type createStore } from 'jotai'
 import { toast } from 'sonner'
 import { trpc } from '@/lib/trpc'
-import { activeRemoteAtom, activeRemoteRevisionValueAtom, historyEpochsAtom } from './vaults'
+import {
+  activeRemoteAtom,
+  activeRemoteRevisionValueAtom,
+  historyEpochsAtom,
+  openedRemoteAtom,
+} from './vaults'
 import { sessionAtom } from './session'
 import { subscriptionEpochAtom } from './subscriptions'
 
@@ -19,7 +24,12 @@ export const unreadErrorAtom = atom<string | null>(null)
 const unreadLoadingAtom = atom(true)
 export const unreadReadyAtom = atom((get) => {
   const remote = get(activeRemoteAtom)
-  return remote !== null && !get(unreadLoadingAtom) && get(unreadByVaultAtom).has(remote)
+  return (
+    remote !== null &&
+    get(openedRemoteAtom) === remote &&
+    !get(unreadLoadingAtom) &&
+    get(unreadByVaultAtom).has(remote)
+  )
 })
 
 function invalidate(store: ReturnType<typeof createStore>, remote: string) {
@@ -73,7 +83,12 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
   let requestToken = 0
   const refresh = () => {
     const remote = store.get(activeRemoteAtom)
-    if (remote !== null) invalidate(store, remote)
+    if (remote === null || store.get(openedRemoteAtom) !== remote) {
+      requestToken += 1
+      store.set(unreadLoadingAtom, true)
+      return
+    }
+    invalidate(store, remote)
     requestToken += 1
     store.set(unreadLoadingAtom, true)
     requested = true
@@ -83,7 +98,7 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
       while (requested && !stopped) {
         requested = false
         const remoteAtStart = store.get(activeRemoteAtom)
-        if (remoteAtStart === null) continue
+        if (remoteAtStart === null || store.get(openedRemoteAtom) !== remoteAtStart) continue
         const token = store.get(generationsAtom).get(remoteAtStart) ?? 0
         const request = requestToken
         try {
@@ -92,6 +107,7 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
             !stopped &&
             request === requestToken &&
             store.get(activeRemoteAtom) === remoteAtStart &&
+            store.get(openedRemoteAtom) === remoteAtStart &&
             (store.get(generationsAtom).get(remoteAtStart) ?? 0) === token
           ) {
             store.set(putAtom, remoteAtStart, value)
@@ -111,7 +127,10 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
             )
         }
       }
-      if (!stopped) store.set(unreadLoadingAtom, false)
+      if (!stopped) {
+        const remote = store.get(activeRemoteAtom)
+        store.set(unreadLoadingAtom, remote === null || store.get(openedRemoteAtom) !== remote)
+      }
       running = false
     })()
   }
@@ -121,6 +140,7 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
     refresh()
   }
   const offRemote = store.sub(activeRemoteAtom, retire)
+  const offOpened = store.sub(openedRemoteAtom, refresh)
   const offSignal = store.sub(refreshSignalAtom, refresh)
   const offSnapshot = window.holi.vault.onSnapshot(({ remote }) => {
     if (store.get(activeRemoteAtom) === remote) refresh()
@@ -136,6 +156,7 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
   return () => {
     stopped = true
     offRemote()
+    offOpened()
     offSignal()
     offSnapshot()
     offCommitted()
