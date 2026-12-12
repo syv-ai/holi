@@ -213,7 +213,7 @@ Holi authenticates the current iframe window and exact loopback origin. Only an 
 visible, non-inert file frame can capture source, through an owner bound to the exact
 acquired server lease and current installation authorization. Holi compares its own entry
 fingerprint before consuming its existing subscription receipt. For `talk.deck`, this
-acknowledges `talk.deck/slides.md`, not sibling files. Load, server readiness, missing
+acknowledges the `slides.md` entry inside that deck, not sibling files. Load, server readiness, missing
 reporters and sidebar frames never mark content read. Pending/failure, malformed or stale
 reports and frame, visibility, lock, upgrade, account, vault, policy or server lifetime
 changes revoke pending evidence through publication. Main also binds owners to its native
