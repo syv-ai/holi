@@ -1,6 +1,6 @@
 import { createStore } from 'jotai'
 import { afterEach, expect, test, vi } from 'vitest'
-import { activeRemoteAtom } from '../vaults'
+import { activeRemoteAtom, openedRemoteAtom } from '../vaults'
 import { sessionAtom } from '../session'
 import { subscriptionEpochAtom } from '../subscriptions'
 import {
@@ -53,15 +53,84 @@ afterEach(() => {
   markRead.mockReset()
 })
 
+test('waits for the selected vault to open before querying and recovers after readiness', async () => {
+  const restore = installWindow()
+  unreadQuery
+    .mockResolvedValueOnce(view(['fresh.md']))
+    .mockRejectedValue(new Error('History query failed'))
+  const store = createStore()
+  store.set(activeRemoteAtom, 'team/a')
+  const stop = subscribeToUnread(store)
+  await Promise.resolve()
+  expect(unreadQuery).not.toHaveBeenCalled()
+  expect(store.get(unreadErrorAtom)).toBeNull()
+
+  store.set(openedRemoteAtom, 'team/a')
+  await vi.waitFor(() => expect(unreadQuery).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => expect([...store.get(unreadAtom)]).toEqual(['fresh.md']))
+  expect(store.get(unreadErrorAtom)).toBeNull()
+
+  snapshotListeners.forEach((listener) => listener({ remote: 'team/a', snapshot: {} }))
+  await vi.waitFor(() => expect(unreadQuery).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(store.get(unreadErrorAtom)).toBe('History query failed'))
+  stop()
+  restore()
+})
+
+test.each(['success', 'failure'])(
+  'a stale %s cannot make cached unread state ready before the vault reopens',
+  async (outcome) => {
+    const restore = installWindow()
+    const answers: {
+      resolve: (value: ReturnType<typeof view>) => void
+      reject: (error: Error) => void
+    }[] = []
+    unreadQuery.mockImplementation(
+      () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
+    )
+    const store = createStore()
+    store.set(activeRemoteAtom, 'team/b')
+    store.set(openedRemoteAtom, 'team/b')
+    const stop = subscribeToUnread(store)
+    try {
+      answers[0]!.resolve(view([]))
+      await vi.waitFor(() => expect(store.get(unreadReadyAtom)).toBe(true))
+      store.set(activeRemoteAtom, 'team/a')
+      store.set(openedRemoteAtom, 'team/a')
+      await vi.waitFor(() => expect(answers).toHaveLength(2))
+      store.set(openedRemoteAtom, null)
+      store.set(activeRemoteAtom, 'team/b')
+      if (outcome === 'success') answers[1]!.resolve(view(['stale.md']))
+      else answers[1]!.reject(new Error('Late history failure'))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(store.get(unreadReadyAtom)).toBe(false)
+      expect(store.get(unreadErrorAtom)).toBeNull()
+      store.set(openedRemoteAtom, 'team/b')
+      expect(store.get(unreadReadyAtom)).toBe(false)
+      await vi.waitFor(() => expect(answers).toHaveLength(3))
+      answers[2]!.resolve(view(['fresh.md']))
+      await vi.waitFor(() => expect(store.get(unreadReadyAtom)).toBe(true))
+      expect([...store.get(unreadAtom)]).toEqual(['fresh.md'])
+    } finally {
+      stop()
+      restore()
+    }
+  },
+)
+
 test('loads the active vault and ignores answers made stale by switching away and back', async () => {
   const restore = installWindow()
   const answers: ((value: ReturnType<typeof view>) => void)[] = []
   unreadQuery.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
   const store = createStore()
   store.set(activeRemoteAtom, 'team/a')
+  store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
   store.set(activeRemoteAtom, 'team/b')
+  store.set(openedRemoteAtom, 'team/b')
   store.set(activeRemoteAtom, 'team/a')
+  store.set(openedRemoteAtom, 'team/a')
   answers[0]?.(view(['stale.md']))
   await vi.waitFor(() => expect(answers).toHaveLength(2))
   expect([...store.get(unreadAtom)]).toEqual([])
@@ -83,6 +152,7 @@ test('retains the warning throughout background retries until a complete respons
   )
   const store = createStore()
   store.set(activeRemoteAtom, 'team/a')
+  store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
   const incomplete = {
     ...view(['a.md']),
@@ -135,6 +205,7 @@ test.each(['vault', 'account', 'subscription'])(
     unreadQuery.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
     const store = createStore()
     store.set(activeRemoteAtom, 'team/a')
+    store.set(openedRemoteAtom, 'team/a')
     const stop = subscribeToUnread(store)
     const incomplete = {
       ...view(['a.md']),
@@ -144,8 +215,10 @@ test.each(['vault', 'account', 'subscription'])(
     await vi.waitFor(() => expect(store.get(unreadErrorAtom)).not.toBeNull())
     snapshotListeners.forEach((listener) => listener({ remote: 'team/a', snapshot: {} }))
 
-    if (context === 'vault') store.set(activeRemoteAtom, 'team/b')
-    else if (context === 'account') store.set(sessionAtom, null)
+    if (context === 'vault') {
+      store.set(activeRemoteAtom, 'team/b')
+      store.set(openedRemoteAtom, 'team/b')
+    } else if (context === 'account') store.set(sessionAtom, null)
     else store.set(subscriptionEpochAtom, (epoch) => epoch + 1)
 
     expect(store.get(unreadErrorAtom)).toBeNull()
@@ -171,6 +244,7 @@ test('marks only the captured selection read and refreshes the unread view', asy
   markRead.mockResolvedValue(true)
   const store = createStore()
   store.set(activeRemoteAtom, 'team/a')
+  store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
   await vi.waitFor(() => expect([...store.get(unreadAtom)]).toEqual(['a.md', 'b.md']))
   await store.set(markReadAtom, 'a.md')
@@ -186,6 +260,7 @@ test('refreshes after an unsuccessful receipt mutation so later changes remain u
   markRead.mockResolvedValue(false)
   const store = createStore()
   store.set(activeRemoteAtom, 'team/a')
+  store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
   await vi.waitFor(() => expect([...store.get(unreadAtom)]).toEqual(['a.md']))
 
@@ -202,6 +277,7 @@ test('refreshes after a snapshot and keeps other vault activity isolated', async
   unreadQuery.mockResolvedValue(view(['a.md']))
   const store = createStore()
   store.set(activeRemoteAtom, 'team/a')
+  store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
   await vi.waitFor(() => expect([...store.get(unreadAtom)]).toEqual(['a.md']))
   snapshotListeners.forEach((listener) => listener({ remote: 'team/b', snapshot: {} }))
