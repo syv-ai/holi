@@ -288,6 +288,11 @@ the next session at once: main tells the renderer (`providers`) and the + menu a
 
 ## How it works
 
+The Files sidebar’s **+** menu offers **New agent session** alongside file
+creation. It uses the same session action and default provider as the New tab
+screen, without attaching the selected file or folder as context. The item
+appears only while a running agent exposes session creation.
+
 **Claude Code's sessions are its supervisor's.** Holi never runs a Claude Code conversation in a
 PTY of its own, except the terminal that signs it in (Providers, above). It asks Claude Code for one (`claude --bg [--name] [prompt]`, `--resume <id> --fork-session` for a copy), or the
 person starts one in the agent list. A session is keyed by its **job id** everywhere: capabilities, the turn
