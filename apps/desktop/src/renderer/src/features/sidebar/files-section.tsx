@@ -70,14 +70,18 @@ import { trpc } from '@/lib/trpc'
 import { setSubscriptionAtom } from '@/state/subscriptions'
 import { useTabDrag } from '@/features/shell/use-tab-drag'
 import { openingBeside } from '@/state/alt-open'
-import { canStartConversationAtom, startSessionWithFilesAtom } from '@/state/agents-slots'
+import {
+  canStartConversationAtom,
+  newAgentSessionAtom,
+  startSessionWithFilesAtom,
+} from '@/state/agents-slots'
 import { openDialogAtom } from '@/state/dialogs'
 import { startVaultAppAtom, vaultAppOfferAtom } from '@/state/document-runs'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { closeTabsWhere } from '@/state/shell-workspace'
 import { parseTabKey, tabKey, tabPath, CATCH_UP_KEY } from '@/state/tab-descriptor'
 import { shellTabForPathAtom } from '@/state/surfaces'
-import { claimsAtom, folderClaimsAtom } from '@/state/plugins'
+import { claimsAtom, folderClaimsAtom, runningPluginsAtom } from '@/state/plugins'
 import { setTreeOrderAtom, treeOrderAtom } from '@/state/tree-order'
 import { markReadAtom, unreadAtom, unreadErrorAtom, invalidateUnread } from '@/state/unread'
 import {
@@ -180,6 +184,10 @@ export function FilesSection({
   const vaultAppOffer = useAtomValue(vaultAppOfferAtom)
   const startVaultApp = useSetAtom(startVaultAppAtom)
   const canStartSession = useAtomValue(canStartConversationAtom)
+  const newAgentSession = useSetAtom(newAgentSessionAtom)
+  const hasAgents = useAtomValue(runningPluginsAtom).some(
+    (plugin) => plugin.agentsMode?.newSession !== undefined,
+  )
   const startSession = useSetAtom(startSessionWithFilesAtom)
   const openTab = useSetAtom(openTabAtom)
   const tabForPath = useAtomValue(shellTabForPathAtom)
@@ -981,7 +989,20 @@ export function FilesSection({
               <TooltipContent side="bottom">New</TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={openRenameOnClose}>
-              <DropdownMenuActions actions={newActionsOf(focused?.getId() ?? null)} />
+              <DropdownMenuActions
+                actions={[
+                  ...newActionsOf(focused?.getId() ?? null),
+                  ...(hasAgents
+                    ? ([
+                        {
+                          kind: 'item',
+                          label: 'New agent session',
+                          run: () => void newAgentSession(),
+                        },
+                      ] satisfies MenuAction[])
+                    : []),
+                ]}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
           <Tooltip>

@@ -243,6 +243,34 @@ function mount({
   return { run, makeLink, onOpen, store }
 }
 
+test('the New menu starts a session through the running agent', async () => {
+  const { store } = mount()
+  const start = vi.fn()
+  act(() =>
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'agent', label: 'Agent', builtIn: true, default: true },
+        agentsMode: {
+          sidebar: () => null,
+          main: () => null,
+          status: atom({ needsYou: 0, working: 0 }),
+          newSession: atom(null, start),
+        },
+      },
+    ]),
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'New' }))
+  await userEvent.click(screen.getByRole('menuitem', { name: 'New agent session' }))
+  expect(start).toHaveBeenCalledTimes(1)
+})
+
+test('the New menu omits session creation without a running agent capability', async () => {
+  mount()
+  await userEvent.click(screen.getByRole('button', { name: 'New' }))
+  expect(screen.queryByRole('menuitem', { name: 'New agent session' })).toBeNull()
+  expect(screen.getByRole('menuitem', { name: 'New document' })).toBeInTheDocument()
+})
+
 test('unread files and closed folders expose their status to assistive technology', async () => {
   unreadQuery.mockResolvedValue({
     paths: ['kunder/brief.md'],
