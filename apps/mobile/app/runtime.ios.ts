@@ -434,6 +434,49 @@ export async function checkCompatibility(context?: {
     const storage = await runVaultStorageCheck(nativeFiles, storageRoot, secondRoot, (fault) =>
       createNativeFiles({ fault }),
     )
+    phase = 'existing-parent-creation'
+    operation = 'verifyCreationAfterStaging'
+    const removedParent = `${storageRoot}/removed-during-create`
+    nativeIO.mkdir(removedParent)
+    const removedParentStore = createVaultStorage(
+      createNativeFiles({
+        staged: async () => {
+          const error = new interop.Reference<NSError>()
+          if (!NSFileManager.defaultManager.removeItemAtPathError(removedParent, error))
+            throw new Error('Could not remove selected fixture folder')
+        },
+      }),
+      { remote: 'holi/removed-parent', root: storageRoot },
+      { createParents: false },
+    )
+    let removedParentRejected = false
+    try {
+      await removedParentStore.create('removed-during-create/note.md', nativeUtf8('no'))
+    } catch {
+      removedParentRejected = true
+    }
+    if (!removedParentRejected || nativeIO.kind(removedParent) !== null)
+      throw new Error('Creation recreated a folder removed during staging')
+    const collisionPath = `${storageRoot}/racing-create.md`
+    const collisionStore = createVaultStorage(
+      createNativeFiles({
+        staged: async () => nativeIO.writeExclusive(collisionPath, nativeUtf8('other writer')),
+      }),
+      { remote: 'holi/create-collision', root: storageRoot },
+      { createParents: false },
+    )
+    let collisionRejected = false
+    try {
+      await collisionStore.create('racing-create.md', nativeUtf8('must not overwrite'))
+    } catch {
+      collisionRejected = true
+    }
+    if (
+      !collisionRejected ||
+      String.fromCharCode(...nativeIO.read(collisionPath)) !== 'other writer'
+    )
+      throw new Error('Creation overwrote a racing destination')
+    Object.assign(storage, { removedParentRejected, collisionRejected })
     phase = 'native-filename-spellings'
     operation = 'verifyHostCreatedRawFilenameSpellings'
     status = `${corpus.passed}/${corpus.total} format cases and storage passed; ${corpus.failed} failed`

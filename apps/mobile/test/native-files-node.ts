@@ -61,8 +61,13 @@ async function safe(
       if (index === segments.length - 1 && info.isDirectory())
         throw new Error('Directory collision')
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || !allowMissingLeaf) throw error
-      if (index < segments.length - 1 && createParents) await mkdir(current)
+      if (
+        (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
+        !allowMissingLeaf ||
+        (index < segments.length - 1 && !createParents)
+      )
+        throw error
+      if (index < segments.length - 1) await mkdir(current)
     }
   }
   const resolved = relative(canonical, current)
@@ -207,13 +212,14 @@ export function createNodeFiles(checkpoint?: NodeFilesCheckpoint): NativeFiles {
         await parent.close()
       }
     },
-    async create(root, path, bytes) {
-      const target = await safe(root, path, true)
+    async create(root, path, bytes, options) {
+      let target = await safe(root, path, true, options?.createParents ?? true)
       const stage = join(dirname(target), `.holi-storage-stage-${randomUUID()}.tmp`)
       let owned = false
       try {
         await writeStage(stage, bytes, checkpoint, () => (owned = true))
         await checkpoint?.('publish')
+        target = await safe(root, path, true, options?.createParents ?? true)
         await link(stage, target)
         const parent = await open(dirname(target), 'r')
         try {

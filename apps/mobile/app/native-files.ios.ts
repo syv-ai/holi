@@ -133,8 +133,9 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
     relative: string,
     bytes: Uint8Array,
     expected: Uint8Array | null,
+    createParents = expected === null,
   ) => {
-    const target = checkedPath(root, relative, expected === null)
+    let target = checkedPath(root, relative, createParents, expected === null && !createParents)
     if (expected !== null && !equal(nativeIO.read(target), expected)) throw new Error('Stale bytes')
     const stage = `${stages(root)}/stage-${NSUUID.UUID().UUIDString}.tmp`
     let owned = false
@@ -142,7 +143,8 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
       nativeIO.writeExclusive(stage, bytes, options.fault)
       owned = true
       await options.staged?.({ root, relative, stage })
-      if (expected !== null && !equal(nativeIO.read(checkedPath(root, relative)), expected))
+      target = checkedPath(root, relative, createParents, expected === null && !createParents)
+      if (expected !== null && !equal(nativeIO.read(target), expected))
         throw new Error('Changed during save')
       nativeIO.publish(stage, target, expected === null, options.fault)
       owned = false
@@ -204,8 +206,8 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
       }
       nativeIO.syncDirectory(path.slice(0, path.lastIndexOf('/')))
     },
-    async create(root, relative, bytes) {
-      await publish(root, relative, bytes, null)
+    async create(root, relative, bytes, createOptions) {
+      await publish(root, relative, bytes, null, createOptions?.createParents ?? true)
     },
     async publish(root, relative, bytes, expected) {
       await publish(root, relative, bytes, expected)

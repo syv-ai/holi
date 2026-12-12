@@ -166,6 +166,8 @@ export function validateReport(report, context) {
       listingFiltered: true,
       caseAliasRejected: true,
       symlinkRejected: true,
+      removedParentRejected: true,
+      collisionRejected: true,
       finalBytes: report.storage?.finalBytes,
     },
     'Native storage evidence is missing or failed',
