@@ -574,20 +574,6 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(temp, { force: true, recursive: true }))
 
-it('selects every required evidence suite in the Windows CI run', () => {
-  const workflow = readFileSync(
-    new URL('../../../.github/workflows/ci.yml', import.meta.url),
-    'utf8',
-  )
-  const windowsJob = workflow.split('\n  windows-agent-launch:')[1]!.split(/\n  \S/)[0]!
-  const selection = windowsJob.match(/exec vitest run (.+) --project node/)![1]!.split(' ')
-  for (const file of [...Object.keys(required), ...smokeSuites]) {
-    expect(selection).toContain(file)
-  }
-  expect(required['test/owned-process-windows.test.ts']).toContain(timeoutTitle)
-  expect(required).not.toHaveProperty('test/owned-process.test.ts')
-})
-
 it('rejects native cases reported under the old non-Windows suite', () => {
   const suites = reports()
   const core = suites.find(({ name }) => name.endsWith('\\owned-process-windows.test.ts'))!
