@@ -192,7 +192,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const {
     sidebarOpen,
     sidebarWidth,
-    initialPanelSize,
+    defaultWidth,
     animate,
     sidebarPanel,
     fadeRef,
@@ -677,11 +677,11 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
                 {}
                 <ResizablePanel
                   panelRef={sidebarPanel}
-                  defaultSize={initialPanelSize}
+                  defaultSize={defaultWidth}
                   minSize={SIDEBAR_MIN_WIDTH}
                   maxSize={SIDEBAR_MAX_WIDTH}
                   collapsible
-                  collapsedSize={railWidth > 0 ? 0 : RAIL_WIDTH}
+                  collapsedSize={navigationRail ? 0 : RAIL_WIDTH}
                   groupResizeBehavior="preserve-pixel-size"
                   onResize={onPanelResize}
                   className="min-h-0"

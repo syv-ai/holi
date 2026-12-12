@@ -128,7 +128,7 @@ function SidebarWidthHarness({
       <ResizablePanelGroup orientation="horizontal" onLayoutChanged={fold.onLayoutChanged}>
         <ResizablePanel
           panelRef={fold.sidebarPanel}
-          defaultSize={fold.initialPanelSize}
+          defaultSize={fold.defaultWidth}
           minSize={208}
           maxSize={360}
           collapsible
@@ -428,6 +428,10 @@ describe('sidebar width consumer', () => {
     deliverLayout()
     expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeVisible()
     expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBe(48)
+    fireEvent.keyDown(screen.getByRole('separator'), { key: 'Enter' })
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
+    deliverLayout()
+    expect(document.querySelector<HTMLElement>('[data-panel]')!.offsetWidth).toBeCloseTo(280, 0)
   })
 
   it('does not save app-driven collapse over the user preference', async () => {
