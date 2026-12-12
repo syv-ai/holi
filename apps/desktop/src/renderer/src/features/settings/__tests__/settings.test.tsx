@@ -122,10 +122,30 @@ vi.mock('@/components/ui/resizable', () => ({
   ResizableHandle: () => <div />,
 }))
 
-vi.mock('@/features/sidebar/app-sidebar', () => ({
-  AppSidebar: ({ collapsed }: { collapsed?: boolean }) =>
-    collapsed ? <div>Rail</div> : <div>Documents</div>,
-}))
+vi.mock('@/features/sidebar/app-sidebar', async () => {
+  const { SettingsNavBody, SettingsNavHeader } = await import('@/features/settings/settings-nav')
+  return {
+    AppSidebar: ({
+      collapsed,
+      front,
+      onLeaveSettings,
+    }: {
+      collapsed?: boolean
+      front?: string
+      onLeaveSettings?: () => void
+    }) =>
+      collapsed ? (
+        <div>Rail</div>
+      ) : front === 'settings' ? (
+        <>
+          <SettingsNavHeader onBack={onLeaveSettings ?? (() => {})} />
+          <SettingsNavBody />
+        </>
+      ) : (
+        <div>Documents</div>
+      ),
+  }
+})
 
 const { AppShell } = await import('@/features/shell/app-shell')
 
@@ -346,8 +366,8 @@ function openTwoTabs(store: ReturnType<typeof createStore>) {
 }
 
 async function clickBack() {
-  const nav = await screen.findByRole('navigation', { name: 'Settings' })
-  fireEvent.click(within(nav).getByRole('button', { name: 'Back' }))
+  await screen.findByRole('navigation', { name: 'Settings' })
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
 }
 
 test('Back from Settings as the only tab opens a New tab, Settings staying open', async () => {
@@ -441,6 +461,7 @@ test("an agent's Edit opens on that agent, every time, and saves it", async () =
 
   const claude = await editOf('Claude Code')
   expect(within(claude).getByLabelText('Program')).toHaveValue('claude')
+
   expect(within(claude).queryByLabelText('Arguments')).toBeNull()
   expect(within(claude).queryByLabelText('Environment')).toBeNull()
   fireEvent.click(within(claude).getByRole('button', { name: 'Cancel' }))

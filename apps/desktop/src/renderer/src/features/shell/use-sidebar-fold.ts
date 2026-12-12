@@ -1,40 +1,40 @@
-import { useAtomValue } from 'jotai'
 import { useEffect, useRef, useState } from 'react'
 import type { PanelImperativeHandle } from 'react-resizable-panels'
 
 import { readStoredSize, writeStoredSize } from '@/lib/stored-size'
-import { activeVaultSettingsAtom } from '@/state/settings'
-import { foldSidebarForAppsAtom } from '@/state/fold-sidebar'
 import { leadWidth } from './title-bar'
 
 const SIDEBAR_WIDTH = 248
 export const SIDEBAR_MIN_WIDTH = 208
 export const SIDEBAR_MAX_WIDTH = 360
 const RAIL_THRESHOLD = 190
+
 const WIDTH_KEY = 'holi.sidebar.width'
+
 const SETTLE_MS = 280
 
 const readSidebarWidth = () =>
   readStoredSize(WIDTH_KEY, SIDEBAR_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
 
-export function useSidebarFold(app: string | null) {
+export function useSidebarFold(app: string | null, railWidth = 0) {
   const [sidebarOpen, setSidebarOpen] = useState(true)
+
   const [defaultWidth] = useState(readSidebarWidth)
   const [sidebarWidth, setSidebarWidth] = useState(defaultWidth)
+
   const [animate, setAnimate] = useState(false)
   const sidebarPanel = useRef<PanelImperativeHandle>(null)
   const fadeRef = useRef<HTMLDivElement>(null)
   const pinRef = useRef<HTMLDivElement>(null)
+
   const leadRef = useRef<HTMLDivElement>(null)
   const widthRef = useRef(defaultWidth)
   const groupExtent = useRef<number | null>(null)
   const settling = useRef(false)
   const settleTimer = useRef<number | null>(null)
-  const foldForApps = useAtomValue(foldSidebarForAppsAtom)
-  const settingsReady = useAtomValue(activeVaultSettingsAtom) !== null
+
   const openBeforeApp = useRef(false)
   const appBefore = useRef<string | null>(null)
-  const waitingForAppSettings = useRef(false)
 
   useEffect(() => {
     return () => {
@@ -60,13 +60,13 @@ export function useSidebarFold(app: string | null) {
     if (!panel) return
     const next = panel.isCollapsed()
     fadeRef.current?.setAttribute('data-state', next ? 'open' : 'collapsed')
+
     settleOpen(next)
     if (next) panel.expand()
     else panel.collapse()
   }
 
   function toggleSidebar() {
-    waitingForAppSettings.current = false
     togglePanel()
   }
 
@@ -78,12 +78,17 @@ export function useSidebarFold(app: string | null) {
     if (size.asPercentage > 0) {
       groupExtent.current = (size.inPixels / size.asPercentage) * 100
     }
+
     const lead = leadRef.current
     if (lead) {
       const wide = size.inPixels > RAIL_THRESHOLD
-      lead.style.setProperty('--lead-width', wide ? `${leadWidth(size.inPixels)}px` : '')
+      lead.style.setProperty(
+        '--lead-width',
+        wide ? `${leadWidth(size.inPixels + railWidth)}px` : '',
+      )
       lead.toggleAttribute('data-open', wide)
     }
+
     if (!settling.current) {
       const open = size.inPixels > RAIL_THRESHOLD
       fadeRef.current?.setAttribute('data-state', open ? 'open' : 'collapsed')
@@ -115,22 +120,13 @@ export function useSidebarFold(app: string | null) {
     appBefore.current = app
     const panel = sidebarPanel.current
     if (was === null && app !== null) {
-      waitingForAppSettings.current = !settingsReady
-      if (settingsReady) foldOnAppEntry(panel)
+      openBeforeApp.current = !!panel && !panel.isCollapsed()
+      if (openBeforeApp.current) togglePanel()
     } else if (was !== null && app === null) {
-      waitingForAppSettings.current = false
       if (openBeforeApp.current && panel?.isCollapsed()) togglePanel()
-    } else if (app !== null && waitingForAppSettings.current && settingsReady) {
-      waitingForAppSettings.current = false
-      foldOnAppEntry(panel)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app, settingsReady, foldForApps])
-
-  function foldOnAppEntry(panel: PanelImperativeHandle | null) {
-    openBeforeApp.current = foldForApps && !!panel && !panel.isCollapsed()
-    if (openBeforeApp.current) togglePanel()
-  }
+  }, [app])
 
   return {
     sidebarOpen,

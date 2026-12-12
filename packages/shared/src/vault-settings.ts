@@ -113,17 +113,27 @@ export interface ResolvedAppSettings {
   colorScheme: ColorScheme
   windowGlass: WindowGlass
   editorFont: EditorFont
+
   propertiesLayout: PropertiesLayout
+
   tableStyle: TableStyle
+
   spaceAsksAgent: boolean
+
   agentProvider: AgentProviderId
+
   gridArcade: boolean
-  foldSidebarForApps: boolean
+
+  navigationRail: boolean
+
   confirmCloseSplitTabs: boolean
+
   frontPage: SettingLayers
   hooks: VaultHooks
   maxCommittedFileBytes: number
+
   autoUpdateSkills: boolean
+
   warnings: string[]
 }
 
@@ -134,7 +144,9 @@ export interface ResolvedVaultSettings extends ResolvedAppSettings {
     sources: Partial<Record<VaultSettingKey, SettingTarget | 'default'>>
     present: Record<SettingTarget, Partial<Record<VaultSettingKey, true | string[]>>>
   }
+
   plugins: PluginSettings
+
   pluginValues: PluginValues
 }
 
@@ -342,7 +354,7 @@ export type VaultSettingKey =
   | 'spaceAsksAgent'
   | 'agentProvider'
   | 'gridArcade'
-  | 'foldSidebarForApps'
+  | 'navigationRail'
   | 'confirmCloseSplitTabs'
   | 'frontPage'
   | 'maxCommittedFileBytes'
@@ -353,10 +365,14 @@ export interface VaultSettingDescriptor {
   label: string
   explanation: string
   control: VaultSettingControl
+
   default: unknown
   target: SettingTarget
+
   askedAtBirth: boolean
+
   whereToChange: string
+
   section: string
 }
 
@@ -381,11 +397,16 @@ export interface VaultSetting {
   key: VaultSettingKey
   label: string
   explanation: string
+
   type: SettingType
+
   default: unknown
   target: SettingTarget
+
   askedAtBirth: boolean
+
   whereToChange: string
+
   section: string
 }
 
@@ -430,6 +451,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
   {
     key: 'dailyNotes',
     label: 'Keep a daily note',
+
     explanation:
       'A fresh note each morning, with yesterday’s filed away automatically. In a vault you share, everyone writes the same file, which gets messy fast.',
     type: { kind: 'boolean' },
@@ -446,6 +468,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
       'In this order, each time your work is saved. None of them can stop a save; each fix lands in the same commit.',
     type: {
       kind: 'flags',
+
       flags: CORE_TRANSFORMS.map(({ name, label, explanation }) => ({
         key: name,
         label,
@@ -461,6 +484,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
   {
     key: 'maxCommittedFileBytes',
     label: 'Largest file to commit',
+
     explanation:
       'Anything bigger is left out of the commit and reported, rather than pushed to everyone. GitHub itself warns at 50 MB and refuses at 100.',
     type: {
@@ -474,6 +498,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
     },
     default: 10 * 1024 * 1024,
     target: 'committed',
+
     askedAtBirth: false,
     whereToChange: SETTINGS_FILE_HINT,
     section: 'commits',
@@ -491,6 +516,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
       ],
     },
     default: 'system' as ColorScheme,
+
     target: 'local',
     askedAtBirth: true,
     whereToChange: LOCAL_FILE_HINT,
@@ -509,6 +535,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
       ],
     },
     default: 'frosted' as WindowGlass,
+
     target: 'local',
     askedAtBirth: false,
     whereToChange: LOCAL_FILE_HINT,
@@ -521,18 +548,21 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
       'The vault’s Holis play a small game behind an empty tab, filing papers in the outbox. Take control with the arrow keys.',
     type: { kind: 'boolean' },
     default: true,
+
     target: 'local',
     askedAtBirth: false,
     whereToChange: LOCAL_FILE_HINT,
     section: 'appearance',
   },
   {
-    key: 'foldSidebarForApps',
-    label: 'Fold the sidebar when an app opens',
+    key: 'navigationRail',
+    label: 'Navigation in a rail',
     explanation:
-      'An app in front (Mail, Calendar, Meetings) folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way.',
+      'Front page, the apps and your profile move from the foot of the sidebar into a rail beside it. Folding the sidebar leaves the rail.',
     type: { kind: 'boolean' },
-    default: false,
+
+    default: true,
+
     target: 'local',
     askedAtBirth: false,
     whereToChange: LOCAL_FILE_HINT,
@@ -557,6 +587,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
       'What the vault opens on: a note, a file, the daily note, the board or an app. Yours comes before the vault’s; with neither, it opens on a New tab.',
     type: { kind: 'view' },
     default: Object.freeze({ vault: null, user: null }),
+
     target: 'local',
     askedAtBirth: false,
     whereToChange: `The vault's in ${SETTINGS_FILE}, yours in ${SETTINGS_LOCAL_FILE}`,
@@ -576,7 +607,9 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
       ],
     },
     default: 'serif' as EditorFont,
+
     target: 'local',
+
     askedAtBirth: false,
     whereToChange: LOCAL_FILE_HINT,
     section: 'editor',
@@ -623,6 +656,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
       'Press Space on an empty line to write an ask for a new agent session, with the note and the line as context. Off, Space is only a space.',
     type: { kind: 'boolean' },
     default: true,
+
     target: 'local',
     askedAtBirth: false,
     whereToChange: LOCAL_FILE_HINT,
@@ -642,6 +676,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
       ],
     },
     default: 'claude' as AgentProviderId,
+
     target: 'local',
     askedAtBirth: false,
     whereToChange: LOCAL_FILE_HINT,
@@ -650,6 +685,7 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
   {
     key: 'autoUpdateSkills',
     label: 'Update skills automatically',
+
     explanation:
       'When this vault opens, bring in the newer skills and hooks a Holi release ships, merged with this vault’s own changes, and say what changed. Off, Holi offers them and waits for you.',
     type: { kind: 'boolean' },
@@ -663,7 +699,9 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
 
 export const VAULT_SETTING_DEFAULTS: Omit<ResolvedVaultSettings, 'warnings'> = Object.freeze({
   ...Object.fromEntries(VAULT_SETTINGS.map((s) => [s.key, s.default])),
+
   plugins: Object.freeze({ vault: Object.freeze({}), localOff: Object.freeze([]) }),
+
   pluginValues: Object.freeze({}),
 }) as unknown as Omit<ResolvedVaultSettings, 'warnings'>
 
@@ -683,6 +721,7 @@ export const PLUGINS_DESCRIPTOR: VaultSettingDescriptor = {
     'What this vault runs beyond the core. Everyone who clones it gets the same plugins, and any of them can be turned off on one machine.',
   control: { kind: 'plugins' },
   default: VAULT_SETTING_DEFAULTS.plugins,
+
   target: 'committed',
   askedAtBirth: false,
   whereToChange: `Change it any time in ${PLUGINS_FILE}. Turn one off on this machine alone in ${PLUGINS_LOCAL_FILE}`,
@@ -702,6 +741,7 @@ function controlFor(type: SettingType): VaultSettingControl {
       return { kind: 'group', toggles: type.flags }
     case 'view':
       return { kind: 'view' }
+
     default:
       return { kind: 'choice', options: type.options }
   }
@@ -733,6 +773,7 @@ function readValue(
       return isAgentId(value)
         ? { ok: true, value }
         : { ok: false, expected: "an agent's id: lowercase letters, digits and dashes" }
+
     case 'view':
       return value === null || isViewValue(value)
         ? { ok: true, value }
@@ -755,6 +796,7 @@ function mergeFlags(
       warnings.push(`dropped "${setting.key}": expected an object, got ${JSON.stringify(block)}`)
       continue
     }
+
     for (const [name, value] of Object.entries(block as Record<string, unknown>)) {
       if (!isTransformName(name)) {
         warnings.push(`dropped "${setting.key}.${name}": not a transform name`)
@@ -796,6 +838,7 @@ export function vaultSettingDescriptors(
 
 export function seedSettings(target: SettingTarget): Record<string, unknown> {
   const out: Record<string, unknown> = {}
+
   for (const d of RITUAL_SETTING_DESCRIPTORS) {
     if (d.target === target) out[d.key] = d.default
   }
@@ -804,6 +847,7 @@ export function seedSettings(target: SettingTarget): Record<string, unknown> {
 
 export function parseSettingsPatch(
   json: string | null,
+
   known: readonly TransformToggle[],
 ): {
   patch: Record<string, unknown>
@@ -834,6 +878,7 @@ export function parseSettingsPatch(
           warnings.push(`refused "${setting.key}.${name}": ${JSON.stringify(flag)}`)
         else block[name] = flag
       }
+
       if (Object.keys(block).length > 0) patch[setting.key] = block
       continue
     }

@@ -92,7 +92,7 @@ export function createBrowserHintAdapter(
   const matches = (event: PageHintEvent, item: Pending) => {
     if (event.request !== item.wire.request) return false
     if (event.type === 'request' || event.type === 'cancel')
-      return item.requestOrigin === event.origin
+      return (item.requestOrigin ?? item.owner?.origin) === event.origin
     const owner = item.owner
     return owner
       ? owner.tab === event.tab &&

@@ -94,6 +94,11 @@ describe.skipIf(!process.env.HOLI_CODEX_TUI_BIN)('native Codex TUI production co
       )
       expect(context.providerLaunches[0]).toMatchObject({ session: id })
       expect(context.providerLaunches[0]?.generation).toBe(context.snapshot().native[0]?.generation)
+      await nativeUntil(
+        () => context.terminals.snapshot(terminal).fixtureConsents.length === 2,
+        'native owned folder and hook consent',
+      )
+      await nativeUntil(() => context.model.requests.length > 0, 'native initial turn request')
       return terminal
     }
     const completed = async (context: Context) => {

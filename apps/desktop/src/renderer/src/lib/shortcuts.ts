@@ -114,6 +114,21 @@ export const SHORTCUTS: readonly Shortcut[] = [
   },
 
   {
+    id: 'frontPage.open',
+    label: 'Open front page',
+    group: 'Navigation',
+    keys: ['⇧⌘O'],
+    whileTyping: true,
+  },
+  {
+    id: 'apps.open',
+    label: 'Open apps',
+    group: 'Navigation',
+    keys: ['⇧⌘P'],
+    whileTyping: true,
+  },
+
+  {
     id: 'tab.next',
     label: 'Next tab',
     group: 'Tabs',
@@ -325,6 +340,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: 'Open Calendar',
     group: 'Apps',
     keys: ['⇧⌘C'],
+    whileTyping: true,
+  },
+
+  {
+    id: 'app.meetings',
+    label: 'Open Meetings',
+    group: 'Apps',
+    keys: ['⇧⌘Y'],
     whileTyping: true,
   },
 ]

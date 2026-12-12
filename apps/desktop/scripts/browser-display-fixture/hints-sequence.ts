@@ -941,6 +941,101 @@
   hintMark('installed-kbd-light-dark-and-custom-theme-presentation-matches-page')
 
   if (process.env.HOLI_758_CHILD_HINTS === '1') {
+    const frameOperationLedger: any[] = []
+    const pendingFrameOperations = new Set<any>()
+    let omittedFrameOperations = 0
+    const recordFrameOperation = (
+      method: string,
+      metadata: Record<string, unknown>,
+      invoke: () => any,
+    ) => {
+      if (pendingFrameOperations.size >= 512) {
+        omittedFrameOperations += 1
+        return invoke()
+      }
+      const event: any = { method, ...metadata, enteredAt: performance.now(), outcome: 'pending' }
+      frameOperationLedger.push(event)
+      if (frameOperationLedger.length > 512) frameOperationLedger.shift()
+      pendingFrameOperations.add(event)
+      try {
+        return Promise.resolve(invoke()).then(
+          (result) => {
+            event.outcome = 'fulfilled'
+            event.settledAt = performance.now()
+            pendingFrameOperations.delete(event)
+            return result
+          },
+          (error) => {
+            event.outcome = 'rejected'
+            event.error = String(error).slice(0, 300)
+            event.settledAt = performance.now()
+            pendingFrameOperations.delete(event)
+            throw error
+          },
+        )
+      } catch (error) {
+        event.outcome = 'rejected'
+        event.error = String(error).slice(0, 300)
+        event.settledAt = performance.now()
+        pendingFrameOperations.delete(event)
+        throw error
+      }
+    }
+    const operationStage = (expression: string) => {
+      if (/globalThis\.__holiPage\s*=/.test(expression)) return 'bootstrap'
+      const calls: [RegExp, string][] = [
+        [/^__holiPage\.hints\.discover\(/, 'hints-discover'],
+        [/^__holiPage\.hints\.currentCapture\(/, 'hints-current-capture'],
+        [/^__holiPage\.hints\.enableChild\(/, 'hints-enable-child'],
+        [/^__holiPage\.hints\.present\(/, 'hints-present'],
+        [/^__holiPage\.hints\.poll\(/, 'hints-poll'],
+        [/^__holiPage\.hints\.clear\(/, 'hints-clear'],
+        [/^__holiPage\.vim\.configure\(/, 'vim-configure'],
+      ]
+      return calls.find(([pattern]) => pattern.test(expression))?.[1]
+    }
+    const nativeFrameSendCommand = page.debugger.sendCommand.bind(page.debugger)
+    page.debugger.sendCommand = ((method: string, ...args: any[]) => {
+      const params = args[0]
+      let stage: string | undefined
+      if (method === 'Runtime.callFunctionOn') {
+        const declaration = params?.functionDeclaration
+        if (
+          typeof declaration === 'string' &&
+          /^function measureFrameOwner\(input\)/.test(declaration)
+        ) {
+          const operation = params?.arguments?.[0]?.value?.observation?.operation
+          stage =
+            operation === 'observe' || operation === 'release'
+              ? `frame-observation-${operation}`
+              : 'measureFrameOwner'
+        }
+      } else {
+        const expression = params?.expression
+        if (typeof expression === 'string') stage = operationStage(expression)
+      }
+      return recordFrameOperation(
+        method,
+        {
+          stage,
+          sessionId: args[1] ?? null,
+          frameId: params?.frameId ?? null,
+          executionContextId: params?.executionContextId ?? null,
+          contextId: params?.contextId ?? null,
+          uniqueContextId: params?.uniqueContextId ?? null,
+        },
+        () => nativeFrameSendCommand(method, ...args),
+      )
+    }) as typeof page.debugger.sendCommand
+    const originalIsolatedWorld = page.executeJavaScriptInIsolatedWorld.bind(page)
+    page.executeJavaScriptInIsolatedWorld = ((...args: any[]) => {
+      const source = args[1]?.map((item: any) => item.code ?? '').join(' ') ?? ''
+      return recordFrameOperation(
+        'executeJavaScriptInIsolatedWorld',
+        { stage: operationStage(source) ?? 'page-evaluation', worldId: args[0] },
+        () => originalIsolatedWorld(...args),
+      )
+    }) as typeof page.executeJavaScriptInIsolatedWorld
     const previousNonce = (
       sent.findLast((event) => event.remote === 'A' && event.name === 'vim-mode')?.payload as
         { nonce?: string } | undefined
@@ -983,6 +1078,31 @@
       page.mainFrame.processId,
       'cross-origin fixture did not become an OOPIF',
     )
+    const wrappedNativeFrames = new Set<any>()
+    const instrumentNativeFrameProbes = () => {
+      const frames = new Set([page.mainFrame, ...page.mainFrame.framesInSubtree])
+      for (const frame of frames) {
+        if (wrappedNativeFrames.has(frame)) continue
+        wrappedNativeFrames.add(frame)
+        const original = frame.executeJavaScript
+        frame.executeJavaScript = function (...args: any[]) {
+          const code = args[0]
+          const isOwnedProbe =
+            typeof code === 'string' &&
+            /^debugger;\s*\/\/# sourceURL=holi-frame-probe:\/\//.test(code)
+          if (!isOwnedProbe) return original.apply(this, args)
+          return recordFrameOperation(
+            'WebFrameMain.executeJavaScript',
+            {
+              stage: 'native-frame-probe',
+              processId: frame.processId,
+              routingId: frame.routingId,
+            },
+            () => original.apply(this, args),
+          )
+        }
+      }
+    }
     const labelsForChildren = async (previous: any) => {
       await until(() => {
         const snapshot = hintSnapshots.at(-1)
@@ -1010,6 +1130,11 @@
                 sourceHash: process.env.HOLI_553_SOURCE_HASH,
                 capturedAt: new Date().toISOString(),
                 operationLedger: hintOperationSnapshot(),
+                frameOperationLedger: {
+                  events: frameOperationLedger,
+                  pending: [...pendingFrameOperations],
+                  omittedOperations: omittedFrameOperations,
+                },
                 error: String(error),
                 previousSnapshot: previous,
                 snapshots: hintSnapshots.slice(-4),
@@ -1055,7 +1180,26 @@
       await requestPageHints()
       return labelsForChildren(previous)
     }
+    instrumentNativeFrameProbes()
     let labels = await requestDirect()
+    writeFileSync(
+      join(evidence, 'direct-child-hints-first-discovery.json'),
+      JSON.stringify(
+        {
+          source: process.env.HOLI_553_SHA,
+          sourceHash: process.env.HOLI_553_SOURCE_HASH,
+          capturedAt: new Date().toISOString(),
+          operationLedger: hintOperationSnapshot(),
+          frameOperationLedger: {
+            events: frameOperationLedger,
+            pending: [...pendingFrameOperations],
+            omittedOperations: omittedFrameOperations,
+          },
+        },
+        null,
+        2,
+      ),
+    )
     assert(
       ['Same-origin sibling 0', 'Same-origin sibling 1', 'Child cross-a', 'Child cross-b'].every(
         (name) => labels.some((target: any) => target.label === name),
@@ -1585,20 +1729,46 @@
       entered,
     }
     const before = await crossA.executeJavaScript('qaClicks.length')
+    let delayedActivation: any
     try {
       await pressLabel(delayed.key)
       await pending
+      delayedActivation = hintUiCalls
+        .filter((call) => call.name === 'browser.hints-activate')
+        .at(-1)?.params
+      assert(delayedActivation, 'selected child activation did not reach the capability')
       await pageNativePress('Escape')
       await until(async () => (await hostHintCount()) === 0, 'delayed child cancellation')
+      await until(
+        () =>
+          hintOperations.some(
+            (operation) =>
+              operation.name === 'browser.hints-clear' &&
+              operation.scope.tab === delayedActivation.owner.tab &&
+              operation.scope.nonce === delayedActivation.owner.nonce &&
+              operation.scope.attachment === delayedActivation.owner.attachment &&
+              operation.scope.request === delayedActivation.owner.request &&
+              operation.settledAt !== undefined,
+          ),
+        'this child request cancellation clear acknowledged before releasing activation',
+      )
     } finally {
       hintActivationGate = undefined
       release()
     }
     await until(
-      () => hintUiCalls.some((call) => call.name === 'browser.hints-clear'),
-      'child cancellation clear acknowledged',
+      () =>
+        hintOperations.some(
+          (operation) =>
+            operation.name === 'browser.hints-activate' &&
+            operation.scope.tab === delayedActivation?.owner.tab &&
+            operation.scope.nonce === delayedActivation?.owner.nonce &&
+            operation.scope.attachment === delayedActivation?.owner.attachment &&
+            operation.scope.request === delayedActivation?.owner.request &&
+            operation.settledAt !== undefined,
+        ),
+      'cancelled child activation settled',
     )
-    await wait(150)
     assert.equal(await crossA.executeJavaScript('qaClicks.length'), before)
     hintMark('direct-child-delayed-selection-cancelled-before-native-input')
 

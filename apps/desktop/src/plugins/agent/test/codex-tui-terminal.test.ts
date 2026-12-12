@@ -39,6 +39,19 @@ afterEach(async () => {
 const args = { remote: 'a/b', cwd: '/vault', command: null, notInstalled: '', lease: () => true }
 
 describe('Codex TUI terminal adapter', () => {
+  it('includes newly received native output in a snapshot before its presentation tick', async () => {
+    const fake = fakeHandle()
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    await terminals.attach(opened.id, args.lease, () => {})
+
+    fake.handle.emit(Buffer.from('native startup acknowledged'))
+
+    expect(terminals.snapshot(opened.id).output).toBe('native startup acknowledged')
+  })
+
   it('keeps live output, answers split native queries and forwards only explicit human input', async () => {
     const fake = fakeHandle()
     const inputs: string[] = [],

@@ -209,6 +209,8 @@ export interface SidebarApp {
   keepMounted?: boolean
   visible?: Atom<boolean>
   unreadAtom?: Atom<number | null>
+
+  sidebar?: 'own' | 'collapsed'
 }
 
 export interface ArcadeCastMember {

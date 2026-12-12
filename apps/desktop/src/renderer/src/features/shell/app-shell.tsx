@@ -1,7 +1,7 @@
 import { advanceNavigationEpochAtom } from '@/state/navigation'
 // Adapted from ReUI's app-shell-21 block (`npx shadcn@latest view @reui/app-shell-21` shows the published source).
 import { SCRATCHPAD_PATH, VAULT_SETTING_DEFAULTS } from '@holi/shared'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
 import { BufferWriteError } from '@/lib/buffer-registry'
@@ -18,7 +18,6 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { SettingsNav } from '@/features/settings/settings-nav'
 import { useSettingsHotkey } from '@/features/settings/use-settings-hotkey'
 import { newAgentSessionAtom } from '@/state/agents-slots'
 import { appModeAtom } from '@/state/app-mode'
@@ -32,6 +31,7 @@ import {
   type EntryCloseIntent,
   type EntryCloseRequest,
 } from '@/state/shell-close'
+
 import {
   activeSplit,
   entryIds,
@@ -74,10 +74,14 @@ import { usePanelTerminals } from '@/state/panel-terminals'
 
 import { CommandMenu } from '@/features/command-menu/command-menu'
 import { ShortcutsDialog } from '@/features/command-menu/shortcuts-dialog'
+
 import { BottomPanel } from '@/features/bottom-panel/bottom-panel'
 import { StatusBar } from '@/features/status-bar/status-bar'
 import { AppSidebar } from '@/features/sidebar/app-sidebar'
+import { NavigationRail } from '@/features/sidebar/navigation-rail'
 import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
+import { SidebarHostsProvider } from '@/features/sidebar/sidebar-hosts'
+import { FILES, SETTINGS, sidebarFront } from '@/features/sidebar/sidebar-front'
 import { useNewDocument } from '@/features/sidebar/use-files'
 import { DialogHost } from './dialog-host'
 import { HostHintLayer } from './host-hint-layer'
@@ -101,17 +105,20 @@ import { useSettingsTab } from './use-settings-tab'
 import { useShellRequests } from './use-shell-requests'
 import { useShellShortcuts } from './use-shell-shortcuts'
 import { useFrontPage } from './use-front-page'
+import { navigationRailAtom } from '@/state/navigation-rail'
 
 const NO_TAB = 'holi:none'
 
 export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const isMobile = useIsMobile()
+
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const vaultRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const snapshotLoaded = useAtomValue(snapshotLoadedAtom)
   const revealRequest = useAtomValue(revealInFilesRequestAtom)
   const navigationKey = useAtomValue(vaultNavigationKeyAtom)
+
   useActivityFeedSync()
   const showFilesForReveal =
     revealRequest?.directory === true &&
@@ -148,18 +155,40 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const folders = useAtomValue(folderSurfacesAtom)
   const claims = useAtomValue(claimsAtom)
   const vaultFiles = useAtomValue(snapshotAtom).files
+
   const keyFor = (id: string): string =>
     parseTabKey(id)?.kind === 'doc' || id.endsWith('.app')
       ? tabKey(store.get(shellTabForPathAtom)(id))
       : id
+
   const split = activeSplit(ws)
+
   const focusedKey = focusedTab(ws)
   const activeTab = focusedKey === null ? null : parseTabKey(focusedKey)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+
   const pressX = useRef<number | null>(null)
   const apps = useSidebarApps()
+
   const app = activeTab?.kind === 'app' ? activeTab.id : null
+
+  const [filesFor, setFilesFor] = useState<string | null>(null)
+
+  useEffect(() => {
+    setFilesFor((tab) => (tab === (focusedKey ?? NO_TAB) ? tab : null))
+  }, [focusedKey])
+  const front =
+    showFilesForReveal || filesFor === (focusedKey ?? NO_TAB)
+      ? { id: FILES, collapse: false }
+      : sidebarFront(activeTab, isMobile ? [] : apps)
+  const ownApps = useMemo(
+    () => apps.filter((entry) => entry.sidebar === 'own').map((entry) => entry.id),
+    [apps],
+  )
+
+  const navigationRail = useAtomValue(navigationRailAtom) && !isMobile
+  const railWidth = navigationRail ? RAIL_WIDTH : 0
   const {
     sidebarOpen,
     sidebarWidth,
@@ -173,7 +202,8 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     showSidebar,
     onPanelResize,
     onLayoutChanged,
-  } = useSidebarFold(app)
+  } = useSidebarFold(front.collapse ? app : null, railWidth)
+
   const setSection = useSetAtom(appModeAtom)
   const running = useAtomValue(runningPluginsAtom)
   const hasAgents = running.some((plugin) => plugin.agentsMode !== undefined)
@@ -185,6 +215,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   const memberCount = split?.views.length ?? 1
   const seeded = useRef(new Set<string>())
   const seenVaults = useRef(new Set<string | null>())
+
   if (!seenVaults.current.has(remote)) {
     seenVaults.current.add(remote)
     for (const entry of ws.entries) {
@@ -197,11 +228,13 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     if (seeded.current.has(seen)) return
     seeded.current.add(seen)
     const stored = readShares(remote, memberCount)
+
     if (placedByDrop(splitId, memberCount)) return
     if (stored !== null) setWs((w) => setShares(w, splitId, stored))
   }, [splitId, memberCount, remote, setWs])
 
   function openApp(id: string) {
+    setFilesFor(null)
     setMobileNavOpen(false)
     setWs((w) => openTabIn(w, tabKey({ kind: 'app', id })))
   }
@@ -216,6 +249,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     setMobileNavOpen(false)
     showSettings()
   }
+
   function leaveSettings() {
     setMobileNavOpen(false)
     backFromSettings()
@@ -287,11 +321,14 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   }
 
   function openTabKey(id: string) {
+    setFilesFor(null)
     store.set(advanceNavigationEpochAtom)
     const key = keyFor(id)
+
     if (parseTabKey(id)?.kind === 'doc' || id.endsWith('.app')) {
       setSection('documents')
     }
+
     const beside = openingBeside()
     setWs((w) => (beside ? openInSplit(w, key) : openTabIn(w, key)))
     setMobileNavOpen(false)
@@ -339,6 +376,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   }
 
   function showFiles() {
+    setFilesFor(focusedKey ?? NO_TAB)
     if (isMobile) return setMobileNavOpen(true)
     showSidebar()
   }
@@ -353,8 +391,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   useShortcutDispatcher()
   useHoliLinkPaste()
+
   const retryActivity = useActivityLog()
   usePanelTerminals()
+
   useDocChangeMarks()
   useClaudeFirstRun(openTabKey)
   useShellShortcuts({
@@ -376,28 +416,31 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     toggleFiles: toggleSidebar,
     showFiles,
     openApp,
+    openFrontPage: () => openFrontPage(false),
     setSearchOpen,
   })
+
   const settingsActive = activeTab?.kind === 'settings'
 
-  const sidebar =
-    settingsActive && !showFilesForReveal ? (
-      <SettingsNav onBack={leaveSettings} />
-    ) : (
-      <AppSidebar
-        collapsed={false}
-        onToggle={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
-        onOpenSearch={() => setSearchOpen(true)}
-        activeId={focusedKey}
-        onOpen={openTabKey}
-        onMoved={retargetTabs}
-        onNewDocument={newDocument}
-        onAddVault={onAddVault}
-        activeApp={app}
-        onOpenApp={openApp}
-        onOpenFrontPage={openFrontPage}
-      />
-    )
+  const sidebar = (
+    <AppSidebar
+      collapsed={false}
+      navigation={navigationRail ? 'rail' : 'foot'}
+      onToggle={isMobile ? () => setMobileNavOpen(false) : toggleSidebar}
+      onOpenSearch={() => setSearchOpen(true)}
+      activeId={focusedKey}
+      onOpen={openTabKey}
+      onMoved={retargetTabs}
+      onNewDocument={newDocument}
+      onAddVault={onAddVault}
+      activeApp={app}
+      onOpenApp={openApp}
+      onOpenFrontPage={openFrontPage}
+      front={front.id}
+      ownApps={isMobile ? [] : ownApps}
+      onLeaveSettings={leaveSettings}
+    />
+  )
 
   const rail = (
     <AppSidebar
@@ -416,6 +459,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   )
 
   const multi = !isMobile && split !== null
+
   const members: MemberSlot[] =
     split !== null
       ? split.views.map((key, i) => ({ key, share: split.shares[i]! }))
@@ -436,6 +480,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
         data-pane-focused={(multi && isFocused) || undefined}
         onPointerDownCapture={focus}
         onFocusCapture={focus}
+
         className="data-pane-focused:before:bg-ring relative flex min-h-0 min-w-0 flex-1 flex-col data-pane-focused:before:absolute data-pane-focused:before:inset-x-0 data-pane-focused:before:top-0 data-pane-focused:before:z-10 data-pane-focused:before:h-px"
       >
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -477,7 +522,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
               visible={visible}
               focused={isFocused}
               settingsNavInSidebar={
-                isFocused && settingsActive && !showFilesForReveal && !isMobile && sidebarOpen
+                isFocused && settingsActive && front.id === SETTINGS && !isMobile && sidebarOpen
               }
               onOpen={openTabKey}
               onOpenBeside={(id) =>
@@ -508,6 +553,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     (key) => {
       const descriptor = parseTabKey(key)
       if (isLauncherSurfaceKey(key)) return true
+
       if (descriptor?.kind === 'doc' && /\.md$/i.test(descriptor.path)) {
         return true
       }
@@ -577,128 +623,154 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       onOpenChange={toggleSidebar}
       className="bg-background text-foreground h-svh min-h-0 w-full"
     >
-      {retained.content}
-      {isMobile ? (
-        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          {}
-          <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
-            <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
-            {main}
-          </div>
-          {}
-          <SheetContent side="left" showCloseButton={false} className="w-72">
-            <SheetHeader className="sr-only">
-              <SheetTitle>Chats</SheetTitle>
-              <SheetDescription>Switch between your conversations.</SheetDescription>
-            </SheetHeader>
-            {sidebar}
-          </SheetContent>
-        </Sheet>
-      ) : (
-        <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
-          <TitleBar
-            sidebarOpen={sidebarOpen}
-            sidebarWidth={sidebarWidth}
-            leadRef={leadRef}
-            onToggleSidebar={toggleSidebar}
-          >
-            {header}
-          </TitleBar>
-          <ResizablePanelGroup
-            orientation="horizontal"
-            animateFirst={animate}
-            onLayoutChanged={onLayoutChanged}
-            className="group/panels min-h-0 flex-1"
-          >
+      <SidebarHostsProvider hosted={!isMobile} shown={!isMobile && sidebarOpen} front={front.id}>
+        {retained.content}
+        {isMobile ? (
+          <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
             {}
-            <ResizablePanel
-              panelRef={sidebarPanel}
-              defaultSize={defaultWidth}
-              minSize={SIDEBAR_MIN_WIDTH}
-              maxSize={SIDEBAR_MAX_WIDTH}
-              collapsible
-              collapsedSize={48}
-              groupResizeBehavior="preserve-pixel-size"
-              onResize={onPanelResize}
-              className="min-h-0"
-            >
-              <div
-                ref={fadeRef}
-                data-state={sidebarOpen ? 'open' : 'collapsed'}
-                className="group/fade relative h-full overflow-hidden"
-              >
-                <div
-                  ref={pinRef}
-                  inert={!sidebarOpen}
-                  style={{ '--sidebar-pin': `${sidebarWidth}px` } as CSSProperties}
-                  className="motion-respond h-full w-(--sidebar-pin) group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
-                >
-                  {sidebar}
-                </div>
-                <div
-                  inert={sidebarOpen}
-                  className="pointer-events-none absolute inset-y-0 start-0 w-12 opacity-0 motion-respond group-data-[state=collapsed]/fade:pointer-events-auto group-data-[state=collapsed]/fade:opacity-100"
-                >
-                  {rail}
-                </div>
-              </div>
-            </ResizablePanel>
-
-            {}
-            <ResizableHandle
-              withHandle
-              data-shell-divider=""
-              title="Drag to resize. Click to collapse."
-              onPointerDown={(event) => {
-                pressX.current = event.clientX
-              }}
-              onClick={(event) => {
-                const moved = Math.abs(event.clientX - (pressX.current ?? 0))
-                if (moved > 4) return
-                toggleSidebar()
-              }}
-              variant="grip"
-            />
-
-            <ResizablePanel minSize={360} className="min-h-0">
+            <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+              <MobileHeader onOpenSearch={() => setSearchOpen(true)} onNewDocument={newDocument} />
               {main}
-            </ResizablePanel>
-          </ResizablePanelGroup>
-        </div>
-      )}
+            </div>
+            {}
+            <SheetContent side="left" showCloseButton={false} className="w-72">
+              <SheetHeader className="sr-only">
+                <SheetTitle>Chats</SheetTitle>
+                <SheetDescription>Switch between your conversations.</SheetDescription>
+              </SheetHeader>
+              {sidebar}
+            </SheetContent>
+          </Sheet>
+        ) : (
+          <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col">
+            <TitleBar
+              sidebarOpen={sidebarOpen}
+              sidebarWidth={sidebarWidth + railWidth}
+              leadRef={leadRef}
+              onToggleSidebar={toggleSidebar}
+            >
+              {header}
+            </TitleBar>
+            <div className="flex min-h-0 flex-1">
+              {}
+              {navigationRail ? (
+                <div
+                  data-state={sidebarOpen ? 'open' : 'collapsed'}
+                  className="data-[state=open]:border-e h-full w-12 shrink-0"
+                >
+                  <NavigationRail
+                    activeId={focusedKey}
+                    activeApp={app}
+                    onOpen={openTabKey}
+                    onOpenApp={openApp}
+                    onOpenSearch={() => setSearchOpen(true)}
+                    onOpenFrontPage={openFrontPage}
+                  />
+                </div>
+              ) : null}
+              <ResizablePanelGroup
+                orientation="horizontal"
+                animateFirst={animate}
+                onLayoutChanged={onLayoutChanged}
+                className="group/panels min-h-0 min-w-0 flex-1"
+              >
+                {}
+                <ResizablePanel
+                  panelRef={sidebarPanel}
+                  defaultSize={defaultWidth}
+                  minSize={SIDEBAR_MIN_WIDTH}
+                  maxSize={SIDEBAR_MAX_WIDTH}
+                  collapsible
+                  collapsedSize={navigationRail ? 0 : RAIL_WIDTH}
+                  groupResizeBehavior="preserve-pixel-size"
+                  onResize={onPanelResize}
+                  className="min-h-0"
+                >
+                  <div
+                    ref={fadeRef}
+                    data-state={sidebarOpen ? 'open' : 'collapsed'}
+                    className="group/fade relative h-full overflow-hidden"
+                  >
+                    <div
+                      ref={pinRef}
+                      inert={!sidebarOpen}
+                      style={{ '--sidebar-pin': `${sidebarWidth}px` } as CSSProperties}
+                      className="motion-respond h-full w-(--sidebar-pin) group-data-[state=collapsed]/fade:pointer-events-none group-data-[state=collapsed]/fade:opacity-0"
+                    >
+                      {sidebar}
+                    </div>
+                    {navigationRail ? null : (
+                      <div
+                        inert={sidebarOpen}
+                        className="pointer-events-none absolute inset-y-0 start-0 w-12 opacity-0 motion-respond group-data-[state=collapsed]/fade:pointer-events-auto group-data-[state=collapsed]/fade:opacity-100"
+                      >
+                        {rail}
+                      </div>
+                    )}
+                  </div>
+                </ResizablePanel>
 
-      <CommandMenu
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        onOpen={(id, beside) =>
-          beside ? setWs((w) => openInSplit(w, keyFor(id))) : openTabKey(id)
-        }
-        onAddVault={onAddVault}
-        onOpenScratchpad={openScratchpad}
-      />
-      <ShortcutsDialog />
-      <ConfirmDialog
-        open={pendingClose !== null && pendingClose.remote === remote}
-        onOpenChange={(open) => {
-          if (!open) setPendingClose(null)
-        }}
-        title={
-          presentedClose?.request.kind === 'entry' ? 'Close split tab?' : 'Close tabs with splits?'
-        }
-        description={
-          presentedClose?.request.kind === 'entry'
-            ? 'This tab contains multiple views. Closing it will close every view in the split.'
-            : 'This will close tab entries containing multiple views, including every view in each split.'
-        }
-        confirmLabel={presentedClose?.request.kind === 'entry' ? 'Close tab' : 'Close tabs'}
-        confirmVariant="secondary"
-        onConfirm={confirmPendingClose}
-      />
-      <DialogHost />
-      <HostHintLayer scopeKey={`${remote}:${ws.active}:${focusedKey}`} />
+                {}
+                <ResizableHandle
+                  withHandle
+                  data-shell-divider=""
+                  title="Drag to resize. Click to collapse."
+                  onPointerDown={(event) => {
+                    pressX.current = event.clientX
+                  }}
+                  onClick={(event) => {
+                    const moved = Math.abs(event.clientX - (pressX.current ?? 0))
+                    if (moved > 4) return
+                    toggleSidebar()
+                  }}
+                  variant="grip"
+                />
+
+                <ResizablePanel minSize={360} className="min-h-0">
+                  {main}
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            </div>
+          </div>
+        )}
+
+        <CommandMenu
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          onOpen={(id, beside) =>
+            beside ? setWs((w) => openInSplit(w, keyFor(id))) : openTabKey(id)
+          }
+          onAddVault={onAddVault}
+          onOpenScratchpad={openScratchpad}
+        />
+        <ShortcutsDialog />
+        <ConfirmDialog
+          open={pendingClose !== null && pendingClose.remote === remote}
+          onOpenChange={(open) => {
+            if (!open) setPendingClose(null)
+          }}
+          title={
+            presentedClose?.request.kind === 'entry'
+              ? 'Close split tab?'
+              : 'Close tabs with splits?'
+          }
+          description={
+            presentedClose?.request.kind === 'entry'
+              ? 'This tab contains multiple views. Closing it will close every view in the split.'
+              : 'This will close tab entries containing multiple views, including every view in each split.'
+          }
+          confirmLabel={presentedClose?.request.kind === 'entry' ? 'Close tab' : 'Close tabs'}
+          confirmVariant="secondary"
+          onConfirm={confirmPendingClose}
+        />
+        <DialogHost />
+        <HostHintLayer scopeKey={`${remote}:${ws.active}:${focusedKey}`} />
+      </SidebarHostsProvider>
     </SidebarProvider>
   )
 }
+
+const RAIL_WIDTH = 48
 
 function VaultReadyView({
   ready,

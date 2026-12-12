@@ -6,13 +6,17 @@ import { SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
 import { useTabLook } from '@/features/shell/tab-look'
 import { frontPageAtom } from '@/state/front-page'
 import { railTooltip } from './rail-tooltip'
+import type { DestinationItemProps } from './sidebar-apps'
 
 export function FrontPageButton({
   activeId,
   onOpen,
+  item,
 }: {
   activeId: string | null
   onOpen: (beside: boolean) => void
+
+  item?: DestinationItemProps
 }) {
   const frontPage = useAtomValue(frontPageAtom) ?? null
   const look = useTabLook()
@@ -24,9 +28,9 @@ export function FrontPageButton({
         : look(frontPage).title
   const active = frontPage !== null && activeId === frontPage
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem {...item}>
       <SidebarMenuButton
-        tooltip={railTooltip('Front page', what)}
+        tooltip={railTooltip('Front page', what, 'frontPage.open')}
         isActive={active}
         aria-current={active ? 'page' : undefined}
         aria-label={`Front page, ${what}`}

@@ -11,8 +11,8 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 import { expect, test, vi } from 'vitest'
 import { AppSidebar } from '../app-sidebar'
 
-vi.mock('../account-menu', () => ({ AccountMenu: () => null }))
-vi.mock('../sidebar-apps', () => ({ SidebarApps: () => null }))
+vi.mock('../account-menu', () => ({ AccountMenu: () => <div>Account menu</div> }))
+vi.mock('../sidebar-apps', () => ({ SidebarApps: () => <div>Destinations</div> }))
 vi.mock('../vault-switcher', () => ({ VaultSwitcher: () => null }))
 vi.mock('../files-section', () => ({
   FilesSection: ({ onOpenSearch }: { onOpenSearch: () => void }) => (
@@ -24,7 +24,11 @@ vi.mock('../files-section', () => ({
     </div>
   ),
 }))
-function renderSidebar(collapsed = false, activeId: string | null = null) {
+function renderSidebar(
+  collapsed = false,
+  activeId: string | null = null,
+  navigation: 'foot' | 'rail' = 'foot',
+) {
   const onOpenSearch = vi.fn()
   const store = createStore()
   if (activeId !== null) {
@@ -50,6 +54,7 @@ function renderSidebar(collapsed = false, activeId: string | null = null) {
         <AppSidebar
           activeId={activeId}
           collapsed={collapsed}
+          navigation={navigation}
           onOpenSearch={onOpenSearch}
           onOpen={() => undefined}
           onMoved={() => undefined}
@@ -105,4 +110,16 @@ test('New document tooltip shows its shortcut outside an agent tab', async () =>
   for (const key of shortcutCaps('document.new', isMac())!) {
     expect(within(document.body).getByText(key)).toBeVisible()
   }
+})
+
+test('the foot keeps the destinations and profile unless the navigation rail holds them', () => {
+  const footed = renderSidebar()
+  expect(within(footed.container).getByText('Destinations')).toBeInTheDocument()
+  expect(within(footed.container).getByText('Account menu')).toBeInTheDocument()
+  footed.unmount()
+
+  const { container } = renderSidebar(false, null, 'rail')
+  expect(within(container).getByText('Files')).toBeInTheDocument()
+  expect(within(container).queryByText('Destinations')).toBeNull()
+  expect(within(container).queryByText('Account menu')).toBeNull()
 })

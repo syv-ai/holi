@@ -5,18 +5,22 @@ import { toast } from 'sonner'
 import type { SidebarApp } from '@/plugin-api'
 import { newAgentSessionAtom, showAgentsOverviewAtom } from '@/state/agents-slots'
 import { ensureTodaysDailyAtom } from '@/state/daily'
-import { runningPluginsAtom } from '@/state/plugins'
+import { runningPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { shortcutsDialogOpenAtom } from '@/state/shortcuts'
 import { appModeAtom } from '@/state/app-mode'
-import { BOARD_KEY, isAgentTab, parseTabKey } from '@/state/tab-descriptor'
+import { APPS_KEY, BOARD_KEY, isAgentTab, parseTabKey } from '@/state/tab-descriptor'
 
 export interface ShellActions {
   tabIds: readonly string[]
   activeTabId: string | null
+
   newTab?: () => void
+
   separate?: () => void
+
   stepMember?: (step: number) => void
+
   app: string | null
   apps: readonly SidebarApp[]
   open: (id: string) => void
@@ -24,12 +28,16 @@ export interface ShellActions {
   closeTab: (id: string) => void
   closeAllTabs: () => void
   reopenTab: () => void
+
   splitRight: () => void
   newDocument: () => void
   openScratchpad?: () => void
   toggleFiles: () => void
+
   showFiles: () => void
   openApp: (id: string) => void
+
+  openFrontPage?: () => void
   setSearchOpen: (update: (open: boolean) => boolean) => void
 }
 
@@ -52,6 +60,7 @@ export function useShellShortcuts(shell: ShellActions): void {
     [shell.apps],
   )
   const listed = useAtomValue(listedAtom)
+  const appsOn = useAtomValue(surfacesAtom).has('app')
 
   const { tabIds, activeTabId } = shell
   const activeTab = activeTabId === null ? null : parseTabKey(activeTabId)
@@ -87,20 +96,26 @@ export function useShellShortcuts(shell: ShellActions): void {
         }
       : undefined,
     'board.open': () => shell.open(BOARD_KEY),
+    'frontPage.open': shell.openFrontPage,
+    'apps.open': appsOn ? () => shell.open(APPS_KEY) : undefined,
+
     'tab.goto': (index) => {
       const id = index === 8 ? tabIds[tabIds.length - 1] : tabIds[index]
       if (id !== undefined) shell.selectTab(id)
     },
+
     'tab.close': () => {
       if (activeTabId !== null) shell.closeTab(activeTabId)
     },
     'tab.closeAll': shell.closeAllTabs,
     'tab.reopen': shell.reopenTab,
     'pane.split': shell.splitRight,
+
     'tab.new': activeTab?.kind === 'board' ? undefined : shell.newTab,
     'split.separate': shell.separate,
     'split.next': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(1),
     'split.previous': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(-1),
+
     'document.new': () => {
       const tab = activeTabId === null ? null : parseTabKey(activeTabId)
       if (isAgentTab(tab) && hasAgents && newAgentSession()) return
@@ -121,5 +136,6 @@ export function useShellShortcuts(shell: ShellActions): void {
     'session.new': hasAgents ? () => void newAgentSession() : undefined,
     'app.mail': app('mail'),
     'app.calendar': app('calendar'),
+    'app.meetings': app('meetings'),
   })
 }

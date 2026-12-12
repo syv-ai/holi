@@ -42,6 +42,7 @@ export const transcribeRenderer: RendererPlugin = {
       order: 30,
       render: MeetingsSurface,
       keepMounted: true,
+      sidebar: 'own',
     },
   ],
   commandMenu: { entries: meetingMenuEntriesAtom, run: runMeetingMenuEntryAtom },

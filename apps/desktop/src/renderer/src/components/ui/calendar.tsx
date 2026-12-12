@@ -25,9 +25,11 @@ function Calendar({
   locale,
   formatters,
   components,
+  size = "default",
   ...props
 }: React.ComponentProps<typeof DayPicker> & {
   buttonVariant?: React.ComponentProps<typeof Button>["variant"]
+  size?: "default" | "fit"
 }) {
   const defaultClassNames = getDefaultClassNames()
 
@@ -36,6 +38,8 @@ function Calendar({
       showOutsideDays={showOutsideDays}
       className={cn(
         "group/calendar bg-background p-2 [--cell-radius:var(--radius-md)] [--cell-size:--spacing(7)] in-data-[slot=card-content]:bg-transparent in-data-[slot=popover-content]:bg-transparent",
+        size === "fit" &&
+          "[--cell-size:clamp(--spacing(5),calc((100cqi-1rem)/7),--spacing(7))]",
         String.raw`rtl:**:[.rdp-button\_next>svg]:rotate-180`,
         String.raw`rtl:**:[.rdp-button\_previous>svg]:rotate-180`,
         className

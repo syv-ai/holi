@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useNow } from '@/plugin-api'
+import { cn, useNow } from '@/plugin-api'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -49,6 +49,8 @@ import { SpeechKeyDialog, SpeechKeyNotice } from './speech-key'
 import {
   meetingStatesAtom,
   profilesAtom,
+  recordSourcesAtom,
+  recordTitleAtom,
   selectedProfileIdAtom,
   shownMeetingIdAtom,
   speechKeyAtom,
@@ -85,11 +87,18 @@ export function MeetingHeader({
   path,
   meetingId,
   visible = true,
+  layout = 'row',
+  back = false,
 }: {
   path?: string
   meetingId?: string
   visible?: boolean
+
+  layout?: 'row' | 'stack'
+
+  back?: boolean
 }): React.JSX.Element {
+  const stack = layout === 'stack'
   const profiles = useAtomValue(profilesAtom)
   const [profileId, setProfileId] = useAtom(selectedProfileIdAtom)
   const rec = useAtomValue(selectedRecorderAtom)
@@ -100,13 +109,18 @@ export function MeetingHeader({
   const [shown, setShown] = useAtom(shownMeetingIdAtom)
   const states = useAtomValue(meetingStatesAtom)
   const recording = rec.meetingId === null ? undefined : states[rec.meetingId]
+
   const looked = meetingId ?? (path === undefined ? shown : null)
   const watched = (looked === null ? undefined : states[looked]) ?? recording
   const live = watched?.phase === 'recording' ? watched : undefined
-  const [title, setTitle] = useState(() =>
+
+  const [sharedTitle, setSharedTitle] = useAtom(recordTitleAtom)
+  const [folderTitle, setFolderTitle] = useState(() =>
     path === undefined ? '' : meetingName(path).replace(/^\d{4}-\d{2}-\d{2} /, ''),
   )
-  const [sources, setSources] = useState<Source[]>(['microphone', 'system'])
+  const title = path === undefined ? sharedTitle : folderTitle
+  const setTitle = path === undefined ? setSharedTitle : setFolderTitle
+  const [sources, setSources] = useAtom(recordSourcesAtom)
   const [editing, setEditing] = useState<'new' | 'edit' | null>(null)
   const [keyOpen, setKeyOpen] = useState(false)
   const [profileSelectOpen, setProfileSelectOpen] = useState(false)
@@ -122,7 +136,8 @@ export function MeetingHeader({
   const microphone = sources.includes('microphone')
   const system = sources.includes('system')
   const canRecord = sources.length > 0
-  const shownSources: Source[] =
+
+  const shownSources: readonly Source[] =
     busy && rec.sources !== null
       ? SOURCES.map((s) => s.value).filter((v) => rec.sources![v])
       : sources
@@ -131,129 +146,153 @@ export function MeetingHeader({
     void start({ profileId, title, microphone, system, ...(path === undefined ? {} : { path }) })
   }
 
-  return (
-    <div className="flex shrink-0 flex-col gap-2 border-b border-divider px-4 py-2">
-      <div className="flex min-w-0 items-center gap-2">
-        {shown !== null && path === undefined && (
-          <IconButton label="All meetings" onClick={() => setShown(null)}>
-            <ArrowLeft aria-hidden />
-          </IconButton>
-        )}
-        <div className="flex shrink-0 items-center gap-1">
-          <Select
-            open={visible && profileSelectOpen}
-            onOpenChange={(open) => setProfileSelectOpen(visible && open)}
-            value={profileId ?? ''}
-            onValueChange={setProfileId}
-            disabled={busy || profiles === null || profiles.length === 0}
-          >
-            <SelectTrigger size="sm" className="w-40" aria-label="Profile">
-              <SelectValue placeholder={profiles === null ? 'Loading…' : 'Default'} />
-            </SelectTrigger>
-            <SelectContent>
-              {(profiles ?? []).map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <DropdownMenu
-            open={visible && profileMenuOpen}
-            onOpenChange={(open) => setProfileMenuOpen(visible && open)}
-          >
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" aria-label="Profiles and speech service">
-                    <Ellipsis aria-hidden />
-                  </Button>
-                </DropdownMenuTrigger>
-              </TooltipTrigger>
-              <TooltipContent>Profiles and speech service</TooltipContent>
-            </Tooltip>
-            <DropdownMenuContent align="start">
-              {profile !== undefined && (
-                <DropdownMenuItem onSelect={() => setEditing('edit')}>
-                  Edit profile…
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onSelect={() => setEditing('new')}>New profile…</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setKeyOpen(true)}>Speech service…</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-        {busy && recording !== undefined ? (
-          <h1 className="max-w-sm min-w-24 truncate text-sm font-medium">{recording.title}</h1>
-        ) : (
-          <Input
-            aria-label="Meeting title"
-            placeholder="Meeting title"
-            className="max-w-sm min-w-24 flex-1"
-            value={title}
-            disabled={busy}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        )}
-        <ToggleGroup
-          type="multiple"
-          variant="outline"
-          size="sm"
-          spacing={0}
-          aria-label="Audio to record"
-          value={shownSources}
-          disabled={busy}
-          onValueChange={(v) => setSources(v as Source[])}
-          className="shrink-0"
+  const profileControls = (
+    <>
+      <div
+        className={
+          stack ? 'flex min-w-0 flex-1 items-center gap-1' : 'flex shrink-0 items-center gap-1'
+        }
+      >
+        <Select
+          open={visible && profileSelectOpen}
+          onOpenChange={(open) => setProfileSelectOpen(visible && open)}
+          value={profileId ?? ''}
+          onValueChange={setProfileId}
+          disabled={busy || profiles === null || profiles.length === 0}
         >
-          {SOURCES.map(({ value, label, icon: Icon }) => (
-            <Tooltip key={value}>
-              <TooltipTrigger asChild>
-                <ToggleGroupItem value={value} aria-label={label}>
-                  <Icon aria-hidden />
-                </ToggleGroupItem>
-              </TooltipTrigger>
-              <TooltipContent>{label}</TooltipContent>
-            </Tooltip>
-          ))}
-        </ToggleGroup>
-        {live !== undefined && (
+          <SelectTrigger
+            size="sm"
+            className={stack ? 'min-w-0 flex-1' : 'w-40'}
+            aria-label="Profile"
+          >
+            <SelectValue placeholder={profiles === null ? 'Loading…' : 'Default'} />
+          </SelectTrigger>
+          <SelectContent>
+            {(profiles ?? []).map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <DropdownMenu
+          open={visible && profileMenuOpen}
+          onOpenChange={(open) => setProfileMenuOpen(visible && open)}
+        >
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label="Profiles and speech service">
+                  <Ellipsis aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <TooltipContent>Profiles and speech service</TooltipContent>
+          </Tooltip>
+          <DropdownMenuContent align="start">
+            {profile !== undefined && (
+              <DropdownMenuItem onSelect={() => setEditing('edit')}>Edit profile…</DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => setEditing('new')}>New profile…</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setKeyOpen(true)}>Speech service…</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </>
+  )
+  const titleField = (
+    <>
+      {busy && recording !== undefined ? (
+        <h1 className={cn('truncate text-sm font-medium', stack ? 'px-1' : 'max-w-sm min-w-24')}>
+          {recording.title}
+        </h1>
+      ) : (
+        <Input
+          aria-label="Meeting title"
+          placeholder="Meeting title"
+          className={stack ? 'w-full' : 'max-w-sm min-w-24 flex-1'}
+          value={title}
+          disabled={busy}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+      )}
+    </>
+  )
+  const sourceToggles = (
+    <>
+      <ToggleGroup
+        type="multiple"
+        variant="outline"
+        size="sm"
+        spacing={0}
+        aria-label="Audio to record"
+        value={[...shownSources]}
+        disabled={busy}
+        onValueChange={(v) => setSources(v as Source[])}
+        className="shrink-0"
+      >
+        {SOURCES.map(({ value, label, icon: Icon }) => (
+          <Tooltip key={value}>
+            <TooltipTrigger asChild>
+              <ToggleGroupItem value={value} aria-label={label}>
+                <Icon aria-hidden />
+              </ToggleGroupItem>
+            </TooltipTrigger>
+            <TooltipContent>{label}</TooltipContent>
+          </Tooltip>
+        ))}
+      </ToggleGroup>
+    </>
+  )
+  const liveParts = live !== undefined && (
+    <>
+      <MeetingStatus meeting={live} />
+      <RecordingPill />
+    </>
+  )
+
+  const liveStatus =
+    stack && live !== undefined ? (
+      <div className="flex flex-wrap items-center gap-2">{liveParts}</div>
+    ) : (
+      liveParts
+    )
+  const recordControls = (
+    <>
+      <div className="ms-auto flex shrink-0 items-center gap-2">
+        {visible && rec.phase === 'recording' && rec.startedAt !== null && (
           <>
-            <MeetingStatus meeting={live} />
-            <RecordingPill />
+            <LevelMeter />
+            <Timer since={rec.startedAt} />
           </>
         )}
-        <div className="ms-auto flex shrink-0 items-center gap-2">
-          {visible && rec.phase === 'recording' && rec.startedAt !== null && (
-            <>
-              <LevelMeter />
-              <Timer since={rec.startedAt} />
-            </>
-          )}
-          {rec.phase === 'idle' ? (
-            <Button size="sm" disabled={!canRecord || captureBusy} onClick={record}>
-              <Circle aria-hidden className="fill-current text-destructive" />
-              Record
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="destructive"
-              disabled={rec.phase !== 'recording'}
-              onClick={() => void stop().then(() => setTitle(''))}
-            >
-              {rec.phase === 'recording' ? <Square aria-hidden /> : <Spinner />}
-              {rec.phase === 'starting'
-                ? 'Starting…'
-                : rec.phase === 'stopping'
-                  ? 'Stopping…'
-                  : 'Stop'}
-            </Button>
-          )}
-        </div>
+        {rec.phase === 'idle' ? (
+          <Button size="sm" disabled={!canRecord || captureBusy} onClick={record}>
+            <Circle aria-hidden className="fill-current text-destructive" />
+            Record
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="destructive"
+            disabled={rec.phase !== 'recording'}
+            onClick={() => void stop().then(() => setTitle(''))}
+          >
+            {rec.phase === 'recording' ? <Square aria-hidden /> : <Spinner />}
+            {rec.phase === 'starting'
+              ? 'Starting…'
+              : rec.phase === 'stopping'
+                ? 'Stopping…'
+                : 'Stop'}
+          </Button>
+        )}
       </div>
-      <SpeechKeyNotice onSetUp={() => setKeyOpen(true)} />
+    </>
+  )
+  const notices = (
+    <>
+      <SpeechKeyNotice onSetUp={() => setKeyOpen(true)} narrow={stack} />
       {rec.warning !== null && (
         <Alert variant="warning" aria-label="Not recorded">
           <TriangleAlert aria-hidden />
@@ -291,6 +330,37 @@ export function MeetingHeader({
         visible={visible}
         onOpenChange={(open) => visible && setKeyOpen(open)}
       />
+    </>
+  )
+
+  if (stack) {
+    return (
+      <div className="flex shrink-0 flex-col gap-2 border-b border-divider p-2">
+        {titleField}
+        <div className="flex min-w-0 items-center gap-1">
+          {profileControls}
+          {sourceToggles}
+        </div>
+        {liveStatus}
+        {notices}
+      </div>
+    )
+  }
+  return (
+    <div className="flex shrink-0 flex-col gap-2 border-b border-divider px-4 py-2">
+      <div className="flex min-w-0 items-center gap-2">
+        {back && shown !== null && path === undefined && (
+          <IconButton label="All meetings" onClick={() => setShown(null)}>
+            <ArrowLeft aria-hidden />
+          </IconButton>
+        )}
+        {profileControls}
+        {titleField}
+        {sourceToggles}
+        {liveStatus}
+        {recordControls}
+      </div>
+      {notices}
     </div>
   )
 }

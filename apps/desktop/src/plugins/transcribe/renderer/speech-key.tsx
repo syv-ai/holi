@@ -103,7 +103,14 @@ function SpeechKeyForm({
   )
 }
 
-export function SpeechKeyNotice({ onSetUp }: { onSetUp: () => void }): React.JSX.Element | null {
+export function SpeechKeyNotice({
+  onSetUp,
+  narrow = false,
+}: {
+  onSetUp: () => void
+
+  narrow?: boolean
+}): React.JSX.Element | null {
   const status = useAtomValue(speechKeyAtom)
   const shown = useAtomValue(shownMeetingIdAtom)
   const states = useAtomValue(meetingStatesAtom)
@@ -112,11 +119,14 @@ export function SpeechKeyNotice({ onSetUp }: { onSetUp: () => void }): React.JSX
   return (
     <Alert variant="warning" aria-label="Speech service">
       <KeyRound aria-hidden />
-      <AlertTitle>Set up transcription before you record</AlertTitle>
+      {}
+      <AlertTitle>
+        {narrow ? 'Set up transcription' : 'Set up transcription before you record'}
+      </AlertTitle>
       <AlertDescription>
         Save your syv.ai speech key, or choose another speech service.
       </AlertDescription>
-      <AlertAction>
+      <AlertAction placement={narrow ? 'below' : 'default'}>
         <Button size="sm" variant="outline" onClick={onSetUp}>
           Set up…
         </Button>
@@ -301,6 +311,7 @@ export function SpeechKeyDialog({
   const [serviceDraft, setServiceDraft] = useState<ServiceDraft | null>(null)
   const [serviceBusy, setServiceBusy] = useState(false)
   const [serviceError, setServiceError] = useState<string | null>(null)
+
   useEffect(() => {
     if (!open) {
       setKeyDraft('')

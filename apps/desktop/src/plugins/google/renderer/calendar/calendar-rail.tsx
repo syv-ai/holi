@@ -31,14 +31,18 @@ export function CalendarRail({
   onToggleCalendar,
   onOpenOccurrence,
   className,
+  withHeader = true,
 }: {
   date: Date
   onDateChange: (date: Date) => void
   events: GoogleCalendarItem[]
   calendars: CalendarChoice[]
+
   loading: boolean
   displayed: boolean
   onToggleCalendar: (id: string, enabled: boolean) => void
+
+  withHeader?: boolean
   onOpenOccurrence: (
     occurrence: EventCalendarOccurrence<GoogleEventData>,
     event: React.MouseEvent<HTMLButtonElement>,
@@ -94,12 +98,18 @@ export function CalendarRail({
   return (
     <aside className={className}>
       {}
-      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Calendars</h2>
-        <CalendarsMenu calendars={calendars} onToggle={onToggleCalendar} displayed={displayed} />
-      </div>
+      {withHeader ? (
+        <div className="flex h-14 shrink-0 items-center border-b px-3">
+          <CalendarRailHeader
+            calendars={calendars}
+            onToggle={onToggleCalendar}
+            displayed={displayed}
+          />
+        </div>
+      ) : null}
       {}
-      <div className="shrink-0 px-3 pt-2 pb-1">
+      {}
+      <div className="@container/month shrink-0 overflow-x-auto px-1 pt-2 pb-1 @[15rem]/month:px-3">
         {}
         <Calendar
           mode="single"
@@ -110,6 +120,7 @@ export function CalendarRail({
           onSelect={(next) => next && onDateChange(next)}
           weekStartsOn={WEEK_STARTS_ON}
           buttonVariant="ghost"
+          size="fit"
           className="w-full bg-transparent"
           components={{
             DayButton: ({
@@ -240,6 +251,7 @@ function DaySheetRows({
               <span
                 className={cn(
                   'min-w-0 truncate text-sm font-medium',
+
                   (data?.busy === false || data?.mine === false) && 'text-muted-foreground',
                 )}
               >
@@ -276,5 +288,22 @@ function DaySheetRows({
         )
       })}
     </>
+  )
+}
+
+export function CalendarRailHeader({
+  calendars,
+  onToggle,
+  displayed,
+}: {
+  calendars: CalendarChoice[]
+  onToggle: (id: string, enabled: boolean) => void
+  displayed: boolean
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-2 ps-1">
+      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Calendars</h2>
+      <CalendarsMenu calendars={calendars} onToggle={onToggle} displayed={displayed} />
+    </div>
   )
 }

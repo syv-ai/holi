@@ -682,7 +682,7 @@ export async function runProductionInboxScenario({
         )
       await wait('Pi native editor after trust cancellation', async () => {
         const events = await observed()
-        return events.tail.includes('Use /trust to save a trust decision')
+        return terminalSays(events.tail, 'Use /trust to save a trust decision')
       })
       const draft = `UNSUBMITTED-${randomUUID()}`
       assert(await focused(), 'Pi editor lost native input focus after trust cancellation')
@@ -908,4 +908,13 @@ export async function runProductionInboxScenario({
     result.capture.video = null
     result.capture.fallback = `Production PNG sequence; WebM unavailable: ${error.message.slice(0, 300)}`
   }
+}
+
+function terminalSays(output, text) {
+  const squash = (value) =>
+    value
+
+      .replace(/\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu, '')
+      .replace(/\s+/gu, '')
+  return squash(output).includes(squash(text))
 }

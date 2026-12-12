@@ -13,6 +13,8 @@ import {
   useCapabilityAvailability,
   useHasCapability,
   sessionAtom,
+  SidebarPortal,
+  useSidebarHosted,
 } from '@/plugin-api'
 import {
   beginMailCatchUp,
@@ -252,6 +254,7 @@ function MailAccountShell({
   const sequenceRef = useRef(0)
   const liveContext = useRef({ remote, account: currentSub, selectedThread: mail.openId })
   liveContext.current = { remote, account: currentSub, selectedThread: mail.openId }
+
   const [composition, setComposition] = useState<{
     intent: ComposeIntent
     draftId?: string
@@ -397,6 +400,7 @@ function MailAccountShell({
         parent,
       })
     },
+
     continueDraft: () => {
       const id = mail.openId
       if (id === null) return
@@ -540,8 +544,57 @@ function MailAccountShell({
     ) : null
 
   const showingReader = mail.openId !== null || standaloneComposer !== null
-  const listVisible = visible && (!singleColumn || !showingReader)
-  const readerVisible = visible && (!singleColumn || showingReader)
+
+  const hosted = useSidebarHosted()
+  const oneColumn = singleColumn && !hosted
+  const listVisible = visible && (!oneColumn || !showingReader)
+  const readerVisible = visible && (!oneColumn || showingReader)
+  const accountMenu = <NavUser onManage={openConnections} visible={listVisible} />
+
+  const list = (
+    <MailList
+      mail={guardedMail}
+      account={hosted ? undefined : accountMenu}
+      onSelectFolder={(folder) => {
+        void navigate(() => mail.setFolder(folder))
+      }}
+      onSelectTab={(folder, unreadOnly) => {
+        void navigate(() => {
+          mail.setFolder(folder)
+          mail.setUnreadOnly(unreadOnly)
+        })
+      }}
+      onCompose={() => startCompose()}
+      onOpenDraft={openDraft}
+      onOpenConnections={openConnections}
+      catchUp={catchUp}
+      threadActions={threadActions}
+      visible={listVisible}
+      singleColumn={oneColumn}
+      onToggleLayout={hosted ? undefined : setLayout}
+    />
+  )
+  const reader = (
+    <>
+      <AppHeader
+        mail={composition?.intent.kind === 'new' ? { ...guardedMail, openId: null } : guardedMail}
+        commands={commands}
+        visible={readerVisible}
+        singleColumn={oneColumn}
+        onBack={() => void navigate(() => mail.closeThread())}
+        hasStandaloneComposer={standaloneComposer !== null}
+      />
+      <MailReader
+        mail={guardedMail}
+        composer={inlineComposer}
+        onCompose={() => startCompose()}
+        standaloneComposer={standaloneComposer}
+        visible={readerVisible}
+        accountSub={currentSub}
+        addressActions={addressActions}
+      />
+    </>
+  )
 
   return (
     <SidebarProvider
@@ -549,61 +602,48 @@ function MailAccountShell({
       onOpenChange={keepOpen}
       className={cn('relative h-full min-h-0', className)}
       inert={!visible}
-      style={
-        {
-          '--header-height': '50px',
-          '--sidebar-accent': 'color-mix(in oklab, var(--color-primary) 5%, transparent)',
-          '--sidebar-accent-foreground': 'var(--color-primary)',
-        } as CSSProperties
-      }
+      style={MAIL_SURFACE}
     >
-      {}
-      <MailColumns
-        singleColumn={singleColumn}
-        showingReader={showingReader}
-        visible={visible}
-        list={
-          <MailList
-            mail={guardedMail}
-            account={<NavUser onManage={openConnections} visible={listVisible} />}
-            onSelectFolder={(folder) => {
-              void navigate(() => mail.setFolder(folder))
-            }}
-            onSelectTab={(folder, unreadOnly) => {
-              void navigate(() => {
-                mail.setFolder(folder)
-                mail.setUnreadOnly(unreadOnly)
-              })
-            }}
-            onCompose={() => startCompose()}
-            onOpenDraft={openDraft}
-            onOpenConnections={openConnections}
-            catchUp={catchUp}
-            threadActions={threadActions}
-            visible={listVisible}
-            singleColumn={singleColumn}
-            onToggleLayout={setLayout}
-          />
-        }
-      >
-        <AppHeader
-          mail={composition?.intent.kind === 'new' ? { ...guardedMail, openId: null } : guardedMail}
-          commands={commands}
-          visible={readerVisible}
+      {hosted ? (
+        <>
+          {}
+          <SidebarPortal
+            app="mail"
+            header={
+              <div style={MAIL_SURFACE} inert={!visible}>
+                {accountMenu}
+              </div>
+            }
+          >
+            <div
+              style={MAIL_SURFACE}
+              inert={!visible}
+              data-mail-pane="list"
+              className="text-sidebar-foreground flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
+              {list}
+            </div>
+          </SidebarPortal>
+          <div data-mail-pane="reader" className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+            {reader}
+          </div>
+        </>
+      ) : (
+        <MailColumns
           singleColumn={singleColumn}
-          onBack={() => void navigate(() => mail.closeThread())}
-          hasStandaloneComposer={standaloneComposer !== null}
-        />
-        <MailReader
-          mail={guardedMail}
-          composer={inlineComposer}
-          onCompose={() => startCompose()}
-          standaloneComposer={standaloneComposer}
-          visible={readerVisible}
-          accountSub={currentSub}
-          addressActions={addressActions}
-        />
-      </MailColumns>
+          showingReader={showingReader}
+          visible={visible}
+          list={list}
+        >
+          {reader}
+        </MailColumns>
+      )}
     </SidebarProvider>
   )
 }
+
+const MAIL_SURFACE = {
+  '--header-height': '56px',
+  '--sidebar-accent': 'color-mix(in oklab, var(--color-primary) 5%, transparent)',
+  '--sidebar-accent-foreground': 'var(--color-primary)',
+} as CSSProperties

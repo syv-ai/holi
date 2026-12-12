@@ -41,6 +41,13 @@ export const profilesAtom = atom<readonly MeetingProfile[] | null>(null)
 
 export const speechKeyAtom = atom<SpeechKeyStatus | null>(null)
 
+export const recordSourcesAtom = atom<readonly ('microphone' | 'system')[]>([
+  'microphone',
+  'system',
+])
+
+export const recordTitleAtom = atom('')
+
 const pickedProfileAtom = atom<string | null>(null)
 
 export const selectedProfileIdAtom = atom(

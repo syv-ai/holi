@@ -40,6 +40,8 @@ import {
   openSettingsSectionAtom,
   useHasCapability,
   openExternal,
+  SidebarPortal,
+  useSidebarHosted,
 } from '@/plugin-api'
 import { localDate } from '@holi/shared'
 import { addMinutes, roundToNearestMinutes, setHours, startOfDay, subDays } from 'date-fns'
@@ -65,7 +67,7 @@ import { messageOf } from '../google-errors'
 import type { MailAddress } from '../mail-types'
 import { consumeNewEventRequestAtom, newEventRequestAtom } from '../new-event-request'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
-import { CalendarRail } from './calendar-rail'
+import { CalendarRail, CalendarRailHeader } from './calendar-rail'
 import { CalendarsMenu } from './calendars-menu'
 import { WEEK_STARTS_ON, chipTimeOf, hhmm, timeOf } from './calendar-format'
 
@@ -88,6 +90,7 @@ function WheelSwipe(): null {
 
 const QUICK_ADD_HOUR = 9
 const quickAddStart = (day: Date) => setHours(startOfDay(day), QUICK_ADD_HOUR)
+
 const nextHalfHour = (now: Date) =>
   roundToNearestMinutes(now, { nearestTo: 30, roundingMethod: 'ceil' })
 
@@ -122,6 +125,7 @@ function draftFromOccurrence(occurrence: Occurrence): EventDraft {
 }
 
 export function CalendarView({ visible = true }: { visible?: boolean }): React.JSX.Element {
+  const hosted = useSidebarHosted()
   const remote = useAtomValue(activeRemoteAtom)
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
@@ -166,6 +170,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const cardDraft = useRef<EventDraft | null>(null)
   const cardMeetingDraft = useRef<MeetingFormDraft>({ guests: [], meet: false })
   const [cardAnchor, setCardAnchor] = useState<EventCardAnchor | null>(null)
+
   const [selectedEvents, setSelectedEvents] = useState<string[]>([])
   const selection = useMemo<EventCalendarSelection>(() => {
     const draft = card?.mode === 'create' ? card.draft : null
@@ -185,6 +190,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const cardIdentity = useRef(0)
   const pending = useRef(false)
   const contextIdentity = useRef(currentContext)
+
   const attachmentContext =
     remote && currentSub && account && contextIdentity.current === currentContext
       ? { remote, sub: currentSub, openConnections }
@@ -194,6 +200,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const recoveredCardIdentity = useRef<number | null>(null)
   const pausedRequestId = useRef<number | null>(null)
   const [requestResume, setRequestResume] = useState(0)
+
   const [date, setDate] = useState<Date>(() => new Date())
   const [railCollapsed, setRailCollapsed] = useState(false)
 
@@ -289,6 +296,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       cardMeetingDraft.current = { guests, meet: false }
       setCardAnchor(anchor ? { ...anchor, fallback: newEventTrigger.current } : null)
       const startDay = localDate(start)
+
       const effectiveEnd = allDay ? undefined : (end ?? addMinutes(start, 30))
       const lastDay =
         end && end > start
@@ -303,6 +311,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
         date: startDay,
         dateEnd: lastDay < startDay ? startDay : lastDay,
         start: allDay ? '09:00' : hhmm(start),
+
         end: allDay ? '10:00' : hhmm(effectiveEnd!),
         allDay,
         calendarName: ownCalendar?.name ?? account?.email ?? 'Your calendar',
@@ -557,12 +566,14 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const renderEvent = useCallback(
     ({ occurrence, segment, view }: EventCalendarRenderEventProps<GoogleEventData>) => {
       const event = occurrence.event
+
       const isBar =
         occurrence.allDay ||
         occurrence.end.getTime() - occurrence.start.getTime() > 24 * 60 * 60 * 1000
       const timedBlock =
         !isBar && (view === 'week' || view === 'day' || view === 'days' || view === 'resource')
       const stacked = timedBlock && (segment.endMin ?? 0) - (segment.startMin ?? 0) >= 45
+
       const quiet = event.data?.mine === false || (!occurrence.allDay && event.data?.busy === false)
       return (
         <>
@@ -719,25 +730,47 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   }
 
   const firstLoad = calendar.status.kind === 'loading'
+  const railProps = {
+    date,
+    onDateChange: setDate,
+    events: items,
+    calendars: calendar.calendars,
+    loading: firstLoad,
+    displayed: visible,
+    onToggleCalendar: calendar.setCalendarEnabled,
+    onOpenOccurrence: openView,
+  }
 
   return (
     <>
       {}
       <div className="@container/calendar-host flex h-full w-full min-w-0 flex-row overflow-hidden">
-        <CalendarRail
-          className={cn(
-            'w-72 shrink-0 flex-col border-e',
-            railCollapsed ? 'hidden' : 'hidden @min-[64rem]/calendar-host:flex',
-          )}
-          date={date}
-          onDateChange={setDate}
-          events={items}
-          calendars={calendar.calendars}
-          loading={firstLoad}
-          displayed={visible}
-          onToggleCalendar={calendar.setCalendarEnabled}
-          onOpenOccurrence={openView}
-        />
+        {hosted ? (
+          <SidebarPortal
+            app="calendar"
+            header={
+              <CalendarRailHeader
+                calendars={calendar.calendars}
+                onToggle={calendar.setCalendarEnabled}
+                displayed={visible}
+              />
+            }
+          >
+            <CalendarRail
+              withHeader={false}
+              className="flex min-h-0 flex-1 flex-col"
+              {...railProps}
+            />
+          </SidebarPortal>
+        ) : (
+          <CalendarRail
+            className={cn(
+              'w-72 shrink-0 flex-col border-e',
+              railCollapsed ? 'hidden' : 'hidden @min-[64rem]/calendar-host:flex',
+            )}
+            {...railProps}
+          />
+        )}
         <EventCalendar
           visible={visible}
           events={items}
@@ -749,6 +782,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           locale={ISO_WEEK_LOCALE}
           i18n={i18n}
           showWeekNumbers={weekNumbers}
+
           loading={firstLoad}
           navButtonSize="default"
           nowIndicator={visible}
@@ -819,30 +853,34 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           className="@container/calendar min-w-0 flex-1"
         >
           {}
-          <div className="flex flex-wrap items-center gap-x-2 pe-2">
+          <div className="flex min-h-14 flex-wrap items-center gap-x-2 pe-2">
             <EventCalendarNav className="w-full min-w-0 flex-nowrap @min-[48rem]/calendar:w-auto @min-[48rem]/calendar:flex-1" />
             <EventCalendarToolbar className="w-full @min-[48rem]/calendar:w-auto">
               {}
-              <div className={railCollapsed ? undefined : '@min-[64rem]/calendar-host:hidden'}>
-                <CalendarsMenu
-                  calendars={calendar.calendars}
-                  onToggle={calendar.setCalendarEnabled}
-                  displayed={visible}
-                />
-              </div>
-              <IconButton
-                className="hidden @min-[64rem]/calendar-host:inline-flex"
-                label={railCollapsed ? 'Show calendar rail' : 'Hide calendar rail'}
-                aria-pressed={!railCollapsed}
-                onClick={() => setRailCollapsed((collapsed) => !collapsed)}
-                size="icon"
-              >
-                {railCollapsed ? (
-                  <PanelLeftOpenIcon className="size-4" aria-hidden="true" />
-                ) : (
-                  <PanelLeftCloseIcon className="size-4" aria-hidden="true" />
-                )}
-              </IconButton>
+              {hosted ? null : (
+                <div className={railCollapsed ? undefined : '@min-[64rem]/calendar-host:hidden'}>
+                  <CalendarsMenu
+                    calendars={calendar.calendars}
+                    onToggle={calendar.setCalendarEnabled}
+                    displayed={visible}
+                  />
+                </div>
+              )}
+              {hosted ? null : (
+                <IconButton
+                  className="hidden @min-[64rem]/calendar-host:inline-flex"
+                  label={railCollapsed ? 'Show calendar rail' : 'Hide calendar rail'}
+                  aria-pressed={!railCollapsed}
+                  onClick={() => setRailCollapsed((collapsed) => !collapsed)}
+                  size="icon"
+                >
+                  {railCollapsed ? (
+                    <PanelLeftOpenIcon className="size-4" aria-hidden="true" />
+                  ) : (
+                    <PanelLeftCloseIcon className="size-4" aria-hidden="true" />
+                  )}
+                </IconButton>
+              )}
               <IconButton
                 label="Refresh"
                 size="icon"

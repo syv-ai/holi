@@ -92,16 +92,16 @@ export function AppearancePage() {
         />
       </SettingsFieldRow>
       <SettingsFieldRow
-        settingKey="foldSidebarForApps"
-        title="Fold the sidebar when an app opens"
-        description="An app in front (Mail, Calendar, Meetings) folds the files sidebar to its rail, and leaving gives it back. ⌘B opens it either way."
-        htmlFor="settings-fold-sidebar"
+        settingKey="navigationRail"
+        title="Navigation in a rail"
+        description="Front page, the apps and your profile move from the foot of the sidebar into a rail beside it. Folding the sidebar leaves the rail."
+        htmlFor="settings-navigation-rail"
       >
         <Switch
-          id="settings-fold-sidebar"
+          id="settings-navigation-rail"
           disabled={resolved === null}
-          checked={resolved?.foldSidebarForApps ?? VAULT_SETTING_DEFAULTS.foldSidebarForApps}
-          onCheckedChange={(on) => void write('foldSidebarForApps', on)}
+          checked={resolved?.navigationRail ?? VAULT_SETTING_DEFAULTS.navigationRail}
+          onCheckedChange={(on) => void write('navigationRail', on)}
         />
       </SettingsFieldRow>
     </SettingsGroup>

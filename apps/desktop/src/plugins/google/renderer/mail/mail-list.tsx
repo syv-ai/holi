@@ -278,8 +278,12 @@ function MailItem({
         {}
         <div className="flex h-5 min-w-0 items-center gap-2">
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
-          <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden">
-            {chip !== null && <Badge variant={chip.variant}>{chip.label}</Badge>}
+          {chip !== null && (
+            <Badge variant={chip.variant} className="shrink-0">
+              {chip.label}
+            </Badge>
+          )}
+          <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden empty:hidden">
             {thread.detailsPending ? (
               <Skeleton
                 variant="shimmer"
@@ -385,13 +389,17 @@ function ListMessage({
 
 interface MailListProps {
   mail: MailState
-  account: ReactNode
+
+  account?: ReactNode
+
   onSelectFolder: (folder: MailFolder) => void
+
   onSelectTab: (folder: MailFolder, unreadOnly: boolean) => void
   onCompose: () => void
   onOpenDraft: (draft: DraftSummary) => void
   onOpenConnections: () => void
   catchUp: CatchUpControl
+
   threadActions: ThreadActions
   visible: boolean
   singleColumn?: boolean
@@ -420,6 +428,7 @@ export function MailList({
     mail.listScope,
     mail.reportVisibleRowCount ?? (() => {}),
   )
+
   const [shownSearch, setShownSearch] = useState(mail.searchQuery)
   if (shownSearch !== mail.searchQuery) {
     setShownSearch(mail.searchQuery)
@@ -427,8 +436,10 @@ export function MailList({
   }
   const [searchOpen, setSearchOpen] = useState(false)
   const searchId = useId()
+
   const mailbox = MAILBOXES.find((m) => m.id === mail.folder) ?? MAILBOXES[0]!
   const inbox = mail.folder === 'inbox' && !mail.searching
+
   const filterable = mail.folder === 'inbox' || mail.folder === 'starred'
   const categoryLabel = CATEGORIES.find((c) => c.value === mail.category)?.label ?? 'All tabs'
 
@@ -449,6 +460,7 @@ export function MailList({
     setQuery('')
     mail.search('')
   }
+
   const searchShown = searchOpen || query !== '' || mail.searching
   const toggleSearch = () => {
     if (!searchShown) return setSearchOpen(true)
@@ -664,10 +676,14 @@ export function MailList({
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
       {}
-      <div className="border-border shrink-0 border-b p-2">{account}</div>
+      {account === undefined ? null : (
+        <div className="border-border flex h-(--header-height) shrink-0 items-center border-b px-2">
+          <div className="min-w-0 flex-1">{account}</div>
+        </div>
+      )}
 
       {}
-      <div className="border-border flex h-(--header-height) shrink-0 items-center justify-between border-b px-3">
+      <div className="border-border flex min-h-(--header-height) shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <DropdownMenu key={`mailbox-${visible ? 'visible' : 'hidden'}`}>
             <DropdownMenuTrigger asChild>
@@ -706,7 +722,7 @@ export function MailList({
         </div>
 
         {}
-        <div className="flex items-center gap-0.5">
+        <div className="ms-auto flex shrink-0 items-center gap-0.5">
           {inbox && <CatchUpButton control={catchUp} visible={visible} />}
           {}
           <Tooltip>
@@ -898,6 +914,7 @@ function MailSearchField({
   onSubmit: () => void
   onClear: () => void
   clearable: boolean
+
   focus: boolean
 }) {
   const field = useRef<HTMLDivElement>(null)

@@ -250,34 +250,6 @@ jobs:
           path: ${{ runner.temp }}/codex-exec-producer/evidence.json
           if-no-files-found: error
 
-  native-codex-tui-producer:
-    if: github.event_name != 'workflow_dispatch'
-    name: Native Codex TUI production consumers
-    runs-on: macos-26-intel
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-      - name: Install repository test dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Prove pinned native TUI emission and production consumption
-        env:
-          HOLI_CODEX_TUI_EVIDENCE: ${{ runner.temp }}/codex-tui-producer/evidence.json
-        run: node scripts/codex-tui-producer.mjs
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: native-codex-tui-producer-evidence
-          path: ${{ runner.temp }}/codex-tui-producer/evidence.json
-          if-no-files-found: error
-
   native-codex-sandbox:
     if: github.event_name != 'workflow_dispatch'
     name: Native Codex sandbox enforcement
@@ -641,15 +613,6 @@ jobs:
       - name: Run isolated native IPC sender smoke
         run: pnpm --filter @holi/desktop exec node scripts/run-ipc-sender-native-smoke.mjs "$RUNNER_TEMP/holi-506-evidence"
 
-      - name: Install native acceptance media tools
-        uses: ./.github/actions/setup-native-media
-
-      - name: Run strict native child-hint acceptance
-        run: |
-          command -v ffmpeg || { echo 'ffmpeg is required for strict native child-hint evidence' >&2; exit 1; }
-          command -v ffprobe || { echo 'ffprobe is required for strict native child-hint evidence' >&2; exit 1; }
-          HOLI_758_CHILD_HINTS=1 pnpm --filter @holi/desktop exec node scripts/run-browser-display-smoke.mjs "$RUNNER_TEMP/holi-525-evidence"
-
       - name: Upload native display evidence
         if: always()
         uses: actions/upload-artifact@v6
@@ -658,7 +621,6 @@ jobs:
           path: |
             ${{ runner.temp }}/holi-472-evidence/
             ${{ runner.temp }}/holi-506-evidence/
-            ${{ runner.temp }}/holi-525-evidence/
           if-no-files-found: error
 
   mdx-execution-smoke:

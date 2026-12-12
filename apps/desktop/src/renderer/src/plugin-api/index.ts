@@ -73,6 +73,7 @@ export {
 export { openTabAtom } from '@/state/shell-tabs'
 export { useTabDrag } from '@/features/shell/use-tab-drag'
 export { StatusBarItem } from '@/features/status-bar/status-bar'
+export { SidebarPortal, useSidebarHosted, useSidebarShown } from '@/features/sidebar/sidebar-hosts'
 export { /** @public */ type TabDescriptor } from '@/state/tab-descriptor'
 export { /** @public */ arcadeCastAtom, /** @public */ gridArcadeAtom } from '@/state/grid-arcade'
 export {

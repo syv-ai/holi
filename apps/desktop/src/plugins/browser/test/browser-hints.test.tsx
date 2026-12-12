@@ -115,6 +115,23 @@ test('discovers with a page request token and presents/activates the exact opaqu
   fixture.adapter.dispose()
 })
 
+test('cancels a host-requested activation by its discovered owner before the capability settles', async () => {
+  const fixture = setup()
+  await fixture.adapter.discover(1, new AbortController().signal)
+  const scope = input('browser.hints-discover')[0]
+  let finish!: (value: boolean) => void
+  run.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+
+  const activation = fixture.adapter.activate(1, 'target-1')
+  await Promise.resolve()
+  fixture.event(scope.request, fixture.ownerOrigin, 'cancel')
+
+  expect(input('browser.hints-clear')).toEqual([scope])
+  finish(true)
+  expect(await activation).toBe(false)
+  fixture.adapter.dispose()
+})
+
 test('rejects sibling document and attachment events without assuming origin is a URL', async () => {
   const fixture = setup()
   const requestOrigin = 'opaque-request-origin'
