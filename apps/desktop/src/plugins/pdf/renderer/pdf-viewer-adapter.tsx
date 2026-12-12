@@ -155,6 +155,13 @@ function preserveReadingPosition(
   }
 }
 
+function intersects(left: DOMRect, right: DOMRect): boolean {
+  return (
+    Math.min(left.right, right.right) > Math.max(left.left, right.left) &&
+    Math.min(left.bottom, right.bottom) > Math.max(left.top, right.top)
+  )
+}
+
 function isPdfPageRaster(image: HTMLImageElement): boolean {
   const layer = image.parentElement
   const page = layer?.parentElement
@@ -237,22 +244,54 @@ export const PdfViewerAdapter = forwardRef<PDFViewerRef, PdfViewerAdapterProps>(
         const checkRenderedPage = () => {
           const documentContent = root.querySelector<HTMLElement>('#document-content')
           if (documentContent === null) return
-          const bounds = element.getBoundingClientRect()
+          const viewport = root.querySelector<HTMLElement>('.bg-bg-app[style*="overflow: auto"]')
+          if (viewport === null) return
+          const viewportBounds = viewport.getBoundingClientRect()
           for (const image of documentContent.querySelectorAll<HTMLImageElement>('img')) {
             const imageBounds = image.getBoundingClientRect()
             if (
               !isPdfPageRaster(image) ||
-              bounds.width <= 0 ||
-              bounds.height <= 0 ||
+              viewportBounds.width <= 0 ||
+              viewportBounds.height <= 0 ||
               !image.complete ||
               image.naturalWidth <= 0 ||
               image.naturalHeight <= 0 ||
               imageBounds.width <= 0 ||
               imageBounds.height <= 0 ||
-              imageBounds.bottom <= bounds.top ||
-              imageBounds.top >= bounds.bottom ||
-              imageBounds.right <= bounds.left ||
-              imageBounds.left >= bounds.right
+              !intersects(imageBounds, viewportBounds) ||
+              !intersects(imageBounds, element.getBoundingClientRect())
+            )
+              continue
+            let visibleBounds = {
+              top: Math.max(imageBounds.top, viewportBounds.top),
+              bottom: Math.min(imageBounds.bottom, viewportBounds.bottom),
+              left: Math.max(imageBounds.left, viewportBounds.left),
+              right: Math.min(imageBounds.right, viewportBounds.right),
+            }
+            for (
+              let ancestor = image.parentElement;
+              ancestor !== null;
+              ancestor = ancestor.parentElement
+            ) {
+              const style = getComputedStyle(ancestor)
+              if (
+                /(auto|scroll|hidden|clip)/.test(
+                  `${style.overflow} ${style.overflowX} ${style.overflowY}`,
+                )
+              ) {
+                const clip = ancestor.getBoundingClientRect()
+                visibleBounds = {
+                  top: Math.max(visibleBounds.top, clip.top),
+                  bottom: Math.min(visibleBounds.bottom, clip.bottom),
+                  left: Math.max(visibleBounds.left, clip.left),
+                  right: Math.min(visibleBounds.right, clip.right),
+                }
+              }
+              if (ancestor === viewport) break
+            }
+            if (
+              visibleBounds.bottom <= visibleBounds.top ||
+              visibleBounds.right <= visibleBounds.left
             )
               continue
             if (!image.src.startsWith('blob:')) continue

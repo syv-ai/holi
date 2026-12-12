@@ -65,6 +65,22 @@ export function DocxView({
         })
         const page = pages.querySelector('section.docx')
         if (page === null) throw new Error('No document pages were rendered.')
+        await Promise.all(
+          Array.from(page.querySelectorAll('img')).map(async (image) => {
+            await Promise.race([
+              image.decode(),
+              new Promise<never>((_, reject) => {
+                signal.addEventListener(
+                  'abort',
+                  () => reject(new DOMException('Aborted', 'AbortError')),
+                  { once: true },
+                )
+              }),
+            ])
+            if (image.naturalWidth === 0 || image.naturalHeight === 0)
+              throw new Error('A document image could not be displayed.')
+          }),
+        )
         fit()
       }}
     />

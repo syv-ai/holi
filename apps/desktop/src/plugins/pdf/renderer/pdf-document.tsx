@@ -212,23 +212,26 @@ export function PdfDocument({
   const file = snapshot.files.find((f) => f.path === path)
   const refreshToken = fileRefreshToken(file) ?? null
   const refreshTokenRef = useRef(refreshToken)
-  const hookVersionRef = useRef(refreshToken)
-  const ownSaveVersionRef = useRef(false)
+  const ownSaveTokensRef = useRef(new Set<string>())
   const savePendingRef = useRef(false)
-  if (refreshToken !== refreshTokenRef.current) {
-    refreshTokenRef.current = refreshToken
-    if (ownSaveVersionRef.current || savePendingRef.current) {
-      ownSaveVersionRef.current = false
-    } else {
-      hookVersionRef.current = refreshToken
-    }
-  }
+  const [hookVersion, setHookVersion] = useState(refreshToken)
+  refreshTokenRef.current = refreshToken
+  useEffect(() => {
+    const updatedAt =
+      refreshToken === null
+        ? null
+        : refreshToken.startsWith('[')
+          ? (JSON.parse(refreshToken) as [string, string])[0]
+          : refreshToken
+    if (updatedAt !== null && ownSaveTokensRef.current.delete(updatedAt)) return
+    if (!savePendingRef.current) setHookVersion(refreshToken)
+  }, [refreshToken])
   const display = useBinaryFileDisplay({
     remote,
     path,
     visible,
     focused,
-    version: hookVersionRef.current,
+    version: hookVersion,
   })
   const [src, setSrc] = useState<string | null>(null)
   const [revealedSrc, setRevealedSrc] = useState<string | null>(null)
@@ -301,10 +304,10 @@ export function PdfDocument({
     }
     try {
       const buffer = await exporter.saveAsCopy().toPromise()
-      ownSaveVersionRef.current = true
-      await writePdf(remote, path, new Uint8Array(buffer))
+      const { updatedAt } = await writePdf(remote, path, new Uint8Array(buffer))
+      ownSaveTokensRef.current.add(updatedAt)
+      if (refreshTokenRef.current !== updatedAt) setHookVersion(refreshTokenRef.current)
     } catch (err) {
-      ownSaveVersionRef.current = false
       console.error(`[pdf] could not save marks into ${path}:`, err)
     } finally {
       savePendingRef.current = false

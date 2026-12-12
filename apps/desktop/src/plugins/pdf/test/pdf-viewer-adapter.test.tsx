@@ -116,6 +116,20 @@ test('acknowledges a decoded base-page image inside the visible document content
     y: 0,
     toJSON: () => ({}),
   })
+  const viewport = document.createElement('div')
+  viewport.className = 'bg-bg-app'
+  viewport.setAttribute('style', 'overflow: auto')
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue({
+    top: 100,
+    bottom: 700,
+    left: 0,
+    right: 1000,
+    width: 1000,
+    height: 600,
+    x: 0,
+    y: 100,
+    toJSON: () => ({}),
+  })
   const thumbnail = document.createElement('img')
   Object.defineProperties(thumbnail, {
     complete: { value: true },
@@ -134,9 +148,9 @@ test('acknowledges a decoded base-page image inside the visible document content
     naturalHeight: { value: 1000 },
   })
   Object.defineProperty(baseImage, 'src', { value: 'blob:pdf-page' })
-  vi.spyOn(baseImage, 'getBoundingClientRect').mockReturnValue({
+  const imageBounds = vi.spyOn(baseImage, 'getBoundingClientRect').mockReturnValue({
     top: 10,
-    bottom: 510,
+    bottom: 90,
     left: 10,
     right: 510,
     width: 500,
@@ -148,7 +162,8 @@ test('acknowledges a decoded base-page image inside the visible document content
   await waitFor(() => expect(element.isConnected).toBe(true))
   await act(async () => root.append(tiles))
   expect(presented).not.toHaveBeenCalled()
-  await act(async () => root.append(documentContent))
+  await act(async () => root.append(viewport))
+  await act(async () => viewport.append(documentContent))
   expect(presented).not.toHaveBeenCalled()
   const page = document.createElement('div')
   page.style.position = 'absolute'
@@ -161,6 +176,19 @@ test('acknowledges a decoded base-page image inside the visible document content
     documentContent.append(page)
     layer.append(baseImage)
   })
+  expect(presented).not.toHaveBeenCalled()
+  imageBounds.mockReturnValue({
+    top: 110,
+    bottom: 510,
+    left: 10,
+    right: 510,
+    width: 500,
+    height: 400,
+    x: 10,
+    y: 110,
+    toJSON: () => ({}),
+  })
+  await act(async () => root.dispatchEvent(new Event('holi:pdf-check-presentation')))
   await waitFor(() => expect(presented).toHaveBeenCalledOnce())
   mounted.unmount()
 })

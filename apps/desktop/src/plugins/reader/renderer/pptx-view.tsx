@@ -33,14 +33,14 @@ export function PptxView({
         await checkOfficeArchive(bytes)
         if (signal.aborted) return
         const slides = body.appendChild(body.ownerDocument.createElement('div'))
-        let installed = false
+        const firstSlide: { element: HTMLElement | null } = { element: null }
         let renderError: Error | null = null
         const captureError = (error: unknown) => {
           renderError = error instanceof Error ? error : new Error(String(error))
         }
         const viewer = await PptxViewer.open(bytes.buffer, slides, {
           onSlideRendered: (index, element) => {
-            if (index === 0 && element.isConnected) installed = true
+            if (index === 0) firstSlide.element = element
           },
           onSlideError: (_index, error) => captureError(error),
           onNodeError: (_nodeId, error) => captureError(error),
@@ -57,7 +57,12 @@ export function PptxView({
         if (signal.aborted) viewer.destroy()
         else signal.addEventListener('abort', () => viewer.destroy())
         if (renderError !== null) throw renderError
-        if (!installed || slides.childElementCount === 0)
+        if (
+          firstSlide.element === null ||
+          !firstSlide.element.isConnected ||
+          !slides.contains(firstSlide.element) ||
+          slides.childElementCount === 0
+        )
           throw new Error('No slides were rendered.')
       }}
     />
