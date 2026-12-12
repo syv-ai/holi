@@ -448,12 +448,23 @@ test("a member moves out of its split from the pill's menu", async () => {
   expect(ws.active).toBe('B.md')
 })
 
-test('⌘T opens New task in Planning without adding a tab', async () => {
-  const store = mount([BOARD_KEY])
-  fireEvent.keyDown(window, { key: 't', ctrlKey: true })
-  expect(await screen.findByRole('dialog', { name: 'New task' })).toBeInTheDocument()
-  expect(store.get(shellWorkspaceAtom).entries).toEqual([BOARD_KEY])
-})
+test.each([
+  { platform: 'mac', modifier: { metaKey: true } },
+  { platform: 'linux', modifier: { ctrlKey: true } },
+])(
+  '$platform shortcut opens a New tab while the Board is active',
+  async ({ platform, modifier }) => {
+    document.documentElement.dataset.platform = platform
+    const store = mount([BOARD_KEY])
+    fireEvent.keyDown(window, { key: 't', ...modifier })
+    const strip = within(stripOf())
+    expect(await strip.findByRole('tab', { name: /New tab/ })).toBeInTheDocument()
+    expect(strip.getByRole('tab', { name: 'Board' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'New task' })).not.toBeInTheDocument()
+    expect(store.get(shellWorkspaceAtom).entries).toContain(BOARD_KEY)
+    delete document.documentElement.dataset.platform
+  },
+)
 
 test('⌘T opens a New tab; ⇧⌘\\ separates; ⌃⌥→ focuses the next member', async () => {
   const store = mount()

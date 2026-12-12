@@ -51,8 +51,7 @@ projects filter that shared board; they do not have separate overviews or boards
   takes focus; Filter and Sort open their menus, and once either is set its icon is followed by
   its value (`Due date`, `ada +1`). On the right are the people tasks are assigned to, the layout
   menu and **New task**: a title, a description and the task's fields as a row of chips; the new
-  task opens beside the board. With Planning focused and visible, ⌘T (Ctrl+T off macOS) opens
-  this same New task dialog; hidden and unfocused retained views do not claim the shortcut. The
+  task opens beside the board. The
   description is written as a note is: a small note editor
   (`NoteField`) with the note's formatting, its markdown and `[[wiki-links]]`, and `@` to name a
   vault member, without the slash menu or block handles. It grows with its text up to a cap,

@@ -70,10 +70,9 @@ the [planning](planning.md) view shows every task in the vault by them.
   labelled properties above the body or in a sidebar beside it ([editor](editor.md)), each change
   a write to the file.
 - **Planning.** The shared task view, filters, layouts, and creation flow are documented in
-  [planning](planning.md). In focused visible Planning, ⌘T (Ctrl+T off macOS) opens the New task
-  dialog; elsewhere the shortcut retains its shell meaning
-  ([keyboard shortcuts](keyboard-shortcuts.md)). One selected project defaults both inline and
-  dialog creation to that folder. Each column has one Add task field; card context menus edit
+  [planning](planning.md). The New task button opens the creation dialog. One selected project
+  defaults inline and dialog creation to that folder. Each column has one Add task field; card
+  context menus edit
   metadata or delete with confirmation. Layout → Columns hides completed columns. Clear deletes
   only the currently filtered tasks in a completed column, after confirmation; git keeps history.
 - **Dragging** changes status between columns and ranks cards within a column under Manual sort.
