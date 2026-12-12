@@ -58,6 +58,7 @@ export {
   readyVaultAtom,
   /** @public */ activeRemoteRevisionValueAtom,
   historyEpochsAtom,
+  historyEpoch,
   snapshotAtom,
   /** @public */ snapshotLoadedAtom,
   syncStateAtom,
@@ -89,6 +90,7 @@ export {
   locksDocument,
 } from '@/state/document-runs'
 export { invalidateUnread } from '@/state/unread'
+export { subscriptionEpochAtom } from '@/state/subscriptions'
 export {
   activeVaultSettingsAtom,
   agentProviderSettingAtom,

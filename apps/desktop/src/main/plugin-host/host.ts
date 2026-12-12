@@ -34,6 +34,7 @@ import { ensureSeeded, withoutOwned } from '../vault/seed/seed'
 import type { SeedContribution, SeedResult } from '../vault/seed/types'
 import { readVaultSettings } from '../vault/settings'
 import type { ActivityWrite } from '../activity/log'
+import { captureRendererDocument } from '../mdx-document-lifetime'
 
 /** @public */
 export type OpenVault = LiveVault &
@@ -463,12 +464,18 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         if (!deps.issueSubscriptionDisplayOwner)
           throw new Error('subscription display ownership is unavailable')
         const presentation = ctx.presentationLease()
+        const documentCurrent = captureRendererDocument(win.webContents)
         const owner = deps.issueSubscriptionDisplayOwner({
           remote,
           root,
           path,
           valid: () =>
-            valid() && presentation() && ctx.window() === win && !win.isDestroyed() && ownerValid(),
+            valid() &&
+            presentation() &&
+            ctx.window() === win &&
+            !win.isDestroyed() &&
+            documentCurrent() &&
+            ownerValid(),
         })
         const dispose = (): void => {
           displayOwners.delete(dispose)

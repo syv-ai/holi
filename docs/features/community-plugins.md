@@ -216,8 +216,14 @@ fingerprint before consuming its existing subscription receipt. For `talk.deck`,
 acknowledges `talk.deck/slides.md`, not sibling files. Load, server readiness, missing
 reporters and sidebar frames never mark content read. Pending/failure, malformed or stale
 reports and frame, visibility, lock, upgrade, account, vault, policy or server lifetime
-changes revoke pending evidence through publication. The iframe receives no subscription
-receipt, owner token or host capability. This is a consented producer assertion, not OS
+changes revoke pending evidence through publication. Main also binds owners to its native
+renderer-document generation: top-document replacement, renderer loss and destruction
+revoke them without renderer cleanup; child-frame navigation does not. Restored visibility
+and relevant entry-history or subscription changes require a fresh handshake and producer
+report before capture, including when an installation initially had no committed receipt.
+Refreshing unread state after acknowledgement does not trigger another capture.
+The iframe receives no subscription receipt, owner token or host capability. This is a
+consented producer assertion, not OS
 attestation; see [ADR 0020](../adr/0020-community-render-source-displays.md).
 
 **Updates.** Holi asks GitHub for each release-installed plugin's newest release tag when a
