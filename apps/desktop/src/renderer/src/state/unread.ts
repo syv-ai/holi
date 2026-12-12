@@ -24,7 +24,12 @@ export const unreadErrorAtom = atom<string | null>(null)
 const unreadLoadingAtom = atom(true)
 export const unreadReadyAtom = atom((get) => {
   const remote = get(activeRemoteAtom)
-  return remote !== null && !get(unreadLoadingAtom) && get(unreadByVaultAtom).has(remote)
+  return (
+    remote !== null &&
+    get(openedRemoteAtom) === remote &&
+    !get(unreadLoadingAtom) &&
+    get(unreadByVaultAtom).has(remote)
+  )
 })
 
 function invalidate(store: ReturnType<typeof createStore>, remote: string) {
@@ -122,7 +127,10 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
             )
         }
       }
-      if (!stopped) store.set(unreadLoadingAtom, false)
+      if (!stopped) {
+        const remote = store.get(activeRemoteAtom)
+        store.set(unreadLoadingAtom, remote === null || store.get(openedRemoteAtom) !== remote)
+      }
       running = false
     })()
   }

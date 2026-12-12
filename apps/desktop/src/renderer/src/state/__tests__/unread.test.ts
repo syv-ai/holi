@@ -77,6 +77,48 @@ test('waits for the selected vault to open before querying and recovers after re
   restore()
 })
 
+test.each(['success', 'failure'])(
+  'a stale %s cannot make cached unread state ready before the vault reopens',
+  async (outcome) => {
+    const restore = installWindow()
+    const answers: {
+      resolve: (value: ReturnType<typeof view>) => void
+      reject: (error: Error) => void
+    }[] = []
+    unreadQuery.mockImplementation(
+      () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
+    )
+    const store = createStore()
+    store.set(activeRemoteAtom, 'team/b')
+    store.set(openedRemoteAtom, 'team/b')
+    const stop = subscribeToUnread(store)
+    try {
+      answers[0]!.resolve(view([]))
+      await vi.waitFor(() => expect(store.get(unreadReadyAtom)).toBe(true))
+      store.set(activeRemoteAtom, 'team/a')
+      store.set(openedRemoteAtom, 'team/a')
+      await vi.waitFor(() => expect(answers).toHaveLength(2))
+      store.set(openedRemoteAtom, null)
+      store.set(activeRemoteAtom, 'team/b')
+      if (outcome === 'success') answers[1]!.resolve(view(['stale.md']))
+      else answers[1]!.reject(new Error('Late history failure'))
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(store.get(unreadReadyAtom)).toBe(false)
+      expect(store.get(unreadErrorAtom)).toBeNull()
+      store.set(openedRemoteAtom, 'team/b')
+      expect(store.get(unreadReadyAtom)).toBe(false)
+      await vi.waitFor(() => expect(answers).toHaveLength(3))
+      answers[2]!.resolve(view(['fresh.md']))
+      await vi.waitFor(() => expect(store.get(unreadReadyAtom)).toBe(true))
+      expect([...store.get(unreadAtom)]).toEqual(['fresh.md'])
+    } finally {
+      stop()
+      restore()
+    }
+  },
+)
+
 test('loads the active vault and ignores answers made stale by switching away and back', async () => {
   const restore = installWindow()
   const answers: ((value: ReturnType<typeof view>) => void)[] = []
