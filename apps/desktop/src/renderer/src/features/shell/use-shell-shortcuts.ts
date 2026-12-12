@@ -63,7 +63,6 @@ export function useShellShortcuts(shell: ShellActions): void {
   const appsOn = useAtomValue(surfacesAtom).has('app')
 
   const { tabIds, activeTabId } = shell
-  const activeTab = activeTabId === null ? null : parseTabKey(activeTabId)
 
   function toggleSidebar() {
     shell.toggleFiles()
@@ -111,7 +110,7 @@ export function useShellShortcuts(shell: ShellActions): void {
     'tab.reopen': shell.reopenTab,
     'pane.split': shell.splitRight,
 
-    'tab.new': activeTab?.kind === 'board' ? undefined : shell.newTab,
+    'tab.new': shell.newTab,
     'split.separate': shell.separate,
     'split.next': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(1),
     'split.previous': shell.stepMember === undefined ? undefined : () => shell.stepMember?.(-1),
