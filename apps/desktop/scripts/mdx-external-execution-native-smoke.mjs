@@ -241,8 +241,49 @@ export async function runExternalExecutionNativeAcceptance(
       /stylesheets, fonts, images, and supported audio\/video[\s\S]*to load/,
     )
   await frame(`${name}-consent.png`)
-  await click(allow(raw))
-  await openResources(allow(redirect))
+  await evaluate(`(() => {
+    const events = []
+    const record = (event) => {
+      const target = event.target instanceof Element ? event.target.closest('button,[role="button"]') : null
+      events.push({
+        type: event.type,
+        trusted: event.isTrusted,
+        target: target ? {
+          role: target.getAttribute('role'),
+          label: (target.getAttribute('aria-label') || target.textContent || '').trim().slice(0, 120),
+        } : null,
+        x: Number.isFinite(event.clientX) ? event.clientX : null,
+        y: Number.isFinite(event.clientY) ? event.clientY : null,
+        time: performance.now(),
+        active: document.activeElement?.tagName ?? null,
+        visibility: document.visibilityState,
+      })
+      if (events.length > 30) events.shift()
+    }
+    window.__mdxConsentInput = events
+    for (const type of ['pointerdown', 'pointerup', 'click', 'focusin', 'visibilitychange'])
+      document.addEventListener(type, record, true)
+  })()`)
+  try {
+    await click(allow(raw))
+    await openResources(allow(redirect))
+  } catch (error) {
+    try {
+      const diagnostic = await Promise.race([
+        (async () => ({
+          input: await evaluate('window.__mdxConsentInput ?? []'),
+          status: await status(),
+          probeCurrent: await probe('current'),
+          window: await ui.windowStatus(page),
+        }))(),
+        new Promise((resolve) => setTimeout(() => resolve({ timedOut: true }), 4000)),
+      ])
+      report.rawApprovalFailure = diagnostic
+    } catch (diagnosticError) {
+      report.rawApprovalFailure = { diagnosticError: String(diagnosticError).slice(0, 500) }
+    }
+    throw error
+  }
   if (css) {
     await openResources(allow(cdn))
     await openResources(allow(redirect))
