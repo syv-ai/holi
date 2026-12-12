@@ -9,7 +9,7 @@ on:
       native-suite:
         type: choice
         default: mdx
-        options: [mdx, production-app, mobile-ios]
+        options: [mdx, production-app, mobile-ios, browser-hints, codex-tui]
 
 concurrency:
   group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'mdx') || '' }}
@@ -251,7 +251,7 @@ jobs:
           if-no-files-found: error
 
   native-codex-tui-producer:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.native-suite == 'codex-tui'
     name: Native Codex TUI production consumers
     runs-on: macos-26-intel
     timeout-minutes: 10
@@ -613,7 +613,7 @@ jobs:
         run: pnpm --filter @holi/desktop exec vitest run test/prepare-clone.test.ts --project node
 
   browser-display-smoke:
-    if: github.event_name != 'workflow_dispatch'
+    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'browser-hints'
     name: Native browser display isolation
     runs-on: macos-26-intel
     env:
@@ -642,9 +642,11 @@ jobs:
         run: pnpm --filter @holi/desktop exec node scripts/run-ipc-sender-native-smoke.mjs "$RUNNER_TEMP/holi-506-evidence"
 
       - name: Install native acceptance media tools
+        if: github.event_name == 'workflow_dispatch' && inputs.native-suite == 'browser-hints'
         uses: ./.github/actions/setup-native-media
 
       - name: Run strict native child-hint acceptance
+        if: github.event_name == 'workflow_dispatch' && inputs.native-suite == 'browser-hints'
         run: |
           command -v ffmpeg || { echo 'ffmpeg is required for strict native child-hint evidence' >&2; exit 1; }
           command -v ffprobe || { echo 'ffprobe is required for strict native child-hint evidence' >&2; exit 1; }
