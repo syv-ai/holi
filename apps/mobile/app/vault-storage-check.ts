@@ -61,6 +61,23 @@ export async function runVaultStorageCheck(
     }
     if (!rejected) throw new Error('Unicode filename alias was accepted')
   }
+  const existingParentsOnly = createVaultStorage(
+    adapter,
+    { remote: 'holi/storage-existing-parents', root },
+    { createParents: false },
+  )
+  await adapter.create(await adapter.canonicalRoot(root), 'existing-parent/.seed', bytes('seed'))
+  await existingParentsOnly.create('existing-parent/note.md', bytes('existing parent'))
+  let missingParentRejected = false
+  try {
+    await existingParentsOnly.create('missing-parent/note.md', bytes('must not publish'))
+  } catch {
+    missingParentRejected = true
+  }
+  if (!missingParentRejected) throw new Error('Missing parent was created')
+  if ((await existingParentsOnly.entries()).some(({ path }) => path.startsWith('missing-parent/')))
+    throw new Error('Missing parent creation left filesystem entries')
+
   if (text((await first.read(created.path)).bytes) !== text(original))
     throw new Error('Byte preservation failed')
   if (text((await second.read(other.path)).bytes) !== 'other vault')

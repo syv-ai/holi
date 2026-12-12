@@ -28,7 +28,7 @@ function revision(bytes: Uint8Array): Revision {
 export function createVaultStorage(
   adapter: NativeFiles,
   vault: { remote: string; root: string },
-  options: { checkpoint?: StorageCheckpointCallback } = {},
+  options: { checkpoint?: StorageCheckpointCallback; createParents?: boolean } = {},
 ) {
   if (!isRemote(vault.remote)) throw new Error('Invalid vault identity')
   const serialize = <T>(work: (root: string) => Promise<T>, access: 'read' | 'write' = 'write') =>
@@ -77,7 +77,9 @@ export function createVaultStorage(
     async create(rawPath: string, bytes: Uint8Array): Promise<StoredDocument> {
       const path = validatePath(rawPath)
       return serialize(async (resolved) => {
-        await adapter.create(resolved, path, bytes)
+        await adapter.create(resolved, path, bytes, {
+          createParents: options.createParents,
+        })
         const saved = await adapter.read(resolved, path)
         return { path, bytes: saved, revision: revision(saved) }
       })
