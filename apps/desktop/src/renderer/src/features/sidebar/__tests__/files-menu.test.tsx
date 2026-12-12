@@ -148,6 +148,7 @@ function mount({
   subscriptionSet.mockClear()
   const store = createStore()
   store.set(activeRemoteAtom, 'mara/notes')
+  store.set(openedRemoteAtom, 'mara/notes')
   store.set(showHiddenByVaultAtom, {})
   store.set(showTasksByVaultAtom, {})
   snapshotQuery.mockImplementation(async () => store.get(snapshotAtom))
@@ -727,12 +728,18 @@ test('an earlier activation is discarded across an A-B-A vault switch', async ()
     resolveFirst = resolve
   })
   subscriptionList.mockImplementationOnce(async () => firstResponse)
-  act(() => store.set(activeRemoteAtom, 'other/repo'))
+  act(() => {
+    store.set(activeRemoteAtom, 'other/repo')
+    store.set(openedRemoteAtom, 'other/repo')
+  })
   await waitFor(() => expect(subscriptionList).toHaveBeenCalledTimes(2))
   subscriptionScopes.values = [
     { path: '', explicit: true, coveredBy: null, baseline: 'f'.repeat(40) },
   ]
-  act(() => store.set(activeRemoteAtom, 'mara/notes'))
+  act(() => {
+    store.set(activeRemoteAtom, 'mara/notes')
+    store.set(openedRemoteAtom, 'mara/notes')
+  })
   await waitFor(() => expect(subscriptionList).toHaveBeenCalledTimes(3))
   expect(await screen.findByRole('button', { name: 'Unsubscribe this vault' })).toBeInTheDocument()
   resolveFirst([])
@@ -1297,7 +1304,10 @@ test('a delayed app creation cannot land in a different keyed vault', async () =
   run.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)))
   fireEvent.contextMenu(await screen.findByText('kunder'))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'New app' }))
-  act(() => store.set(activeRemoteAtom, 'other/vault'))
+  act(() => {
+    store.set(activeRemoteAtom, 'other/vault')
+    store.set(openedRemoteAtom, 'other/vault')
+  })
   await act(async () => finish('kunder/Untitled.app/index.html'))
   expect(onOpen).not.toHaveBeenCalled()
   expect(screen.queryByLabelText('Rename Untitled.app')).toBeNull()
@@ -1319,7 +1329,10 @@ test('a delayed task creation cannot land in a different keyed vault', async () 
     target: { value: 'Delayed task' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  act(() => store.set(activeRemoteAtom, 'other/vault'))
+  act(() => {
+    store.set(activeRemoteAtom, 'other/vault')
+    store.set(openedRemoteAtom, 'other/vault')
+  })
   await act(async () => finish('task.created.md'))
   expect(onOpen).not.toHaveBeenCalled()
 })
@@ -1335,7 +1348,10 @@ test('a delayed New document cannot land in a different keyed vault', async () =
   )
   fireEvent.contextMenu(screen.getByRole('tree'))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'New document' }))
-  act(() => store.set(activeRemoteAtom, 'other/vault'))
+  act(() => {
+    store.set(activeRemoteAtom, 'other/vault')
+    store.set(openedRemoteAtom, 'other/vault')
+  })
   await act(async () => finish())
   expect(onOpen).not.toHaveBeenCalled()
   expect(screen.queryByLabelText('Rename Untitled.md')).toBeNull()
@@ -1651,7 +1667,9 @@ test('a pending directory reveal cannot return after leaving and revisiting its 
   )
   act(() => {
     store.set(activeRemoteAtom, 'other/vault')
+    store.set(openedRemoteAtom, 'other/vault')
     store.set(activeRemoteAtom, 'mara/notes')
+    store.set(openedRemoteAtom, 'mara/notes')
     store.set(snapshotAtom, { ...store.get(snapshotAtom), dirs: ['kunder', 'later'] })
   })
   const row = await screen.findByRole('treeitem', { name: 'later' })
