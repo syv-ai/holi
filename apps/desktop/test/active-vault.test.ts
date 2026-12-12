@@ -532,55 +532,77 @@ describe('ActiveVault — commit', () => {
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
     const before = await count(dir)
+    const committed: (string[] | null)[] = []
+    const commitWaiters: (() => void)[] = []
     let onChange!: () => void
     const watchSpy = vi.spyOn(vaultWatcher, 'watchVault').mockImplementation(async (args) => {
       onChange = args.onChange
       return { close: async () => {} }
     })
-    const active = await openActiveVault({
-      claims: CLAIMS,
-      remote: 'syv-ai/notes',
-      repo: openRepo(dir),
-      onSnapshot: () => {},
-      onSyncState: () => {},
-      timings: {
-        rescanDebounceMs: 30,
-        commitQuietMs: 120,
-        healIntervalMs: 60_000,
-        pullIntervalMs: 60_000,
-      },
-    })
-    open.push(active)
-    watchSpy.mockRestore()
-
     vi.useFakeTimers()
+    let active: ActiveVault | undefined
     try {
+      active = await openActiveVault({
+        claims: CLAIMS,
+        remote: 'syv-ai/notes',
+        repo: openRepo(dir),
+        onSnapshot: () => {},
+        onSyncState: () => {},
+        onCommitted: (paths) => {
+          committed.push(paths)
+          commitWaiters.shift()?.()
+        },
+        timings: {
+          rescanDebounceMs: 30,
+          commitQuietMs: 120,
+          healIntervalMs: 60_000,
+          pullIntervalMs: 60_000,
+        },
+      })
+      open.push(active)
+      watchSpy.mockRestore()
+
       for (let i = 0; i < 10; i++) {
         await writeFile(join(dir, `n${i}.md`), `${i}\n`, 'utf8')
         onChange()
+        if (i < 9) await vi.advanceTimersByTimeAsync(50)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(committed).toEqual([])
+        expect(await count(dir)).toBe(before)
       }
-      await vi.advanceTimersByTimeAsync(30)
-      await vi.advanceTimersByTimeAsync(120)
+
+      await vi.advanceTimersByTimeAsync(119)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(committed).toEqual([])
+      expect(await count(dir)).toBe(before)
+
+      const firstCommit = new Promise<void>((resolve) => commitWaiters.push(resolve))
+      await vi.advanceTimersByTimeAsync(1)
+      await firstCommit
+      expect(committed).toHaveLength(1)
+      expect(await count(dir)).toBe(before + 1)
+      expect(await plainGit(dir, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toEqual(
+        Array.from({ length: 10 }, (_, i) => `n${i}.md`).join('\n'),
+      )
+
+      await writeFile(join(dir, 'next.md'), 'next\n', 'utf8')
+      onChange()
+      await vi.advanceTimersByTimeAsync(119)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(committed).toHaveLength(1)
+      expect(await count(dir)).toBe(before + 1)
+      const secondCommit = new Promise<void>((resolve) => commitWaiters.push(resolve))
+      await vi.advanceTimersByTimeAsync(1)
+      await secondCommit
+      expect(committed).toEqual([expect.any(Array), ['next.md']])
+      expect(await count(dir)).toBe(before + 2)
+      expect(await plainGit(dir, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toBe(
+        'next.md',
+      )
     } finally {
+      watchSpy.mockRestore()
       vi.useRealTimers()
     }
-
-    await waitFor('the coalesced commit', async () => (await count(dir)) === before + 1)
-    expect(await plainGit(dir, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toEqual(
-      Array.from({ length: 10 }, (_, i) => `n${i}.md`).join('\n'),
-    )
-
-    await writeFile(join(dir, 'next.md'), 'next\n', 'utf8')
-    onChange()
-    vi.useFakeTimers()
-    try {
-      await vi.advanceTimersByTimeAsync(30)
-      await vi.advanceTimersByTimeAsync(120)
-    } finally {
-      vi.useRealTimers()
-    }
-    await waitFor('the subsequent commit', async () => (await count(dir)) === before + 2)
-    expect(await plainGit(dir, ['show', '--pretty=format:', '--name-only', 'HEAD'])).toBe('next.md')
   })
 
   it('commits a file the watcher never reported', async () => {
