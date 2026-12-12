@@ -9,7 +9,7 @@ on:
       native-suite:
         type: choice
         default: mdx
-        options: [mdx, production-app, mobile-ios]
+        options: [mdx, production-app, claude-inbox, mobile-ios]
 
 concurrency:
   group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'mdx') || '' }}
@@ -23,7 +23,7 @@ env:
 
 jobs:
   production-app:
-    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
+    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app' || inputs.native-suite == 'claude-inbox'
     name: Native contained production application
     runs-on: ubuntu-22.04
     timeout-minutes: 20
@@ -98,27 +98,32 @@ jobs:
       - name: Verify native containment outcomes
         run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-claude.test.mjs apps/desktop/scripts/production-app-linux-desktop.test.mjs scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/production-app-pi.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/run-production-app-acceptance.test.mjs apps/desktop/scripts/production-model-transport.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-native-processes.test.mjs
       - name: Run contained production application
+        if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
         id: production-notes
         run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
       - name: Run contained Codex inbox scenario
+        if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
         run: pnpm smoke:production-app --scenario codex-inbox --evidence "$RUNNER_TEMP/holi-codex-inbox-evidence"
       - name: Cancel with the native Codex trust prompt open
-        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app') }}
         run: pnpm smoke:production-app --scenario codex-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-codex-cancellation-evidence"
       - name: Run contained Codex native banner scenario
+        if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
         run: pnpm smoke:production-app --scenario codex-banner --evidence "$RUNNER_TEMP/holi-codex-banner-evidence"
       - name: Cancel with the native Codex banner visible
-        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app') }}
         run: pnpm smoke:production-app --scenario codex-banner --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-codex-banner-cancellation-evidence"
       - name: Run contained Pi inbox scenario
+        if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
         run: pnpm smoke:production-app --scenario pi-inbox --evidence "$RUNNER_TEMP/holi-pi-inbox-evidence"
       - name: Cancel with the native Pi trust prompt open
-        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app') }}
         run: pnpm smoke:production-app --scenario pi-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-pi-cancellation-evidence"
       - name: Run contained Pi native banner scenario
+        if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
         run: pnpm smoke:production-app --scenario pi-banner --evidence "$RUNNER_TEMP/holi-pi-banner-evidence"
       - name: Cancel with the native Pi banner visible
-        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app') }}
         run: pnpm smoke:production-app --scenario pi-banner --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-pi-banner-cancellation-evidence"
       - uses: actions/upload-artifact@v6
         if: always()
@@ -132,12 +137,20 @@ jobs:
           name: production-mail-notification-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/holi-mail-notification-evidence/
           if-no-files-found: warn
+      - name: Run contained Claude inbox scenario
+        if: github.event_name == 'workflow_dispatch' && inputs.native-suite == 'claude-inbox'
+        run: pnpm smoke:production-app --scenario claude-inbox --evidence "$RUNNER_TEMP/holi-claude-inbox-evidence"
+      - name: Cancel with the native Claude sign-in prompt open
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.native-suite == 'claude-inbox' && !cancelled() }}
+        run: pnpm smoke:production-app --scenario claude-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-claude-cancellation-evidence"
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: production-native-agent-evidence-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/holi-desktop-bootstrap-evidence/
+            ${{ runner.temp }}/holi-claude-inbox-evidence/
+            ${{ runner.temp }}/holi-claude-cancellation-evidence/
             ${{ runner.temp }}/holi-codex-inbox-evidence/
             ${{ runner.temp }}/holi-codex-cancellation-evidence/
             ${{ runner.temp }}/holi-codex-banner-evidence/
