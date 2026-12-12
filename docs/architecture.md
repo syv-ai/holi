@@ -570,9 +570,9 @@ See [agent-sessions](features/agent-sessions.md),
 electron-vite. `pnpm --filter @holi/desktop package:mac` packages it with
 electron-builder (`apps/desktop/electron-builder.yml`); `.github/workflows/release.yml`
 publishes stable and dev releases and offers a manual artifact-only preview. CI also
-contains the path-gated mobile iOS compatibility jobs. The installed app updates itself
-from published feeds ([updates](features/updates.md)). There is no Docker, database or
-compose file.
+contains path-gated portable mobile checks, but no dedicated native runtime checks.
+The installed app updates itself from published feeds ([updates](features/updates.md)).
+There is no Docker, database or compose file.
 
 The repository has four workflow files: CI, Release, Pages deployment and pull-request
 author assignment. CI runs structural rules and tests on pull requests and main pushes;
