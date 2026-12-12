@@ -97,7 +97,7 @@ export function ensureAskpass(): Promise<string> {
 }
 
 export interface RunOpts extends Pick<GitDeps, 'token' | 'gitPath' | 'env'> {
-  input?: string
+  input?: string | Buffer
   executionBudget?: { maxBuffer: number; timeout: number }
 }
 
@@ -186,6 +186,7 @@ export interface GitRepo {
     executionBudget?: { maxBuffer: number; timeout: number },
   ): Promise<string>
   readReceiptText(revision: string, path: string): Promise<string>
+  receiptMatchesBytes(revision: string, path: string, bytes: Buffer): Promise<boolean>
   commit(sha: string): Promise<Commit | null>
   changedFiles(sha: string): Promise<string[]>
   commitFiles(limit: number): Promise<{ sha: string; files: string[] }[]>
@@ -1037,6 +1038,67 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return result.stdout
   }
 
+  async function receiptMatchesBytes(
+    revision: string,
+    path: string,
+    bytes: Buffer,
+  ): Promise<boolean> {
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(revision)) return false
+    if (
+      path === '' ||
+      path.startsWith('/') ||
+      path.includes('\\') ||
+      path.split('/').some((part) => !part || part === '.' || part === '..')
+    )
+      return false
+    const deadline = Date.now() + 5000
+    let remaining = 8 * 1024 * 1024
+    const env = {
+      ...opts.env,
+      GIT_NO_REPLACE_OBJECTS: '1',
+      GIT_NO_LAZY_FETCH: '1',
+      GIT_TERMINAL_PROMPT: '0',
+    }
+    const run = async (args: string[], input?: Buffer) => {
+      const timeout = deadline - Date.now()
+      if (timeout <= 0) throw new GitResourceError('time')
+      const result = await runGitOnce(root, args, {
+        ...opts,
+        input,
+        env,
+        executionBudget: { maxBuffer: remaining, timeout },
+      })
+      remaining -= Buffer.byteLength(result.stdout) + Buffer.byteLength(result.stderr)
+      if (remaining < 0) throw new GitResourceError('output')
+      return result
+    }
+    try {
+      const endpoint = await run(['--no-replace-objects', 'cat-file', '-e', `${revision}^{commit}`])
+      if (!endpoint.ok) return false
+      const tree = await run([
+        '--no-replace-objects',
+        '--literal-pathspecs',
+        'ls-tree',
+        '-z',
+        revision,
+        '--',
+        path,
+      ])
+      if (!tree.ok) return false
+      const record = tree.stdout.split('\0').find((entry) => entry.endsWith(`\t${path}`))
+      if (record === undefined) return false
+      const match = /^(100644|100755) blob ([0-9a-f]{40,64})\t/.exec(record)
+      if (!match) return false
+      const blob = await run(
+        ['--no-replace-objects', 'hash-object', '--no-filters', '--stdin'],
+        bytes,
+      )
+      return blob.ok && blob.stdout.trim().toLowerCase() === match[2]!.toLowerCase()
+    } catch {
+      return false
+    }
+  }
+
   async function commit(sha: string): Promise<Commit | null> {
     if (!/^[0-9a-f]{4,64}$/i.test(sha)) throw new Error('Invalid commit SHA')
     const resolved = await tryGit(
@@ -1672,6 +1734,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     log,
     show,
     readReceiptText,
+    receiptMatchesBytes,
     changedFiles,
     commit,
     commitFiles,
