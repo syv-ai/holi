@@ -69,6 +69,10 @@ vi.mock('@/lib/trpc', () => ({
       read: { query: (input: unknown) => seam.read(input) },
       write: { mutate: (input: unknown) => seam.write(input) },
     },
+    subscriptions: {
+      fingerprintForDisplay: { query: async () => null },
+      acknowledgeDisplay: { mutate: async () => undefined },
+    },
     cap: {
       run: {
         mutate: ({ name, paramsJson }: { name: string; paramsJson?: string }) =>
@@ -395,19 +399,25 @@ test('stays invisible through its own loading states and arrives with the first 
   expect(viewer).toHaveClass('opacity-0')
   expect(viewer).not.toHaveClass('motion-in-fade')
 
-  const page = document.createElement('img')
-  seam.shadow!.append(page)
   act(() => {
-    page.dispatchEvent(new Event('load'))
+    seam.shadow!.dispatchEvent(new Event('holi:pdf-page-presented'))
   })
   expect(viewer).toHaveClass('motion-in-fade')
   expect(viewer).not.toHaveClass('opacity-0')
 })
 
-test('arrives anyway when no page ever paints, so an error is never invisible', async () => {
+test('a timeout exposes Retry without presenting an unrendered page', async () => {
   mount({ revealAfterMs: 10 })
-  const viewer = await screen.findByTestId('pdf')
-  await waitFor(() => expect(viewer).toHaveClass('motion-in-fade'))
+  await screen.findByRole('alert')
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible()
+  expect(screen.queryByTestId('pdf')).not.toBeInTheDocument()
+})
+
+test('Retry after a presentation timeout reloads fresh bytes', async () => {
+  mount({ revealAfterMs: 10 })
+  await screen.findByRole('alert')
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(seam.read).toHaveBeenCalledTimes(2))
 })
 
 test('opens at fit-width, held to 150% where that would overshoot, once', async () => {

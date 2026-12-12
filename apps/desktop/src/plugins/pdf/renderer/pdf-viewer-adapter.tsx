@@ -198,6 +198,7 @@ export const PdfViewerAdapter = forwardRef<PDFViewerRef, PdfViewerAdapterProps>(
       onInit?.(element)
       let live = true
       let releasePosition: (() => void) | undefined
+      let presentationObserver: MutationObserver | undefined
       const registry = element.registry
       void registry.then((ready) => {
         if (!live) return
@@ -207,9 +208,42 @@ export const PdfViewerAdapter = forwardRef<PDFViewerRef, PdfViewerAdapterProps>(
           getInteractionHost ?? (() => element),
         )
         onReady?.(ready)
+        const root = element.shadowRoot
+        if (!root) return
+        const checkRenderedPage = () => {
+          const bounds = element.getBoundingClientRect()
+          for (const page of root.querySelectorAll<HTMLElement>('.epdf-page')) {
+            const pageBounds = page.getBoundingClientRect()
+            if (
+              pageBounds.width <= 0 ||
+              pageBounds.height <= 0 ||
+              pageBounds.bottom <= bounds.top ||
+              pageBounds.top >= bounds.bottom
+            )
+              continue
+            const raster = page.querySelector<HTMLCanvasElement>('canvas')
+            const context = raster?.getContext('2d')
+            if (
+              raster &&
+              raster.width > 0 &&
+              raster.height > 0 &&
+              context !== null &&
+              context.getImageData(0, 0, 1, 1).data[3] > 0
+            ) {
+              root.dispatchEvent(new CustomEvent('holi:pdf-page-presented'))
+              observer.disconnect()
+              return
+            }
+          }
+        }
+        const observer = new MutationObserver(checkRenderedPage)
+        presentationObserver = observer
+        observer.observe(root, { childList: true, subtree: true, attributes: true })
+        checkRenderedPage()
       })
       return () => {
         live = false
+        presentationObserver?.disconnect()
         releasePosition?.()
         window.removeEventListener('holi:vim-host-hint-surface-request', replaySurface)
         publishSurface(false)

@@ -99,6 +99,62 @@ test('a disposed viewer cannot publish a late registry', async () => {
   expect(lifecycle.disconnected).toHaveBeenCalledTimes(1)
 })
 
+test('reports presentation only for a rasterized visible document page', async () => {
+  const mounted = render(<PdfViewerAdapter />)
+  const element = document.querySelector('holi-pdf-container')!
+  const root = element.shadowRoot!
+  const presented = vi.fn()
+  root.addEventListener('holi:pdf-page-presented', presented)
+  vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({
+    top: 0,
+    bottom: 700,
+    left: 0,
+    right: 1000,
+    width: 1000,
+    height: 700,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  })
+  const thumbnail = document.createElement('div')
+  thumbnail.className = 'epdf-thumbnail'
+  thumbnail.append(document.createElement('canvas'))
+  const page = document.createElement('div')
+  page.className = 'epdf-page'
+  const raster = document.createElement('canvas')
+  let alpha = 0
+  Object.defineProperty(raster, 'getContext', {
+    value: () => ({ getImageData: () => ({ data: [0, 0, 0, alpha] }) }),
+  })
+  vi.spyOn(page, 'getBoundingClientRect').mockReturnValue({
+    top: 10,
+    bottom: 510,
+    left: 10,
+    right: 510,
+    width: 500,
+    height: 500,
+    x: 10,
+    y: 10,
+    toJSON: () => ({}),
+  })
+  await waitFor(() => expect(element.isConnected).toBe(true))
+  await act(async () => {
+    root.append(thumbnail)
+  })
+  expect(presented).not.toHaveBeenCalled()
+  await act(async () => {
+    page.append(raster)
+    root.append(page)
+  })
+  expect(presented).not.toHaveBeenCalled()
+  await act(async () => {
+    alpha = 255
+    raster.setAttribute('data-rendered', 'true')
+  })
+  await waitFor(() => expect(presented).toHaveBeenCalledOnce())
+  mounted.unmount()
+})
+
 function viewportFixture() {
   const metrics = { scrollTop: 1453.5, scrollLeft: 20, width: 1000, height: 700 }
   const scrollTo = vi.fn(({ x, y }: { x: number; y: number }) => {

@@ -1,5 +1,5 @@
 import { useAtom, useAtomValue } from 'jotai'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   BookOpen,
   ChevronLeft,
@@ -55,10 +55,18 @@ export function EpubView({
   bytes,
   name,
   path,
+  generation,
+  presented,
+  failed,
+  retry,
 }: {
   bytes: Uint8Array<ArrayBuffer>
   name: string
   path: string
+  generation: number
+  presented(generation: number): void
+  failed(generation: number, message?: string): void
+  retry(): void
 }) {
   const remote = useAtomValue(activeRemoteAtom)
   const host = useRef<HTMLDivElement>(null)
@@ -68,7 +76,6 @@ export function EpubView({
   const stylesRef = useRef('')
   stylesRef.current = bookStyles(theme, mode)
   const [state, setState] = useState<'opening' | 'open' | { error: string }>('opening')
-  const [attempt, setAttempt] = useState(0)
   const [toc, setToc] = useState<readonly TocItem[]>([])
   const [chapter, setChapter] = useState<string | null>(null)
   const [fraction, setFraction] = useState(0)
@@ -143,10 +150,15 @@ export function EpubView({
           if (live && remote !== null) forgetPosition(remote, path)
         })
         if (!live) return
+        if (parent.childElementCount === 0) throw new Error('The book’s first page didn’t load.')
         setToc(book.toc ?? [])
         setState('open')
       } catch (err) {
-        if (live) setState({ error: err instanceof Error ? err.message : String(err) })
+        if (live) {
+          const message = err instanceof Error ? err.message : String(err)
+          failed(generation, message)
+          setState({ error: message })
+        }
       }
     })()
     return () => {
@@ -155,11 +167,15 @@ export function EpubView({
       closeBook(view, opened)
       viewRef.current = null
     }
-  }, [bytes, name, path, remote, attempt])
+  }, [bytes, name, path, remote, generation, presented, failed])
 
   useEffect(() => {
     viewRef.current?.renderer?.setStyles?.(bookStyles(theme, mode))
   }, [theme, mode])
+
+  useLayoutEffect(() => {
+    if (state === 'open' && host.current?.childElementCount) presented(generation)
+  }, [state, generation, presented])
 
   if (typeof state === 'object')
     return (
@@ -168,7 +184,7 @@ export function EpubView({
         message={state.error}
         onRetry={() => {
           setState('opening')
-          setAttempt((n) => n + 1)
+          retry()
         }}
       />
     )

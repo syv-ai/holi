@@ -22,6 +22,12 @@ export const compiledGeneration = new Map<string, number>()
 export const read = vi.fn()
 export const write = vi.fn()
 export const readForDisplay = vi.fn(async () => ({ text: '', receipt: null as string | null }))
+export const binaryRead = vi.fn(async (_input: unknown) => new Uint8Array([1, 2, 3]))
+export const fingerprintForDisplay = vi.fn(async (_input: unknown) => ({
+  fingerprint: '',
+  receipt: null,
+  revision: null,
+}))
 export const acknowledgeDisplay = vi.fn(async (_input: unknown) => ({}))
 export const move = vi.fn()
 export const commitNow = vi.fn()
@@ -72,8 +78,10 @@ vi.mock('@/lib/trpc', () => ({
   trpc: {
     subscriptions: {
       readForDisplay: { query: () => readForDisplay() },
+      fingerprintForDisplay: { query: (input: unknown) => fingerprintForDisplay(input) },
       acknowledgeDisplay: { mutate: (input: unknown) => acknowledgeDisplay(input) },
     },
+    files: { read: { query: (input: unknown) => binaryRead(input) } },
     notes: {
       read: { query: (input: unknown) => read(input) },
       write: { mutate: (input: unknown) => write(input) },
@@ -132,6 +140,10 @@ vi.mock('@/lib/trpc', () => ({
 afterEach(() => {
   read.mockReset()
   readForDisplay.mockReset().mockResolvedValue({ text: '', receipt: null })
+  binaryRead.mockReset().mockResolvedValue(new Uint8Array([1, 2, 3]))
+  fingerprintForDisplay
+    .mockReset()
+    .mockResolvedValue({ fingerprint: '', receipt: null, revision: null })
   acknowledgeDisplay.mockClear()
   write.mockReset()
   move.mockReset()

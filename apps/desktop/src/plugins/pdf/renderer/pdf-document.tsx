@@ -72,7 +72,9 @@ import {
   useAgentService,
   type AskTargets,
 } from '@/plugin-api'
-import { pdfCap, readPdf, writePdf } from './pdf-cap'
+import { useBinaryFileDisplay } from '@/plugin-api'
+import { fileRefreshToken } from '@holi/shared'
+import { pdfCap, writePdf } from './pdf-cap'
 
 const NO_TARGETS = atom<AskTargets>({ sessions: [], default: 'new' })
 
@@ -207,12 +209,30 @@ export function PdfDocument({
   const mode = useAtomValue(activeModeAtom)
   const snapshot = useAtomValue(snapshotAtom)
   const author = useAtomValue(sessionAtom)?.login
-  const fileUpdatedAt = snapshot.files.find((f) => f.path === path)?.updatedAt ?? null
-
+  const file = snapshot.files.find((f) => f.path === path)
+  const refreshToken = fileRefreshToken(file) ?? null
+  const refreshTokenRef = useRef(refreshToken)
+  const hookVersionRef = useRef(refreshToken)
+  const ownSaveVersionRef = useRef(false)
+  const savePendingRef = useRef(false)
+  if (refreshToken !== refreshTokenRef.current) {
+    refreshTokenRef.current = refreshToken
+    if (ownSaveVersionRef.current || savePendingRef.current) {
+      ownSaveVersionRef.current = false
+    } else {
+      hookVersionRef.current = refreshToken
+    }
+  }
+  const display = useBinaryFileDisplay({
+    remote,
+    path,
+    visible,
+    focused,
+    version: hookVersionRef.current,
+  })
   const [src, setSrc] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [generation, setGeneration] = useState(0)
   const [revealedSrc, setRevealedSrc] = useState<string | null>(null)
+  const [presentationError, setPresentationError] = useState<string | null>(null)
   const [signatureColumn, setSignatureColumn] = useState<Element | null>(null)
   const [commentRows, setCommentRows] = useState<CommentRow[]>([])
   const [ask, setAsk] = useState<{
@@ -231,10 +251,8 @@ export function PdfDocument({
   activityRef.current = { visible, focused }
   const viewerRef = useRef<PDFViewerRef>(null)
   const registryRef = useRef<PluginRegistry | null>(null)
-  const knownMtimeRef = useRef<string | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const tookFocusRef = useRef(false)
-  const savePendingRef = useRef(false)
 
   useLayoutEffect(() => {
     const host = hostRef.current
@@ -251,37 +269,22 @@ export function PdfDocument({
   }, [visible])
 
   useEffect(() => {
-    if (remote === null) return
-    let cancelled = false
-    let url: string | null = null
-    readPdf(remote, path).then(
-      (bytes) => {
-        if (cancelled) return
-        const part = bytes as unknown as Uint8Array<ArrayBuffer>
-        url = URL.createObjectURL(new Blob([part], { type: 'application/pdf' }))
-        setError(null)
-        setSrc(url)
-      },
-      (err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
-      },
-    )
-    return () => {
-      cancelled = true
-      if (url !== null) URL.revokeObjectURL(url)
-    }
-  }, [remote, path, generation])
-
-  useEffect(() => {
-    if (fileUpdatedAt === null) return
-    if (knownMtimeRef.current === null) {
-      knownMtimeRef.current = fileUpdatedAt
+    const source = display.source
+    if (source === null) {
+      setSrc(null)
       return
     }
-    if (fileUpdatedAt === knownMtimeRef.current || savePendingRef.current) return
-    knownMtimeRef.current = fileUpdatedAt
-    setGeneration((g) => g + 1)
-  }, [fileUpdatedAt])
+    const part = source.bytes as Uint8Array<ArrayBuffer>
+    const url = URL.createObjectURL(new Blob([part], { type: 'application/pdf' }))
+    setSrc(url)
+    setRevealedSrc(null)
+    setPresentationError(null)
+    return () => URL.revokeObjectURL(url)
+  }, [display.source])
+
+  useEffect(() => {
+    if (display.error !== null) setPresentationError(display.error)
+  }, [display.error])
 
   const save = useCallback(async () => {
     const registry = registryRef.current
@@ -292,9 +295,10 @@ export function PdfDocument({
     }
     try {
       const buffer = await exporter.saveAsCopy().toPromise()
-      const { updatedAt } = await writePdf(remote, path, new Uint8Array(buffer))
-      knownMtimeRef.current = updatedAt
+      ownSaveVersionRef.current = true
+      await writePdf(remote, path, new Uint8Array(buffer))
     } catch (err) {
+      ownSaveVersionRef.current = false
       console.error(`[pdf] could not save marks into ${path}:`, err)
     } finally {
       savePendingRef.current = false
@@ -350,15 +354,33 @@ export function PdfDocument({
           )
         })
       }).observe(root, { childList: true, subtree: true })
+      root.addEventListener('holi:pdf-page-presented', () => {
+        if (
+          !activityRef.current.visible ||
+          !activityRef.current.focused ||
+          src === null ||
+          display.source === null
+        )
+          return
+        setRevealedSrc(src)
+        display.presented(display.source.generation)
+      })
       root.addEventListener(
-        'load',
+        'error',
         (event) => {
-          if (event.target instanceof HTMLImageElement) setRevealedSrc(src)
+          if (
+            !(event.target instanceof HTMLImageElement) ||
+            event.target.closest('.epdf-page') === null ||
+            src === null ||
+            display.source === null
+          )
+            return
+          display.failed(display.source.generation, 'A PDF page could not be rendered.')
         },
         true,
       )
     },
-    [src],
+    [src, display],
   )
 
   const onReady = useCallback(
@@ -588,10 +610,13 @@ export function PdfDocument({
   }, [src, visible, focused])
 
   useEffect(() => {
-    if (src === null) return
-    const timer = setTimeout(() => setRevealedSrc(src), revealAfterMs)
+    if (src === null || revealedSrc === src) return
+    const timer = setTimeout(() => {
+      if (display.source !== null && visible && focused)
+        setPresentationError('The PDF page did not finish rendering.')
+    }, revealAfterMs)
     return () => clearTimeout(timer)
-  }, [src, revealAfterMs])
+  }, [src, revealedSrc, revealAfterMs, display.source, visible, focused])
 
   return (
     <div
@@ -599,21 +624,23 @@ export function PdfDocument({
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col bg-background outline-none"
     >
-      {error !== null ? (
+      {presentationError !== null ? (
         <EmptyState
           icon={FileWarning}
           role="alert"
           title="This PDF didn’t open"
-          description={error}
+          description={presentationError}
           action={{
             label: 'Try again',
             onClick: () => {
-              setError(null)
-              setGeneration((g) => g + 1)
+              setPresentationError(null)
+              setSrc(null)
+              setRevealedSrc(null)
+              display.retry()
             },
           }}
         />
-      ) : src === null ? (
+      ) : src === null || display.source === null ? (
         <div
           role="status"
           aria-label="Loading PDF"

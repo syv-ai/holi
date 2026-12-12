@@ -19,7 +19,7 @@ import { languageIdForPath, syntaxValid } from '@/editor/languages'
 import { registerBuffer } from '@/lib/buffer-registry'
 import { trpc } from '@/lib/trpc'
 import { useDisplayedRevision } from '@/hooks/use-displayed-revision'
-import { vaultAssetUrl } from '@/lib/vault-asset'
+import { useBinaryFileDisplay } from '@/hooks/use-binary-file-display'
 import { sawText } from '@/state/doc-changes'
 import { editorSelectionAtom } from '@/state/ui-report'
 import { pendingHeadingAtom } from '@/state/open-document'
@@ -677,18 +677,85 @@ function TextFileView({
   )
 }
 
-function ImageFileView({ path }: { path: string }) {
+function ImageFileView({
+  path,
+  remote,
+  visible,
+  focused,
+}: {
+  path: string
+  remote: string | null
+  visible: boolean
+  focused: boolean
+}) {
+  const meta = useAtomValue(snapshotAtom).files.find((file) => file.path === path)
+  const refreshToken = fileRefreshToken(meta)
+  const display = useBinaryFileDisplay({ remote, path, visible, focused, version: refreshToken })
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (!display.source) {
+      setUrl(null)
+      return
+    }
+    const bytes = display.source.bytes
+    const blob = new Blob(
+      [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
+      {
+        type: imageMime(path),
+      },
+    )
+    const next = URL.createObjectURL(blob)
+    setUrl(next)
+    return () => URL.revokeObjectURL(next)
+  }, [display.source, path])
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <FileHeader path={path} />
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-        <img
-          src={vaultAssetUrl(path)}
-          alt={basename(path)}
-          className="max-h-full max-w-full rounded-md object-contain outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
-        />
+        {url ? (
+          <img
+            key={`${display.source?.generation}:${url}`}
+            src={url}
+            alt={basename(path)}
+            onLoad={(event) => {
+              const image = event.currentTarget
+              const generation = display.source?.generation
+              if (generation === undefined) return
+              if (image.currentSrc === url && image.naturalWidth > 0 && image.naturalHeight > 0)
+                display.presented(generation)
+              else display.failed(generation)
+            }}
+            onError={() => display.source && display.failed(display.source.generation)}
+            className="max-h-full max-w-full rounded-md object-contain outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10"
+          />
+        ) : display.error ? (
+          <ErrorState
+            title="Unable to load image"
+            message={display.error}
+            onRetry={display.retry}
+          />
+        ) : (
+          <FileLoading label="Loading image" />
+        )}
       </div>
     </div>
+  )
+}
+
+function imageMime(path: string): string {
+  const extension = path.split('.').pop()?.toLowerCase()
+  return (
+    {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      svg: 'image/svg+xml',
+      avif: 'image/avif',
+      bmp: 'image/bmp',
+      ico: 'image/x-icon',
+    }[extension ?? ''] ?? 'application/octet-stream'
   )
 }
 
@@ -734,7 +801,16 @@ export function FileView({
       <TextFileView key={remote + ':' + path} path={path} visible={visible} focused={focused} />
     )
   const kind = fileKind(path)
-  if (kind === 'image') return <ImageFileView key={path} path={path} />
+  if (kind === 'image')
+    return (
+      <ImageFileView
+        key={remote + ':' + path}
+        path={path}
+        remote={remote}
+        visible={visible}
+        focused={focused}
+      />
+    )
   if (kind === 'doc' || kind === 'pdf') return <UnviewableFile path={path} />
   return <TextFileView key={remote + ':' + path} path={path} visible={visible} focused={focused} />
 }
