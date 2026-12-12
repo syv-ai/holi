@@ -68,7 +68,10 @@ navigation-scoped Files override follow [the sidebar hosting decision](../adr/00
 **The toggle sits beside the window's lights** (`features/shell/title-bar.tsx`), and
 ⌘B does the same. Collapsed, the sidebar keeps a rail with New document and Search
 icons, the destination bar and the avatar menu. Mobile retains its search access.
-The sidebar's edge still resizes it by dragging and with the arrow keys.
+The sidebar's edge still resizes it by dragging and with the arrow keys. Its expanded or
+folded choice and width are machine-local and survive an app restart. Opening an app that
+asks for a collapsed sidebar temporarily folds it and restores the prior state on exit,
+without changing that saved choice.
 
 **The navigation rail** is the default layout (`navigationRail`, Settings, Appearance,
 "Navigation in a rail"; on, machine-local): a rail of its own
