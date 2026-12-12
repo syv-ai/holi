@@ -11,6 +11,7 @@ import {
 import { communityFramePaneFocused, createCommunityHintAdapter } from './community-hints'
 import { Button } from '@/components/ui/button'
 import { communityCap } from './community-cap'
+import { useRenderedSource } from './use-rendered-source'
 import {
   refreshRows,
   rowsAtom,
@@ -40,7 +41,7 @@ type Phase =
 export function PluginFrame({
   path,
   sidebarId,
-  visible = true,
+  visible,
 }: {
   path?: string
   sidebarId?: string
@@ -121,7 +122,7 @@ export function PluginFrame({
       !frame ||
       !loaded ||
       !vimEnabled ||
-      !visible ||
+      visible === false ||
       !running ||
       !remote ||
       !communityFramePaneFocused(frame)
@@ -189,6 +190,16 @@ export function PluginFrame({
   }, [remote, target, attempt, eligible, rowId, rowIdentity, remoteRevision])
 
   const exited = server?.state === 'exited' ? server : null
+  useRenderedSource({
+    frame,
+    origin: running ? pluginServerOrigin(running.port) : null,
+    lease: running?.lease ?? null,
+    entry: target.kind === 'file' && row ? servedFile(row, target.path) : null,
+    targetPath: target.kind === 'file' ? target.path : null,
+    displayed: visible === true && eligible && running !== null && exited === null && loaded,
+    frameGeneration: documentGeneration + 1,
+    version: rows,
+  })
   const name = row?.name ?? unavailableRow?.name ?? 'The plugin'
   const log = server?.log ?? []
 
@@ -199,9 +210,13 @@ export function PluginFrame({
         key={documentKey!}
         src={`${pluginServerOrigin(running.port)}/`}
         aria-label={`${name}: ${target.kind === 'file' ? target.path : 'sidebar'}`}
-        inert={!visible}
+        inert={visible === false}
         sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
         allow="fullscreen; clipboard-read; clipboard-write"
+        onError={() => {
+          setLoadedKey(null)
+          setPhase({ kind: 'failed', message: 'The plugin frame could not load.' })
+        }}
         onLoad={() => {
           adapterRef.current?.invalidate?.()
           setDocumentGeneration((generation) => generation + 1)

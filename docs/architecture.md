@@ -318,7 +318,13 @@ Activation-owned intent cancellation and failure reporting live in
 fingerprint admission and post-port revalidation. The existing supervisor and owner
 server events supply process ownership and exit observations. Ordinary refresh observes
 pending starts without awaiting readiness; disposal fences starts before joining cleanup.
-See [ADR 0019](adr/0019-community-background-sidebar-servers.md). Its backend may delegate
+See [ADR 0019](adr/0019-community-background-sidebar-servers.md). File frames may opt into
+render-source reporting through a shipped browser ES module. Community owns authenticated
+frame correlation and exact file-server lease admission; core owns revocable subscription
+display receipts and their only seen-state writer. The host compares captured entry bytes
+before acknowledging, and retirement remains effective through asynchronous publication.
+Load and sidebar readiness never acknowledge content. No receipt or capability reaches the
+iframe; see [ADR 0020](adr/0020-community-render-source-displays.md). Its backend may delegate
 owned runs through the configured agent only after separate vault/install/provider-bound approval.
 A private route lease on the existing bridge supplies a serve-generation credential, never a
 vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,

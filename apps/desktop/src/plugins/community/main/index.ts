@@ -9,6 +9,8 @@ import {
 } from '../../../main/plugin-api'
 import { COMMUNITY_INFO } from '../info'
 import hintBridge from '../shared/hint-bridge.js?asset&asarUnpack'
+import renderBridge from '../shared/render-source.js?asset&asarUnpack'
+import { createRenderDisplays } from './render-displays'
 import {
   COMMUNITY_NAMESPACES,
   communityCapabilities,
@@ -124,6 +126,7 @@ export const communityMain: MainPlugin = {
       token: ctx.githubToken,
       firstPartyIds: () => installedInfos().map((p) => p.id),
       bridgeScript: () => hintBridge,
+      renderBridgeScript: () => renderBridge,
       scratch: join(pluginsDir(ctx.userData), '.staging'),
       checks,
       signal: attachment.signal,
@@ -141,10 +144,25 @@ export const communityMain: MainPlugin = {
         if (attachment.isLive()) ctx.emit(ctx.remote, 'check', null)
       },
     })
+    const renderDisplays = createRenderDisplays({
+      servers,
+      issueOwner: ctx.issueSubscriptionDisplayOwner,
+    })
+    ctx.on(
+      'render-display',
+      (_remote, payload) => renderDisplays.intent(payload),
+      (_remote, payload) => {
+        renderDisplays.intent(payload)
+        return () => true
+      },
+    )
+    attachment.signal.addEventListener('abort', () => renderDisplays.dispose(), { once: true })
+    deps.renderDisplays = renderDisplays
     deps.servers = servers
     deps.background = background
     ctx.register(COMMUNITY_NAMESPACES, communityCapabilities(deps))
     const refresh = async (signal: AbortSignal) => {
+      renderDisplays.retireAll()
       await owner.admit(async () => {
         if (signal.aborted) return
         await refreshInstalledPins(ctx.root, {
@@ -193,7 +211,10 @@ export const communityMain: MainPlugin = {
       if (next === signature) return
       const first = signature === null
       signature = next
-      if (!first) void follow()
+      if (!first) {
+        renderDisplays.retireAll()
+        void follow()
+      }
     })
     return async () => {
       draining = true

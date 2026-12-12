@@ -602,6 +602,7 @@ async function ownedVault(userData: string, name: string, ids: string[]) {
     },
     emit,
     hear: () => () => {},
+    on: () => () => {},
     activationSignal: new AbortController().signal,
     reportDrainFailure() {},
     frameOrigin: () => () => {},

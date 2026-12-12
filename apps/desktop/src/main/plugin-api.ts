@@ -90,6 +90,10 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   reportDrainFailure(error: unknown): void
   displayed(): string | null
   presentationLease(): () => boolean
+  issueSubscriptionDisplayOwner(input: { path: string; valid: () => boolean }): {
+    token: string
+    dispose: () => void
+  }
   onDisplayChange(cb: (remote: string | null) => void): () => void
   window(): BrowserWindow | null
   userData: string
