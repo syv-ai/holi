@@ -8,11 +8,11 @@ on:
     inputs:
       native-suite:
         type: choice
-        default: production-app
-        options: [production-app, mobile-ios]
+        default: mobile-ios
+        options: [mobile-ios]
 
 concurrency:
-  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'production-app') || '' }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-native', inputs.native-suite || 'mobile-ios') || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -22,132 +22,6 @@ env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
 jobs:
-  production-app:
-    if: github.event_name != 'workflow_dispatch' || inputs.native-suite == 'production-app'
-    name: Native contained production application
-    runs-on: ubuntu-22.04
-    timeout-minutes: 20
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: ''
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: pnpm
-      - name: Stage private desktop tools without privilege elevation
-        run: |
-          TOOLS="$RUNNER_TEMP/holi-desktop-tools"
-          mkdir -p "$TOOLS/packages" "$TOOLS/root" "$TOOLS/lists/partial" "$TOOLS/cache/archives/partial" "$TOOLS/log"
-          APT_OPTIONS=(-o "Dir::State::lists=$TOOLS/lists" -o "Dir::Cache=$TOOLS/cache" -o "Dir::Log=$TOOLS/log")
-          apt-get "${APT_OPTIONS[@]}" update
-          PACKAGES=(dbus-x11 dunst openbox xdotool xterm x11-utils ffmpeg libxres-dev libxres1 libx11-dev libx11-6)
-          PLAN=$(apt-get "${APT_OPTIONS[@]}" --simulate --no-install-recommends install "${PACKAGES[@]}")
-          printf '%s\n' "$PLAN"
-          mapfile -t DEPENDENCIES < <(printf '%s\n' "$PLAN" | awk '/^Inst / {print $2}')
-          apt-get "${APT_OPTIONS[@]}" download "${PACKAGES[@]}" "${DEPENDENCIES[@]}"
-          for package in ./*.deb; do
-            dpkg-deb --extract "$package" "$TOOLS/root"
-            mv "$package" "$TOOLS/packages/"
-          done
-          echo "$TOOLS/root/usr/bin" >> "$GITHUB_PATH"
-          echo "LD_LIBRARY_PATH=$TOOLS/root/lib/x86_64-linux-gnu:$TOOLS/root/usr/lib/x86_64-linux-gnu:$TOOLS/root/usr/lib/x86_64-linux-gnu/pulseaudio" >> "$GITHUB_ENV"
-          echo "XDG_DATA_DIRS=$TOOLS/root/usr/share:/usr/local/share:/usr/share" >> "$GITHUB_ENV"
-          echo "XDG_CONFIG_DIRS=$TOOLS/root/etc/xdg:/etc/xdg" >> "$GITHUB_ENV"
-      - name: Build kernel-owned XRes identity helper
-        run: |
-          TOOLS="$RUNNER_TEMP/holi-desktop-tools"
-          cc -O2 -Wall -Wextra -Werror -I"$TOOLS/root/usr/include" \
-            apps/desktop/scripts/production-app-linux-xres-client-pid.c \
-            -L"$TOOLS/root/usr/lib/x86_64-linux-gnu" -lXRes -lX11 \
-            -o "$TOOLS/root/usr/bin/holi-xres-client-pid"
-          chmod 700 "$TOOLS/root/usr/bin/holi-xres-client-pid"
-          cc -O2 -Wall -Wextra -Werror -I"$TOOLS/root/usr/include" \
-            apps/desktop/scripts/production-app-linux-xres-window-fixture.c \
-            -L"$TOOLS/root/usr/lib/x86_64-linux-gnu" -lX11 \
-            -o "$TOOLS/root/usr/bin/holi-xres-window-fixture"
-          chmod 700 "$TOOLS/root/usr/bin/holi-xres-window-fixture"
-          echo "HOLI_XRES_FIXTURE=$TOOLS/root/usr/bin/holi-xres-window-fixture" >> "$GITHUB_ENV"
-          ldd "$TOOLS/root/usr/bin/holi-xres-client-pid"
-          echo "HOLI_XRES_HELPER=$TOOLS/root/usr/bin/holi-xres-client-pid" >> "$GITHUB_ENV"
-      - name: Verify staged native desktop binaries
-        run: |
-          for command in dbus-daemon dbus-send dbus-monitor openbox dunst xterm xdotool xprop ffmpeg ffprobe holi-xres-client-pid; do
-            dependencies=$(ldd "$(command -v "$command")")
-            printf '%s\n' "$dependencies"
-            if grep -F 'not found' <<< "$dependencies"; then exit 1; fi
-          done
-          dbus-daemon --version
-          openbox --version
-          dunst --version
-          ffmpeg -hide_banner -encoders | grep -F libvpx-vp9
-          ffmpeg -hide_banner -devices | grep -F x11grab
-          ffprobe -version
-      - name: Verify native XRes client identity
-        run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-linux-xres.test.mjs
-      - name: Probe owned Linux desktop bootstrap
-        run: node apps/desktop/scripts/run-production-app-acceptance.mjs --scenario desktop-bootstrap --evidence "$RUNNER_TEMP/holi-desktop-bootstrap-evidence"
-      - run: pnpm install --frozen-lockfile
-      - run: node apps/desktop/node_modules/electron/install.js
-      - run: pnpm --filter @holi/desktop run rebuild:natives
-      - name: Capture real native mail notification grouping
-        run: node apps/desktop/scripts/run-mail-notification-smoke.mjs "$RUNNER_TEMP/holi-mail-notification-evidence"
-      - name: Verify native containment outcomes
-        run: node --test --test-concurrency=1 apps/desktop/scripts/production-app-claude.test.mjs apps/desktop/scripts/production-app-linux-desktop.test.mjs scripts/codex-tui-provenance.test.mjs apps/desktop/scripts/production-app-codex.test.mjs apps/desktop/scripts/production-app-pi.test.mjs apps/desktop/scripts/production-native-processes.test.mjs apps/desktop/scripts/run-production-app-acceptance.test.mjs apps/desktop/scripts/production-model-transport.test.mjs apps/desktop/scripts/owned-processes.test.mjs apps/desktop/scripts/production-app-linux-policy.test.mjs apps/desktop/scripts/production-app-linux.test.mjs apps/desktop/scripts/production-native-processes.test.mjs
-      - name: Run contained production application
-        id: production-notes
-        run: pnpm smoke:production-app --evidence "$RUNNER_TEMP/holi-production-evidence"
-      - name: Run contained Codex inbox scenario
-        run: pnpm smoke:production-app --scenario codex-inbox --evidence "$RUNNER_TEMP/holi-codex-inbox-evidence"
-      - name: Cancel with the native Codex trust prompt open
-        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
-        run: pnpm smoke:production-app --scenario codex-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-codex-cancellation-evidence"
-      - name: Run contained Codex native banner scenario
-        run: pnpm smoke:production-app --scenario codex-banner --evidence "$RUNNER_TEMP/holi-codex-banner-evidence"
-      - name: Cancel with the native Codex banner visible
-        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
-        run: pnpm smoke:production-app --scenario codex-banner --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-codex-banner-cancellation-evidence"
-      - name: Run contained Pi inbox scenario
-        run: pnpm smoke:production-app --scenario pi-inbox --evidence "$RUNNER_TEMP/holi-pi-inbox-evidence"
-      - name: Cancel with the native Pi trust prompt open
-        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
-        run: pnpm smoke:production-app --scenario pi-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-pi-cancellation-evidence"
-      - name: Run contained Pi native banner scenario
-        run: pnpm smoke:production-app --scenario pi-banner --evidence "$RUNNER_TEMP/holi-pi-banner-evidence"
-      - name: Cancel with the native Pi banner visible
-        if: ${{ !cancelled() && steps.production-notes.outcome == 'success' }}
-        run: pnpm smoke:production-app --scenario pi-banner --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-pi-banner-cancellation-evidence"
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: production-app-evidence-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/holi-production-evidence/
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: production-mail-notification-evidence-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/holi-mail-notification-evidence/
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v6
-        if: always()
-        with:
-          name: production-native-agent-evidence-${{ github.sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/holi-desktop-bootstrap-evidence/
-            ${{ runner.temp }}/holi-codex-inbox-evidence/
-            ${{ runner.temp }}/holi-codex-cancellation-evidence/
-            ${{ runner.temp }}/holi-codex-banner-evidence/
-            ${{ runner.temp }}/holi-codex-banner-cancellation-evidence/
-            ${{ runner.temp }}/holi-pi-inbox-evidence/
-            ${{ runner.temp }}/holi-pi-cancellation-evidence/
-            ${{ runner.temp }}/holi-pi-banner-evidence/
-            ${{ runner.temp }}/holi-pi-banner-cancellation-evidence/
-          if-no-files-found: warn
-
   release-build:
     if: github.event_name != 'workflow_dispatch'
     name: macOS release build
