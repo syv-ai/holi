@@ -472,32 +472,14 @@ test('stats count progress by status and list recent activity', async () => {
 test.each([
   { platform: 'mac', modifier: { metaKey: true } },
   { platform: 'linux', modifier: { ctrlKey: true } },
-])(
-  '$platform shortcut opens the task dialog only in focused visible Planning',
-  ({ platform, modifier }) => {
-    document.documentElement.dataset.platform = platform
-    activity.mockResolvedValue([])
-    setup('board', { visible: true, focused: true })
-    fireEvent.keyDown(window, { key: 't', ...modifier })
-    expect(screen.getByRole('dialog', { name: 'New task' })).toBeInTheDocument()
-    delete document.documentElement.dataset.platform
-  },
-)
-
-test.each([
-  { platform: 'mac', modifier: { metaKey: true } },
-  { platform: 'linux', modifier: { ctrlKey: true } },
-])(
-  '$platform shortcut does not open outside focused visible Planning',
-  ({ platform, modifier }) => {
-    document.documentElement.dataset.platform = platform
-    activity.mockResolvedValue([])
-    setup('board', { visible: false, focused: false })
-    fireEvent.keyDown(window, { key: 't', ...modifier })
-    expect(screen.queryByRole('dialog', { name: 'New task' })).not.toBeInTheDocument()
-    delete document.documentElement.dataset.platform
-  },
-)
+])('$platform shortcut does not open the task dialog from Planning', ({ platform, modifier }) => {
+  document.documentElement.dataset.platform = platform
+  activity.mockResolvedValue([])
+  setup('board', { visible: true, focused: true })
+  fireEvent.keyDown(window, { key: 't', ...modifier })
+  expect(screen.queryByRole('dialog', { name: 'New task' })).not.toBeInTheDocument()
+  delete document.documentElement.dataset.platform
+})
 
 test('an unfocused displayed split opens the task dialog without taking focus', async () => {
   activity.mockResolvedValue([])
