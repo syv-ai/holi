@@ -136,29 +136,8 @@ jobs:
           path: ${{ runner.temp }}/holi-test-diagnostics/
           retention-days: 7
           if-no-files-found: error
-  mobile-ios-changes:
-    runs-on: ubuntu-latest
-    outputs:
-      run: ${{ steps.detect.outputs.run }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          # No pnpm in this job: setup-node would cache with the packageManager field.
-          package-manager-cache: false
-      - name: Test mobile change detection
-        run: node --test .github/workflows/mobile-ios-changes.test.mjs
-      - name: Detect mobile compatibility inputs
-        id: detect
-        run: node .github/workflows/mobile-ios-changes.mjs
-
   mobile:
     name: Portable mobile checks
-    needs: mobile-ios-changes
-    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -167,26 +146,33 @@ jobs:
       TZ: UTC
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - name: Fail if change detection failed
-        if: needs.mobile-ios-changes.result != 'success'
-        run: exit 1
-      - name: Skip summary for unrelated changes
-        if: needs.mobile-ios-changes.outputs.run != 'true'
-        run: echo 'Mobile compatibility skipped; no relevant inputs changed.' >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v5
-        if: needs.mobile-ios-changes.outputs.run == 'true'
-      - uses: pnpm/action-setup@v5
-        if: needs.mobile-ios-changes.outputs.run == 'true'
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v5
-        if: needs.mobile-ios-changes.outputs.run == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test mobile change detection
+        run: node --test .github/workflows/mobile-ios-changes.test.mjs
+      - name: Detect mobile compatibility inputs
+        id: detect
+        run: node .github/workflows/mobile-ios-changes.mjs
+      - name: Skip summary for unrelated changes
+        if: steps.detect.outputs.run != 'true'
+        run: echo 'Mobile compatibility skipped; no relevant inputs changed.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: pnpm/action-setup@v5
+        if: steps.detect.outputs.run == 'true'
+      - uses: actions/setup-node@v5
+        if: steps.detect.outputs.run == 'true'
         with:
           node-version: 24
           cache: pnpm
       - name: Install only mobile and shared dependencies
-        if: needs.mobile-ios-changes.outputs.run == 'true'
+        if: steps.detect.outputs.run == 'true'
         run: pnpm --filter @holi/mobile... install --frozen-lockfile
       - name: Check portable mobile and shared modules
-        if: needs.mobile-ios-changes.outputs.run == 'true'
+        if: steps.detect.outputs.run == 'true'
         run: |
           pnpm --filter @holi/shared typecheck
           pnpm --filter @holi/shared test
