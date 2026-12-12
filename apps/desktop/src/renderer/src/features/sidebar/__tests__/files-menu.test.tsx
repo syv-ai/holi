@@ -245,7 +245,12 @@ function mount({
 
 test('the New menu starts a session through the running agent', async () => {
   const { store } = mount()
-  const start = vi.fn()
+  render(<textarea aria-label="Session terminal" />)
+  const terminal = screen.getByRole('textbox', { name: 'Session terminal' })
+  const start = vi.fn(async () => {
+    await Promise.resolve()
+    terminal.focus()
+  })
   act(() =>
     store.set(installedPluginsAtom, [
       {
@@ -262,6 +267,10 @@ test('the New menu starts a session through the running agent', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'New' }))
   await userEvent.click(screen.getByRole('menuitem', { name: 'New agent session' }))
   expect(start).toHaveBeenCalledTimes(1)
+  await waitFor(() => expect(terminal).toHaveFocus())
+  await userEvent.click(screen.getByRole('button', { name: 'New' }))
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.getByRole('button', { name: 'New' })).toHaveFocus())
 })
 
 test('the New menu omits session creation without a running agent capability', async () => {

@@ -215,6 +215,7 @@ export function FilesSection({
   const [menuTarget, setMenuTarget] = useState<string | null>(null)
   const renameNext = useRef<string | null>(null)
   const namingNext = useRef(false)
+  const launchingSession = useRef(false)
   const askingNext = useRef<{ create: FileCreate; parent: string } | null>(null)
   const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set())
   const [landing, setLanding] = useState<{
@@ -900,6 +901,11 @@ export function FilesSection({
   })
 
   function openRenameOnClose(event: Event) {
+    if (launchingSession.current) {
+      launchingSession.current = false
+      event.preventDefault()
+      return
+    }
     const ask = askingNext.current
     if (ask !== null) {
       askingNext.current = null
@@ -997,7 +1003,9 @@ export function FilesSection({
                         {
                           kind: 'item',
                           label: 'New agent session',
-                          run: () => void newAgentSession(),
+                          run: () => {
+                            launchingSession.current = newAgentSession()
+                          },
                         },
                       ] satisfies MenuAction[])
                     : []),
