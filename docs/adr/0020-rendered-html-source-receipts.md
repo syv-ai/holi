@@ -31,7 +31,9 @@ The renderer compares that fingerprint with the existing committed-revision
 receipt. HTML receipts retain the native publication validity predicate, so losing
 the presentation also invalidates a receipt already in flight. Visibility and agent
 locks retain the renderer guards. MDX uses its existing native readiness contract
-and the immutable source associated with its compiled publication instead.
+and the immutable source associated with its compiled publication instead. Its text
+receipt also retains exact native execution validity through consumption and final
+seen-state publication, so stale renderer polling cannot acknowledge a failed guest.
 
 ## Consequences
 

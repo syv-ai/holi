@@ -17,6 +17,7 @@ export type MdxPreviewPublication = {
 }
 
 export type MdxDisplayedEvidence = {
+  reference: MdxExecutionRef
   source: string
   current: () => boolean
 }
@@ -190,6 +191,7 @@ export function useMdxExecution(input: {
             displayed.current =
               result.kind === 'ready' && placed && boundsOf(host.current)
                 ? {
+                    reference: captured,
                     source,
                     current: () =>
                       valid() &&

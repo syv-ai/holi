@@ -4,6 +4,7 @@ import {
   isSecretPath,
   OS_JUNK_FILES,
   vaultRelPath,
+  type MdxExecutionRef,
 } from '@holi/shared'
 import { useAtomValue, useStore } from 'jotai'
 import { useLayoutEffect, useRef } from 'react'
@@ -27,6 +28,7 @@ interface DisplayedRevisionOptions {
   matches: (capturedText: string) => boolean
   representation?: 'text' | 'fingerprint'
   publication?: string
+  mdxExecution?: MdxExecutionRef
 }
 
 export function useDisplayedRevision({
@@ -37,6 +39,7 @@ export function useDisplayedRevision({
   matches,
   representation = 'text',
   publication,
+  mdxExecution,
 }: DisplayedRevisionOptions): void {
   const store = useStore()
   const activeRemote = useAtomValue(activeRemoteAtom)
@@ -66,7 +69,7 @@ export function useDisplayedRevision({
             .query({ remote, path, ...(publication === undefined ? {} : { publication }) })
             .then((result) => ({ value: result.fingerprint, receipt: result.receipt }))
         : trpc.subscriptions.readForDisplay
-            .query({ remote, path })
+            .query({ remote, path, ...(mdxExecution === undefined ? {} : { mdxExecution }) })
             .then((result) => ({ value: result.text, receipt: result.receipt }))
     captured
       .then(async (result) => {
@@ -112,6 +115,7 @@ export function useDisplayedRevision({
     store,
     representation,
     publication,
+    mdxExecution,
   ])
 }
 

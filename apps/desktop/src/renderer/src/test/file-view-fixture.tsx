@@ -21,7 +21,10 @@ export let lastStore: ReturnType<typeof createStore>
 export const compiledGeneration = new Map<string, number>()
 export const read = vi.fn()
 export const write = vi.fn()
-export const readForDisplay = vi.fn(async () => ({ text: '', receipt: null as string | null }))
+export const readForDisplay = vi.fn(async (_input?: unknown) => ({
+  text: '',
+  receipt: null as string | null,
+}))
 export const fingerprintForDisplay = vi.fn(async () => ({
   fingerprint: '',
   receipt: null as string | null,
@@ -86,7 +89,7 @@ vi.mock('@/lib/trpc', () => ({
       release: { mutate: (input: unknown) => htmlRelease(input) },
     },
     subscriptions: {
-      readForDisplay: { query: () => readForDisplay() },
+      readForDisplay: { query: (input: unknown) => readForDisplay(input) },
       fingerprintForDisplay: { query: () => fingerprintForDisplay() },
       acknowledgeDisplay: { mutate: (input: unknown) => acknowledgeDisplay(input) },
     },

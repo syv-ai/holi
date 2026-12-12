@@ -2342,8 +2342,39 @@ export function createRouter(deps: RouterDeps) {
           return subscriptions.list(remote, root, paths)
         }),
       readForDisplay: t.procedure
-        .input(fields({ remote: 'string', path: 'string' }))
-        .query(({ input }) => captureDisplay(input, subscriptionReceipts.capture)),
+        .input((raw: unknown): { remote: string; path: string; mdxExecution?: MdxExecutionRef } => {
+          const input = fields({ remote: 'string', path: 'string' })(raw)
+          const reference = (raw as Record<string, unknown>).mdxExecution
+          return reference === undefined
+            ? input
+            : { ...input, mdxExecution: executionRef(reference) }
+        })
+        .query(({ input }) =>
+          captureDisplay(
+            input,
+            input.mdxExecution === undefined
+              ? subscriptionReceipts.capture
+              : async (args) => {
+                  const evidence = mdxDiagnostics.displayedExecution(input.mdxExecution!)
+                  if (
+                    evidence.remote !== args.remote ||
+                    evidence.path !== args.path ||
+                    evidence.root !== realpathSync(args.root)
+                  )
+                    throw new TRPCError({
+                      code: 'PRECONDITION_FAILED',
+                      message: 'The MDX presentation context changed.',
+                    })
+                  const captured = await subscriptionReceipts.capture({
+                    ...args,
+                    valid: () => args.valid() && evidence.current(),
+                  })
+                  return captured.text === evidence.source
+                    ? captured
+                    : { ...captured, receipt: null, revision: null }
+                },
+          ),
+        ),
       fingerprintForDisplay: t.procedure
         .input(fields({ remote: 'string', path: 'string', publication: 'string?' }))
         .query(async ({ input }) => {

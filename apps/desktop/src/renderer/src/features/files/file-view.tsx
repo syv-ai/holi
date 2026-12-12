@@ -227,6 +227,7 @@ function TextEditor({
     displayed:
       visible && (sourceDisplayed || (previewRequested && mdx.displayed?.current() === true)),
     version: displayVersion,
+    mdxExecution: sourceDisplayed ? undefined : mdx.displayed?.reference,
     matches: (captured) =>
       !frozenRef.current &&
       viewRef.current !== null &&

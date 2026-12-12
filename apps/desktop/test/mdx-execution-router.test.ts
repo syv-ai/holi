@@ -1,4 +1,8 @@
 import { EventEmitter } from 'node:events'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { openRepo } from '../src/main/git'
+import { createSeenRevisions } from '../src/main/vault/subscriptions'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -93,6 +97,84 @@ async function expectUnavailable(app: Rig, ref: MdxExecutionRef) {
 }
 
 describe('MDX execution router ownership', () => {
+  test.each(['ready', 'failed before acknowledgement', 'failed during acknowledgement'] as const)(
+    'display receipts require the exact native presentation to remain %s',
+    async (scenario) => {
+      const app = await executionRig()
+      const run = promisify(execFile)
+      const git = (...args: string[]) =>
+        run('git', [
+          '-C',
+          app.root,
+          '-c',
+          'core.hooksPath=/dev/null',
+          '-c',
+          'commit.gpgsign=false',
+          ...args,
+        ])
+      await git('init', '-b', 'main')
+      await git('config', 'user.name', 'Test')
+      await git('config', 'user.email', 'test@example.invalid')
+      await git('remote', 'add', 'origin', 'https://github.com/syv-ai/notes.git')
+      await git('add', 'page.mdx')
+      await git('commit', '-m', 'baseline')
+      const repo = openRepo(app.root)
+      Object.assign(app.selected()!, { repo })
+      await app.caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
+      const source = '# Displayed revision'
+      await writeFile(join(app.root, 'page.mdx'), source)
+      await git('add', 'page.mdx')
+      await git('commit', '-m', 'displayed revision')
+      const revision = await repo.head()
+      const ref = await present(app, await publish(app, await app.acquire(), source))
+      const display = await app.caller.subscriptions.readForDisplay({
+        remote: REMOTE,
+        path: 'page.mdx',
+        mdxExecution: ref,
+      })
+      expect(display).toMatchObject({ text: source, receipt: expect.any(String), revision })
+      if (scenario === 'failed before acknowledgement') {
+        attachedView(app).crash()
+        await waitForState(app, ref, 'error')
+      }
+      const entered = gate()
+      const release = gate()
+      const original = repo.isAncestor.bind(repo)
+      if (scenario === 'failed during acknowledgement') {
+        vi.spyOn(repo, 'isAncestor').mockImplementation(async (...args) => {
+          const answer = await original(...args)
+          entered.resolve()
+          await release.promise
+          return answer
+        })
+      }
+      const acknowledgement = observe(
+        app.caller.subscriptions.acknowledgeDisplay({
+          remote: REMOTE,
+          path: 'page.mdx',
+          receipt: display.receipt!,
+        }),
+      )
+      try {
+        if (scenario === 'failed during acknowledgement') {
+          await within(entered.promise, 3000, 'acknowledgement checks repository history')
+          attachedView(app).crash()
+          await waitForState(app, ref, 'error')
+          release.resolve()
+        }
+        if (scenario === 'ready')
+          await expect(acknowledgement.result).resolves.toMatchObject({ seen: revision })
+        else await expect(acknowledgement.result).rejects.toThrow()
+        const persisted = await createSeenRevisions(
+          join(app.dir, 'user-data', 'subscription-seen.json'),
+        ).get(REMOTE, 'page.mdx')
+        expect(persisted?.seen ?? null).toBe(scenario === 'ready' ? revision : null)
+      } finally {
+        release.resolve()
+      }
+    },
+  )
+
   test('attaches the published graph at the latest pending placement, moves it live and retires it', async () => {
     const app = await executionRig()
     await writeFile(join(app.root, 'label.js'), 'export const label = "Ready"\n')

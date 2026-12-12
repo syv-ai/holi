@@ -59,7 +59,13 @@ test('an MDX preview acknowledges its exact source only after native presentatio
   await preview()
   await screen.findByLabelText('Loading preview')
   acknowledgeDisplay.mockClear()
-  readForDisplay.mockResolvedValue({ text: '# Draft\n', receipt: 'mdx-source-receipt' })
+  readForDisplay.mockImplementation(async (input) => ({
+    text: '# Draft\n',
+    receipt:
+      input !== null && typeof input === 'object' && 'mdxExecution' in input
+        ? 'mdx-source-receipt'
+        : null,
+  }))
   await waitFor(() => expect(shown().length).toBeGreaterThan(0))
   await waitFor(() =>
     expect(acknowledgeDisplay).toHaveBeenCalledWith({
