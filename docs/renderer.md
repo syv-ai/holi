@@ -79,6 +79,8 @@ note is the editor's own (`rich-text-suggestion`).
 
 ## Names
 
+Renderer folders do not use barrel `index.ts` or `index.tsx` files. The only exceptions are the core `plugin-api/index.ts` seam and each plugin’s direct `renderer/index.ts(x)` entrypoint; nested folders import their owning modules directly.
+
 - Every file and folder under the renderer and the plugin renderers is kebab-case
   (`delete-confirm.tsx`, `use-file-history.ts`). `App.tsx` is the one exception; `__tests__` and
   `__mocks__` are the double-underscore folders.
