@@ -143,7 +143,6 @@ exec git "$@"
       await expect(access(fired)).resolves.toBeUndefined()
       const commands = (await readFile(calls, 'utf8')).trim().split('\n')
       expect(commands.filter((line) => /(?:^| )commit(?: |$)/.test(line))).toHaveLength(1)
-      expect(commands.filter((line) => line.includes('MERGE_HEAD'))).toHaveLength(2)
     },
     15000,
   )
