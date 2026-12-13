@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type ComponentProps, type ReactNode }
 import { useAtomValue, useSetAtom } from 'jotai'
 import {
   CloudOffIcon,
-  GitBranchIcon,
   RefreshCwIcon,
   ScrollTextIcon,
   SquareTerminalIcon,
@@ -18,7 +17,6 @@ import { activityEntriesAtom, activityUnseenErrorAtom, type ActivityEntry } from
 import { bottomPanelAtom, showPanelAtom, togglePanelAtom } from '@/state/bottom-panel'
 import { runningPluginsAtom } from '@/state/plugins'
 import { isMac } from '@/lib/platform'
-import { BranchPicker } from './branch-picker'
 import { activeRemoteAtom, historyEpochsAtom, syncStateAtom } from '@/state/vaults'
 
 export function StatusBarItem({
@@ -57,9 +55,6 @@ export function StatusBarItem({
 }
 
 interface SyncInfoView {
-  branch: string
-  defaultBranch: string | null
-  dirty: boolean
   ahead: number
   behind: number
   lastSyncAt: string | null
@@ -185,7 +180,6 @@ function SyncItems() {
   const label = syncLabel(state)
   const busy = view.busy || running
   const counts = info.ahead > 0 || info.behind > 0 ? `${info.behind}↓ ${info.ahead}↑` : null
-  const offDefault = info.branch !== (info.defaultBranch ?? info.branch)
   const pending = state.kind === 'unsynced' || info.ahead > 0 || info.behind > 0
   const tooltip = [
     `Sync: ${label.text}`,
@@ -197,26 +191,6 @@ function SyncItems() {
 
   return (
     <>
-      <BranchPicker
-        trigger={
-          <StatusBarItem
-            tooltip={
-              info.dirty
-                ? `Branch ${info.branch}, with changes not yet committed. Click to switch branch`
-                : `Branch ${info.branch}. Click to switch branch`
-            }
-            label={`Branch ${info.branch}${info.dirty ? ', uncommitted changes' : ''}`}
-          >
-            <GitBranchIcon aria-hidden />
-            {offDefault ? (
-              <span className="max-w-40 truncate">
-                {info.branch}
-                {info.dirty ? '*' : ''}
-              </span>
-            ) : null}
-          </StatusBarItem>
-        }
-      />
       <StatusBarItem
         tooltip={tooltip}
         label={`Sync: ${label.text}, ${info.behind} behind, ${info.ahead} ahead`}

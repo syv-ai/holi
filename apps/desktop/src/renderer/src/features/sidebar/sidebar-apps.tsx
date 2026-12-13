@@ -12,7 +12,6 @@ import type { SidebarApp } from '@/plugin-api'
 import { sidebarAppsAtom, enabledPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { taskDueAttentionAtom } from '@/state/tasks'
 import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
-import { useTabDrag } from '@/features/shell/use-tab-drag'
 import { railLabel, railTooltip } from './rail-tooltip'
 
 export function useSidebarApps(): readonly SidebarApp[] {
@@ -93,7 +92,6 @@ export function useDestinations({
   const enabled = useAtomValue(enabledPluginsAtom)
   const attention = useAtomValue(taskDueAttentionAtom)
   const appsOn = useAtomValue(surfacesAtom).has('app')
-  const tabDrag = useTabDrag()
   const boardStatus = attention?.due
     ? `${attention.overdue} overdue, ${attention.dueToday} due today, ${attention.open} open tasks`
     : attention?.open
@@ -114,7 +112,6 @@ export function useDestinations({
             aria-current={activeId === BOARD_KEY ? 'page' : undefined}
             aria-label={boardLabel}
             onClick={() => onOpen(BOARD_KEY)}
-            {...tabDrag({ kind: 'board' })}
             variant="fill"
             size="rail"
           >

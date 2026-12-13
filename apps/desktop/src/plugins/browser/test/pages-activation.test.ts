@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
@@ -62,10 +63,30 @@ const native = vi.hoisted(() => ({
   pageZoom: 1,
   shellZoom: 1,
   blockingInstalled: false,
+  externalDebugger: false,
+  commandGate: null as Promise<void> | null,
 }))
 vi.mock('electron', () => {
   class WebContentsView {
     webContents = Object.assign(new EventTarget(), {
+      debugger: Object.assign(new EventEmitter(), {
+        attached: native.externalDebugger,
+        isAttached() {
+          return this.attached
+        },
+        attach() {
+          this.attached = true
+        },
+        detach() {
+          this.attached = false
+          EventEmitter.prototype.emit.call(this, 'detach')
+        },
+        async sendCommand(method: string) {
+          await native.commandGate
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: '1' }
+          return {}
+        },
+      }),
       isDestroyed: () => false,
       isFocused: vi.fn(() => true),
       getZoomFactor: () => native.pageZoom,
@@ -82,10 +103,18 @@ vi.mock('electron', () => {
       copy: vi.fn(),
       paste: vi.fn(),
       reload: vi.fn(),
+      stop: vi.fn(),
       loadURL: vi.fn(async () => {}),
       executeJavaScriptInIsolatedWorld: vi.fn(
         async (_world: number, scripts: { code: string }[]) => {
           const code = scripts.at(-1)?.code ?? ''
+          if (code.includes('__holiPage.read('))
+            return {
+              title: 'Popup',
+              url: 'https://example.com/new',
+              text: 'loaded popup',
+              truncated: false,
+            }
           if (code.includes('__holiPage.vim.rearm()')) return 'document-nonce'
           if (code.includes('__holiPage.vim.mode()')) return { revision: 1, mode: 'insert' }
           if (code.includes('__holiPage.hints.discover('))
@@ -102,6 +131,9 @@ vi.mock('electron', () => {
       on: vi.fn(function (this: any, event: string, callback: (...args: any[]) => void) {
         this.listeners ??= new Map()
         this.listeners.set(event, callback)
+      }),
+      off: vi.fn(function (this: any, event: string) {
+        this.listeners?.delete(event)
       }),
       emit: function (this: any, event: string, ...args: any[]) {
         const nativeEvent = {
@@ -182,6 +214,7 @@ describe('browser page activation', () => {
     native.menus.length = 0
     native.pageZoom = 1
     native.shellZoom = 1
+    native.externalDebugger = false
     native.blockingInstalled = false
   })
 
@@ -189,14 +222,41 @@ describe('browser page activation', () => {
     const { createPages } = await import('../main/pages')
     const pages = createPages({
       window: () => win(),
+      presentationLease: () => () => true,
       changed: () => {},
       address: () => {},
       key: () => {},
       reveal: () => {},
+      vimMode: () => {},
+      hints: () => {},
     })
     await pages.open({ id: 'first', reveal: false })
     expect(native.views[0].blockingWasInstalled).toBe(true)
     pages.dispose()
+  })
+
+  it('keeps ordinary navigation working without taking over an external debugger', async () => {
+    const { createPages } = await import('../main/pages')
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    native.externalDebugger = true
+    const pages = createPages({
+      window: () => null,
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: () => {},
+      hints: () => {},
+    })
+    try {
+      await pages.open({ url: 'https://example.com/', reveal: false })
+      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/')
+      expect(native.views[0].webContents.debugger.isAttached()).toBe(true)
+    } finally {
+      pages.dispose()
+      warning.mockRestore()
+    }
   })
 
   it('requires an exact live native capture before handing focus to a split pane', async () => {
@@ -782,6 +842,62 @@ describe('browser page activation', () => {
     pages.place('source', { x: 0, y: 0, width: 100, height: 100 })
     expect(guards[0]!()).toBe(false)
     pages.dispose()
+  })
+
+  it('cancels a navigation stopped during cookie preflight and permits a later navigation', async () => {
+    const { createPages } = await import('../main/pages')
+    const pages = createPages({
+      window: () => null,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+    })
+    let release!: () => void
+    native.commandGate = new Promise<void>((resolve) => (release = resolve))
+    try {
+      const opening = pages.open({ id: 'stopped', url: 'https://example.com/stop', reveal: false })
+      pages.stop('stopped')
+      release()
+      await opening
+      expect(native.views[0].webContents.loadURL).not.toHaveBeenCalled()
+      await pages.navigate('stopped', 'https://example.com/later')
+      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/later')
+    } finally {
+      native.commandGate = null
+      pages.dispose()
+    }
+  })
+
+  it('reads a native popup only after its initial navigation finishes', async () => {
+    const { createPages } = await import('../main/pages')
+    const pages = createPages({
+      window: () => null,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+    })
+    await pages.open({ id: 'source', reveal: false })
+    let release!: () => void
+    native.commandGate = new Promise<void>((resolve) => (release = resolve))
+    try {
+      const popup = native.views[0].webContents.setWindowOpenHandler.mock.calls[0][0]
+      popup({ url: 'https://example.com/new' })
+      const id = pages.list()[1]!.id
+      const read = pages.read(id)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(native.views[1].webContents.loadURL).not.toHaveBeenCalled()
+      release()
+      await expect(read).resolves.toMatchObject({
+        url: 'https://example.com/new',
+        text: 'loaded popup',
+      })
+      expect(native.views[1].webContents.loadURL).toHaveBeenCalledWith('https://example.com/new')
+    } finally {
+      native.commandGate = null
+      pages.dispose()
+    }
   })
 
   it('keeps hidden page popups vault-bound without granting presentation authority', async () => {

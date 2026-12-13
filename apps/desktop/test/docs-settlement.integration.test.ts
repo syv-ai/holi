@@ -320,13 +320,11 @@ describe('CLI note settlement with a real local origin', () => {
   it('verifies the first push to an empty remote without an upstream', async () => {
     const origin = await makeEmptyRemote()
     const root = await makeClone(origin, 'docs-first-push')
-    await writeFile(join(root, 'seed.md'), 'seed')
-    await plainGit(root, ['add', 'seed.md'])
-    await plainGit(root, ['commit', '-m', 'seed'])
-    await plainGit(root, ['branch', '--unset-upstream'])
     await expect(plainGit(root, ['rev-parse', '@{upstream}'])).rejects.toThrow()
+    await plainGit(root, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'])
+    const repo = openRepo(root, { resolveDefaultBranch: async () => 'main' })
+    expect(await repo.prepareDefaultBranch()).toEqual({ kind: 'ready', branch: 'main' })
     await writeFile(join(root, 'first.md'), 'first')
-    const repo = openRepo(root)
     const runtime: NonNullable<ReturnType<CoreServicesDeps['get']>> = {
       remote: REMOTE,
       root,

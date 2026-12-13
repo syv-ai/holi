@@ -1627,7 +1627,7 @@ async function run(): Promise<void> {
   )
   sent.length = 0
   const staleKey = block()
-  nativeKey(a, 'w')
+  nativeKey(a, 'j')
   await staleKey.waiting
   place('A', null)
   staleKey.release()
@@ -1637,7 +1637,7 @@ async function run(): Promise<void> {
   place('A', rect)
   await tick()
   const staleDisplay = block()
-  nativeKey(a, 'w')
+  nativeKey(a, 'j')
   await staleDisplay.waiting
   host.setDisplayed('B')
   assert.equal(win.contentView.children.length, 0)

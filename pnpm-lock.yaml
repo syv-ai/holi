@@ -282,6 +282,9 @@ importers:
       '@dnd-kit/utilities':
         specifier: ^3.2.2
         version: 3.2.2(react@19.2.8)
+      '@duckduckgo/autoconsent':
+        specifier: 18.23.0
+        version: 18.23.0
       '@embedpdf/engines':
         specifier: 2.15.1
         version: 2.15.1(preact@10.29.8)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(svelte@5.57.1(@typescript-eslint/types@8.65.0))(vue@3.5.43(typescript@5.9.3))
@@ -1151,6 +1154,9 @@ packages:
 
   '@dotenvx/primitives@0.8.0':
     resolution: {integrity: sha512-VYJy0uhFm9zTJ1TxBaW/pA8bjbOM/OttaNMwZ1RHG4JKyRG7DhSdiqD1ipQoAyoD22olUtxbP78W9xY3Wd11bg==}
+
+  '@duckduckgo/autoconsent@18.23.0':
+    resolution: {integrity: sha512-GtUIQG72FQ1Pv6COFvrNOFIUXglkwRwdj+VSpsQj3rlN3PGqqkE6Otf9A4OT41s7dDDr/VqzCpLDIGBslQxthQ==}
 
   '@electron-internal/extract-zip@1.0.4':
     resolution: {integrity: sha512-Zr1Vs7E9tpCNhZHDAbFVXc2gEVCG9RqPDjrno5+bdgB6LRAuvgyMHJut4NCVyYwtAieapMzc3fiQ3CSTi75ARg==}
@@ -10813,6 +10819,8 @@ snapshots:
       yocto-spinner: 1.2.2
 
   '@dotenvx/primitives@0.8.0': {}
+
+  '@duckduckgo/autoconsent@18.23.0': {}
 
   '@electron-internal/extract-zip@1.0.4': {}
 
