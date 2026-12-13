@@ -270,6 +270,7 @@ async function runShellSimulator() {
           'Projects/nested.md',
           'created root.md',
           'Empty/nested note.md',
+          'overlay note.md',
           'Editing.md',
           'Suspension.md',
           'Searchable.md',
@@ -749,7 +750,11 @@ async function runShellSimulator() {
           },
           {
             name: 'phase-13-native-notes-creation',
-            tests: ['testNativeNotesCreationAndRestart'],
+            tests: [
+              'testNativeNotesCreationAndRestart',
+              'testNativeNotesCreationCompletionSurvivesSettings',
+              'testNativeNotesCreationDynamicTypeLandscape',
+            ],
             before: async () => {
               offlineSnapshot = await offlineVaultSnapshot()
               offlineRequestCount = fixture.requests.length
@@ -758,8 +763,10 @@ async function runShellSimulator() {
             after: async () => {
               const rootPath = 'created root.md'
               const nestedPath = 'Empty/nested note.md'
+              const overlayPath = 'overlay note.md'
               const rootBytes = Buffer.from('root note body')
               const nestedBytes = Buffer.from('nested note body')
+              const overlayBytes = Buffer.alloc(0)
               assert.deepEqual(await readFile(join(shellFixture, rootPath)), rootBytes)
               assert.deepEqual(await readFile(join(shellFixture, nestedPath)), nestedBytes)
               assert.deepEqual(
@@ -771,10 +778,16 @@ async function runShellSimulator() {
                 ['ls-files', '--others', '--exclude-standard', '-z'],
                 { cwd: shellFixture, drainProcessGroup: true },
               )
-              assert.deepEqual(newFiles.split('\0').filter(Boolean).sort(), [nestedPath, rootPath])
+              assert.deepEqual(newFiles.split('\0').filter(Boolean).sort(), [
+                nestedPath,
+                overlayPath,
+                rootPath,
+              ])
+              assert.deepEqual(await readFile(join(shellFixture, overlayPath)), overlayBytes)
               for (const [path, bytes] of [
                 [rootPath, rootBytes],
                 [nestedPath, nestedBytes],
+                [overlayPath, overlayBytes],
               ]) {
                 offlineSnapshot.shell.notes[path] = createHash('sha256').update(bytes).digest('hex')
               }
@@ -786,6 +799,7 @@ async function runShellSimulator() {
                 created: [
                   { path: rootPath, savedBytes: rootBytes.toString('utf8') },
                   { path: nestedPath, savedBytes: nestedBytes.toString('utf8') },
+                  { path: overlayPath, savedBytes: overlayBytes.toString('utf8') },
                 ],
                 cancellationLeavesNoFile: true,
                 invalidPathRetainedNameAndError: true,
@@ -793,6 +807,8 @@ async function runShellSimulator() {
                 collisionTargetUnchanged: true,
                 restartAndResumeVerified: true,
                 reopenedNotesHaveNoKeyboard: true,
+                settingsOverlayCreationCompletionVerified: true,
+                landscapeDynamicTypeInvalidPathRetained: true,
                 networkRequests: 0,
               })
             },
