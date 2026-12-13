@@ -483,7 +483,6 @@ export async function openActiveVault(args: {
 
   async function refreshDefaultBranch(status: RepoStatus): Promise<RepoStatus | null> {
     if (
-      status.syncBlockedReason ||
       status.detached ||
       status.merging ||
       (status.defaultBranch !== null && status.branch === status.defaultBranch)
