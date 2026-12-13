@@ -218,7 +218,7 @@ describe('listAgenda', () => {
     expect(params.get('timeMax')).toBe(WINDOW.timeMax)
   })
 
-  it('drops cancelled instances and events the user declined', async () => {
+  it('keeps declined invitations discoverable but drops cancelled instances', async () => {
     const { api } = googleApi({
       [CAL_LIST]: { items: [{ id: 'primary', summary: 'Me', accessRole: 'owner' }] },
       [eventsUrl('primary')]: {
@@ -235,7 +235,11 @@ describe('listAgenda', () => {
       },
     })
 
-    expect((await listAgenda(api, WINDOW)).map((e) => e.id)).toEqual(['keep', 'yes'])
+    expect((await listAgenda(api, WINDOW)).map((e) => e.id)).toEqual(['keep', 'nope', 'yes'])
+    expect((await listAgenda(api, WINDOW, { includeDeclined: false })).map((e) => e.id)).toEqual([
+      'keep',
+      'yes',
+    ])
   })
 
   it('asks only the calendars it was given, so a watched colleague stays off the agenda', async () => {
@@ -583,7 +587,7 @@ describe('listAgenda', () => {
         items: [timed('subscribed', 'Subscribed', '2026-08-04T12:00:00Z', { attendees: [guest] })],
       },
     })
-    const events = await listAgenda(api, WINDOW, { watched: true })
+    const events = await listAgenda(api, WINDOW, { overrides: { watched: true } })
     expect(events.filter((event) => event.canRespond).map((event) => event.id)).toEqual(['invited'])
   })
 

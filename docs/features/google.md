@@ -236,7 +236,9 @@ The mail-state and send-consent decisions are recorded in
   `google.reschedule`, deletes `google.unschedule` (both refused by main when anyone is
   invited), and the CLI's `google.schedule` remains silent solo creation. An invited
   attendee can Accept, Maybe or Decline in the event card and change an existing
-  response. The selected answer is shown only after Google confirms the write; a
+  response. Declined invitations stay visible for later changes, but do not produce
+  reminders or upcoming-event automations. The selected answer is shown only after
+  Google confirms the write; a
   failed answer leaves the prior response and can be retried. Responses target the
   selected account and exact calendar/event, change only its self attendee and notify
   the organizer. Organizer, solo and read-only subscribed events have no RSVP controls.

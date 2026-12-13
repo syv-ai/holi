@@ -646,7 +646,11 @@ function inviteAnswer(p: Record<string, unknown>): InviteAnswer {
     ] as const
   ).filter(([flag]) => flagParam(p, flag))
   if (p.answer !== undefined) {
-    if (answers.length !== 0 || !['accepted', 'tentative', 'declined'].includes(String(p.answer)))
+    if (
+      answers.length !== 0 ||
+      typeof p.answer !== 'string' ||
+      !['accepted', 'tentative', 'declined'].includes(p.answer)
+    )
       throw new CapabilityError('BAD_REQUEST', 'choose one invitation response')
     return p.answer as InviteAnswer
   }

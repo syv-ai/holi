@@ -169,7 +169,7 @@ export interface AgendaWindow {
 export async function listAgenda(
   api: GoogleApi,
   window: AgendaWindow,
-  options: { overrides?: CalendarOverrides } = {},
+  options: { overrides?: CalendarOverrides; includeDeclined?: boolean } = {},
 ): Promise<CalendarEvent[]> {
   const calendars = (await resolveCalendars(api, options.overrides ?? {})).filter((c) => c.enabled)
 
@@ -190,7 +190,10 @@ export async function listAgenda(
           100,
           true,
         )
-        return { calendar, raw: raw.filter(isAgendaEventVisible) }
+        return {
+          calendar,
+          raw: raw.filter((event) => isAgendaEventVisible(event, options.includeDeclined ?? true)),
+        }
       }),
     ),
   ])
@@ -200,10 +203,13 @@ export async function listAgenda(
     .sort(byStart)
 }
 
-export function isAgendaEventVisible(event: RawEvent): boolean {
+export function isAgendaEventVisible(event: RawEvent, includeDeclined = false): boolean {
   if (event.status === 'cancelled') return false
   if (event.eventType === 'workingLocation') return false
-  return event.attendees?.some((a) => a.self === true && a.responseStatus === 'declined') !== true
+  return (
+    includeDeclined ||
+    event.attendees?.some((a) => a.self === true && a.responseStatus === 'declined') !== true
+  )
 }
 
 const RSVP_STATUSES: readonly RsvpStatus[] = ['needsAction', 'tentative', 'accepted', 'declined']

@@ -9,6 +9,8 @@ import { activeRemoteAtom } from '@/plugin-api'
 import { ShellShortcutHost } from '@/test/shell-shortcut-host'
 import { Toaster } from '@/components/ui/sonner'
 import { CalendarView } from '../renderer/calendar/calendar-view'
+import { GoogleApi } from '../main/api'
+import { listAgenda, respondToEvent } from '../main/calendar'
 import { googleRenderer } from '../renderer'
 import { OPEN_CALENDAR_EVENT } from '../shared/types'
 import { refreshGoogleAtom } from '../renderer/account'
@@ -353,6 +355,65 @@ describe('the calendar view', () => {
         NOTES,
       )
     }
+  })
+
+  test('RSVP can reopen a declined invitation and accept it using provider-backed agenda state', async () => {
+    const invite = {
+      id: SYNC.id,
+      summary: SYNC.title,
+      start: { dateTime: SYNC.start },
+      end: { dateTime: SYNC.end },
+      organizer: { email: 'ada@example.com' },
+      attendees: [{ self: true, email: ME, responseStatus: 'needsAction' }],
+    }
+    const api = new GoogleApi({
+      accessToken: async () => 'synthetic',
+      fetch: async (input, init) => {
+        const path = new URL(String(input)).pathname
+        if (path.endsWith('/calendarList'))
+          return Response.json({
+            items: [{ id: ME, summary: 'Me', primary: true, accessRole: 'owner' }],
+          })
+        if (path.endsWith('/colors')) return Response.json({})
+        if (path.endsWith('/events')) return Response.json({ items: [invite] })
+        if (path.endsWith('/events/sync-1')) {
+          if (init?.method === 'PATCH') {
+            const patch = JSON.parse(String(init.body)) as { attendees: typeof invite.attendees }
+            invite.attendees = patch.attendees
+          }
+          return Response.json(invite)
+        }
+        throw new Error('Unexpected calendar request')
+      },
+    })
+    agendaMock.mockImplementation((p: { from: string; to: string }) =>
+      listAgenda(api, { timeMin: p.from, timeMax: p.to }),
+    )
+    respondMock.mockImplementation(
+      (p: { id: string; answer: 'accepted' | 'tentative' | 'declined'; calendarId: string }) =>
+        respondToEvent(api, p.id, p.answer, undefined, p.calendarId),
+    )
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    await user.click(screen.getByRole('button', { name: 'Decline' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Decline' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    )
+    await user.click(screen.getAllByRole('button', { name: 'Close' })[0]!)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    expect(screen.getByRole('button', { name: 'Decline' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByRole('button', { name: 'Accept' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Accept' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    )
+    expect(invite.attendees[0]?.responseStatus).toBe('accepted')
   })
 
   test('RSVP waits for confirmation, refuses duplicate clicks, and permits retry after failure', async () => {
