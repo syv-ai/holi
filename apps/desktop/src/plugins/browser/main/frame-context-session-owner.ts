@@ -3,7 +3,9 @@ import { createFrameContextCancellation } from './frame-context-cancellation'
 import { createFrameContextSessionBackend } from './frame-context-session-backend'
 
 type ProtocolEvent = (method: string, params: any, sessionId?: string) => void
-type ContextDescriptor = { context: { id: number } }
+type ContextDescriptor = {
+  context: { id: number; uniqueId?: string; auxData?: { frameId?: string } }
+}
 type Entry = {
   backend: ReturnType<typeof createFrameContextSessionBackend>
   subscribers: Set<Subscriber>
@@ -52,6 +54,12 @@ export function createFrameContextSessionOwner(
         } else if (method === 'Runtime.executionContextsCleared') {
           for (const [key, event] of created.contexts)
             if (event.sessionId === sessionId) created.contexts.delete(key)
+        } else if (method === 'Page.frameDetached') {
+          for (const [key, event] of created.contexts) {
+            const descriptor = (event.params as ContextDescriptor | undefined)?.context
+            if (event.sessionId === sessionId && descriptor?.auxData?.frameId === params?.frameId)
+              created.contexts.delete(key)
+          }
         }
         for (const subscriber of created.subscribers) {
           if (subscriber.disposed) continue
@@ -76,6 +84,7 @@ export function createFrameContextSessionOwner(
         for (const subscriber of created.subscribers) {
           if (subscriber.disposed) continue
           subscriber.epoch = created.backend.epoch
+          subscriber.cancellation.cancel(new Error('frame addressing is no longer available'))
           subscriber.onInvalidate()
         }
       },
@@ -101,7 +110,7 @@ export function createFrameContextSessionOwner(
     shared.backend.assertAvailable()
   }
   const run = <T>(operation: PromiseLike<T>) => {
-    assertActive()
+    if (subscriber.disposed) return subscriber.cancellation.run(operation)
     return subscriber.cancellation.run(operation)
   }
   const ensureReady = async () => {
@@ -143,7 +152,9 @@ export function createFrameContextSessionOwner(
     assertAvailable: assertLease,
     send,
     sendInput,
-    fail: (reason: string) => shared.backend.fail(reason),
+    fail: (reason: string) => {
+      if (!subscriber.disposed) shared.backend.fail(reason)
+    },
     dispose,
     get epoch() {
       return Math.max(subscriber.epoch, shared.backend.epoch)
