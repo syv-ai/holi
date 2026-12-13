@@ -29,9 +29,11 @@ detection, including upstream frame and URL restrictions. Execute only an entire
 single-step explicit reject or essential-only action. Never evaluate upstream code,
 execute opt-in actions or partially run an unsupported rejection sequence.
 
-For a recognized, active banner without an executable rejection, apply only its
-maintained cosmetic selectors, excluding the document root, body and article/main
-content. Unknown markup remains untouched. Restore owned cosmetic changes on disposal;
+Require positive cookie-specific detection rather than generic warning markup. For a
+recognized, active banner without an executable rejection, apply only its maintained
+cosmetic selectors related to the active popup, excluding the document root, body and
+article/main content. Leave modal dialogs and inert backgrounds visible for a person
+to resolve safely. Unknown markup remains untouched. Restore owned cosmetic changes on disposal;
 hiding records no consent result and is not a tracking guarantee.
 
 Install through Browser’s shared native frame-session owner. Native new-document

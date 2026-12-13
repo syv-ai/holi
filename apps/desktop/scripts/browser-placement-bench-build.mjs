@@ -46,7 +46,7 @@ export async function prepareBenchmarkRuntime({ desktop, root, countsOnly }) {
   await build({
     configFile: false,
     root: desktop,
-    plugins: [externalizeDepsPlugin({ exclude: ['@holi/shared'] })],
+    plugins: [externalizeDepsPlugin({ exclude: ['@holi/shared', '@duckduckgo/autoconsent'] })],
     build: {
       ssr: true,
       target: 'node24',

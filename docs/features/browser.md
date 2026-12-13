@@ -32,8 +32,9 @@ use bundled DuckDuckGo AutoConsent rules by default, offline. Compatible maintai
 rules choose an explicit rejection or essential-only control, never an accept-all
 choice. A recognized, active banner whose rejection cannot safely run may instead be
 hidden through its maintained selectors: that is cosmetic only, not a refusal recorded
-with the site and not a promise that tracking stopped. Unknown markup and unrelated
-modals stay untouched; complex consent flows may still need the person.
+with the site and not a promise that tracking stopped. Generic warnings and unrelated
+modals stay untouched. Modal or inert consent flows remain visible for the person,
+rather than hiding controls while leaving the page blocked.
 
 Consent code runs in its own isolated document world, without a preload or privileged
 page bridge. It follows native navigation and supported child-frame contexts, keeps
