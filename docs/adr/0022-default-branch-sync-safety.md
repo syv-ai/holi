@@ -27,7 +27,17 @@ checkout's history is already represented by the remote default. Otherwise prese
 all local work and pause sync; do not stash, reset, merge feature history or force
 publish. Network publication targets a captured default-branch object ID and explicit
 ref. Refresh authority on admission and network sync; do not treat cached metadata as
-authority to migrate.
+authority to migrate. Contradictory authoritative metadata fences the old cached
+default before further network work. Paused runtimes may refresh authority without
+switching their live checkout.
+
+An empty remote may be initialized only after clean, unborn admission records
+explicit machine-local authorization in Git configuration. That authorization survives
+local autosaves and reopening before first publication, then is retired once remote
+history exists. A one-commit history is not proof of a new vault: treating it as such
+could recreate a deliberately deleted default. Managed staging also excludes local
+and secret paths independently of seeded ignore rules; an unsafe existing index is
+refused without rewriting it.
 
 ## Consequences
 

@@ -1654,7 +1654,9 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const safePaths = paths.filter((path) => !isPrivateCommitPath(path))
     if (safePaths.length === 0) return null
     const indexed = new Set(
-      (await runGit(root, ['ls-files', '-z', '--', ...safePaths], opts)).split('\0'),
+      (
+        await runGit(root, ['--literal-pathspecs', 'ls-files', '-z', '--', ...safePaths], opts)
+      ).split('\0'),
     )
     const present = await Promise.all(
       safePaths.map((p) =>
@@ -1665,7 +1667,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       ),
     )
     const toAdd = safePaths.filter((p, i) => present[i] || indexed.has(p))
-    if (toAdd.length > 0) await runGit(root, ['add', '-A', '--', ...toAdd], opts)
+    if (toAdd.length > 0)
+      await runGit(root, ['--literal-pathspecs', 'add', '-A', '--', ...toAdd], opts)
     if ((await tryGit(root, ['diff', '--cached', '--quiet'], opts)).ok) return null
     return commitWithProvenance([...(await identityArgs()), 'commit', '-m', message])
   }

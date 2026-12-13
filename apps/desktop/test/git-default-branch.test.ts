@@ -315,6 +315,17 @@ describe('default branch preparation', () => {
     expect(await plainGit(root, ['status', '--porcelain'])).toContain('A  note.local.md')
   })
 
+  it('treats managed commit paths literally without staging local files', async () => {
+    const root = await makeClone(await makeRemote())
+    const repo = openRepo(root)
+    await writeFile(join(root, '*.md'), 'literal note')
+    await writeFile(join(root, 'private.local.md'), 'private local bytes')
+
+    expect(await repo.commitAll('Literal note', ['*.md'])).not.toBeNull()
+    expect(await plainGit(root, ['show', 'HEAD:*.md'])).toBe('literal note')
+    await expect(plainGit(root, ['show', 'HEAD:private.local.md'])).rejects.toThrow()
+  })
+
   it('reports cached default authority without resolving metadata in status', async () => {
     const root = await makeClone(await makeRemote())
     let resolutions = 0
