@@ -302,7 +302,7 @@ async function runShellSimulator() {
                   } catch (error) {
                     if (
                       error.code === 'ENOENT' &&
-                      ['created root.md', 'Empty/nested note.md'].includes(path)
+                      ['created root.md', 'Empty/nested note.md', 'overlay note.md'].includes(path)
                     )
                       return null
                     throw error
