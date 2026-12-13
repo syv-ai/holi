@@ -44,7 +44,12 @@ describe('subscriptions IPC', () => {
     htmlPages?: ReturnType<typeof createHtmlPages>,
     owners?: ReturnType<typeof createSubscriptionDisplayOwners>,
   ) {
-    const fixture = await rig({}, undefined, { seed: seedVault, htmlPages, htmlPageOwner: () => 7 })
+    const fixture = await rig({}, undefined, {
+      seed: seedVault,
+      htmlPages,
+      htmlPageOwner: () => 7,
+      initializeGit: false,
+    })
     const { root, host, session } = fixture
     const caller =
       owners === undefined
@@ -728,7 +733,9 @@ describe('subscriptions IPC', () => {
   })
 
   it('captures the active repository and userData before awaiting HEAD', async () => {
-    const { caller, host, registry, base, userData, root } = await rig()
+    const { caller, host, registry, base, userData, root } = await rig({}, undefined, {
+      initializeGit: false,
+    })
     await exec('git', ['init', '-b', 'main', root])
     await exec('git', ['-C', root, 'config', 'user.name', 'Test'])
     await exec('git', ['-C', root, 'config', 'user.email', 'test@example.invalid'])
