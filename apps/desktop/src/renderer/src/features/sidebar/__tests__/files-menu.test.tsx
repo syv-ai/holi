@@ -25,6 +25,7 @@ import { tasksRenderer } from '../../../../../plugins/tasks/renderer'
 import { FilesSection } from '../files-section'
 import { installFakeHoli } from '@/test/fake-holi'
 import { subscribeToUnread } from '@/state/unread'
+import { sessionAtom } from '@/state/session'
 import { revealInFilesAtom } from '@/state/reveal-in-files'
 import { activateHostHint, discoverHostHintTargets } from '@/lib/host-hints'
 import { installHintLayout } from '@/test/host-hint-layout'
@@ -296,6 +297,7 @@ test('unread files and closed folders expose their status to assistive technolog
     histories: [{ path: 'kunder/brief.md', complete: true, history: 'ok' }],
   })
   const { store } = mount()
+  act(() => store.set(sessionAtom, { login: 'mara' }))
   const fake = installFakeHoli()
   const stop = subscribeToUnread(store)
   await screen.findByRole('treeitem', { name: 'kunder, contains unread changes' })
