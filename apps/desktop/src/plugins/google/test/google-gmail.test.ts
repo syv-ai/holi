@@ -2670,6 +2670,16 @@ describe('the composer surface', () => {
       expect(saved).toContain('filename="empty.bin"')
       expect(saved).toContain(original.toString('base64'))
       expect(saved).toContain(remote.toString('base64'))
+
+      await saveDraft(
+        api,
+        { ...MAIL, attachments: [] },
+        { draftId: read.draftId, replaceAttachments: true },
+      )
+
+      expect(saved).not.toContain('filename="inline.bin"')
+      expect(saved).not.toContain('filename="remote.bin"')
+      expect(saved).not.toContain('filename="empty.bin"')
     })
 
     it('carries the threading headers on every save, not only on send', async () => {
@@ -2821,6 +2831,50 @@ describe('the composer surface', () => {
       expect(draft.subject).toBe('Q2 budget')
       expect(draft.text).toBe(markdown)
       expect(draft.to.map((a) => a.email)).toEqual(['bo@example.com'])
+    })
+
+    it('reads draft attachment bytes and inline metadata for composer snapshots', async () => {
+      const attachment = {
+        filename: 'résumé.txt',
+        mimeType: 'text/plain',
+        data: Buffer.from('file contents').toString('base64'),
+        disposition: 'inline' as const,
+        contentId: 'original-1',
+      }
+      const { api } = composer()
+      vi.spyOn(api, 'get').mockResolvedValueOnce({
+        id: 'd-1',
+        message: {
+          id: 'm-d1',
+          payload: {
+            mimeType: 'multipart/mixed',
+            headers: [
+              { name: 'To', value: 'bo@example.com' },
+              { name: 'Subject', value: 'Q2 budget' },
+              { name: 'X-Holi-Source', value: 'markdown' },
+            ],
+            parts: [
+              {
+                mimeType: 'text/plain',
+                body: { data: Buffer.from(MAIL.body).toString('base64url') },
+              },
+              {
+                mimeType: attachment.mimeType,
+                filename: attachment.filename,
+                headers: [
+                  { name: 'Content-Disposition', value: 'inline; filename="résumé.txt"' },
+                  { name: 'Content-ID', value: 'original-1' },
+                ],
+                body: { data: Buffer.from(attachment.data, 'base64').toString('base64url') },
+              },
+            ],
+          },
+        },
+      } as never)
+
+      const draft = await readDraft(api, 'd-1')
+
+      expect(draft.attachments).toEqual([attachment])
     })
 
     it('marks a draft written elsewhere as foreign, with no markdown to trust', async () => {

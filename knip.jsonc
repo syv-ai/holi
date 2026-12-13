@@ -79,7 +79,7 @@
         "src/main/plugin-api.ts": ["exports", "types"],
         "src/renderer/src/components/ui/**": ["exports", "types"],
       },
-      "ignoreBinaries": ["pgrep", "ffmpeg", "ffprobe", "pmset", "script"],
+      "ignoreBinaries": ["pgrep", "ffmpeg", "ffprobe", "pmset", "script", "mkfifo"],
     },
     "apps/mobile": {
       "entry": [
