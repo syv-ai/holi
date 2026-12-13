@@ -6,6 +6,7 @@ directories:
   output: release
 files:
   - out/**/*
+  - src/plugins/browser/main/filters/**/*
   - package.json
   - '!**/node_modules/onnxruntime-web/{docs,lib}/**'
   - '!**/node_modules/onnxruntime-web/dist/*.map'

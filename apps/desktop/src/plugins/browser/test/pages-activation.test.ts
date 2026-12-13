@@ -62,6 +62,7 @@ const native = vi.hoisted(() => ({
   menus: [] as any[],
   pageZoom: 1,
   shellZoom: 1,
+  blockingInstalled: false,
   externalDebugger: false,
   commandGate: null as Promise<void> | null,
 }))
@@ -153,6 +154,7 @@ vi.mock('electron', () => {
     getBounds = vi.fn(() => ({ ...this.bounds }))
     constructor() {
       native.views.push(this)
+      Object.assign(this, { blockingWasInstalled: native.blockingInstalled })
     }
   }
   return {
@@ -164,6 +166,11 @@ vi.mock('electron', () => {
         getUserAgent: () => 'test',
         setPermissionRequestHandler: vi.fn(),
         setPermissionCheckHandler: vi.fn(),
+        webRequest: {
+          onBeforeRequest: vi.fn(() => {
+            native.blockingInstalled = true
+          }),
+        },
       }),
     },
     Menu: {
@@ -208,6 +215,24 @@ describe('browser page activation', () => {
     native.pageZoom = 1
     native.shellZoom = 1
     native.externalDebugger = false
+    native.blockingInstalled = false
+  })
+
+  it('installs request filtering before creating the first guest', async () => {
+    const { createPages } = await import('../main/pages')
+    const pages = createPages({
+      window: () => win(),
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: () => {},
+      hints: () => {},
+    })
+    await pages.open({ id: 'first', reveal: false })
+    expect(native.views[0].blockingWasInstalled).toBe(true)
+    pages.dispose()
   })
 
   it('keeps ordinary navigation working without taking over an external debugger', async () => {

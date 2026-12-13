@@ -1,0 +1,16 @@
+EasyList
+
+The EasyList authors (https://easylist.to/)
+Source: https://easylist.to/easylist/easylist.txt
+Upstream revision: 2ec0d7e2ea3f1966826f4e8592a20007fe5b13db
+Snapshot SHA-256: 2fd3b47c196c527aabb8b16637572880032a34472053c4c28798bb49b822bc73
+
+This unmodified snapshot is redistributed under Creative Commons
+Attribution-ShareAlike 3.0 Unported. See EASYLIST-CC-BY-SA-3.0.txt.
+Upstream licensing statement: https://easylist.to/pages/licence.html
+
+Ghostery adblocker 2.20.3
+
+Source: https://github.com/ghostery/adblocker/tree/v2.20.3
+License: Mozilla Public License 2.0; see GHOSTERY-MPL-2.0.txt.
+No changes to the engine are made by Holi.

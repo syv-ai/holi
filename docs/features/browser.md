@@ -27,6 +27,11 @@ as Electron does.
 **One session for the machine.** Every vault's pages share `persist:holi-browser`, so a site signed in
 to once stays signed in, across vaults and restarts. The user agent leaves out Electron and Holi.
 
+**Network ad blocking.** Before creating the first guest, main parses the bundled EasyList
+snapshot and installs its network filters on this session only. Filtering is network-only:
+there is no cosmetic hiding or element removal. The list is local, so browser startup and
+requests never fetch rules; see [decision 0022](../adr/0022-browser-ad-blocking.md).
+
 **Cookie banners, without opting in.** Pages opened by the person or through `holi browser`
 use bundled DuckDuckGo AutoConsent rules by default, offline. Compatible maintained
 rules choose an explicit rejection or essential-only control, never an accept-all

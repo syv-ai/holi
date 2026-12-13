@@ -508,6 +508,10 @@ See [agent-sessions](features/agent-sessions.md),
   through the closest existing ancestor and re-checks containment. It is the only thing
   between a path and the user's filesystem.
 - **Renderer isolation.** No Node in the renderer, no token in the renderer.
+- **Browser network filtering is session-local.** The Browser plugin installs its bundled
+  EasyList network rules on `persist:holi-browser` before constructing a guest. It does not
+  install a core default-session listener or alter MDX filtering. Filtering and its
+  offline list ownership are defined in [decision 0022](adr/0022-browser-ad-blocking.md).
 - **Native banner acceptance** uses a private authenticated Xvfb inside the Linux
   worker. Before pointer input, XRes must bind the visible window to the live
   notification daemon in that same PID namespace; see

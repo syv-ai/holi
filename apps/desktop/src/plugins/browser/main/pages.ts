@@ -28,6 +28,7 @@ import type { Pages, Rect } from './capabilities'
 import PAGE_SCRIPT from './page-script.js?raw'
 import { COOKIE_BANNER_SCRIPT } from './cookie-banner-source'
 import { createChildFrameVim } from './child-frame-vim'
+import { installBrowserAdBlocking } from './ad-blocking'
 import { createCookieBanners } from './cookie-banners'
 
 const PARTITION = 'persist:holi-browser'
@@ -1462,9 +1463,11 @@ export function createPages(deps: PagesDeps): Pages & {
   }): Promise<PageInfo> {
     const known = id === undefined ? undefined : tabs.get(id)
     if (known !== undefined) return url === undefined ? info(known) : load(known, url)
+    const ses = browserSession()
+    installBrowserAdBlocking(ses)
     const view = new WebContentsView({
       webPreferences: {
-        session: browserSession(),
+        session: ses,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
