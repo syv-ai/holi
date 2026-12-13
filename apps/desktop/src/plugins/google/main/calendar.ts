@@ -374,8 +374,9 @@ export async function respondToEvent(
   id: string,
   answer: InviteAnswer,
   comment?: string,
+  calendarId = 'primary',
 ): Promise<void> {
-  const url = `${PRIMARY_EVENTS}/${encodeURIComponent(id)}`
+  const url = `${BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`
   const event = await api.get<RawInvite>(url)
   if (event.organizer?.self === true) {
     throw new Error(

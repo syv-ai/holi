@@ -867,6 +867,16 @@ describe('calendar writes', () => {
       ])
     })
 
+    it('answers an invitation on its exact non-primary calendar', async () => {
+      const { writes, api } = writable(INVITE)
+
+      await respondToEvent(api, 'ev-3', 'accepted', undefined, 'team-calendar@example.com')
+
+      expect(writes[0]?.url).toBe(
+        `https://www.googleapis.com/calendar/v3/calendars/team-calendar%40example.com/events/ev-3?sendUpdates=all`,
+      )
+    })
+
     it('refuses an event the person is not invited to', async () => {
       const { writes, api } = writable(WITH_ATTENDEES)
 

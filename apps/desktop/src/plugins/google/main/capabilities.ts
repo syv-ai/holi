@@ -2215,7 +2215,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.respond': accountCap({
-      doors: ['cli'],
+      doors: ['cli', 'ui'],
       cli: {
         args: ['id'],
         flags: ['yes', 'no', 'maybe'],
@@ -2228,10 +2228,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           id: stringParam(p, 'id'),
           answer: inviteAnswer(p),
           comment: optionalStringParam(p, 'comment'),
+          calendarId: optionalStringParam(p, 'calendarId') ?? 'primary',
         }
       },
-      run: async (ctx, { id, answer, comment }) => {
-        await google(() => respondToEvent(apiOf(ctx), id, answer, comment))
+      run: async (ctx, { id, answer, comment, calendarId, expectedAccountSub }) => {
+        await google(() => respondToEvent(apiOf(ctx, expectedAccountSub), id, answer, comment, calendarId))
         return { ok: true as const, response: answer }
       },
     }),
