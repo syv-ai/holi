@@ -117,6 +117,7 @@ interface Tab {
   cookieBanners: ReturnType<typeof createCookieBanners>
   preflight: Promise<void>
   preflightDone: boolean
+  navigationRevision: number
   vimEnabled: boolean
   vimFocusedFrame: object | null
   hintRequest: number
@@ -1202,8 +1203,9 @@ export function createPages(deps: PagesDeps): Pages & {
 
   async function load(tab: Tab, url: string): Promise<PageInfo> {
     current = tab.id
+    const revision = ++tab.navigationRevision
     await tab.preflight
-    if (isLive(tab))
+    if (isLive(tab) && revision === tab.navigationRevision)
       await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
     return info(tab)
   }
@@ -1496,6 +1498,7 @@ export function createPages(deps: PagesDeps): Pages & {
       cookieBanners: createCookieBanners(view.webContents, COOKIE_BANNER_SCRIPT),
       preflight: Promise.resolve(),
       preflightDone: false,
+      navigationRevision: 0,
       vimEnabled: false,
       vimFocusedFrame: null,
       hintRequest: 0,
@@ -1628,6 +1631,7 @@ export function createPages(deps: PagesDeps): Pages & {
 
     stop(id) {
       const tab = tabOf(id)
+      tab.navigationRevision++
       tab.view.webContents.stop()
       return info(tab)
     },

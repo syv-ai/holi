@@ -102,6 +102,7 @@ vi.mock('electron', () => {
       copy: vi.fn(),
       paste: vi.fn(),
       reload: vi.fn(),
+      stop: vi.fn(),
       loadURL: vi.fn(async () => {}),
       executeJavaScriptInIsolatedWorld: vi.fn(
         async (_world: number, scripts: { code: string }[]) => {
@@ -816,6 +817,31 @@ describe('browser page activation', () => {
     pages.place('source', { x: 0, y: 0, width: 100, height: 100 })
     expect(guards[0]!()).toBe(false)
     pages.dispose()
+  })
+
+  it('cancels a navigation stopped during cookie preflight and permits a later navigation', async () => {
+    const { createPages } = await import('../main/pages')
+    const pages = createPages({
+      window: () => null,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+    })
+    let release!: () => void
+    native.commandGate = new Promise<void>((resolve) => (release = resolve))
+    try {
+      const opening = pages.open({ id: 'stopped', url: 'https://example.com/stop', reveal: false })
+      pages.stop('stopped')
+      release()
+      await opening
+      expect(native.views[0].webContents.loadURL).not.toHaveBeenCalled()
+      await pages.navigate('stopped', 'https://example.com/later')
+      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/later')
+    } finally {
+      native.commandGate = null
+      pages.dispose()
+    }
   })
 
   it('reads a native popup only after its initial navigation finishes', async () => {
