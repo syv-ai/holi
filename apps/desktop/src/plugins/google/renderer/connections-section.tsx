@@ -33,6 +33,7 @@ import {
 } from './mail-images'
 import { Switch } from '@/components/ui/switch'
 import { MailMarkersSettings } from './mail-markers-settings'
+import { MailLabelsSettings } from './mail-labels-settings'
 import { MailNotificationsSetting } from './mail-notifications-setting'
 
 type Phase = { kind: 'idle'; error?: string } | { kind: 'connecting' }
@@ -334,6 +335,13 @@ export function ConnectionsSection({ visible = true }: { visible?: boolean }): R
             ))}
           {connected && <MailNotificationsSetting />}
           {connected && <ImageSenders />}
+          {connected && remote !== null && currentSub !== null && (
+            <MailLabelsSettings
+              key={`${remote}:${currentSub}:labels`}
+              vault={remote}
+              accountSub={currentSub}
+            />
+          )}
           {connected && remote !== null && currentSub !== null && (
             <MailMarkersSettings
               key={`${remote}:${currentSub}`}
