@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -51,6 +51,24 @@ describe('default branch preparation', () => {
     )
   })
 
+  it('replaces cached authority before a failed fetch of a confirmed new default', async () => {
+    const remote = await makeRemote()
+    const root = await makeClone(remote)
+    const publisher = await makeClone(remote, 'new-default')
+    await plainGit(publisher, ['switch', '-c', 'next'])
+    await plainGit(publisher, ['commit', '--allow-empty', '-m', 'new default'])
+    const oid = await plainGit(publisher, ['rev-parse', 'HEAD'])
+    await plainGit(publisher, ['push', 'origin', 'next'])
+    await plainGit(remote, ['symbolic-ref', 'HEAD', 'refs/heads/next'])
+    const objectPath = join(remote, 'objects', oid.slice(0, 2), oid.slice(2))
+    await chmod(objectPath, 0o644)
+    await writeFile(objectPath, 'corrupt')
+    const repo = openRepo(root, { resolveDefaultBranch: async () => 'next' })
+
+    expect((await repo.prepareDefaultBranch()).kind).toBe('blocked')
+    expect((await repo.status()).defaultBranch).toBe('next')
+  })
+
   it('retains the cached default for offline local admission but clears it on authoritative absence', async () => {
     const root = await makeClone(await makeRemote())
     const offline = openRepo(root, {
@@ -62,6 +80,21 @@ describe('default branch preparation', () => {
     const absent = openRepo(root, { resolveDefaultBranch: async () => null })
     expect((await absent.prepareDefaultBranch()).kind).toBe('blocked')
     expect((await absent.status()).defaultBranch).toBeNull()
+  })
+
+  it('creates and publishes the first commit to an empty verified default', async () => {
+    const remote = await makeEmptyRemote()
+    const root = await mkdtemp(join(tmpdir(), 'holi-empty-default-'))
+    await mkdir(root, { recursive: true })
+    await plainGit(root, ['init', '-b', 'machine-default'])
+    await plainGit(root, ['remote', 'add', 'origin', remote])
+    const repo = openRepo(root, { resolveDefaultBranch: async () => 'main' })
+
+    expect((await repo.prepareDefaultBranch()).kind).toBe('ready')
+    await writeFile(join(root, 'first.md'), 'first note')
+    expect(await repo.commitAll('First note', ['first.md'])).not.toBeNull()
+    expect(await repo.push()).toEqual({ kind: 'pushed', commits: 1, branch: 'main' })
+    expect(await plainGit(remote, ['rev-parse', 'refs/heads/main'])).toBe(await repo.head())
   })
 
   it('changes an empty remote checkout symbolic HEAD to its advertised default', async () => {
@@ -100,6 +133,27 @@ describe('default branch preparation', () => {
     expect((await repo.prepareDefaultBranch()).kind).toBe('blocked')
     expect(await plainGit(root, ['branch', '--show-current'])).toBe('work')
     expect(await plainGit(root, ['rev-parse', 'HEAD'])).toBe(tip)
+  })
+
+  it('does not guess a matching branch from another remote during migration', async () => {
+    const origin = await makeRemote()
+    const root = await makeClone(origin)
+    const other = await makeClone(await makeRemote(), 'other')
+    await plainGit(other, ['commit', '--allow-empty', '-m', 'other remote history'])
+    await plainGit(other, ['push', 'origin', 'main:main'])
+    await plainGit(root, ['remote', 'add', 'other', other])
+    await plainGit(root, ['fetch', 'other'])
+    await plainGit(root, ['config', 'checkout.defaultRemote', 'other'])
+    await plainGit(root, ['switch', '-c', 'work', 'origin/main'])
+    const repo = openRepo(root, { resolveDefaultBranch: async () => 'main' })
+
+    expect(await repo.prepareDefaultBranch()).toEqual({ kind: 'ready', branch: 'main' })
+    expect(await plainGit(root, ['rev-parse', 'HEAD'])).toBe(
+      await plainGit(root, ['rev-parse', 'refs/remotes/origin/main']),
+    )
+    expect(await plainGit(root, ['rev-parse', 'HEAD'])).not.toBe(
+      await plainGit(root, ['rev-parse', 'refs/remotes/other/main']),
+    )
   })
 
   it('refuses to replace a divergent local destination branch', async () => {
@@ -181,6 +235,37 @@ describe('default branch preparation', () => {
 
     expect((await repo.prepareDefaultBranch()).kind).toBe('blocked')
     expect(await plainGit(root, ['branch', '--show-current'])).toBe('work')
+  })
+
+  it('pushes a pending managed commit to the verified remote default', async () => {
+    const remote = await makeRemote()
+    const root = await makeClone(remote)
+    const repo = openRepo(root)
+    await writeFile(join(root, 'pending.md'), 'pending')
+    await repo.commitAll('Pending', ['pending.md'])
+
+    expect(await repo.push()).toEqual({ kind: 'pushed', commits: 1, branch: 'main' })
+    expect(await plainGit(remote, ['show', 'refs/heads/main:pending.md'])).toBe('pending')
+  })
+
+  it('filters local and secret paths and refuses an unsafe staged full-index commit', async () => {
+    const root = await makeClone(await makeRemote())
+    const repo = openRepo(root)
+    await writeFile(join(root, 'ordinary.md'), 'ordinary')
+    await writeFile(join(root, 'note.local.md'), 'private local bytes')
+    await writeFile(join(root, '.env'), 'private secret bytes')
+    expect(
+      await repo.commitAll('Ordinary', ['ordinary.md', 'note.local.md', '.env']),
+    ).not.toBeNull()
+    expect(await plainGit(root, ['show', 'HEAD:ordinary.md'])).toBe('ordinary')
+    await expect(plainGit(root, ['show', 'HEAD:note.local.md'])).rejects.toThrow()
+    await expect(plainGit(root, ['show', 'HEAD:.env'])).rejects.toThrow()
+
+    await plainGit(root, ['add', 'note.local.md'])
+    await writeFile(join(root, 'next.md'), 'safe')
+    await expect(repo.commitAll('Refuse private staged', ['next.md'])).rejects.toThrow()
+    expect(await plainGit(root, ['show', ':note.local.md'])).toBe('private local bytes')
+    expect(await plainGit(root, ['status', '--porcelain'])).toContain('A  note.local.md')
   })
 
   it('reports cached default authority without resolving metadata in status', async () => {
