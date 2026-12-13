@@ -622,32 +622,38 @@ export async function openActiveVault(args: {
     }, timings.pushQuietMs)
   }
 
-  function pushNow(duringDelivery = false): Promise<boolean> {
+  function pushNow(duringDelivery = false, deliveryPath?: string): Promise<boolean> {
     if (
       closed ||
       manualPause !== null ||
       conflictPaths !== null ||
       (deliveryVerifying && !duringDelivery) ||
       reservationWriteFailed ||
-      rejectedDeliveries.size > 0
+      (rejectedDeliveries.size > 0 &&
+        !(
+          duringDelivery &&
+          deliveryPath !== undefined &&
+          rejectedDeliveries.size === 1 &&
+          rejectedDeliveries.has(deliveryPath)
+        ))
     )
       return Promise.resolve(false)
     if (pullInFlight || committing) return Promise.resolve(false)
     if (pushInFlight) {
       pushFollowUp ??= pushRun!.then(() => {
         pushFollowUp = null
-        return pushNow(duringDelivery)
+        return pushNow()
       })
       return pushFollowUp
     }
     pushInFlight = true
-    pushRun = runPush().finally(() => {
+    pushRun = runPush(duringDelivery ? deliveryPath : undefined).finally(() => {
       pushRun = null
     })
     return pushRun
   }
 
-  async function runPush(): Promise<boolean> {
+  async function runPush(deliveryPath?: string): Promise<boolean> {
     try {
       let status = await args.repo.status().catch(() => null)
       if (status === null || manualPause !== null || conflictPaths !== null) {
@@ -661,6 +667,15 @@ export async function openActiveVault(args: {
           return false
         }
       }
+      if (
+        rejectedDeliveries.size > 0 &&
+        !(
+          deliveryPath !== undefined &&
+          rejectedDeliveries.size === 1 &&
+          rejectedDeliveries.has(deliveryPath)
+        )
+      )
+        return false
       let result = await args.repo.push()
       if (result.kind === 'rejected' && result.reason === 'non-fast-forward') {
         log('git', 'info', 'Push rejected: the remote moved, pulling first')
@@ -672,6 +687,15 @@ export async function openActiveVault(args: {
           noteFailure()
         }
         if (pulled?.kind !== 'merged') return false
+        if (
+          rejectedDeliveries.size > 0 &&
+          !(
+            deliveryPath !== undefined &&
+            rejectedDeliveries.size === 1 &&
+            rejectedDeliveries.has(deliveryPath)
+          )
+        )
+          return false
         result = await args.repo.push()
       }
       const succeeded = result.kind === 'pushed' || result.kind === 'nothing-to-push'
@@ -875,6 +899,29 @@ export async function openActiveVault(args: {
             scheduleCommit()
             return false
           }
+          scheduleCommit()
+          const pushed = await pushNow(true, path)
+          if (!pushed) {
+            rejectedDeliveries.delete(path)
+            try {
+              await persistReservations()
+            } catch (error) {
+              rejectedDeliveries.add(path)
+              reservationWriteFailed = true
+              console.error('[vault] delivery reservation clear failed:', error)
+            }
+            return false
+          }
+          await waitForSync()
+          if (closed) return false
+          const latest = await args.repo.status().catch(() => null)
+          if (latest === null || blockedReason(latest) !== null || manualPause !== null)
+            return false
+          if (latest.dirty) {
+            await maybeCommit(false, true)
+            await waitForSync()
+            if (closed || !(await verify())) return false
+          }
           rejectedDeliveries.delete(path)
           try {
             await persistReservations()
@@ -884,44 +931,12 @@ export async function openActiveVault(args: {
             console.error('[vault] delivery reservation clear failed:', error)
             return false
           }
-          scheduleCommit()
           schedulePush()
-          const pushed = await pushNow(true)
-          if (!pushed) return false
-          await waitForSync()
-          if (closed) return false
-          const latest = await args.repo.status().catch(() => null)
-          if (latest === null || blockedReason(latest) !== null || manualPause !== null)
-            return false
-          if (latest.dirty) {
-            rejectedDeliveries.add(path)
-            try {
-              await persistReservations()
-            } catch (error) {
-              reservationWriteFailed = true
-              console.error('[vault] delivery reservation write failed:', error)
-              return false
-            }
-            if ((await maybeCommit(false, true)) !== null) {
-              await waitForSync()
-              if (closed || !(await verify())) return false
-              rejectedDeliveries.delete(path)
-              try {
-                await persistReservations()
-              } catch (error) {
-                rejectedDeliveries.add(path)
-                reservationWriteFailed = true
-                console.error('[vault] delivery reservation clear failed:', error)
-                return false
-              }
-              schedulePush()
-            }
-          }
           const finalStatus = await args.repo.status().catch(() => null)
           if (finalStatus === null || blockedReason(finalStatus) !== null || manualPause !== null)
             return false
           if (finalStatus.ahead > 0) {
-            if (!(await pushNow(true))) return false
+            if (!(await pushNow(true, path))) return false
             await waitForSync()
           }
           return !closed
@@ -1336,8 +1351,8 @@ export function createVaultHost(args: {
       return
     }
     if (preparedStarts.has(remote)) return
-    await preparation?.(true)
     await args.beforeOpen?.(remote)
+    await preparation?.(true)
     const entry = (await args.registry.list()).find((e) => e.remote === remote)
     if (!entry) throw new Error(`no such vault: ${remote}`)
     const repo = openRepo(entry.path, {
