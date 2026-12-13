@@ -5,6 +5,7 @@ import { afterAll, afterEach, vi } from 'vitest'
 import { taskClaim } from '@holi/shared'
 import { createVaultHost, type VaultHost } from '../../src/main/vault/active-vault'
 import { seedVault } from './seed'
+import { makeClone, makeRemote, plainGit } from './git-fixtures'
 import { createCapabilityHost } from '../../src/main/capabilities/dispatch'
 import { createCapabilityRegistry } from '../../src/main/capabilities/registry'
 import { noCoreServices } from '../../src/main/capabilities/services'
@@ -71,16 +72,14 @@ export async function rig(
       : overridesOrPrepare
   const base = await mkdtemp(join(tmpdir(), 'holi-rt-'))
   dirs.push(base)
-  const root = join(base, 'clone')
+  const root = await makeClone(await makeRemote())
   for (const [rel, text] of Object.entries(files)) {
-    await writeFile(join(root, rel), text, 'utf8').catch(async () => {
-      const { mkdir } = await import('node:fs/promises')
-      await mkdir(join(root, rel, '..'), { recursive: true })
-      await writeFile(join(root, rel), text, 'utf8')
-    })
+    await mkdir(join(root, rel, '..'), { recursive: true })
+    await writeFile(join(root, rel), text, 'utf8')
   }
-  await mkdir(root, { recursive: true })
   await seedVault(root)
+  await plainGit(root, ['add', '-A'])
+  await plainGit(root, ['commit', '-m', 'fixture vault'])
   const registry = new VaultRegistry(join(base, 'vaults.json'))
   await registry.add({
     remote: REMOTE,
@@ -92,6 +91,13 @@ export async function rig(
   const host = createVaultHost({
     registry,
     gitDeps: { env: { GIT_OPTIONAL_LOCKS: '0' } },
+    resolveDefaultBranch: async () => 'main',
+    prepareClone: async (remote) => {
+      const entry = (await registry.list()).find((item) => item.remote === remote)
+      if (!entry) throw new Error(`no such vault: ${remote}`)
+      await overrides.prepareClone?.(entry.path)
+      await (overrides.seed ?? seedVault)(entry.path)
+    },
     claims: TASKS,
     onSnapshot: () => {},
     onSyncState: () => {},
@@ -147,7 +153,7 @@ export async function rig(
     htmlPageOwner: overrides.htmlPageOwner,
     userData: join(base, 'user-data'),
     vaultRoot: join(base, 'Holi'),
-    prepareClone: overrides.prepareClone ?? (async () => {}),
+    prepareClone: async () => {},
     openExternal: async () => {},
     trashItem,
     showItemInFolder,

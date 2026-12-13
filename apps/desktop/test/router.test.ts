@@ -159,7 +159,7 @@ describe('vaults', () => {
     expect(host.active()?.remote).toBe(REMOTE)
     order.length = 0
     await caller.vaults.open({ remote: REMOTE })
-    expect(order).toEqual(['seed'])
+    expect(order).toEqual([])
     await host.close(REMOTE)
     order.length = 0
     await caller.vaults.open({ remote: REMOTE })
@@ -185,6 +185,8 @@ describe('vaults', () => {
     const { caller, root } = await rig({ 'a.md': '# A\n' })
     const gate = join(root, '.claude/hooks/google-send-gate.mjs')
     await rm(gate, { force: true })
+    await plainGit(root, ['add', '-A'])
+    await plainGit(root, ['commit', '-m', 'vault content'])
 
     await caller.vaults.open({ remote: REMOTE })
 
@@ -202,6 +204,8 @@ describe('vaults', () => {
       }),
       'utf8',
     )
+    await plainGit(root, ['add', '-A'])
+    await plainGit(root, ['commit', '-m', 'vault content'])
 
     await caller.vaults.open({ remote: REMOTE })
 
@@ -215,7 +219,7 @@ describe('vaults', () => {
     const seedGate = new Promise<void>((resolve) => (releaseSeed = resolve))
     const setDisplayed = vi.fn()
     const opened = vi.fn()
-    const { caller, registry, host, base } = await rig({ 'alpha.md': '# Alpha\n' }, undefined, {
+    const { caller, registry, host } = await rig({ 'alpha.md': '# Alpha\n' }, undefined, {
       seed: async (root) => {
         if (root.endsWith('beta')) await seedGate
         else await seedVault(root)
@@ -223,10 +227,11 @@ describe('vaults', () => {
       setDisplayed,
       opened,
     })
-    const betaRoot = join(base, 'beta')
-    await mkdir(betaRoot, { recursive: true })
+    const betaRoot = await makeClone(await makeRemote(), 'beta')
     await writeFile(join(betaRoot, 'beta-only.md'), '# Beta\n')
     await seedVault(betaRoot)
+    await plainGit(betaRoot, ['add', '-A'])
+    await plainGit(betaRoot, ['commit', '-m', 'fixture vault'])
     await registry.add({
       remote: 'syv-ai/beta',
       path: betaRoot,
@@ -250,9 +255,10 @@ describe('vaults', () => {
 
   it('supersedes a vault open waiting on registry touch', async () => {
     const { caller, registry, host, base } = await rig()
-    const betaRoot = join(base, 'touch-beta')
-    await mkdir(betaRoot, { recursive: true })
+    const betaRoot = await makeClone(await makeRemote(), 'touch-beta')
     await seedVault(betaRoot)
+    await plainGit(betaRoot, ['add', '-A'])
+    await plainGit(betaRoot, ['commit', '-m', 'fixture vault'])
     await registry.add({
       remote: 'syv-ai/touch-beta',
       path: betaRoot,
@@ -362,17 +368,11 @@ describe('vaults', () => {
   })
 
   it('deleteClones closes every runtime before trashing any clone', async () => {
-    const { caller, host, registry, base, root } = await rig({ 'a.md': '# A\n' })
-    const secondRoot = join(base, 'second-clone')
-    await mkdir(secondRoot, { recursive: true })
+    const { caller, host, registry, root } = await rig({ 'a.md': '# A\n' })
+    const secondRoot = await makeClone(await makeRemote(), 'second-clone')
     await seedVault(secondRoot)
-    for (const cloneRoot of [root, secondRoot]) {
-      await plainGit(cloneRoot, ['init', '-b', 'main'])
-      await plainGit(cloneRoot, ['config', 'user.name', 'Test'])
-      await plainGit(cloneRoot, ['config', 'user.email', 'test@example.com'])
-      await plainGit(cloneRoot, ['add', '-A'])
-      await plainGit(cloneRoot, ['commit', '-m', 'seed'])
-    }
+    await plainGit(secondRoot, ['add', '-A'])
+    await plainGit(secondRoot, ['commit', '-m', 'fixture vault'])
     await registry.add({
       remote: 'syv-ai/second',
       path: secondRoot,
