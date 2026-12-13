@@ -288,7 +288,7 @@ lint gate rejects any className on the overlay contents. Exceptions, each with i
 2. The lightbox is `size="media"`: a picture or a diagram at its own size.
 3. The Holi wizard draws two columns edge to edge (its steps and the page), so it has no header,
    body or footer; its ✕ sits at the top of the steps.
-4. A popover that is a list or a menu (the branch picker, the tab switcher) is `variant="flush"`:
+4. A popover that is a list or a menu (the tab switcher) is `variant="flush"`:
    its rows run to its edges.
 5. The calendar's event card is `size="calendar"`: as tall as the window allows, beside the slot
    it came from.
