@@ -34,7 +34,7 @@ export type MailLabelState = {
 export type MailLabelPreferences = {
   enabled: MailLabelId[]
   automatic: boolean
-  approvedProvider: string | null
+  boardSync: boolean
   revision: number
 }
 

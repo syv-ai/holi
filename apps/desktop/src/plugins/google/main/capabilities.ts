@@ -131,7 +131,6 @@ export const GOOGLE_NAMESPACES = ['google'] as const
 export interface GoogleCapabilityDeps {
   accounts: GoogleAccountsManager
   mailLabels?: MailLabelCoordinator
-  currentMailLabelProvider?(): Promise<string>
   meetings?: MeetingCreation
   mailInvitations?: ReturnType<typeof createMailInvitationSession>
   permissionReceipts?: PermissionReceipts
@@ -997,7 +996,6 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     ...createMailLabelCapabilities({
       accounts: deps.accounts,
       coordinator: deps.mailLabels,
-      currentMailLabelProvider: deps.currentMailLabelProvider,
       isDisposed: () => disposed,
     }),
     'google.status': cap({

@@ -22,9 +22,8 @@ async function fixture() {
   const labels = createMailLabels(dir)
   await labels.setPreferences(
     'connection',
-    { enabled: ['reply-needed', 'fyi'], automatic: true, approvedProvider: 'claude' },
+    { enabled: ['reply-needed', 'fyi'], automatic: true, boardSync: true },
     0,
-    'claude',
   )
   let at = 1_000_000
   let history = 10
@@ -154,9 +153,8 @@ describe('future-only personal mail classification', () => {
     expect(f.calls).toHaveLength(0)
     await f.labels.setPreferences(
       'connection',
-      { automatic: false, approvedProvider: null, enabled: ['reply-needed'] },
+      { automatic: false, boardSync: true, enabled: ['reply-needed'] },
       1,
-      'claude',
     )
     f.add('e')
     await classifier.poll()
@@ -204,9 +202,8 @@ describe('future-only personal mail classification', () => {
     const f = await fixture()
     await f.labels.setPreferences(
       'second',
-      { enabled: ['reply-needed'], automatic: true, approvedProvider: 'claude' },
+      { enabled: ['reply-needed'], automatic: true, boardSync: true },
       0,
-      'claude',
     )
     f.deps.connectionIds = () => ['connection', 'second']
     const first = f.classifier()
@@ -234,9 +231,8 @@ describe('future-only personal mail classification', () => {
     const f = await fixture()
     await f.labels.setPreferences(
       'second',
-      { enabled: ['reply-needed'], automatic: true, approvedProvider: 'claude' },
+      { enabled: ['reply-needed'], automatic: true, boardSync: true },
       0,
-      'claude',
     )
     f.deps.connectionIds = () => ['connection', 'second']
     const bind = f.deps.bind
@@ -408,19 +404,46 @@ describe('future-only personal mail classification', () => {
     await classifier.stop()
   })
 
-  it('does not launch without enabled labels or approval for the default provider', async () => {
+  it('routes subsequent arrivals to a changed provider without reapproval and fences its old result', async () => {
     const f = await fixture()
-    f.deps.provider = async () => 'pi'
-    const classifier = f.classifier()
-    f.add('a')
-    await classifier.poll()
+    const preferences = await f.labels.preferences('connection')
     await f.labels.setPreferences(
       'connection',
-      { enabled: [], automatic: true, approvedProvider: 'pi' },
-      1,
-      'pi',
+      { ...preferences, boardSync: false },
+      preferences.revision,
     )
+    let provider = 'claude'
+    const providers: string[] = []
+    f.deps.provider = async () => provider
+    f.deps.run = async (input) => {
+      providers.push(input.provider)
+      const threadId = provider === 'claude' ? 'a' : 'b'
+      provider = 'pi'
+      return JSON.stringify({ results: [{ threadId, labels: ['reply-needed'] }] })
+    }
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a')
+    await classifier.poll()
+    expect((await f.labels.read('connection', 'a')).labels).toEqual([])
+    expect((await f.labels.preferences('connection')).automatic).toBe(true)
+    f.advance()
     f.add('b')
+    await classifier.poll()
+    expect(providers).toEqual(['claude', 'pi'])
+    expect((await f.labels.read('connection', 'b')).labels).toEqual(['reply-needed'])
+    await classifier.stop()
+  })
+
+  it('does not classify arrivals when every label is disabled', async () => {
+    const f = await fixture()
+    await f.labels.setPreferences(
+      'connection',
+      { enabled: [], automatic: true, boardSync: true },
+      1,
+    )
+    const classifier = f.classifier()
+    f.add('a')
     await classifier.poll()
     expect(f.calls).toHaveLength(0)
     expect(f.reads).toHaveLength(0)
@@ -458,9 +481,8 @@ describe('future-only personal mail classification', () => {
     const f = await fixture()
     await f.labels.setPreferences(
       'second',
-      { enabled: ['reply-needed'], automatic: true, approvedProvider: 'claude' },
+      { enabled: ['reply-needed'], automatic: true, boardSync: true },
       0,
-      'claude',
     )
     f.deps.connectionIds = () => ['connection', 'second']
     let starts = 0

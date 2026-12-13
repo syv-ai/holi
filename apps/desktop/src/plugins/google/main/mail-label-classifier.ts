@@ -135,10 +135,7 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
     const current = () => live() && binding.isCurrent()
     const preferences = await deps.labels.preferences(connectionId)
     const provider = await deps.provider()
-    const eligible =
-      preferences.automatic &&
-      preferences.enabled.length > 0 &&
-      preferences.approvedProvider === provider
+    const eligible = preferences.automatic && preferences.enabled.length > 0
     const valid = async () => {
       if (!current()) return false
       const fresh = await deps.labels.preferences(connectionId)

@@ -21,9 +21,8 @@ type MailLabelThreadsParams = MailLabelListFilter & {
 }
 type MailLabelPreferencesParams = {
   expectedAccountSub: string
-  preferences: { enabled: MailLabelId[]; automatic: boolean }
+  preferences: { enabled: MailLabelId[]; automatic: boolean; boardSync: boolean }
   expectedRevision: number
-  expectedProvider?: string | null
 }
 
 const bad = (message: string): never => {
@@ -39,12 +38,6 @@ const label = (value: unknown): MailLabelId =>
   isMailLabelId(value) ? value : bad('Invalid mail label')
 const boolean = (value: unknown): boolean =>
   typeof value === 'boolean' ? value : bad('Expected boolean')
-const provider = (value: unknown): string | null | undefined => {
-  if (value === undefined || value === null) return value
-  if (typeof value !== 'string' || value.length === 0 || value.length > 256)
-    return bad('Invalid provider')
-  return value
-}
 const object = (raw: unknown, keys: string[]) => {
   const p = paramsObject(raw)
   if (Object.keys(p).some((key) => !keys.includes(key))) bad('Unexpected mail label parameter')
@@ -65,7 +58,6 @@ const accountParams = (raw: unknown) => ({
 export function createMailLabelCapabilities(dependencies: {
   coordinator?: MailLabelCoordinator
   accounts: GoogleAccountsManager
-  currentMailLabelProvider?(): Promise<string>
   isDisposed(): boolean
 }) {
   const bound = async (ctx: CapabilityContext, expectedAccountSub: string) => {
@@ -160,67 +152,39 @@ export function createMailLabelCapabilities(dependencies: {
         const b = await bound(ctx, p.expectedAccountSub)
         const preferences = await b.coordinator.preferences(b.connectionId)
         b.assertCurrent()
-        const currentProvider = await dependencies.currentMailLabelProvider?.()
-        b.assertCurrent()
-        return { ...preferences, ...(currentProvider ? { currentProvider } : {}) }
+        return preferences
       },
     }),
     'google.setMailLabelPreferences': cap({
       doors: ['ui'],
       params: (raw): MailLabelPreferencesParams => {
-        const p = object(raw, [
-          'expectedAccountSub',
-          'preferences',
-          'expectedRevision',
-          'expectedProvider',
-        ])
-        const preferences = object(p.preferences, ['enabled', 'automatic'])
+        const p = object(raw, ['expectedAccountSub', 'preferences', 'expectedRevision'])
+        const preferences = object(p.preferences, ['enabled', 'automatic', 'boardSync'])
         if (!Array.isArray(preferences.enabled) || preferences.enabled.length > 6)
           bad('Invalid enabled labels')
         const enabled = (preferences.enabled as unknown[]).map(label)
         if (new Set(enabled).size !== enabled.length) bad('Duplicate enabled labels')
         return {
           expectedAccountSub: account(p),
-          preferences: { enabled, automatic: boolean(preferences.automatic) },
+          preferences: {
+            enabled,
+            automatic: boolean(preferences.automatic),
+            boardSync: boolean(preferences.boardSync),
+          },
           expectedRevision: revision(p.expectedRevision),
-          expectedProvider: provider(p.expectedProvider),
         }
       },
       run: async (ctx, p) => {
         const b = await bound(ctx, p.expectedAccountSub)
-        let currentProvider: string | undefined
-        let approvedProvider: string | null = null
-        if (p.preferences.automatic) {
-          const previous = await b.coordinator.preferences(b.connectionId)
-          b.assertCurrent()
-          currentProvider = await dependencies.currentMailLabelProvider?.()
-          b.assertCurrent()
-          if (p.expectedProvider !== undefined) {
-            if (!currentProvider || currentProvider !== p.expectedProvider)
-              throw new CapabilityError(
-                'CONFLICT',
-                'Agent provider changed; review mail label preferences',
-              )
-            approvedProvider = currentProvider
-          } else {
-            if (!previous.automatic || !previous.approvedProvider)
-              throw new CapabilityError(
-                'CONFLICT',
-                'Approve an agent provider to enable classification',
-              )
-            approvedProvider = previous.approvedProvider
-          }
-        }
         b.assertCurrent()
         const result = await b.coordinator.setPreferences(
           b.connectionId,
-          { ...p.preferences, approvedProvider },
+          p.preferences,
           p.expectedRevision,
-          approvedProvider ?? '',
           b.assertCurrent,
         )
         b.assertCurrent()
-        return { ...result, ...(currentProvider ? { currentProvider } : {}) }
+        return result
       },
     }),
     'google.mailLabelThreads': cap({

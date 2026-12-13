@@ -7,12 +7,11 @@ const { read, write } = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn() }))
 vi.mock('../renderer/google-cap', () => ({
   googleCap: { mailLabelPreferences: read, setMailLabelPreferences: write },
 }))
-const initial: MailLabelPreferences & { currentProvider: string } = {
+const initial: MailLabelPreferences = {
   enabled: [...MAIL_LABELS],
   automatic: false,
-  approvedProvider: null,
+  boardSync: true,
   revision: 1,
-  currentProvider: 'pi',
 }
 
 beforeEach(() => {
@@ -22,13 +21,10 @@ beforeEach(() => {
     ...initial,
     ...input.preferences,
     revision: input.expectedRevision + 1,
-    approvedProvider: input.preferences.automatic
-      ? (input.expectedProvider ?? initial.approvedProvider)
-      : null,
   }))
 })
 
-test('automatic classification starts off and approves the current provider rather than an absent approval', async () => {
+test('automatic classification starts off and enabling grants general consent', async () => {
   render(<MailLabelsSettings vault="owner/vault" accountSub="account-a" />)
   const automatic = await screen.findByRole('switch', {
     name: 'Enable automatic mail classification',
@@ -38,9 +34,8 @@ test('automatic classification starts off and approves the current provider rath
   await waitFor(() =>
     expect(write).toHaveBeenCalledWith('owner/vault', {
       expectedAccountSub: 'account-a',
-      preferences: { enabled: [...MAIL_LABELS], automatic: true },
+      preferences: { enabled: [...MAIL_LABELS], automatic: true, boardSync: true },
       expectedRevision: 1,
-      expectedProvider: 'pi',
     }),
   )
   expect(automatic).toBeChecked()
@@ -54,16 +49,15 @@ test('turning off the last label saves an empty enabled list without restoring d
   await waitFor(() =>
     expect(write).toHaveBeenCalledWith('owner/vault', {
       expectedAccountSub: 'account-a',
-      preferences: { enabled: [], automatic: false },
+      preferences: { enabled: [], automatic: false, boardSync: true },
       expectedRevision: 1,
-      expectedProvider: undefined,
     }),
   )
   expect(reply).not.toBeChecked()
 })
 
 test('refused approval leaves automatic classification off and lets the person try again', async () => {
-  write.mockRejectedValueOnce(new Error('Provider changed'))
+  write.mockRejectedValueOnce(new Error('Could not save'))
   render(<MailLabelsSettings vault="owner/vault" accountSub="account-a" />)
   const automatic = await screen.findByRole('switch', {
     name: 'Enable automatic mail classification',
@@ -75,25 +69,28 @@ test('refused approval leaves automatic classification off and lets the person t
   await waitFor(() => expect(automatic).toBeChecked())
 })
 
-test('label edits keep a drifted provider paused until its named approval action', async () => {
-  const drifted = { ...initial, automatic: true, approvedProvider: 'pi', currentProvider: 'codex' }
-  read.mockResolvedValue(drifted)
-  write.mockImplementation(async (_vault, input) => ({
-    ...drifted,
-    ...input.preferences,
-    approvedProvider: input.expectedProvider ?? drifted.approvedProvider,
-    revision: input.expectedRevision + 1,
-  }))
+test('board sync saves independently of automatic classification and labels', async () => {
+  let saved = { ...initial, automatic: true }
+  read.mockImplementation(async () => saved)
+  write.mockImplementation(async (_vault, input) => {
+    if (input.expectedRevision !== saved.revision) throw new Error('Preferences changed')
+    saved = { ...saved, ...input.preferences, revision: saved.revision + 1 }
+    return saved
+  })
+  const first = render(<MailLabelsSettings vault="owner/vault" accountSub="account-a" />)
+  const boardSync = await screen.findByRole('switch', { name: 'Sync actionable mail to board' })
+  expect(boardSync).toBeChecked()
+  await act(async () => fireEvent.click(boardSync))
+  await waitFor(() => expect(boardSync).not.toBeChecked())
+  expect(screen.getByRole('switch', { name: 'Enable automatic mail classification' })).toBeChecked()
+  expect(screen.getByRole('switch', { name: 'Enable Reply needed' })).toBeChecked()
+  first.unmount()
   render(<MailLabelsSettings vault="owner/vault" accountSub="account-a" />)
-  const reply = await screen.findByRole('switch', { name: 'Enable Reply needed' })
-  expect(screen.getByText('Automatic classification paused')).toBeInTheDocument()
-  await act(async () => fireEvent.click(reply))
-  await waitFor(() => expect(reply).not.toBeChecked())
-  expect(write.mock.calls.at(-1)?.[1]).toMatchObject({ expectedProvider: undefined })
-  expect(screen.getByText('Automatic classification paused')).toBeInTheDocument()
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Approve codex' })))
-  await waitFor(() =>
-    expect(screen.queryByText('Automatic classification paused')).not.toBeInTheDocument(),
-  )
-  expect(write.mock.calls.at(-1)?.[1]).toMatchObject({ expectedProvider: 'codex' })
+  expect(
+    await screen.findByRole('switch', { name: 'Sync actionable mail to board' }),
+  ).not.toBeChecked()
+  const automatic = screen.getByRole('switch', { name: 'Enable automatic mail classification' })
+  await act(async () => fireEvent.click(automatic))
+  await waitFor(() => expect(automatic).not.toBeChecked())
+  expect(screen.getByRole('switch', { name: 'Sync actionable mail to board' })).not.toBeChecked()
 })

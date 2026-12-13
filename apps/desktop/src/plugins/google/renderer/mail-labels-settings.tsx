@@ -28,9 +28,7 @@ export function MailLabelsSettings({
     generation.current++
   }
   const [state, setState] = useState<State>('loading')
-  const [preferences, setPreferences] = useState<
-    (MailLabelPreferences & { currentProvider?: string }) | null
-  >(null)
+  const [preferences, setPreferences] = useState<MailLabelPreferences | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const current = (attempt: number) =>
@@ -64,11 +62,15 @@ export function MailLabelsSettings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault, accountSub, invalidate])
 
-  const update = async (enabled: MailLabelId[], automatic: boolean, approve = false) => {
+  const update = async (
+    enabled: MailLabelId[],
+    automatic: boolean,
+    boardSync = preferences?.boardSync ?? true,
+  ) => {
     if (pending || preferences === null) return
     const attempt = generation.current
     const before = preferences
-    const next = { enabled, automatic }
+    const next = { enabled, automatic, boardSync }
     setPreferences({ ...before, ...next })
     setPending(true)
     setError(null)
@@ -77,10 +79,9 @@ export function MailLabelsSettings({
         expectedAccountSub: accountSub,
         preferences: next,
         expectedRevision: before.revision,
-        expectedProvider: automatic && approve ? before.currentProvider : undefined,
       })
       if (!current(attempt)) return
-      setPreferences({ ...saved, currentProvider: saved.currentProvider ?? before.currentProvider })
+      setPreferences(saved)
       window.dispatchEvent(
         new CustomEvent('holi-mail-labels-changed', {
           detail: { remote: vault, account: accountSub },
@@ -149,42 +150,43 @@ export function MailLabelsSettings({
           <Item>
             <ItemContent>
               <ItemTitle>Automatic classification</ItemTitle>
-              <ItemDescription>
-                Uses {preferences.currentProvider ?? 'this vault’s current default agent provider'}{' '}
-                after your approval, for new mail only. It never scans mail history. Reply needed,
-                Action needed and Decision needed create private tasks in this vault.
+              <ItemDescription id="mail-classification-description">
+                Enabling approves classification of new mail with whichever agent is selected in
+                vault settings, including after you switch agents. It never scans mail history.
               </ItemDescription>
             </ItemContent>
             <ItemActions>
               <Switch
                 aria-label="Enable automatic mail classification"
+                aria-describedby="mail-classification-description"
                 checked={preferences.automatic}
-                disabled={pending || !preferences.currentProvider}
-                onCheckedChange={(checked) => void update(preferences.enabled, checked, checked)}
+                disabled={pending}
+                onCheckedChange={(checked) => void update(preferences.enabled, checked)}
               />
             </ItemActions>
           </Item>
-          {preferences.automatic &&
-            preferences.approvedProvider !== preferences.currentProvider && (
-              <Item>
-                <ItemContent>
-                  <ItemTitle>Automatic classification paused</ItemTitle>
-                  <ItemDescription>
-                    The selected provider changed. Label edits do not approve a new provider.
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={pending || !preferences.currentProvider}
-                    onClick={() => void update(preferences.enabled, true, true)}
-                  >
-                    Approve {preferences.currentProvider ?? 'provider'}
-                  </Button>
-                </ItemActions>
-              </Item>
-            )}
+          <Item>
+            <ItemContent>
+              <ItemTitle>Sync actionable mail to board</ItemTitle>
+              <ItemDescription id="mail-board-sync-description">
+                Reply needed, Action needed and Decision needed sync to private tasks in this vault
+                while Tasks is enabled. Completing a task clears these labels. Turning this off
+                pauses both directions, keeping existing tasks and labels. Turning it back on
+                reconciles them. This is independent of automatic classification and Link to task.
+              </ItemDescription>
+            </ItemContent>
+            <ItemActions>
+              <Switch
+                aria-label="Sync actionable mail to board"
+                aria-describedby="mail-board-sync-description"
+                checked={preferences.boardSync}
+                disabled={pending}
+                onCheckedChange={(checked) =>
+                  void update(preferences.enabled, preferences.automatic, checked)
+                }
+              />
+            </ItemActions>
+          </Item>
           {error !== null && (
             <p role="alert" className="text-sm text-destructive">
               Could not save personal mail labels. {error}

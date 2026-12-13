@@ -20,9 +20,8 @@ async function automatic(coordinator: ReturnType<typeof createMailLabels>) {
   const preferences = await coordinator.preferences('connection')
   await coordinator.setPreferences(
     'connection',
-    { ...preferences, automatic: true, approvedProvider: 'claude' },
+    { ...preferences, automatic: true, boardSync: true },
     preferences.revision,
-    'claude',
   )
 }
 
@@ -91,9 +90,8 @@ describe('personal mail labels', () => {
     let state = await coordinator.change('connection', 'thread', 'reply-needed', true, 0)
     await coordinator.setPreferences(
       'connection',
-      { enabled: [], automatic: true, approvedProvider: 'claude' },
+      { enabled: [], automatic: true, boardSync: true },
       0,
-      'claude',
     )
     expect((await coordinator.read('connection', 'thread')).labels).toEqual(['reply-needed'])
     await expect(
@@ -190,6 +188,51 @@ describe('personal mail labels', () => {
     expect((await reopened.read('prototype', 'constructor')).labels).toEqual([])
   })
 
+  it('migrates saved general opt-in and resumes board sync without losing annotations', async () => {
+    const { root, coordinator } = await labels()
+    await writeFile(
+      join(root, 'google-mail-labels.json'),
+      JSON.stringify({
+        version: 1,
+        accounts: {
+          connection: {
+            preferences: {
+              enabled: ['reply-needed'],
+              automatic: true,
+              approvedProvider: 'pi',
+              revision: 7,
+            },
+            threads: { thread: { labels: ['reply-needed'], revision: 1 } },
+          },
+        },
+      }),
+    )
+    const preferences = await coordinator.preferences('connection')
+    expect(preferences).toMatchObject({ automatic: true, boardSync: true, revision: 7 })
+    await coordinator.setPreferences('connection', { ...preferences, boardSync: false }, 7)
+    await expect(createMailLabels(root).complete('connection', 'thread', 1)).rejects.toThrow()
+    expect((await coordinator.read('connection', 'thread')).labels).toEqual(['reply-needed'])
+    await coordinator.setPreferences('connection', { ...preferences, boardSync: true }, 8)
+    expect((await coordinator.complete('connection', 'thread', 1)).labels).toEqual([])
+  })
+
+  it('serializes a disabling save ahead of queued completion without clearing labels', async () => {
+    const { coordinator } = await labels()
+    await coordinator.change('connection', 'thread', 'reply-needed', true, 0)
+    const preferences = await coordinator.preferences('connection')
+    const disabling = coordinator.setPreferences(
+      'connection',
+      { ...preferences, boardSync: false },
+      0,
+    )
+    const completion = coordinator.complete('connection', 'thread', 1)
+    const refused = expect(completion).rejects.toThrow()
+    await disabling
+    await refused
+    expect((await coordinator.read('connection', 'thread')).labels).toEqual(['reply-needed'])
+    expect((await coordinator.preferences('another-account')).boardSync).toBe(true)
+  })
+
   it.each([
     '{broken',
     JSON.stringify({
@@ -197,7 +240,7 @@ describe('personal mail labels', () => {
       accounts: {
         connection: {
           threads: {},
-          preferences: { enabled: [], automatic: false, approvedProvider: null, revision: -1 },
+          preferences: { enabled: [], automatic: false, boardSync: true, revision: -1 },
         },
       },
     }),

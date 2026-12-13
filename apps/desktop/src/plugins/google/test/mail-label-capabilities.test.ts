@@ -20,8 +20,6 @@ async function rig() {
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const coordinator = createMailLabels(root)
   let current = true
-  let currentProvider = 'pi'
-  let onProvider = () => {}
   const lookups: [string, string | undefined][] = []
   const session = { accountSub: 'connection-1', getAccessToken: async () => 'token' }
   const capabilities = googleCapabilities({
@@ -33,10 +31,6 @@ async function rig() {
       },
     } as unknown as GoogleAccountsManager,
     mailLabels: coordinator,
-    currentMailLabelProvider: async () => {
-      onProvider()
-      return currentProvider
-    },
     dataFor: async () => null,
     settings: {
       read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
@@ -73,12 +67,6 @@ async function rig() {
     lookups,
     retire: () => {
       current = false
-    },
-    provider: (value: string) => {
-      currentProvider = value
-    },
-    onProvider: (callback: () => void) => {
-      onProvider = callback
     },
   }
 }
@@ -169,61 +157,38 @@ it('resolves trusted Gmail metadata and refuses a binding retired while fetching
   expect((await r.coordinator.read('connection-1', 'thread-2')).labels).toEqual([])
 })
 
-it('binds automatic approval to the current provider and allows disabling without provider lookup', async () => {
+it('saves general automatic consent and board sync independently', async () => {
   const r = await rig()
   await expect(r.call('mailLabelPreferences', account)).resolves.toMatchObject({
     automatic: false,
-    currentProvider: 'pi',
+    boardSync: true,
   })
-  r.provider('codex')
-  await expect(
-    r.call('setMailLabelPreferences', {
-      ...account,
-      preferences: { enabled: ['fyi'], automatic: true },
-      expectedRevision: 0,
-      expectedProvider: 'pi',
-    }),
-  ).rejects.toMatchObject({ code: 'CONFLICT' })
-  await expect(
-    r.call('setMailLabelPreferences', {
-      ...account,
-      preferences: { enabled: ['fyi'], automatic: true },
-      expectedRevision: 0,
-      expectedProvider: 'codex',
-    }),
-  ).resolves.toMatchObject({
-    automatic: true,
-    approvedProvider: 'codex',
-    currentProvider: 'codex',
-    revision: 1,
-  })
-  r.onProvider(() => {
-    throw new Error('provider unavailable')
+  await r.call('setMailLabelPreferences', {
+    ...account,
+    preferences: { enabled: ['fyi'], automatic: true, boardSync: true },
+    expectedRevision: 0,
   })
   await expect(
     r.call('setMailLabelPreferences', {
       ...account,
-      preferences: { enabled: ['fyi'], automatic: false },
+      preferences: { enabled: ['fyi'], automatic: true, boardSync: false },
       expectedRevision: 1,
     }),
-  ).resolves.toMatchObject({ automatic: false, approvedProvider: null, revision: 2 })
-})
-
-it('refuses approval if the connection retires while resolving the provider', async () => {
-  const r = await rig()
-  r.onProvider(r.retire)
+  ).resolves.toMatchObject({ automatic: true, boardSync: false, revision: 2 })
   await expect(
     r.call('setMailLabelPreferences', {
       ...account,
-      preferences: { enabled: ['fyi'], automatic: true },
-      expectedRevision: 0,
-      expectedProvider: 'pi',
+      preferences: { enabled: ['fyi'], automatic: false, boardSync: false },
+      expectedRevision: 2,
     }),
-  ).rejects.toMatchObject({ code: 'FORBIDDEN' })
-  expect(await r.coordinator.preferences('connection-1')).toMatchObject({
-    automatic: false,
-    revision: 0,
-  })
+  ).resolves.toMatchObject({ automatic: false, boardSync: false, revision: 3 })
+  await expect(
+    r.call('setMailLabelPreferences', {
+      ...account,
+      preferences: { enabled: ['fyi'], automatic: true, boardSync: true },
+      expectedRevision: 2,
+    }),
+  ).rejects.toThrow()
 })
 
 it('sorts all candidates before pagination and includes archived starred mail', async () => {
@@ -295,54 +260,4 @@ it('does not turn unreadable candidate metadata into an exhausted page', async (
   await expect(
     r.call('mailLabelThreads', { ...account, label: 'fyi', mailbox: 'all' }),
   ).rejects.toBeDefined()
-})
-
-it('preserves approval on label edits after provider drift and requires explicit reapproval', async () => {
-  const r = await rig()
-  await expect(
-    r.call('setMailLabelPreferences', {
-      ...account,
-      preferences: { enabled: ['fyi'], automatic: true },
-      expectedRevision: 0,
-    }),
-  ).rejects.toMatchObject({ code: 'CONFLICT' })
-  await r.call('setMailLabelPreferences', {
-    ...account,
-    preferences: { enabled: ['fyi'], automatic: true },
-    expectedRevision: 0,
-    expectedProvider: 'pi',
-  })
-  r.provider('codex')
-  await expect(
-    r.call('setMailLabelPreferences', {
-      ...account,
-      preferences: { enabled: [], automatic: true },
-      expectedRevision: 1,
-    }),
-  ).resolves.toMatchObject({
-    enabled: [],
-    automatic: true,
-    approvedProvider: 'pi',
-    currentProvider: 'codex',
-  })
-  await expect(
-    r.call('setMailLabelPreferences', {
-      ...account,
-      preferences: { enabled: [], automatic: true },
-      expectedRevision: 2,
-      expectedProvider: null,
-    }),
-  ).rejects.toMatchObject({ code: 'CONFLICT' })
-  expect(await r.coordinator.preferences('connection-1')).toMatchObject({
-    approvedProvider: 'pi',
-    revision: 2,
-  })
-  await expect(
-    r.call('setMailLabelPreferences', {
-      ...account,
-      preferences: { enabled: [], automatic: true },
-      expectedRevision: 2,
-      expectedProvider: 'codex',
-    }),
-  ).resolves.toMatchObject({ approvedProvider: 'codex', revision: 3 })
 })
