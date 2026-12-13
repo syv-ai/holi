@@ -135,6 +135,7 @@ async function run() {
     commitNow: async () => {},
     jobs: {
       sessions: () => [],
+      reply: () => null,
       has: () => false,
       start: async () => {
         throw new Error('Jobs disabled')

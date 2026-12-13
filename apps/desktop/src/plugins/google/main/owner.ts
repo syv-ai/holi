@@ -1,4 +1,6 @@
 import { join } from 'node:path'
+import { createMailLabels } from './mail-labels'
+import { createMailLabelClassifierState } from './mail-label-classifier-state'
 import { createGoogleData, type GoogleData } from './data'
 import { createMailInvitationSession } from './mail-invitation-session'
 import { createMailInvitationStore } from './mail-invitation-store'
@@ -13,6 +15,7 @@ export type GoogleOwner = {
   accounts: GoogleAccountsManager
   mailInvitations: ReturnType<typeof createMailInvitationSession>
   dataForSession: (session: GoogleSession) => GoogleData
+  mailLabels: ReturnType<typeof createMailLabels>
   mailAttention: MailAttention
 }
 const owners = new Map<string, Promise<GoogleOwner>>()
@@ -23,6 +26,8 @@ export async function getGoogleOwner(userData: string): Promise<GoogleOwner> {
     ownerPromise = (async () => {
       const { createGoogleAccountsManager } = await import('./electron')
       const accounts = await createGoogleAccountsManager(userData)
+      const mailLabels = createMailLabels(userData)
+      const classifierState = createMailLabelClassifierState(userData)
       const bySub = new Map<string, { data: GoogleData; session: GoogleSession }>()
       const markersBySub = new Map<string, ReturnType<typeof createMailMarkerStore>>()
       const mailAttention = createMailAttention({
@@ -79,11 +84,15 @@ export async function getGoogleOwner(userData: string): Promise<GoogleOwner> {
             if (reason === 'removed') {
               const markers = markersBySub.get(sub) ?? createMailMarkerStore(userData, sub)
               markersBySub.delete(sub)
-              await markers.purge()
+              await Promise.all([
+                markers.purge(),
+                mailLabels.purge(sub),
+                classifierState.purge(sub),
+              ])
             }
           } catch (error) {
             throw new Error(
-              `Google account was removed, but personal mail markers could not be deleted: ${String(error)}`,
+              `Google account was removed, but personal mail state could not be deleted: ${String(error)}`,
             )
           } finally {
             const retired = openGoogleCache(join(userData, `google-cache-${sub}.db`))
@@ -103,6 +112,7 @@ export async function getGoogleOwner(userData: string): Promise<GoogleOwner> {
         accounts,
         dataForSession,
         mailAttention,
+        mailLabels,
         mailInvitations: createMailInvitationSession(createMailInvitationStore(userData)),
       }
     })()

@@ -77,7 +77,7 @@ export interface AgentCapabilitiesDeps {
     | 'send'
     | 'stop'
   >
-  jobs: Pick<Jobs, 'sessions' | 'has' | 'start' | 'message' | 'stop'>
+  jobs: Pick<Jobs, 'sessions' | 'has' | 'start' | 'message' | 'stop' | 'reply'>
   fenced: Pick<FencedSessions, 'start'>
   defaultProvider(): Promise<ProviderId>
   providers(): readonly AgentProvider[]
@@ -464,6 +464,17 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         const system = optionalStringParam(p, 'system')
         const provider = providerParam(p)
         const allow = p['allow']
+        const tools = p['tools']
+        if (tools !== undefined && tools !== 'none') {
+          throw new CapabilityError('BAD_REQUEST', "tools is 'none' or absent")
+        }
+        if (tools !== undefined && (provider !== 'claude' || allow !== undefined)) {
+          throw new CapabilityError('BAD_REQUEST', 'tools requires a scoped Claude print job')
+        }
+        const scope = allow === undefined ? scopeParam(p) : undefined
+        if (tools !== undefined && (scope!.read.length > 0 || scope!.write.length > 0)) {
+          throw new CapabilityError('BAD_REQUEST', 'a tools-disabled job must have an empty scope')
+        }
         if (allow !== undefined && p['scope'] !== undefined) {
           throw new CapabilityError('BAD_REQUEST', 'a job has a scope or allow, not both')
         }
@@ -476,8 +487,9 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         return {
           name: stringParam(p, 'name'),
           prompt: stringParam(p, 'prompt'),
+          ...(tools === undefined ? {} : { noTools: true }),
           where: (allow === undefined
-            ? { scope: scopeParam(p) }
+            ? { scope: scope! }
             : { allow: allow as readonly string[] }) as
             { scope: JobScope } | { allow: readonly string[] },
           ...(model === undefined ? {} : { model }),
@@ -485,7 +497,10 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
           ...(provider === undefined ? {} : { provider }),
         }
       },
-      run: async (ctx, { provider: id, where, system, model, ...args }): Promise<JobResult> => {
+      run: async (
+        ctx,
+        { provider: id, where, system, model, noTools, ...args },
+      ): Promise<JobResult> => {
         if (!live(ctx)) return notOpen
         const wanted = id ?? (await deps.defaultProvider())
         const provider = deps.providers().find((p) => p.id === wanted)
@@ -495,7 +510,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
             message: `${wanted} is not an agent on this machine. Choose the default in Settings, General, Agents.`,
           }
         }
-        if (hasBackground(provider)) {
+        if (hasBackground(provider) && !noTools) {
           return deps.sessions.launch({
             ...args,
             ...(model === undefined ? {} : { model }),
@@ -506,6 +521,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
         if (hasJobs(provider)) {
           return deps.jobs.start({
             provider,
+            ...(noTools ? { noTools } : {}),
             ...args,
             ...(model === undefined || !('scope' in where) ? {} : { model }),
             ...where,
@@ -621,6 +637,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       params: (raw) => ({ session: stringParam(paramsObject(raw), 'session') }),
       run: async (ctx, { session }): Promise<{ output: string | null }> => {
         if (!live(ctx)) throw new CapabilityError('UNAVAILABLE', VAULT_NOT_OPEN)
+        if (deps.jobs.has(session)) return { output: deps.jobs.reply(session) }
         if (!deps.pi?.sessions().some((item) => item.id === session)) {
           throw new CapabilityError('NOT_FOUND', `no Pi run ${session}`)
         }

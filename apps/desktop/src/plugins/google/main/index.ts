@@ -15,6 +15,8 @@ import { getGoogleOwner } from './owner'
 import { startCalendarReminders } from './calendar-reminders'
 import { createCalendarReminderReceipts } from './calendar-reminder-receipts'
 import { migrateMailMarkers } from './markers'
+import { startMailLabelTasks } from './mail-label-tasks'
+import { startMailLabelClassifier } from './mail-label-classifier'
 
 export const googleMain: MainPlugin = {
   info: GOOGLE_INFO,
@@ -48,7 +50,8 @@ export const googleMain: MainPlugin = {
   },
   async activate(ctx) {
     const ownerPromise = getGoogleOwner(ctx.userData)
-    const { accounts, dataForSession, mailInvitations, mailAttention } = await ownerPromise
+    const { accounts, dataForSession, mailInvitations, mailAttention, mailLabels } =
+      await ownerPromise
     for (const connection of accounts.list(ctx.remote)) {
       const legacy = accounts.legacyConnection(ctx.remote, connection.sub)
       if (legacy) await migrateMailMarkers(ctx.userData, legacy.accountSub, legacy.connectionId)
@@ -93,6 +96,7 @@ export const googleMain: MainPlugin = {
     )
     const capabilities = googleCapabilities({
       accounts,
+      mailLabels,
       mailInvitations,
       meetings: createMeetingCreation({ userData: ctx.userData, accounts }),
       permissionReceipts: createPermissionReceipts(ctx.userData),
@@ -125,14 +129,40 @@ export const googleMain: MainPlugin = {
     })
 
     let stopped = false
-    const onAbort = () => void stopTriggers()
+    const unsubscribeLabels = mailLabels.subscribe(() => {
+      if (stopped || ctx.activationSignal.aborted) return
+      for (const { sub } of accounts.list(ctx.remote))
+        ctx.emit(ctx.remote, 'mail-labels-changed', { expectedAccountSub: sub })
+    })
+    const labelsController = new AbortController()
+    const labelsCtx = {
+      ...ctx,
+      activationSignal: AbortSignal.any([ctx.activationSignal, labelsController.signal]),
+    }
+    const projection = startMailLabelTasks({ ctx: labelsCtx, accounts, labels: mailLabels })
+    const classifierStop = startMailLabelClassifier({
+      ctx: labelsCtx,
+      accounts,
+      labels: mailLabels,
+    })
+    const stopLabels = () => {
+      labelsController.abort(new Error('Mail labels stopped'))
+      unsubscribeLabels()
+      const projectionStopped = projection.stop()
+      return Promise.all([projectionStopped, classifierStop.then((stop) => stop())])
+    }
+    const onAbort = () => {
+      void stopTriggers()
+      void stopLabels()
+    }
     ctx.activationSignal.addEventListener('abort', onAbort, { once: true })
+    if (ctx.activationSignal.aborted) onAbort()
     return async () => {
       if (stopped) return
       stopped = true
       ctx.activationSignal.removeEventListener('abort', onAbort)
-      await stopTriggers()
       disposeGoogleCapabilities(capabilities)
+      await Promise.all([stopTriggers(), stopLabels()])
       await localEventUploads.dispose()
       await attention.stop()
     }

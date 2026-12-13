@@ -235,6 +235,16 @@ export function readJobEvent(line: string): JobEvent | null {
       const id = r['thread_id']
       return typeof id === 'string' && CONVERSATION_ID.test(id) ? { kind: 'thread', id } : null
     }
+    case 'item.completed': {
+      const item = r['item']
+      if (item === null || typeof item !== 'object') return null
+      const value = item as Record<string, unknown>
+      return value.type === 'agent_message' &&
+        (value.phase === undefined || value.phase === 'final_answer') &&
+        typeof value.text === 'string'
+        ? { kind: 'assistant-output', text: value.text }
+        : null
+    }
     case 'turn.started':
       return { kind: 'turn-started' }
     case 'turn.completed': {

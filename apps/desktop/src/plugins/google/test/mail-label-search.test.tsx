@@ -1,0 +1,35 @@
+import { act, renderHook } from '@testing-library/react'
+import { atom } from 'jotai'
+import { expect, test, vi } from 'vitest'
+import { useMail } from '../renderer/mail/use-mail'
+
+vi.mock('@/plugin-api', () => ({ activeRemoteAtom: atom('owner/vault') }))
+vi.mock('../renderer/google-cap', () => ({
+  googleCap: { contacts: async () => [], sendAs: async () => [] },
+}))
+vi.mock('../renderer/mail/use-mail-list', () => ({
+  useMailList: () => ({
+    list: { kind: 'ready', threads: [] },
+    reportError: () => undefined,
+    scope: 'test',
+    enabled: true,
+  }),
+}))
+vi.mock('../renderer/mail/use-mail-thread', () => ({
+  useMailThread: () => ({ id: null }),
+}))
+vi.mock('../renderer/use-mail-markers', () => ({ useMailMarkers: () => ({}) }))
+vi.mock('../renderer/use-mail-marker-actions', () => ({ useMailMarkerActions: () => ({}) }))
+
+test('choosing a personal label clears Gmail search and a new Gmail search clears the label', () => {
+  const { result } = renderHook(() => useMail('account-a'))
+  act(() => result.current.search('from:ada@example.com'))
+  expect(result.current.searching).toBe(true)
+  act(() => result.current.setLabel('fyi'))
+  expect(result.current.searching).toBe(false)
+  expect(result.current.searchQuery).toBe('')
+  expect(result.current.label).toBe('fyi')
+  act(() => result.current.search('has:attachment'))
+  expect(result.current.label).toBeNull()
+  expect(result.current.searchQuery).toBe('has:attachment')
+})

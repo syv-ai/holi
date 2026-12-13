@@ -35,6 +35,7 @@ interface JobSpecBase {
   prompt: string
   system?: string
   model?: string
+  noTools?: boolean
 }
 
 type JobSpec = JobSpecBase & ({ scope: JobScope } | { allow: readonly string[] })
@@ -63,6 +64,7 @@ export interface JobsDeps {
 export interface Jobs {
   sessions(): SessionSummary[]
   has(id: string): boolean
+  reply(id: string): string | null
   start(spec: JobSpec): Promise<JobResult>
   message(id: string, text: string): void
   stop(id: string): Promise<ActionResult>
@@ -102,6 +104,7 @@ interface Job {
   retiring?: boolean
   copyController?: AbortController
   finalizing?: boolean
+  reply?: string | null
   outcome?: 'completed' | 'failed'
   message?: string
   stopped?: string
@@ -588,6 +591,7 @@ export function createJobs(deps: JobsDeps): Jobs {
     const { id, provider } = job
     const receipt = job.files.turn()
     job.busy = true
+    job.reply = null
     delete job.stopped
     clearTimeout(job.dropTimer)
     let physicalFailed = false
@@ -723,6 +727,8 @@ export function createJobs(deps: JobsDeps): Jobs {
           if (job.finalizationError === undefined) receipt.settle(job.dir !== null)
           job.outcome = job.stopped === undefined ? outcome : 'failed'
           job.message = job.finalizationError?.message ?? job.stopped ?? why
+          if (job.outcome === 'completed' && job.finalizationError === undefined)
+            job.reply = output.reply
         } catch (error) {
           controller.abort(fail(error))
         }
@@ -851,7 +857,7 @@ export function createJobs(deps: JobsDeps): Jobs {
   }
 
   async function begin(spec: JobSpec): Promise<JobResult> {
-    const { provider, name, prompt, system, model } = spec
+    const { provider, name, prompt, system, model, noTools } = spec
     if (closing) return { ok: false, message: 'The vault is closing.' }
     const began = generation
     const id = `j${randomBytes(6).toString('hex')}`
@@ -931,6 +937,8 @@ export function createJobs(deps: JobsDeps): Jobs {
       job,
       {
         cwd: dir,
+        noTools,
+        readOnly: scope.write.length === 0,
         root: deps.vault.root,
         prompt: system === undefined ? prompt : `${system}\n\n${prompt}`,
         state: job.state,
@@ -999,6 +1007,16 @@ export function createJobs(deps: JobsDeps): Jobs {
   return {
     sessions: summaries,
     has: (id) => jobs.has(id),
+    reply(id) {
+      const job = jobs.get(id)
+      return job !== undefined &&
+        !job.busy &&
+        !job.retiring &&
+        job.finalizationError === undefined &&
+        job.outcome === 'completed'
+        ? (job.reply ?? null)
+        : null
+    },
 
     async start(spec) {
       if (closing) return { ok: false, message: 'The vault is closing.' }

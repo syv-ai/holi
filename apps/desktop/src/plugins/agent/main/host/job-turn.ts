@@ -8,6 +8,7 @@ import {
 } from '../../../../main/plugin-api'
 import type { JobRun, JobsProvider } from '../provider'
 import { bounded } from './bounded'
+import { createJobReply } from './job-reply'
 import type { JobTurnReceipt } from './job-receipts'
 
 type JobChild = ChildProcess & { [ownedProcessDrain]?: ProcessGroupSupervision }
@@ -34,6 +35,7 @@ interface TurnOptions {
 
 interface Output {
   readonly completed: boolean
+  readonly reply: string | null
   readonly refusal?: string
   readonly failure: string
 }
@@ -131,6 +133,7 @@ export function startJobTurn({
     if (!windows || group) drain()
   }
 
+  const reply = createJobReply()
   let completed = false
   let failure: string | undefined
   let eventError: string | undefined
@@ -151,6 +154,7 @@ export function startJobTurn({
   lines?.on('line', (line) => {
     if (outputFinished || stdoutFailure !== undefined || typed) return
     const event = provider.capabilities.jobs.event(line)
+    if (event !== null) reply.accept(event)
     if (event?.kind === 'thread') progress(event)
     else if (event?.kind === 'turn-completed') {
       completed = true
@@ -190,7 +194,13 @@ export function startJobTurn({
       const { code, signal } = childClose!
       const last = stderr.trim().split('\n').at(-1)?.trim().slice(0, 300) ?? ''
       return {
-        completed: completed && code === 0 && failure === undefined && childError === undefined,
+        completed:
+          completed &&
+          code === 0 &&
+          failure === undefined &&
+          eventError === undefined &&
+          childError === undefined,
+        reply: reply.output(),
         ...(refusal === undefined ? {} : { refusal }),
         failure:
           refusal ??

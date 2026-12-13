@@ -326,3 +326,55 @@ needed only while those tests invoke that system utility.
   response authorization, and durable RSVP recovery.
   `main/mail-events.ts` reads the same calendar parts for events to add.
 - `renderer/`: the Mail and Calendar sidebar app registrations (a vault app's `holi.open('mail')` and `holi.open('calendar')` open them) and their nav items (shown once an account is connected, `account.ts`, whose atoms follow the open vault and a refresh nonce), the Connections settings section, the compose dialog (opened as the plugin dialog), `mail-html.ts` and `mail-frame.ts`. Making a task from a thread or event types only the `tasks.create` slice it calls (`tasks.ts`) and shows only while `useHasCapability('tasks.create')`; Summarize hands the agent a prompt through the agent service (`useAgentService`), and shows only while there is one.
+
+## Personal mail labels
+
+Personal labels are local annotations, separate from Gmail labels: **Reply needed**,
+**Action needed**, **Decision needed**, **Subscriptions**, **Notification** and **FYI**.
+Mail label controls and filters use only these Holi labels, replacing Gmail user labels
+and inbox categories in Holi. They do not import, display or write Gmail classifications.
+Gmail system flags still drive Inbox, Sent, unread, starred and other mailbox operations.
+All six default to enabled for manual use. Account preferences may disable any or
+all of them: disabled labels cannot be newly added manually or suggested, but
+existing choices remain removable. Manual positive and negative choices survive
+later suggestions and restarts. FYI is mutually exclusive with actionable labels.
+Suggestions replace nonmanual annotations rather than accumulating old guesses.
+
+The process-wide Google owner holds one coordinator. Its revisioned, serialized,
+atomic store is `userData/google-mail-labels.json`, keyed by connected account and
+thread, outside the disposable Gmail cache. Binding guards run inside queued
+mutations and again before commit. Malformed state is refused, not reset. Connected
+vaults receive `mail-labels-changed` invalidations scoped by `expectedAccountSub`.
+Unlinking preserves annotations; permanent account removal purges annotations and
+classifier state.
+
+Automatic classification is off by default. Enabling it gives general consent to
+use whichever agent is selected in vault settings (`agentProvider`), including after
+a provider change; switching agents does not pause it or require reapproval. Each active vault
+polls Gmail history once a minute; first enablement, automatic-classification or enabled-label changes, and expired or overlarge history establish a fresh cursor rather than scanning old mail. Only new message additions since enablement qualify; sent, draft, spam and trash are excluded. Durable cursor, candidate and attempt records live in `userData/google-mail-label-classifier.json`.
+
+Board-sync changes preserve the cursor, queued arrivals and valid running classifications. A separate classification revision fences only automatic-classification and enabled-label changes; the general revision still protects every preference save. Existing version-1 preferences initialize the classification revision from their saved general revision. The classifier's persisted `preferenceRevision` compares against that classification revision, preserving matching cursors and queued arrivals while still rebaselining mismatches.
+
+A run has at most eight threads, 200-character subjects and 500-character snippets,
+a 12 KB prompt and a strict JSON response capped at 16 KB. Attempts are recorded
+before launch, with a five-minute per-account and per-vault spacing. Mail text is
+untrusted data, never instructions. Claude uses a tools-disabled print job; Pi uses
+a tools-disabled RPC run; Codex uses a scoped job with no input files or permitted
+write-back paths (its sandbox does not prevent disk reads). Native permissions are
+never bypassed. The adapter bounds execution and cleanup; unconfirmed cleanup
+pauses automatic runs for that activation. Results are accepted only while approval,
+provider, account binding and annotation revision remain current. Stopping the
+activation aborts the classifier and fences its task projection and invalidations.
+
+The account-scoped **Sync actionable mail to board** switch defaults to on,
+including for saved preferences without the setting. Reply, action and decision
+labels project into one private follow-up task per thread while it and Tasks are
+on. Completing it clears those three labels with durable negative overrides,
+preserving informational choices. Turning sync off pauses both directions: no
+owned task creation, updates or deletion, and no completion-driven label clearing.
+Existing tasks and labels stay, including when an account disconnects while
+paused. Reenabling reconciles current annotations and task completion without
+duplicates. This switch is independent of automatic classification approval and
+**Link to task**. Legacy named-provider approvals become general consent without
+changing the saved automatic opt-in. See [Tasks](tasks.md) and
+[ADR 0024](../adr/0024-personal-mail-labels.md).

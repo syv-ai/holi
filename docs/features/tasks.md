@@ -227,3 +227,29 @@ the [planning](planning.md) view shows every task in the vault by them.
 - `apps/desktop/src/renderer/src/features/planning/`: the board, the task dialogs and
   fields ([planning](planning.md)); `lib/board-order.ts`.
 - `apps/desktop/src/renderer/src/components/ui/kanban.tsx`: ReUI's kanban, on dnd-kit.
+
+## Mail follow-ups
+
+Google's personal Reply needed, Action needed and Decision needed labels project
+into one private task per account/thread while Tasks is running and that account’s
+**Sync actionable mail to board** setting is on (the default, including migrated
+preferences). The stable
+`task.mail-<hash>.local.md` path is independent of the subject. Its body links to
+Gmail; its tags track actionable labels without replacing other tags or edits to
+the task's text. Existing unowned files are not overwritten.
+
+The projection watches labels, account changes and task snapshots, and reconciles
+periodically. Completing an owned task clears all three actionable annotations
+with durable manual negative overrides, so later automatic suggestions cannot
+reopen it; informational labels remain. Removing the last actionable label removes
+the owned private task. Disconnecting an account removes its projected private
+tasks, not its stored annotations. A task made shared is not modified or recreated
+by the private projection. Disabling Tasks or the account’s board sync pauses both
+directions without deleting tasks or clearing labels, even on account disconnect.
+The preference is checked again inside queued mutations after asynchronous reads
+and before writes, deletion and completion. Reenabling reconciles current
+annotations and completed tasks without duplicates. Board sync is independent of
+automatic classification and **Link to task**. Nothing here changes Gmail.
+
+See [Google](google.md#personal-mail-labels) and
+[ADR 0024](../adr/0024-personal-mail-labels.md).

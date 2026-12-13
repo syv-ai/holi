@@ -510,7 +510,7 @@ describe('production Google attachments in two explicit vault lifetimes', () => 
     )
 
     await expect(manager.removeAccount(A, manager.list(A)[0]!.sub)).rejects.toThrow(
-      /personal mail markers could not be deleted/,
+      /personal mail state could not be deleted/,
     )
     for (const suffix of ['', '-wal', '-shm', '-journal'])
       expect(existsSync(cachePath + suffix)).toBe(false)

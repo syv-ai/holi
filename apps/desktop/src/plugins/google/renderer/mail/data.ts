@@ -1,3 +1,5 @@
+import { MAIL_LABELS, MAIL_LABEL_NAMES } from '../../shared/mail-labels'
+
 export type MailFolder = 'inbox' | 'starred' | 'sent' | 'drafts'
 
 export const MAILBOXES: { id: Exclude<MailFolder, 'starred'>; label: string }[] = [
@@ -6,14 +8,10 @@ export const MAILBOXES: { id: Exclude<MailFolder, 'starred'>; label: string }[] 
   { id: 'drafts', label: 'Drafts' },
 ]
 
-export const CATEGORIES = [
-  { value: null, label: 'All tabs' },
-  { value: 'primary', label: 'Primary' },
-  { value: 'social', label: 'Social' },
-  { value: 'promotions', label: 'Promotions' },
-  { value: 'updates', label: 'Updates' },
-  { value: 'forums', label: 'Forums' },
-] as const
+export const MAIL_LABEL_FILTERS = [
+  { value: null, label: 'All labels' },
+  ...MAIL_LABELS.map((value) => ({ value, label: MAIL_LABEL_NAMES[value] })),
+]
 
 export function initialsOf(name: string, email = ''): string {
   const source = name.trim() !== '' ? name : email

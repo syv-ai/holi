@@ -11,7 +11,6 @@ import {
   CalendarDaysIcon,
   ChevronDownIcon,
   FilePenIcon,
-  FilterIcon,
   InboxIcon,
   Columns2Icon,
   PanelTopIcon,
@@ -24,14 +23,16 @@ import {
   StarIcon,
   XIcon,
 } from 'lucide-react'
+import { useAtomValue } from 'jotai'
+import { selectedGoogleAccountIdAtom } from '../account'
+import { useMailLabels } from '../use-mail-labels'
+import { MAIL_LABEL_NAMES, type MailLabelState } from '../../shared/mail-labels'
 import { Badge } from '@/components/ui/badge'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -62,7 +63,8 @@ import { CatchUpButton, type CatchUpControl } from './catch-up-button'
 import { listStamp } from '../mail-stamp'
 import { MailMarkerStatus } from '../mail-marker-icon'
 import type { MailMarkerStatus as MarkerState } from '../use-mail-markers'
-import { CATEGORIES, MAILBOXES, initialsOf, type MailFolder } from './data'
+import { MAILBOXES, initialsOf, type MailFolder } from './data'
+import { MailLabelFilter } from './mail-header'
 import { senderIconUrl } from './sender-icon'
 import type { DraftSummary, MailState, ThreadSummary } from './use-mail'
 import { useMailListViewport } from './use-mail-list-viewport'
@@ -74,21 +76,6 @@ const TABS: { id: FilterTab; label: string }[] = [
   { id: 'unread', label: 'Unread' },
   { id: 'starred', label: 'Starred' },
 ]
-
-const CATEGORY_BADGES = {
-  social: 'success',
-  promotions: 'warning',
-  updates: 'info',
-  forums: 'focus',
-} as const
-
-function categoryChip(
-  category: ThreadSummary['category'],
-): { label: string; variant: (typeof CATEGORY_BADGES)[keyof typeof CATEGORY_BADGES] } | null {
-  if (category === null || category === 'primary') return null
-  const label = CATEGORIES.find((c) => c.value === category)?.label
-  return label === undefined ? null : { label, variant: CATEGORY_BADGES[category] }
-}
 
 function MailRow({
   id,
@@ -159,6 +146,7 @@ function MailItem({
   isSelected,
   onClick,
   marker,
+  labels,
   onRetryMarker,
   onPrimaryMarker,
   measureRef,
@@ -167,11 +155,11 @@ function MailItem({
   isSelected: boolean
   onClick: () => void
   marker: MarkerState
+  labels: MailLabelState | undefined
   onRetryMarker: () => void
   onPrimaryMarker: () => void
   measureRef?: Ref<HTMLDivElement>
 }) {
-  const chip = categoryChip(thread.category)
   return (
     <MailRow id={thread.id} isSelected={isSelected} onClick={onClick} measureRef={measureRef}>
       {}
@@ -278,22 +266,10 @@ function MailItem({
         {}
         <div className="flex h-5 min-w-0 items-center gap-2">
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
-          {chip !== null && (
-            <Badge variant={chip.variant} className="shrink-0">
-              {chip.label}
-            </Badge>
-          )}
           <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden empty:hidden">
-            {thread.detailsPending ? (
-              <Skeleton
-                variant="shimmer"
-                className="h-5 w-16 shrink-0"
-                role="status"
-                aria-label="Loading mail details"
-              />
-            ) : (
-              thread.labels.map((label) => <LabelBadge key={label} name={label} />)
-            )}
+            {labels?.labels.map((label) => (
+              <LabelBadge key={label} name={MAIL_LABEL_NAMES[label]} />
+            ))}
           </div>
         </div>
       </div>
@@ -420,8 +396,14 @@ export function MailList({
   singleColumn = false,
   onToggleLayout,
 }: MailListProps) {
+  const accountSub = useAtomValue(selectedGoogleAccountIdAtom) ?? null
   const [query, setQuery] = useState(mail.searchQuery)
   const rowIds = mail.list.kind === 'ready' ? mail.list.threads.map((thread) => thread.id) : []
+  const labels = useMailLabels({
+    remote: mail.remote,
+    accountSub,
+    ids: mail.showsDrafts ? [] : rowIds,
+  })
   const viewport = useMailListViewport(
     visible,
     rowIds,
@@ -441,20 +423,14 @@ export function MailList({
   const inbox = mail.folder === 'inbox' && !mail.searching
 
   const filterable = mail.folder === 'inbox' || mail.folder === 'starred'
-  const categoryLabel = CATEGORIES.find((c) => c.value === mail.category)?.label ?? 'All tabs'
-
   const title = mail.searching
     ? 'Search'
-    : inbox && mail.category !== null
-      ? categoryLabel
+    : mail.label !== null
+      ? MAIL_LABEL_NAMES[mail.label]
       : mail.folder === 'starred'
         ? 'Starred'
         : mailbox.label
-  const unreadCount = !inbox
-    ? null
-    : mail.category === null
-      ? (mail.counts?.unread ?? null)
-      : (mail.categoryCounts?.[mail.category]?.count ?? null)
+  const unreadCount = inbox && mail.label === null ? (mail.counts?.unread ?? null) : null
 
   const clearSearch = () => {
     setQuery('')
@@ -590,11 +566,6 @@ export function MailList({
                 ? 'Nothing unread'
                 : `Nothing in ${title}`
           }
-          description={
-            inbox && mail.category !== null
-              ? 'Gmail’s tabs only apply if your inbox uses them.'
-              : undefined
-          }
           action={
             mail.searching ? (
               <Button variant="outline" size="xs" onClick={clearSearch}>
@@ -627,17 +598,19 @@ export function MailList({
                   : { kind: 'ready' as const, marker: intent.marker }
             return (
               <ThreadMenu
-                key={thread.id}
+                key={`${mail.remote}:${accountSub}:${thread.id}`}
                 thread={displayed}
                 actions={threadActions}
                 onOpen={() => mail.openThread(thread)}
                 visible={visible}
+                labels={labels}
               >
                 <MailItem
                   thread={displayed}
                   isSelected={mail.openId === thread.id}
                   measureRef={thread.id === rowIds[0] ? viewport.rowRef : undefined}
                   marker={marker}
+                  labels={labels.get(thread.id)}
                   onRetryMarker={() => {
                     mail.markers.invalidate([thread.id])
                     void mail.retryMarker(thread.id)
@@ -761,57 +734,7 @@ export function MailList({
           </Tooltip>
 
           {}
-          {inbox && (
-            <DropdownMenu
-              key={`category-${visible ? 'visible' : 'hidden'}`}
-              onOpenChange={(open) => {
-                if (open && mail.categoryCounts === null) mail.loadCategoryCounts()
-              }}
-            >
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label={`Inbox tab: ${categoryLabel}`}>
-                  <FilterIcon aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" size="roomy">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="type-caption">Gmail tab</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={mail.category ?? 'all'}
-                    onValueChange={(value) =>
-                      mail.setCategory(
-                        value === 'all' ? null : (value as NonNullable<typeof mail.category>),
-                      )
-                    }
-                  >
-                    {CATEGORIES.map((category) => {
-                      const count =
-                        category.value === null
-                          ? mail.counts?.unread
-                          : mail.categoryCounts?.[category.value]
-                      const shown =
-                        typeof count === 'number'
-                          ? count
-                          : count == null
-                            ? null
-                            : `${count.count}${count.more ? '+' : ''}`
-                      return (
-                        <DropdownMenuRadioItem
-                          key={category.value ?? 'all'}
-                          value={category.value ?? 'all'}
-                        >
-                          {category.label}
-                          {shown !== null && shown !== 0 && (
-                            <span className="type-caption ml-auto tabular-nums">{shown}</span>
-                          )}
-                        </DropdownMenuRadioItem>
-                      )
-                    })}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+          {!mail.showsDrafts && <MailLabelFilter mail={mail} visible={visible} />}
 
           {onToggleLayout !== undefined && (
             <Tooltip>
