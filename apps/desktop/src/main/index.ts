@@ -479,12 +479,11 @@ async function main(): Promise<void> {
       await plugins.seed(entry.path)
     },
     resolveDefaultBranch: async (remote) => {
-      if (session.token() === null) return null
-      try {
-        return (await session.api.repo(remote)).defaultBranch
-      } catch {
-        return null
-      }
+      if (session.token() === null)
+        throw new Error('GitHub sign-in is required to verify the default branch')
+      const branch = (await session.api.repo(remote)).defaultBranch
+      if (branch === null) throw new Error(`GitHub did not report a default branch for ${remote}`)
+      return branch
     },
     gitDeps: { token: () => session.token() },
     commitProvenance: (remote, _root) =>
