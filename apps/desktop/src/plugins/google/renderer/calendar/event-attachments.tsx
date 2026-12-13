@@ -741,7 +741,7 @@ export function EventAttachments({
             ))}
           </ul>
         ) : (
-          <EmptyState title="No attachments" action={data.canAttach ? undefined : undefined}>
+          <EmptyState title="No attachments">
             {data.canAttach && (
               <Button
                 type="button"

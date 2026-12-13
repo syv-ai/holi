@@ -2838,6 +2838,8 @@ test('catch-up starts a read-only prompt for the signed-in login without opening
   expect(prompt).toContain('holi google read <thread-id>')
   expect(prompt).toContain('holi tasks list --assignee ada --open --json')
   expect(prompt).toContain('priority and content')
+  expect(prompt).toContain('subject and thread id')
+  expect(prompt).not.toContain('Include the Gmail conversation link')
   expect(prompt).toContain('Do not mark mail read')
   expect(threadMock).not.toHaveBeenCalled()
   expect(markReadMock).not.toHaveBeenCalled()
