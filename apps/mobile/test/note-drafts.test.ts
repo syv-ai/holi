@@ -414,20 +414,10 @@ describe('mobile note drafts', () => {
 
   it('recovers case-canonical remote identities', async () => {
     const f = await fixture()
-    const upper = createNoteDrafts({
-      remote: 'Team/Notes',
-      branch: 'main',
-      storage: f.storage,
-      settings: f.settings,
-    })
+    const upper = f.create('Team/Notes')
     const draft = await upper.open('note.md')
     draft.change('case scoped')
-    const lower = createNoteDrafts({
-      remote: 'team/notes',
-      branch: 'main',
-      storage: f.storage,
-      settings: f.settings,
-    })
+    const lower = f.create('team/notes')
     expect((await lower.open('note.md')).getState().currentLFBody).toBe('case scoped')
   })
 
