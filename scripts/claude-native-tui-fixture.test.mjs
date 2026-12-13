@@ -208,6 +208,12 @@ for (const scenario of [
 
 for (const scenario of [
   'delayed native selection',
+  'stop before API consent',
+  'retained prompt after navigation',
+  'retained prompt during confirmation delay',
+  'clear only acknowledgement',
+  'stale acknowledgement',
+  'clear then exit',
   'different key',
   'repainted selection',
   'replaced prompt',
@@ -233,12 +239,18 @@ for (const scenario of [
     const tui = { output: Buffer.from(workspace(false) + '\x1b[?u\x1b[c\x1b[>0q') }
     let requests = 0
     const inputs = []
-    let selection
+    let selection, repaint
+    const confirmed = [
+      'delayed native selection',
+      'clear only acknowledgement',
+      'stale acknowledgement',
+      'clear then exit',
+    ].includes(scenario)
     try {
       const result = await consentToSyntheticWorkspace({
         tui,
         deadline: Date.now() + 2000,
-        fakeApiKey: key,
+        fakeApiKey: scenario === 'stop before API consent' ? undefined : key,
         requestCount: () => requests,
         sendInput: async (action, bytes) => {
           inputs.push({ action, bytes })
@@ -261,34 +273,58 @@ for (const scenario of [
                     ? api(true) + api(false)
                     : scenario === 'replaced prompt'
                       ? clear + 'Allow tool execution?\r\n❯ Yes\r\n'
-                      : api(true),
+                      : scenario === 'retained prompt after navigation'
+                        ? api(true) + 'Allow tool execution?\r\n❯ Yes\r\n'
+                        : api(true),
                 ),
               ])
+              if (scenario === 'retained prompt during confirmation delay')
+                repaint = setTimeout(() => {
+                  tui.output = Buffer.concat([
+                    tui.output,
+                    Buffer.from('Allow tool execution?\r\n❯ Yes\r\n'),
+                  ])
+                }, 40)
               if (scenario === 'request before confirmation') requests++
               if (scenario === 'exited selector') tui.nativeExit = { code: 0 }
             }, 20)
           }
           if (action === 'confirm-native-api-key-consent') {
-            assert.equal(scenario, 'delayed native selection')
-            tui.output = Buffer.concat([
-              tui.output,
-              Buffer.from(clear + 'Allow tool execution?\r\n❯ Yes\r\n'),
-            ])
+            assert.equal(confirmed, true)
+            if (scenario !== 'stale acknowledgement')
+              tui.output = Buffer.concat([
+                tui.output,
+                Buffer.from(
+                  scenario === 'delayed native selection'
+                    ? clear + 'Allow tool execution?\r\n❯ Yes\r\n'
+                    : clear,
+                ),
+              ])
+            if (scenario === 'clear then exit')
+              repaint = setTimeout(() => {
+                tui.nativeExit = { code: 0 }
+              }, 20)
           }
         },
       })
-      assert.equal(scenario, 'delayed native selection')
-      assert.equal(result.apiKeyApproved, true)
-      assert.equal(result.progressedBeyondApiKeyConsent, true)
+      if (scenario === 'stop before API consent') {
+        assert.equal(result.apiKeyApproved, false)
+        assert.equal(result.progressedBeyondApiKeyConsent, undefined)
+      } else {
+        assert.equal(scenario, 'delayed native selection')
+        assert.equal(result.apiKeyApproved, true)
+        assert.equal(result.progressedBeyondApiKeyConsent, true)
+      }
     } catch (error) {
-      if (scenario === 'delayed native selection') throw error
+      if (['delayed native selection', 'stop before API consent'].includes(scenario)) throw error
       assert.match(error.message, /key|consent|selector|request|exited/i)
     } finally {
       clearTimeout(selection)
+      clearTimeout(repaint)
     }
     assert.equal(
       inputs.filter(({ action }) => action === 'confirm-native-api-key-consent').length,
-      scenario === 'delayed native selection' ? 1 : 0,
+      confirmed ? 1 : 0,
     )
     assert.ok(
       inputs.every(({ action }) =>
