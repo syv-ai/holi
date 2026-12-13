@@ -34,6 +34,74 @@ afterEach(async () => {
 })
 
 describe('mobile note drafts', () => {
+  it('autosaves the latest edit, follows typing during a save, and stops after failure', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    const statuses: string[] = []
+    const unsubscribe = draft.subscribe((state) => statuses.push(state.durability))
+    const original = f.storage.save.bind(f.storage)
+    let release!: () => void
+    let entered!: () => void
+    const waiting = new Promise<void>((resolve) => (release = resolve))
+    const saving = new Promise<void>((resolve) => (entered = resolve))
+    let calls = 0
+    f.storage.save = async (...args) => {
+      calls++
+      if (calls === 1) {
+        entered()
+        await waiting
+      }
+      return original(...args)
+    }
+    draft.change('first')
+    await new Promise((resolve) => setTimeout(resolve, 550))
+    await saving
+    draft.change('latest')
+    release()
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      const saved = await f.storage.read('note.md')
+      if (utf8Decode(saved.bytes).includes('latest')) break
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('latest')
+    expect(calls).toBe(2)
+    expect(statuses).toContain('durable-draft')
+    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'saved-file' })
+    unsubscribe()
+
+    draft.change('failure')
+    f.storage.save = async () => {
+      calls++
+      throw new Error('injected')
+    }
+    const failureDeadline = Date.now() + 3000
+    while (!draft.getState().error && Date.now() < failureDeadline)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(draft.getState().error).toBe('injected')
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(calls).toBe(3)
+    f.storage.save = original
+    await draft.retry()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('failure')
+  })
+
+  it('does not publish an edit reverted before the autosave delay', async () => {
+    const f = await fixture()
+    const before = await stat(join(f.root, 'note.md'))
+    const bytes = await readFile(join(f.root, 'note.md'))
+    const draft = await f.create().open('note.md')
+    draft.change('temporary edit')
+    draft.change('# Note\noriginal\n')
+    expect(draft.getState()).toMatchObject({
+      currentLFBody: '# Note\noriginal\n',
+      dirty: false,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect((await stat(join(f.root, 'note.md'))).ino).toBe(before.ino)
+    expect(await readFile(join(f.root, 'note.md'))).toEqual(bytes)
+  })
+
   it('deduplicates opens and leaves unchanged files untouched', async () => {
     const f = await fixture()
     const before = await stat(join(f.root, 'note.md'))
@@ -320,7 +388,8 @@ describe('mobile note drafts', () => {
     const current = await f.storage.read('note.md')
     await f.storage.save('note.md', utf8Encode('external'), current.revision)
     await expect(stale.flush()).rejects.toThrow()
-    expect(stale.getState().currentLFBody).toBe('stale')
+    expect(stale.getState()).toMatchObject({ currentLFBody: 'stale', editable: false })
+    expect(() => stale.change('replace external edit')).toThrow('Saved note changed')
   })
 
   it('rejects unsafe paths and keeps scope isolated by remote and branch', async () => {

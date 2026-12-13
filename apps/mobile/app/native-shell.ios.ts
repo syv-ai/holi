@@ -1,4 +1,4 @@
-import { Utils } from '@nativescript/core'
+import { Application, Utils } from '@nativescript/core'
 import { createGitHubCredentials } from './github-credentials'
 import { nativeGitHubHttp } from './github-http.native'
 import { listGitHubBranches, listGitHubRepositories } from './github-repositories'
@@ -65,6 +65,9 @@ export function createProductionMobileShell() {
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
     notesFor: (selection) => createNotesBrowser(storageFor(selection.remote)),
   }
+  Application.on(Application.suspendEvent, () => {
+    void Promise.all([...drafts.values()].map((coordinator) => coordinator.flushAll()))
+  })
   return createShellView((publish) =>
     createMobileShell(
       {

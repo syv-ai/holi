@@ -7,7 +7,7 @@ import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
 import { createNativeVaultRoot } from './native-vault-root.ios'
-import { nativeFiles } from './native-files.ios'
+import { createNativeFiles } from './native-files.ios'
 import { createVaultStorage } from './vault-storage'
 import { createNotesBrowser } from './notes-browser'
 import { createNoteDrafts } from './note-drafts'
@@ -138,6 +138,16 @@ export function createFixtureMobileShell() {
     }
   }
   let readFault = mode === 'notes-error-once'
+  let notePublishFault = mode === 'notes-save-error-once'
+  const fixtureFiles = createNativeFiles({
+    onFault: (relative) => {
+      if (notePublishFault && relative === 'Note 01.md') {
+        notePublishFault = false
+        return 'stage-write'
+      }
+      return undefined
+    },
+  })
   const metadataSettings: MetadataKeyValue & { remove(key: string): void } = {
     get(key) {
       if (metadataReadFault) {
@@ -375,7 +385,7 @@ export function createFixtureMobileShell() {
   }
   const http = createGitHubHttp(request)
   const roots = createNativeVaultRoot()
-  const fixtureStorage = createVaultStorage(nativeFiles, {
+  const fixtureStorage = createVaultStorage(fixtureFiles, {
     remote: 'fixture/shell',
     root: roots('fixture/shell', false),
   })
@@ -392,7 +402,7 @@ export function createFixtureMobileShell() {
   const storageFor = (remote: string) => {
     let storage = fixtureStorages.get(remote)
     if (!storage) {
-      storage = createVaultStorage(nativeFiles, {
+      storage = createVaultStorage(fixtureFiles, {
         remote,
         root: roots(remote, false),
       })
@@ -566,5 +576,10 @@ export function createFixtureMobileShell() {
       }
     },
   }
+  Application.on(Application.suspendEvent, () => {
+    void Promise.all(
+      [...fixtureDraftRegistry.values()].map((coordinator) => coordinator.flushAll()),
+    )
+  })
   return createShellView((publish) => createMobileShell(dependencies, publish))
 }
