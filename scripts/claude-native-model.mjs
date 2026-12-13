@@ -8,7 +8,6 @@ export function startModelServer({ holdFirstResponse = false } = {}) {
   const requests = []
   const streams = []
   let firstResponseHeld = false
-  let releaseHeldResponse
   let requestBytes = 0
   let requestCount = 0
   let handlerError
@@ -95,6 +94,7 @@ export function startModelServer({ holdFirstResponse = false } = {}) {
               : 'Fixture response.',
         },
       })
+      anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
       stream.started = true
       response.once('close', () => {
         if (!stream.completed) stream.closed = true
@@ -102,12 +102,10 @@ export function startModelServer({ holdFirstResponse = false } = {}) {
       if (holdFirstResponse && !firstResponseHeld) {
         firstResponseHeld = true
         await new Promise((resolve) => {
-          releaseHeldResponse = resolve
           response.once('close', resolve)
         })
       }
       if (response.destroyed) return
-      anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
       anthropicEvent(response, 'message_delta', {
         type: 'message_delta',
         delta: { stop_reason: 'end_turn', stop_sequence: null },
@@ -135,7 +133,6 @@ export function startModelServer({ holdFirstResponse = false } = {}) {
         get requestCount() {
           return requestCount
         },
-        releaseHeldResponse: () => releaseHeldResponse?.(),
         get handlerError() {
           return handlerError
         },
