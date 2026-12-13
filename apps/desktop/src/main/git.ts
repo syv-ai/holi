@@ -1786,17 +1786,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return name === '' ? null : name
   }
 
-  async function remoteTarget(): Promise<string | null> {
-    const branch = await currentBranch()
-    if (branch === null) return null
-    const ok = await tryGit(
-      root,
-      ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`],
-      opts,
-    )
-    return ok.ok ? `origin/${branch}` : null
-  }
-
   async function cachedDefaultBranch(): Promise<string | null> {
     const ref = await runGit(
       root,
