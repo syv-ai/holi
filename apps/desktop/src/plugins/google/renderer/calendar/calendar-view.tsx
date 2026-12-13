@@ -55,7 +55,7 @@ import {
   RepeatIcon,
   UsersIcon,
 } from 'lucide-react'
-import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
+import { googleAccountRevisionAtom, selectGoogleAccountAtom, useGoogleAccount } from '../account'
 import {
   FALLBACK_COLOR,
   midnightAfter,
@@ -356,20 +356,31 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   )
 
   const consumeCalendarNavigation = useSetAtom(consumeCalendarNavigationAtom)
+  const selectGoogleAccount = useSetAtom(selectGoogleAccountAtom)
   const handledCalendarNavigation = useRef(0)
+  const notifiedNavigation = useRef<number | null>(null)
+  const selectedNavigation = useRef<number | null>(null)
   useEffect(() => {
     if (
       !calendarNavigation ||
       !visible ||
-      !accountReady ||
       calendarNavigation.remote !== remote ||
       calendarNavigation.remoteRevision !== remoteRevision ||
-      calendarNavigation.expectedAccountSub !== currentSub ||
       handledCalendarNavigation.current === calendarNavigation.id
     )
       return
     if (card !== null || saving || pending.current) {
-      toast.info('Finish or close the current event before opening this request.')
+      if (notifiedNavigation.current !== calendarNavigation.id) {
+        notifiedNavigation.current = calendarNavigation.id
+        toast.info('Finish or close the current event before opening this request.')
+      }
+      return
+    }
+    if (!accountReady || calendarNavigation.expectedAccountSub !== currentSub) {
+      if (accountReady && selectedNavigation.current !== calendarNavigation.id) {
+        selectedNavigation.current = calendarNavigation.id
+        selectGoogleAccount(calendarNavigation.expectedAccountSub)
+      }
       return
     }
     const targetDate = calendarNavigation.allDay
@@ -380,12 +391,14 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       toast.error('This calendar event could not be opened.')
       return
     }
-    setDate(targetDate)
+    setDate((current) => (localDate(current) === localDate(targetDate) ? current : targetDate))
+    absentSince.current = null
     const targetDay = localDate(targetDate)
     const liveWindow = calendar.liveWindow
     if (
       calendar.loading ||
       liveWindow === null ||
+      calendar.liveBindingRevision !== calendarNavigation.expectedBindingRevision ||
       targetDay < localDate(new Date(liveWindow.from)) ||
       targetDay >= localDate(new Date(liveWindow.to))
     )
@@ -409,22 +422,16 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       : new Date(event.start)
     const end = event.allDay ? new Date(`${event.end.slice(0, 10)}T00:00:00`) : new Date(event.end)
     const item = toCalendarItem(event, ownCalendarId, undefined, calendar.sourceGeneration)
-    const draft: EventDraft = {
+    const occurrence: Occurrence = {
       key: item.id,
-      googleId: event.id,
-      calendarId: event.calendarId,
-      title: event.title,
-      location: event.location ?? '',
-      description: event.description ?? '',
-      date: localDate(start),
-      dateEnd: localDate(event.allDay ? subDays(end, 1) : end),
-      start: hhmm(start),
-      end: hhmm(end),
+      eventId: item.id,
+      event: item,
+      start,
+      end,
       allDay: event.allDay,
-      calendarName: event.calendarName,
-      color: item.color ?? FALLBACK_COLOR,
-      data: item.data,
+      isRecurring: event.recurring,
     }
+    const draft = draftFromOccurrence(occurrence)
     cardIdentity.current += 1
     cardDraft.current = draft
     setCard({ mode: 'view', identity: cardIdentity.current, draft })
@@ -437,9 +444,15 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     remote,
     remoteRevision,
     currentSub,
+    selectGoogleAccount,
     card,
     saving,
-    calendar,
+    calendar.loading,
+    calendar.liveWindow,
+    calendar.liveBindingRevision,
+    calendar.status,
+    calendar.events,
+    calendar.sourceGeneration,
     ownCalendarId,
     consumeCalendarNavigation,
   ])

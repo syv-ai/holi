@@ -113,6 +113,7 @@ export interface GoogleCalendarData {
   loading: boolean
   events: GoogleEvent[]
   liveWindow: { from: string; to: string } | null
+  liveBindingRevision: string | undefined
   calendars: CalendarChoice[]
   showRange: (range: { start: Date; end: Date }) => void
   reload: () => void
@@ -139,6 +140,7 @@ export function useGoogleCalendar(
     events: GoogleEvent[]
     status: CalendarStatus
     liveWindow: { from: string; to: string } | null
+    liveBindingRevision: string | undefined
   } | null>(null)
   const [loadingGeneration, setLoadingGeneration] = useState<number | null>(null)
   const [choices, setChoices] = useState<{
@@ -215,6 +217,7 @@ export function useGoogleCalendar(
               refreshConnection: authorityLost,
             },
         liveWindow: null,
+        liveBindingRevision: undefined,
       }))
     }
     setLoadingGeneration(generation)
@@ -224,7 +227,13 @@ export function useGoogleCalendar(
           setAgenda((shown) =>
             shown?.generation === generation && shown.events.length > 0
               ? shown
-              : { generation, events: cached, status: { kind: 'ready' }, liveWindow: null },
+              : {
+                  generation,
+                  events: cached,
+                  status: { kind: 'ready' },
+                  liveWindow: null,
+                  liveBindingRevision: undefined,
+                },
           )
         }
       },
@@ -236,7 +245,13 @@ export function useGoogleCalendar(
       (events) => {
         liveAnswered = true
         if (!current() || authorityLost) return
-        setAgenda({ generation, events, status: { kind: 'ready' }, liveWindow: window })
+        setAgenda({
+          generation,
+          events,
+          status: { kind: 'ready' },
+          liveWindow: window,
+          liveBindingRevision: expectedBindingRevision,
+        })
         setLoadingGeneration(null)
       },
       (error: unknown) => {
@@ -354,6 +369,7 @@ export function useGoogleCalendar(
     sourceGeneration: contextGeneration,
     status: remote === null ? { kind: 'disconnected' } : (shown?.status ?? { kind: 'loading' }),
     liveWindow: shown?.liveWindow ?? null,
+    liveBindingRevision: shown?.liveBindingRevision,
     loading: !shown || loadingGeneration === contextGeneration,
     events: shown?.events ?? NO_EVENTS,
     calendars:

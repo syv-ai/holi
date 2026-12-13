@@ -8,7 +8,7 @@ import {
   OPEN_MAIL_EVENT,
   type OpenCalendarEventRequest,
 } from '../shared/types'
-import { googleConnectedAtom, selectGoogleAccountAtom } from './account'
+import { googleConnectedAtom } from './account'
 import { ConnectionsSection } from './connections-section'
 import { CalendarView } from './calendar/calendar-view'
 import { CalendarSettingsSection } from './calendar/calendar-settings-section'
@@ -30,11 +30,7 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
       )
         return
       const request = payload as { mailbox: 'inbox'; expectedAccountSub?: string }
-      if (
-        typeof request.expectedAccountSub !== 'string' ||
-        !store.set(selectGoogleAccountAtom, request.expectedAccountSub)
-      )
-        return
+      if (typeof request.expectedAccountSub !== 'string') return
       store.set(requestMailNavigationAtom, {
         remote,
         mailbox: 'inbox',
@@ -45,7 +41,6 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
     [OPEN_CALENDAR_EVENT]: ({ remote, payload }, store) => {
       if (!isOpenCalendarEventRequest(payload)) return
       const request: OpenCalendarEventRequest = payload
-      if (!store.set(selectGoogleAccountAtom, request.expectedAccountSub)) return
       store.set(requestCalendarNavigationAtom, {
         ...request,
         remote,

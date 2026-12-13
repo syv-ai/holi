@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
 import { SidebarProvider } from '@/components/ui/sidebar'
@@ -29,7 +29,7 @@ import { ComposeSessionGate } from '../compose-session'
 import { buildPersonPrompt, buildSummarizePrompt } from '../summarize-prompt'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
 import { googleCap } from '../google-cap'
-import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
+import { googleAccountRevisionAtom, selectGoogleAccountAtom, useGoogleAccount } from '../account'
 import { MailAccountPending } from '../mail-account-pending'
 import { AppHeader, type ThreadCommands } from './mail-header'
 import { MailColumns } from './mail-sidebar'
@@ -274,18 +274,25 @@ function MailAccountShell({
     store.get(activeRemoteAtom) === expectedRemote &&
     liveContext.current.remote === expectedRemote &&
     liveContext.current.account === expectedAccount
-  const transition = (action: () => void): Promise<boolean> => {
-    const request = ++transitionRef.current
-    const expectedRemote = remote
-    const expectedAccount = currentSub
-    return composeGate.leave(
-      () => {
-        continueRef.current++
-        action()
-      },
-      () => transitionRef.current === request && contextIsCurrent(expectedRemote, expectedAccount),
-    )
-  }
+  const transition = useCallback(
+    (action: () => void): Promise<boolean> => {
+      const request = ++transitionRef.current
+      const expectedRemote = remote
+      const expectedAccount = currentSub
+      return composeGate.leave(
+        () => {
+          continueRef.current++
+          action()
+        },
+        () =>
+          transitionRef.current === request &&
+          store.get(activeRemoteAtom) === expectedRemote &&
+          liveContext.current.remote === expectedRemote &&
+          liveContext.current.account === expectedAccount,
+      )
+    },
+    [composeGate, currentSub, remote, store],
+  )
   const navigate = (action: () => void) =>
     transition(() => {
       action()
@@ -311,15 +318,32 @@ function MailAccountShell({
     if (
       mailNavigation === null ||
       mailNavigation.remote !== remote ||
+      mailNavigation.remoteRevision !== store.get(activeRemoteRevisionValueAtom) ||
       mailNavigation.mailbox !== 'inbox' ||
-      mailNavigation.expectedAccountSub !== currentSub ||
       handledMailNavigation.current === mailNavigation.id
     )
       return
     handledMailNavigation.current = mailNavigation.id
-    consumeMailNavigation(mailNavigation.id)
-    navigateToInbox.current()
-  }, [consumeMailNavigation, currentSub, mailNavigation, remote])
+    void transition(() => {
+      if (
+        store.get(activeRemoteAtom) !== mailNavigation.remote ||
+        store.get(activeRemoteRevisionValueAtom) !== mailNavigation.remoteRevision ||
+        store.get(mailNavigationRequestAtom)?.id !== mailNavigation.id
+      )
+        return
+      if (!store.set(selectGoogleAccountAtom, mailNavigation.expectedAccountSub)) {
+        consumeMailNavigation(mailNavigation.id)
+        return
+      }
+      if (mailNavigation.expectedAccountSub === currentSub) {
+        consumeMailNavigation(mailNavigation.id)
+        navigateToInbox.current()
+      }
+    }).then((left) => {
+      if (!left && handledMailNavigation.current === mailNavigation.id)
+        handledMailNavigation.current = 0
+    })
+  }, [consumeMailNavigation, currentSub, mailNavigation, remote, store, transition])
 
   const beginComposition = (intent: ComposeIntent, draftId?: string) => {
     transition(() => {
