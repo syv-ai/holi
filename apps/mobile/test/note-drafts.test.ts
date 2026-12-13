@@ -8,6 +8,7 @@ import { utf8Decode, utf8Encode } from '../app/utf8'
 import { nodeFiles } from './native-files-node'
 
 const roots: string[] = []
+const coordinators: ReturnType<typeof createNoteDrafts>[] = []
 async function fixture(source = '# Note\noriginal\n') {
   const root = await mkdtemp(join(tmpdir(), 'holi-note-drafts-'))
   roots.push(root)
@@ -25,11 +26,15 @@ async function fixture(source = '# Note\noriginal\n') {
       values.delete(key)
     },
   }
-  const create = (remote = 'holi/notes', branch = 'main') =>
-    createNoteDrafts({ remote, branch, storage, settings })
+  const create = (remote = 'holi/notes', branch = 'main') => {
+    const drafts = createNoteDrafts({ remote, branch, storage, settings })
+    coordinators.push(drafts)
+    return drafts
+  }
   return { root: vault, storage, values, settings, create }
 }
 afterEach(async () => {
+  await Promise.all(coordinators.splice(0).map((drafts) => drafts.flushAll()))
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
@@ -336,7 +341,8 @@ describe('mobile note drafts', () => {
     release()
     await flushing
     expect((await f.create().open('note.md')).getState().currentLFBody).toBe('C')
-    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('B')
+    await draft.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('C')
   })
 
   it('refreshes clean handles on reopen but retains dirty handles', async () => {

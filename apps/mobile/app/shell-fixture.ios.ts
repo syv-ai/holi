@@ -447,7 +447,7 @@ export function createFixtureMobileShell() {
           return entries
         },
         async read(path: VaultRelPath) {
-          if (readFault && selection.remote === 'fixture/shell' && path === 'Editing.md') {
+          if (readFault && selection.remote === 'fixture/shell' && path === 'Note 01.md') {
             readFault = false
             throw new Error('Disposable note read failure')
           }
