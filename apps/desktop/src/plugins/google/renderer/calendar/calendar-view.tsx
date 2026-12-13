@@ -736,9 +736,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       const { path } = await tasksCreateCap.create(remote, {
         title: draft.title,
         folder: '',
-        description:
-          `[${draft.title}](${draft.data.htmlLink})\n` +
-          (draft.data.description === null ? '' : `\n${draft.data.description}\n`),
+        description: draft.data.description ?? '',
       })
       if (identity === cardIdentity.current) {
         setCard(null)

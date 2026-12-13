@@ -190,7 +190,7 @@ describe('mail label task projection', () => {
     const task = parseTaskFile(await f.text(), f.path)
     expect(task.title).toBe('Review plan')
     expect(task.tags).toEqual(['reply-needed', 'action-needed'])
-    expect(task.description).toContain('https://mail.google.com/thread')
+    expect(task.description).toBe('# Review plan')
     expect((await readdir(f.root)).filter((path) => path.startsWith('task.'))).toEqual([f.path])
     f.setState({ labels: ['fyi'], revision: 2 })
     await projection.reconcile()
