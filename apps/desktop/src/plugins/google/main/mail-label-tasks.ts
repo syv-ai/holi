@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto'
-import { readFile, lstat } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import {
   isPrivateTask,
   parseTaskFile,
+  resolvePlugins,
   serializeTaskFile,
   vaultRelPath,
   type Task,
   type VaultSnapshot,
 } from '@holi/shared'
+import { exactPath } from '@holi/shared/path-safety-node'
 import {
-  absPathFor,
+  installedInfos,
   readVaultSettings,
   readVaultStatuses,
   removeDocFile,
@@ -38,6 +40,7 @@ export type MailLabelTaskLabels = {
 export interface MailLabelTaskContext {
   remote: string
   root: string
+  activationSignal?: AbortSignal
   onSnapshot(listener: (snapshot: VaultSnapshot) => void): () => void
 }
 
@@ -46,54 +49,45 @@ export function mailLabelTaskPath(connectionId: string, threadId: string): strin
   return vaultRelPath(`task.mail-${key}.local.md`)
 }
 
-function owned(task: Task, connectionId: string, threadId: string): boolean {
-  return (
-    task.extra?.[MARKER] === OWNER &&
-    task.extra?.holiMailConnection === connectionId &&
-    task.extra?.holiMailThread === threadId
-  )
+function actionable(state: MailLabelState) {
+  return state.labels.filter((label) => ACTIONABLE.includes(label as never))
 }
 
-function mergeTask(
-  text: string,
-  path: string,
-  connectionId: string,
-  threadId: string,
-  state: MailLabelState,
-): string {
-  const current = parseTaskFile(text, path)
-  if (!owned(current, connectionId, threadId)) throw new Error('Mail task ownership mismatch')
-  const tags = current.tags.filter((tag) => !ACTIONABLE.includes(tag as never))
-  tags.push(...state.labels.filter((label) => ACTIONABLE.includes(label as never)))
-  return serializeTaskFile({
-    ...current,
-    tags: [...new Set(tags)],
-    extra: {
-      ...current.extra,
-      [MARKER]: OWNER,
-      holiMailConnection: connectionId,
-      holiMailThread: threadId,
-    },
-  })
+function identity(task: Task, remote: string) {
+  const connectionId = task.extra?.holiMailConnection
+  const threadId = task.extra?.holiMailThread
+  if (
+    task.extra?.[MARKER] !== OWNER ||
+    typeof connectionId !== 'string' ||
+    typeof threadId !== 'string' ||
+    (task.extra.holiMailVault !== undefined && task.extra.holiMailVault !== remote)
+  )
+    return null
+  return { connectionId, threadId }
 }
 
 function newTask(
   path: string,
+  remote: string,
   connectionId: string,
   threadId: string,
   state: MailLabelState,
   status: string,
 ) {
-  const title = state.subject?.trim() || 'Mail follow-up'
+  const title = state.subject?.trim().replace(/\s+/g, ' ') || 'Mail follow-up'
   const link = state.webUrl ? `[Open email](${state.webUrl})` : ''
   return serializeTaskFile({
     path,
-    title,
     status,
-    tags: state.labels.filter((label) => ACTIONABLE.includes(label as never)),
+    tags: actionable(state),
     assignees: [],
-    description: `${link}\n\n<!-- ${OWNER} -->`.trim(),
-    extra: { [MARKER]: OWNER, holiMailConnection: connectionId, holiMailThread: threadId },
+    description: `# ${title}\n\n${link}`.trim(),
+    extra: {
+      [MARKER]: OWNER,
+      holiMailVault: remote,
+      holiMailConnection: connectionId,
+      holiMailThread: threadId,
+    },
   })
 }
 
@@ -105,106 +99,175 @@ export function createMailLabelTaskProjection(input: {
 }) {
   const { ctx, accounts, labels } = input
   let stopped = false
+  let epoch = 0
   let snapshot: VaultSnapshot | null = null
   let queued = Promise.resolve()
-  const schedule = () => {
-    queued = queued
-      .then(() => reconcile())
-      .catch((error) => {
-        if (!stopped) console.error('[google] mail label task projection failed', error)
-      })
-  }
-  const currentConnections = () => new Set(accounts.list(ctx.remote).map(({ sub }) => sub))
+  const tracked = new Map<string, { connectionId: string; threadId: string }>()
+  const knownConnections = new Set(accounts.list(ctx.remote).map(({ sub }) => sub))
+  const connections = () => new Set(accounts.list(ctx.remote).map(({ sub }) => sub))
+  const cancelled = new Error('Mail task projection superseded')
+  const live = (generation: number) =>
+    !stopped && !ctx.activationSignal?.aborted && epoch === generation
 
-  const reconcile = async () => {
-    if (stopped || !snapshot || !(await input.enabled())) return
-    const connections = currentConnections()
-    const expected = new Map<
-      string,
-      { connectionId: string; threadId: string; state: MailLabelState }
-    >()
-    for (const connectionId of connections) {
-      for (const state of await labels.entries(connectionId)) {
-        if (state.labels.some((label) => ACTIONABLE.includes(label as never)))
-          expected.set(mailLabelTaskPath(connectionId, state.threadId), {
-            connectionId,
-            threadId: state.threadId,
-            state,
-          })
+  const run = async () => {
+    const generation = epoch
+    if (!live(generation) || !(await input.enabled())) return
+    const active = connections()
+    for (const id of active) knownConnections.add(id)
+    const records = new Map(tracked)
+    for (const connectionId of active) {
+      for (const { threadId } of await labels.entries(connectionId)) {
+        records.set(mailLabelTaskPath(connectionId, threadId), { connectionId, threadId })
       }
     }
-    for (const [path, record] of expected) {
-      if (stopped || !currentConnections().has(record.connectionId)) return
-      const safePath = vaultRelPath(path)
-      await withFileLock(absPathFor(ctx.root, safePath), async () => {
-        if (stopped || !currentConnections().has(record.connectionId)) return
-        const absolute = absPathFor(ctx.root, safePath)
-        const existing = await readFile(absolute, 'utf8').catch((error: NodeJS.ErrnoException) => {
-          if (error.code === 'ENOENT') return null
-          throw error
-        })
-        if (existing === null) {
-          const statuses = await readVaultStatuses(ctx.root)
-          const status = statuses.find((item) => item.category === 'unstarted')?.id ?? 'todo'
-          await writeAtomic(
-            ctx.root,
-            safePath,
-            newTask(path, record.connectionId, record.threadId, record.state, status),
-          )
-          return
-        }
-        const task = parseTaskFile(existing, path)
-        if (!owned(task, record.connectionId, record.threadId)) return
-        const statuses = await readVaultStatuses(ctx.root)
-        if (statuses.find((item) => item.id === task.status)?.category === 'completed') {
-          const latest = await labels.read(record.connectionId, record.threadId)
-          await labels.complete(record.connectionId, record.threadId, latest.revision)
-          await removeDocFile(ctx.root, safePath)
-          return
-        }
-        const next = mergeTask(existing, path, record.connectionId, record.threadId, record.state)
-        if (next !== existing) await writeAtomic(ctx.root, safePath, next)
+    const blocked = new Set<string>()
+    for (const file of snapshot?.claimed.tasks?.items ?? []) {
+      const safe = await exactPath(ctx.root, file.path)
+      if (!safe) continue
+      await withFileLock(safe, async () => {
+        if ((await exactPath(ctx.root, file.path)) !== safe) return
+        const task = await readTask(safe, file.path)
+        const owner = task && identity(task, ctx.remote)
+        if (!owner) return
+        const path = mailLabelTaskPath(owner.connectionId, owner.threadId)
+        if (!isPrivateTask(file.path)) blocked.add(path)
+        else if (
+          file.path === path &&
+          (task.extra?.holiMailVault === ctx.remote || knownConnections.has(owner.connectionId))
+        )
+          records.set(path, owner)
       })
     }
-    const desiredPaths = new Set(expected.keys())
-    for (const file of snapshot.claimed.tasks?.items ?? []) {
-      if (desiredPaths.has(file.path) || !isPrivateTask(file.path)) continue
-      const absolute = absPathFor(ctx.root, vaultRelPath(file.path))
-      const stat = await lstat(absolute).catch(() => null)
-      if (!stat?.isFile() || stat.isSymbolicLink()) continue
+    for (const [path, owner] of records) tracked.set(path, owner)
+    const statuses = await readVaultStatuses(ctx.root)
+    for (const [path, { connectionId, threadId }] of records) {
+      if (!live(generation)) return
+      if (blocked.has(path)) continue
+      const safePath = vaultRelPath(path)
+      const absolute = await exactPath(ctx.root, path)
+      if (!absolute) continue
       await withFileLock(absolute, async () => {
-        const text = await readFile(absolute, 'utf8').catch(() => null)
-        if (!text) return
-        let task: Task
-        try {
-          task = parseTaskFile(text, file.path)
-        } catch {
+        const assertCurrent = async () => {
+          if (
+            !live(generation) ||
+            !(await input.enabled()) ||
+            !live(generation) ||
+            (await exactPath(ctx.root, path)) !== absolute ||
+            !live(generation)
+          )
+            throw cancelled
+        }
+        await assertCurrent()
+        const existing = await readText(absolute)
+        const task = existing === null ? null : parseOrNull(existing, path)
+        const owner = task && identity(task, ctx.remote)
+        if (
+          existing !== null &&
+          (!owner || owner.connectionId !== connectionId || owner.threadId !== threadId)
+        )
+          return
+        if (!connections().has(connectionId)) {
+          if (task) {
+            await assertCurrent()
+            if (connections().has(connectionId)) return
+            await removeDocFile(ctx.root, safePath)
+          }
           return
         }
-        if (task.extra?.[MARKER] !== OWNER) return
-        const connectionId = String(task.extra.holiMailConnection ?? '')
-        const threadId = String(task.extra.holiMailThread ?? '')
-        if (currentConnections().has(connectionId)) {
-          const state = await labels.read(connectionId, threadId)
-          if (state.labels.some((label) => ACTIONABLE.includes(label as never))) return
+        let state = await labels.read(connectionId, threadId)
+        await assertCurrent()
+        if (!connections().has(connectionId)) return
+        if (task && statuses.find((item) => item.id === task.status)?.category === 'completed') {
+          if (actionable(state).length)
+            state = await labels.complete(connectionId, threadId, state.revision)
+          await assertCurrent()
+          if (!connections().has(connectionId) || actionable(state).length) return
         }
-        await removeDocFile(ctx.root, vaultRelPath(file.path))
+        if (!actionable(state).length) {
+          if (task) {
+            await assertCurrent()
+            if (!connections().has(connectionId)) return
+            const latest = await labels.read(connectionId, threadId)
+            if (
+              !live(generation) ||
+              !connections().has(connectionId) ||
+              latest.revision !== state.revision ||
+              actionable(latest).length
+            )
+              return
+            await removeDocFile(ctx.root, safePath)
+          }
+          return
+        }
+        if (task === null) {
+          const sharedPath = path.replace(/\.local\.md$/, '.md')
+          const shared = await exactPath(ctx.root, sharedPath)
+          if (!shared || (await readText(shared)) !== null) return
+        }
+        const next = task
+          ? serializeTaskFile({
+              ...task,
+              tags: [
+                ...new Set([
+                  ...task.tags.filter((tag) => !ACTIONABLE.includes(tag as never)),
+                  ...actionable(state),
+                ]),
+              ],
+            })
+          : newTask(
+              path,
+              ctx.remote,
+              connectionId,
+              threadId,
+              state,
+              statuses.find((item) => item.category === 'unstarted')?.id ?? 'todo',
+            )
+        if (next === existing) return
+        await writeAtomic(ctx.root, safePath, next, async () => {
+          await assertCurrent()
+          const latest = await labels.read(connectionId, threadId)
+          if (
+            !live(generation) ||
+            !connections().has(connectionId) ||
+            latest.revision !== state.revision
+          )
+            throw cancelled
+        })
       })
     }
   }
 
+  const reconcile = () => {
+    const work = queued.then(run)
+    queued = work.catch((error) => {
+      if (error !== cancelled && !stopped)
+        console.error('[google] mail label task projection failed', error)
+    })
+    return work.catch((error) => {
+      if (error !== cancelled) throw error
+    })
+  }
+  const schedule = () => {
+    void reconcile().catch(() => {})
+  }
   const unsubscribeSnapshot = ctx.onSnapshot((value) => {
     snapshot = value
     schedule()
   })
   const unsubscribeLabels = labels.subscribe(schedule)
-  const unsubscribeAccounts = accounts.onChange(schedule)
+  const unsubscribeAccounts = accounts.onChange(() => {
+    epoch++
+    schedule()
+  })
   const timer = setInterval(schedule, 30_000)
-  void reconcile()
+  schedule()
   return {
     reconcile,
     stop: async () => {
-      if (stopped) return
+      if (stopped) {
+        await queued
+        return
+      }
       stopped = true
       clearInterval(timer)
       unsubscribeSnapshot()
@@ -213,6 +276,26 @@ export function createMailLabelTaskProjection(input: {
       await queued
     },
   }
+}
+
+async function readText(absolute: string): Promise<string | null> {
+  return readFile(absolute, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+}
+
+function parseOrNull(text: string, path: string): Task | null {
+  try {
+    return parseTaskFile(text, path)
+  } catch {
+    return null
+  }
+}
+
+async function readTask(absolute: string, path: string): Promise<Task | null> {
+  const text = await readText(absolute)
+  return text === null ? null : parseOrNull(text, path)
 }
 
 export function startMailLabelTasks(input: {
@@ -224,7 +307,7 @@ export function startMailLabelTasks(input: {
     ...input,
     enabled: async () => {
       const settings = await readVaultSettings(input.ctx.root)
-      return settings.plugins.vault.tasks !== false && !settings.plugins.localOff.includes('tasks')
+      return resolvePlugins(settings.plugins, installedInfos()).running.has('tasks')
     },
   })
 }
