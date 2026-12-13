@@ -358,11 +358,11 @@ test('closing the Settings tab gives the files back', async () => {
   expect(screen.getByText('Documents')).toBeTruthy()
 })
 
-const FIRST = tabKey({ kind: 'app', id: 'first' })
-const SECOND = tabKey({ kind: 'app', id: 'second' })
+const FIRST = tabKey({ kind: 'doc', path: 'first.txt' })
+const SECOND = tabKey({ kind: 'doc', path: 'second.txt' })
 function openTwoTabs(store: ReturnType<typeof createStore>) {
-  act(() => store.set(openTabAtom, { kind: 'app', id: 'first' }))
-  act(() => store.set(openTabAtom, { kind: 'app', id: 'second' }))
+  act(() => store.set(openTabAtom, { kind: 'doc', path: 'first.txt' }))
+  act(() => store.set(openTabAtom, { kind: 'doc', path: 'second.txt' }))
 }
 
 async function clickBack() {

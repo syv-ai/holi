@@ -11,7 +11,7 @@ const exec = promisify(execFile)
 
 describe('subscribed unread IPC', () => {
   async function realRepo() {
-    const fixture = await rig()
+    const fixture = await rig({}, undefined, { initializeGit: false })
     const { root, caller, host, session } = fixture
     await mkdir(join(root, 'notes'), { recursive: true })
     await exec('git', ['init', '-b', 'main', root])

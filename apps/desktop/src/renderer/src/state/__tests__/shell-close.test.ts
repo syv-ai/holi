@@ -1,16 +1,9 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { createStore } from 'jotai'
-import { registerBuffer } from '@/lib/buffer-registry'
+import { flushAllBuffers, registerBuffer } from '@/lib/buffer-registry'
 import { saveEntryClose, closesSplit, type EntryCloseIntent } from '../shell-close'
-import { shellWorkspaceAtom } from '../shell-tabs'
-import {
-  allTabs,
-  emptyWorkspace,
-  openInSplit,
-  openNewTab,
-  openTab,
-  setSticky,
-} from '../shell-workspace'
+import { openTabAtom, shellWorkspaceAtom } from '../shell-tabs'
+import { emptyWorkspace, openInSplit, openNewTab, openTab, setSticky } from '../shell-workspace'
 import { activeRemoteAtom } from '../vaults'
 
 const cleanups: (() => void)[] = []
@@ -93,7 +86,7 @@ test('a failed Mail draft save does not block closing an unrelated tab', async (
   expect(store.get(shellWorkspaceAtom).entries).toEqual(['Plan.md'])
 })
 
-test('closing Mail fails closed and leaves its dirty draft buffer registered', async () => {
+test('leaving Mail preserves the workspace and keeps its failed draft registered for saving', async () => {
   const { store, intent } = splitIntent()
   const mailSave = vi.fn(async () => {
     throw new Error('not found in Google')
@@ -105,21 +98,27 @@ test('closing Mail fails closed and leaves its dirty draft buffer registered', a
       tab: 'holi:app:mail',
     }),
   )
-  const mailWorkspace = openTab(openTab(emptyWorkspace(), 'Plan.md'), 'holi:app:mail')
-  store.set(shellWorkspaceAtom, mailWorkspace)
-  expect(allTabs(mailWorkspace)).toContain('holi:app:mail')
-  const mailIntent = {
+  const saved = store.get(shellWorkspaceAtom)
+  store.set(openTabAtom, { kind: 'app', id: 'mail' })
+  const mailWorkspace = store.get(shellWorkspaceAtom)
+  expect(mailWorkspace).toEqual({ ...saved, destination: 'holi:app:mail' })
+  await saveEntryClose(store, {
     ...intent,
-    workspace: store.get(shellWorkspaceAtom),
-    request: { kind: 'member', id: 'holi:app:mail' } as const,
-  }
-  await expect(saveEntryClose(store, mailIntent)).rejects.toMatchObject({
+    workspace: mailWorkspace,
+    request: { kind: 'member', id: 'holi:app:mail' },
+  })
+  expect(store.get(shellWorkspaceAtom)).toBe(mailWorkspace)
+  expect(mailSave).not.toHaveBeenCalled()
+
+  store.set(openTabAtom, { kind: 'doc', path: 'Ideas.md' })
+  expect(store.get(shellWorkspaceAtom)).toEqual(saved)
+  await expect(flushAllBuffers()).rejects.toMatchObject({
     message: expect.stringContaining('Mail draft d-1'),
     cause: expect.objectContaining({ message: 'not found in Google' }),
   })
-  expect(allTabs(store.get(shellWorkspaceAtom))).toContain('holi:app:mail')
+  expect(store.get(shellWorkspaceAtom)).toEqual(saved)
   expect(mailSave).toHaveBeenCalledOnce()
-  await expect(saveEntryClose(store, mailIntent)).rejects.toThrow('not found in Google')
+  await expect(flushAllBuffers()).rejects.toThrow('not found in Google')
   expect(mailSave).toHaveBeenCalledTimes(2)
 })
 

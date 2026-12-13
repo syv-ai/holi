@@ -1,6 +1,7 @@
-import { readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { numberedPath, vaultRelPath } from '@holi/shared'
 import { exactPath } from '@holi/shared/path-safety-node'
+import { join } from 'node:path'
 import { withFileLock } from '../../../main/plugin-api'
 
 const ATTACHMENTS_DIR = 'attachments'
@@ -54,6 +55,7 @@ export async function saveAttachment(
   attachment: { filename: string; mimeType: string; bytes: Uint8Array },
   publish = (path: string, bytes: Uint8Array) => writeFile(path, bytes, { flag: 'wx' }),
 ): Promise<string> {
+  await mkdir(join(root, ATTACHMENTS_DIR), { recursive: true })
   const folder = await exactPath(root, vaultRelPath(ATTACHMENTS_DIR))
   if (folder === null)
     throw new Error(`refused to write into ${ATTACHMENTS_DIR}: not a plain folder`)

@@ -199,17 +199,6 @@ function TextEditor({
   )
   const [displayVersion, setDisplayVersion] = useState(0)
   const frozenRef = useRef(false)
-  useDisplayedRevision({
-    remote,
-    path,
-    displayed: visible && sourceDisplayed && view !== null,
-    version: displayVersion,
-    matches: (captured) =>
-      !frozenRef.current &&
-      viewRef.current !== null &&
-      viewRef.current.state.doc.toString() === captured,
-  })
-
   const setEditorSelection = useSetAtom(editorSelectionAtom)
   const reportSelection = useRef(setEditorSelection)
   reportSelection.current = setEditorSelection
@@ -232,6 +221,20 @@ function TextEditor({
     preview: { requested: previewRequested, host: previewHost },
   })
   const mdxSourceChanged = mdx.sourceChanged
+  useDisplayedRevision({
+    remote,
+    path,
+    displayed:
+      visible && (sourceDisplayed || (previewRequested && mdx.displayed?.current() === true)),
+    version: displayVersion,
+    mdxExecution: sourceDisplayed ? undefined : mdx.displayed?.reference,
+    matches: (captured) =>
+      !frozenRef.current &&
+      viewRef.current !== null &&
+      viewRef.current.state.doc.toString() === captured &&
+      (sourceDisplayed ||
+        (previewRequested && mdx.displayed?.source === captured && mdx.displayed.current())),
+  })
   const visibility = useRef(visible && sourceDisplayed)
   const focusState = useRef(focused)
   focusState.current = focused
@@ -640,7 +643,9 @@ function TextFileView({
           />
         </div>
       ) : null}
-      {mode === 'rendered' ? <HtmlPage path={path} version={refreshToken} /> : null}
+      {mode === 'rendered' ? (
+        <HtmlPage path={path} version={refreshToken} remote={remote} displayed={visible} />
+      ) : null}
       <div className="flex min-h-0 flex-1 flex-col" hidden={mode === 'rendered'}>
         {load.kind === 'error' ? (
           <ErrorState

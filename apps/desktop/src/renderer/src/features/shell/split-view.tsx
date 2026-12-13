@@ -23,6 +23,8 @@ import {
   type ShellWorkspace,
 } from '@/state/shell-workspace'
 
+import { isDestinationKey } from '@/state/tab-descriptor'
+
 import { TabMark } from './tab-strip'
 import { useTabLook } from './tab-look'
 import {
@@ -89,7 +91,8 @@ export function SplitView({
 }) {
   const [ws, setWs] = useAtom(shellWorkspaceAtom)
   const drag = useAtomValue(tabDragAtom)
-  const dragging = drag?.key ?? null
+  const dragging =
+    ws.destination === null && drag !== null && !isDestinationKey(drag.key) ? drag.key : null
   const setDrag = useSetAtom(tabDragAtom)
   const look = useTabLook()
 

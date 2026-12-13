@@ -19,6 +19,7 @@ import {
   net,
   protocol,
   webContents,
+  webFrameMain,
   session as electronSession,
   shell,
   type Tray,
@@ -29,7 +30,9 @@ import { requestFlush } from './flush'
 import { captureTab } from './tab-capture'
 import { isApplicationSender, unauthorizedApplicationSender } from './application-sender'
 import { vaultScheme } from './vault/asset-protocol'
-import { pageScheme } from './vault/page-protocol'
+import { createPageScheme } from './vault/page-protocol'
+import { createHtmlPages } from './html-page-lifetime'
+import type { NativeRequestWindows } from './plugin-host/native-request-windows'
 import { createSession } from './github/electron'
 import { canonicalGitHubRemote, createMdxTrustStore } from './mdx-trust'
 import { createMdxConsentStore } from './mdx-consent'
@@ -138,6 +141,16 @@ let tray: Tray | null = null
 
 let inBackground: readonly string[] = []
 
+const htmlPages = createHtmlPages({
+  frameFromId: (process, routing) => webFrameMain.fromId(process, routing) ?? null,
+})
+let htmlRequestWindows: NativeRequestWindows | null = null
+const pageScheme = createPageScheme((input) => {
+  const owner = htmlRequestWindows?.(input.request)
+  const frame = htmlRequestWindows?.frameForRequest(input.request)
+  if (owner && frame !== null && frame !== undefined)
+    htmlPages.served(input, owner.id, Number(frame))
+})
 const SCHEMES = schemeEntries([vaultScheme, pageScheme], MAIN_PLUGINS)
 protocol.registerSchemesAsPrivileged(
   SCHEMES.map(({ scheme }) => ({ scheme: scheme.scheme, privileges: scheme.privileges })),
@@ -219,6 +232,7 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     },
   })
   mainWindow = win
+  htmlPages.track(win.webContents, win.id)
   mdxDocumentReady = trackMdxDocument(win.webContents, (retireDocument) => {
     if (mainWindow === win) invalidateMdxDiagnostics(retireDocument)
   })
@@ -464,6 +478,13 @@ async function main(): Promise<void> {
       await prepareManagedClone(entry.path)
       await plugins.seed(entry.path)
     },
+    resolveDefaultBranch: async (remote) => {
+      if (session.token() === null)
+        throw new Error('GitHub sign-in is required to verify the default branch')
+      const branch = (await session.api.repo(remote)).defaultBranch
+      if (branch === null) throw new Error(`GitHub did not report a default branch for ${remote}`)
+      return branch
+    },
     gitDeps: { token: () => session.token() },
     commitProvenance: (remote, _root) =>
       createManagedCommitProvenance({
@@ -603,6 +624,7 @@ async function main(): Promise<void> {
     windowForContents: (contents) => BrowserWindow.fromWebContents(contents),
   })
 
+  htmlRequestWindows = windowForAppRequest
   for (const entry of SCHEMES) {
     protocol.handle(
       entry.scheme.scheme,
@@ -932,6 +954,8 @@ async function main(): Promise<void> {
     mdxConsent,
     mdxCompiler,
     mdxExecutionHost,
+    htmlPages,
+    htmlPageOwner: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.id : null),
     showPath: (remote, path, options) => {
       showPath(remote, path, options)
     },
@@ -1034,10 +1058,7 @@ async function main(): Promise<void> {
           if (entry === undefined) return
           await host.withRuntime(
             remote,
-            async (coldStart) => {
-              if (coldStart) await prepareManagedClone(entry.path)
-              await plugins.seed(entry.path)
-            },
+            async () => {},
             (runtime) => plugins.reconcile(runtime, 'open'),
           )
           updateSkillsOnOpen(remote)

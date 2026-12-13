@@ -146,6 +146,7 @@ async function fixture(
     ? trackMdxDocument(options.document, (retire) => retireDocument(retire))
     : () => true
   const caller = createRouter({
+    userData: join(dir, 'user-data'),
     registry,
     session,
     mdxTrust: options.trust?.(mdxTrust) ?? mdxTrust,

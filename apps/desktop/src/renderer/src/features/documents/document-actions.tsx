@@ -17,7 +17,6 @@ import {
 import { DropdownMenuActions } from '@/composites/menu-actions'
 import { useFrontPageMenu } from '@/features/shell/use-front-page'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { startSessionLabel } from '@/state/agents-slots'
 import { NOTE_ACTIONS } from '@/state/document-runs'
 import { tabKey } from '@/state/tab-descriptor'
 import { useRichTextSelector } from './rich-text/rich-text-state'
@@ -40,7 +39,6 @@ export interface DocumentActionsProps {
   onFullWidthChange: (fullWidth: boolean) => void
   onSmallTextChange: (smallText: boolean) => void
   onCreateVaultApp: (() => void) | null
-  onStartSession?: (() => void) | null
   onUpgradeToMdx?: (() => void) | null
   holiLink?: (() => string) | null
   headingLink?: (() => string | null) | null
@@ -56,7 +54,6 @@ export function DocumentActions({
   onFullWidthChange,
   onSmallTextChange,
   onCreateVaultApp,
-  onStartSession = null,
   onUpgradeToMdx = null,
   holiLink = null,
   headingLink = null,
@@ -162,9 +159,6 @@ export function DocumentActions({
           </>
         ) : null}
         <DropdownMenuSeparator />
-        {onStartSession ? (
-          <DropdownMenuItem onClick={onStartSession}>{startSessionLabel(1)}</DropdownMenuItem>
-        ) : null}
         <DropdownMenuItem disabled={onCreateVaultApp === null} onClick={() => onCreateVaultApp?.()}>
           {CREATE_VAULT_APP.label}
         </DropdownMenuItem>

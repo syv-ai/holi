@@ -3,12 +3,14 @@ import { createStore, Provider } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 
 const readForDisplay = vi.fn()
+const fingerprintForDisplay = vi.fn()
 const acknowledgeDisplay = vi.fn()
 const setSubscription = vi.fn()
 vi.mock('@/lib/trpc', () => ({
   trpc: {
     subscriptions: {
       readForDisplay: { query: (...args: unknown[]) => readForDisplay(...args) },
+      fingerprintForDisplay: { query: (...args: unknown[]) => fingerprintForDisplay(...args) },
       acknowledgeDisplay: { mutate: (...args: unknown[]) => acknowledgeDisplay(...args) },
       set: { mutate: (...args: unknown[]) => setSubscription(...args) },
     },
@@ -31,13 +33,21 @@ function harness() {
   const store = createStore()
   store.set(activeRemoteAtom, 'owner/repo')
   store.set(sessionAtom, { login: 'person' })
-  function Editor({ shown = true, text = 'installed', version = 0, path = 'note.md' }) {
+  function Editor({
+    shown = true,
+    text = 'installed',
+    version = 0,
+    path = 'note.md',
+    representation = 'text' as 'text' | 'fingerprint',
+    fingerprint = null,
+  }) {
     useDisplayedRevision({
       remote: 'owner/repo',
       path,
       displayed: shown,
       version,
-      matches: (captured) => text === captured,
+      representation,
+      matches: (captured) => text === captured || fingerprint === captured,
     })
     return shown ? <article>{text}</article> : null
   }
@@ -50,8 +60,31 @@ function harness() {
 }
 beforeEach(() => {
   readForDisplay.mockReset().mockResolvedValue({ text: 'installed', receipt: 'current' })
+  fingerprintForDisplay
+    .mockReset()
+    .mockResolvedValue({ fingerprint: 'sha256:page', receipt: 'current' })
   acknowledgeDisplay.mockReset().mockResolvedValue({})
   setSubscription.mockReset().mockResolvedValue({})
+})
+
+test('a rendered fingerprint can acknowledge the displayed representation', async () => {
+  const { draw } = harness()
+  render(draw({ representation: 'fingerprint', fingerprint: 'sha256:page' }))
+  await waitFor(() =>
+    expect(acknowledgeDisplay).toHaveBeenCalledWith({
+      remote: 'owner/repo',
+      path: 'note.md',
+      receipt: 'current',
+    }),
+  )
+})
+
+test('a newer committed fingerprint cannot be acknowledged by an older displayed publication', async () => {
+  fingerprintForDisplay.mockResolvedValue({ fingerprint: 'sha256:newer', receipt: 'newer' })
+  const { draw } = harness()
+  render(draw({ representation: 'fingerprint', fingerprint: 'sha256:page' }))
+  await act(async () => {})
+  expect(acknowledgeDisplay).not.toHaveBeenCalled()
 })
 
 test('only captured content actually installed in the visible editor is acknowledged', async () => {

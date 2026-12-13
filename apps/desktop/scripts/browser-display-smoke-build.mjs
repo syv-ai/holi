@@ -138,7 +138,7 @@ await build({
   configFile: false,
   root: desktop,
   plugins: [
-    externalizeDepsPlugin({ exclude: ['@holi/shared'] }),
+    externalizeDepsPlugin({ exclude: ['@holi/shared', '@duckduckgo/autoconsent'] }),
     {
       name: 'browser-display-toolbar-acceptance',
       enforce: 'pre',

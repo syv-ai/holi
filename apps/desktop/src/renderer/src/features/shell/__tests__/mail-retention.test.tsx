@@ -6,7 +6,7 @@ import { emptyVaultSnapshot } from '@holi/shared'
 import { Input } from '@/components/ui/input'
 import { installedPluginsAtom } from '@/state/plugins'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { closeTab, emptyWorkspace, focusedTab, openTab, selectEntry } from '@/state/shell-workspace'
+import { closeTab, emptyWorkspace, focusedView, openTab } from '@/state/shell-workspace'
 import { tabKey } from '@/state/tab-descriptor'
 import { openVaultAtom, snapshotAtom } from '@/state/vaults'
 import { TabView } from '@/features/shell/tab-view'
@@ -61,6 +61,14 @@ const google: Record<string, (params: unknown) => unknown> = {
     })),
     needsReconnect: false,
   }),
+  validateNotificationBinding: (p) => {
+    const target = p as { expectedAccountSub: string; expectedBindingRevision: string }
+    if (
+      !ownedAccounts.has(target.expectedAccountSub) ||
+      target.expectedBindingRevision !== 'retention-binding-1'
+    )
+      throw new Error('Google account binding changed')
+  },
   client: () => ({ id: 'fixture.apps.googleusercontent.com', source: 'own' }),
   mailMarkerPreferences: () => normalizeMailMarkerPreferences(undefined),
   disconnectVault: async (p) => {
@@ -240,7 +248,7 @@ const noop = () => undefined
 
 function MailTabs() {
   const workspace = useAtomValue(shellWorkspaceAtom)
-  const key = focusedTab(workspace)
+  const key = focusedView(workspace)
   const retained = useRetainedSurfaces(
     key === null ? [] : [key],
     (tab, visible) =>
@@ -303,7 +311,7 @@ async function mountMailTabs(showMail = true) {
     openTab(openTab(openTab(emptyWorkspace(), otherKey), codeKey), sessionKey),
     mailKey,
   )
-  store.set(shellWorkspaceAtom, showMail ? workspace : selectEntry(workspace, otherKey))
+  store.set(shellWorkspaceAtom, showMail ? workspace : openTab(workspace, otherKey))
   render(
     <Provider store={store}>
       <MailTabs />
@@ -311,8 +319,25 @@ async function mountMailTabs(showMail = true) {
   )
   return {
     store,
-    show: (key: string) => act(() => store.set(shellWorkspaceAtom, (ws) => selectEntry(ws, key))),
+    show: (key: string) => act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, key))),
   }
+}
+
+function removeApp(store: ReturnType<typeof createStore>, id: string) {
+  act(() =>
+    store.set(installedPluginsAtom, (plugins) =>
+      plugins.map((plugin) => ({
+        ...plugin,
+        sidebarApps:
+          plugin.sidebarApps === undefined
+            ? []
+            : ('read' in plugin.sidebarApps
+                ? store.get(plugin.sidebarApps)
+                : plugin.sidebarApps
+              ).filter((app) => app.id !== id),
+      })),
+    ),
+  )
 }
 
 test('retained ordinary app views receive display and focus lifecycle updates', async () => {
@@ -372,7 +397,7 @@ test('Mail, session and code-file hosts retain and dispose independently', async
   expect(screen.getByRole('textbox', { name: 'Retained code-file state' })).toBe(code)
   expect(code).toHaveValue('edited code')
 
-  act(() => store.set(shellWorkspaceAtom, (ws) => closeTab(ws, mailKey)))
+  removeApp(store, 'mail')
   expect(frame.isConnected).toBe(false)
   expect(terminal.isConnected).toBe(true)
   expect(code.isConnected).toBe(true)
@@ -400,7 +425,7 @@ test('a vault app opens mail by name into retained Mail and back', async () => {
   show(mailKey)
   expect(await screen.findByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
 
-  act(() => store.set(shellWorkspaceAtom, (workspace) => closeTab(workspace, mailKey)))
+  removeApp(store, 'mail')
   await waitFor(() => expect(screen.queryByRole('list', { name: 'Inbox' })).toBeNull())
   expect(foreground).toBeInTheDocument()
 })
@@ -539,12 +564,16 @@ test('a parked Mail keeps its inline reply open', async () => {
   await screen.findByRole('heading', { name: 'Q2 budget' })
   await user.click(screen.getByRole('button', { name: 'Reply all' }))
   const composer = await screen.findByRole('region', { name: 'Compose mail' })
+  const subject = within(composer).getByRole('textbox', { name: 'Subject' })
+  await user.clear(subject)
+  await user.type(subject, 'Unsent retained reply')
 
   show(otherKey)
   await screen.findByRole('textbox', { name: 'Other app state' })
   expect(composer.isConnected).toBe(true)
   show(mailKey)
   expect(await screen.findByRole('region', { name: 'Compose mail' })).toBe(composer)
+  expect(subject).toHaveValue('Unsent retained reply')
 })
 
 test('a pristine inline reply is released when its thread changes and is not restored on return', async () => {
@@ -597,12 +626,19 @@ test('a native mail notice focuses Inbox through the retained composer save guar
   await screen.findByRole('textbox', { name: 'Other app state' })
   act(() =>
     googleRenderer.events!['open-mail']!(
-      { remote: 'syv-ai/vault', payload: { mailbox: 'inbox' } },
+      {
+        remote: 'syv-ai/vault',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'a',
+          expectedBindingRevision: 'retention-binding-1',
+        },
+      },
       store,
     ),
   )
 
-  await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).toBe(mailKey))
+  await waitFor(() => expect(focusedView(store.get(shellWorkspaceAtom))).toBe(mailKey))
   expect(await screen.findByRole('region', { name: 'Compose mail' })).toBe(composer)
   await screen.findByText('Not saved')
   expect(screen.getByRole('button', { name: 'Mailbox: Sent' })).toBeInTheDocument()
@@ -611,7 +647,14 @@ test('a native mail notice focuses Inbox through the retained composer save guar
   saveDraftMock.mockResolvedValue({ id: 'draft-1' })
   act(() =>
     googleRenderer.events!['open-mail']!(
-      { remote: 'syv-ai/vault', payload: { mailbox: 'inbox' } },
+      {
+        remote: 'syv-ai/vault',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'a',
+          expectedBindingRevision: 'retention-binding-1',
+        },
+      },
       store,
     ),
   )
@@ -659,7 +702,7 @@ test('Connections preserves a parked reply when flushing fails and disconnects o
   expect(saveDraftAccounts.every((account) => account === 'a')).toBe(true)
 })
 
-test('Mail and opted-in ordinary apps retain until closed, then reopen fresh', async () => {
+test('Mail and opted-in destinations mount lazily and retain without workspace entries', async () => {
   const { store, show } = await mountMailTabs(false)
   const other = screen.getByRole('textbox', { name: 'Other app state' })
   fireEvent.change(other, { target: { value: 'temporary' } })
@@ -667,21 +710,11 @@ test('Mail and opted-in ordinary apps retain until closed, then reopen fresh', a
   show(mailKey)
   const list = await screen.findByRole('list', { name: 'Inbox' })
   expect(other.isConnected).toBe(true)
+  expect(store.get(shellWorkspaceAtom).entries).toEqual([codeKey, sessionKey])
   show(otherKey)
   expect(screen.getByRole('textbox', { name: 'Other app state' })).toBe(other)
   expect(other).toHaveValue('temporary')
-  act(() => store.set(shellWorkspaceAtom, (ws) => closeTab(ws, otherKey)))
-  expect(other.isConnected).toBe(false)
-  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, otherKey)))
-  expect(await screen.findByRole('textbox', { name: 'Other app state' })).not.toBe(other)
-  expect(screen.getByRole('textbox', { name: 'Other app state' })).toHaveValue('initial')
-  act(() => store.set(shellWorkspaceAtom, (ws) => closeTab(ws, mailKey)))
-  expect(list.isConnected).toBe(false)
-  const calls = searchMock.mock.calls.length
-  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, mailKey)))
-  expect(await screen.findByRole('list', { name: 'Inbox' })).not.toBe(list)
-  expect(searchMock).toHaveBeenCalledTimes(calls + 1)
-  expect(screen.getByText('Pick a thread to read it')).toBeInTheDocument()
+  expect(list.closest('[inert]')).not.toBeNull()
 })
 
 test('parked Mail is disposed when its plugin is removed or its vault changes', async () => {
