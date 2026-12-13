@@ -439,6 +439,7 @@ export function createNoteDrafts(options: {
               dirty = currentBody !== savedBody
               persist()
               if (generation === captured && currentBody === savedBody) dirty = false
+              automaticBlocked = false
               notify(handle)
               if (dirty) schedule(0)
             } catch (cause) {
