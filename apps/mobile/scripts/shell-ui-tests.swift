@@ -627,7 +627,7 @@ final class HoliShellAcceptance: XCTestCase {
         expectation(for: savedPredicate, evaluatedWith: saved)
         waitForExpectations(timeout: 20)
         returnFromNotes()
-        try notesRow("note-Suspension.md").tap()
+        try notesRow("note-Suspension.md", swipingUp: true).tap()
         let suspendedSource = app.textViews["note-source"]
         XCTAssertTrue(suspendedSource.waitForExistence(timeout: 20))
         XCTAssertEqual(suspendedSource.value as? String, "")
@@ -636,7 +636,7 @@ final class HoliShellAcceptance: XCTestCase {
         typeNativeKeyboardText("Suspended native body")
         XCUIDevice.shared.press(.home)
         app.activate()
-        expectSource("Suspension.md", "Suspended native body")
+        expectSource("Suspension.md", "Suspended native body", keyboardVisible: true)
         let suspensionSaved = app.staticTexts["note-save-status"]
         let suspensionSavedPredicate = NSPredicate(
             format: "label == %@",
@@ -647,7 +647,7 @@ final class HoliShellAcceptance: XCTestCase {
         app.terminate()
         app.launch()
         openShellBrowser()
-        try notesRow("note-Suspension.md").tap()
+        try notesRow("note-Suspension.md", swipingUp: true).tap()
         expectSource("Suspension.md", "Suspended native body")
         capture("native-notes-edit-after-restart")
     }
@@ -679,12 +679,14 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     @discardableResult
-    private func expectSource(_ path: String, _ bytes: String) -> XCUIElement {
+    private func expectSource(
+        _ path: String, _ bytes: String, keyboardVisible: Bool = false
+    ) -> XCUIElement {
         let source = app.textViews["note-source"]
         XCTAssertTrue(source.waitForExistence(timeout: 20))
         XCTAssertEqual(source.label, path)
         XCTAssertEqual(source.value as? String, bytes)
-        XCTAssertEqual(app.keyboards.count, 0)
+        XCTAssertEqual(app.keyboards.count, keyboardVisible ? 1 : 0)
         return source
     }
 
