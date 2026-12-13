@@ -3,6 +3,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CornerUpLeftIcon,
+  ListFilterIcon,
   MoreHorizontalIcon,
   StarIcon,
   Trash2Icon,
@@ -13,6 +14,8 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
@@ -20,7 +23,8 @@ import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn, openExternal } from '@/plugin-api'
 import { MailMarkerStatus } from '../mail-marker-icon'
-import { isNoReply } from './data'
+import { isMailLabelId } from '../../shared/mail-labels'
+import { MAIL_LABEL_FILTERS, isNoReply } from './data'
 import { replyTarget, type MailState } from './use-mail'
 
 export interface ThreadCommands {
@@ -293,5 +297,40 @@ export function AppHeader({
         </div>
       )}
     </header>
+  )
+}
+
+export function MailLabelFilter({
+  mail,
+  visible,
+}: {
+  mail: Pick<MailState, 'label' | 'setLabel'>
+  visible: boolean
+}) {
+  const selected =
+    MAIL_LABEL_FILTERS.find(({ value }) => value === mail.label)?.label ?? 'All labels'
+  return (
+    <DropdownMenu key={`labels-${visible ? 'visible' : 'hidden'}`}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`Personal mail label: ${selected}`}>
+          <ListFilterIcon aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup
+          value={mail.label ?? 'all'}
+          onValueChange={(value) => {
+            if (value === 'all' || isMailLabelId(value))
+              mail.setLabel(value === 'all' ? null : value)
+          }}
+        >
+          {MAIL_LABEL_FILTERS.map(({ value, label }) => (
+            <DropdownMenuRadioItem key={value ?? 'all'} value={value ?? 'all'}>
+              {label}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

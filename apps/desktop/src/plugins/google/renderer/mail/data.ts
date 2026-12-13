@@ -1,9 +1,16 @@
+import { MAIL_LABELS, MAIL_LABEL_NAMES } from '../../shared/mail-labels'
+
 export type MailFolder = 'inbox' | 'starred' | 'sent' | 'drafts'
 
 export const MAILBOXES: { id: Exclude<MailFolder, 'starred'>; label: string }[] = [
   { id: 'inbox', label: 'Inbox' },
   { id: 'sent', label: 'Sent' },
   { id: 'drafts', label: 'Drafts' },
+]
+
+export const MAIL_LABEL_FILTERS = [
+  { value: null, label: 'All labels' },
+  ...MAIL_LABELS.map((value) => ({ value, label: MAIL_LABEL_NAMES[value] })),
 ]
 
 export const CATEGORIES = [

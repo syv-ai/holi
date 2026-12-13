@@ -1,0 +1,179 @@
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { installFakeHoli, type FakeHoli } from '@/test/fake-holi'
+import { atom } from 'jotai'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { ThreadSummary } from '../renderer/mail/use-mail'
+import { useMailList } from '../renderer/mail/use-mail-list'
+
+const { labelled, search, counts } = vi.hoisted(() => ({
+  labelled: vi.fn(),
+  search: vi.fn(),
+  counts: vi.fn(),
+}))
+vi.mock('@/plugin-api', () => ({ activeRemoteRevisionValueAtom: atom(0) }))
+vi.mock('../renderer/account', () => ({
+  googleAccountRevisionAtom: atom(0),
+  mailContinuityAtom: atom(null),
+  useGoogleAccount: () => ({ loading: false, readError: false, currentSub: 'account-a' }),
+}))
+vi.mock('../renderer/google-cap', () => ({
+  googleCap: { mailLabelThreads: labelled, search, mailCounts: counts },
+}))
+
+const watchNotFound = () => () => undefined
+const params = { mailbox: 'sent' as const, unread: true, starred: true }
+const page = (ids: string[], nextPageToken: string | null = null) => ({
+  threads: ids.map((id): ThreadSummary => ({
+    id,
+    subject: id,
+    date: '2026-12-13T10:00:00Z',
+    from: { name: 'Ada', email: 'ada@example.com' },
+    snippet: '',
+    unread: true,
+    answered: false,
+    messageCount: 1,
+    webUrl: `https://mail.google.com/mail/#inbox/${id}`,
+    starred: true,
+    important: false,
+    hasDraft: false,
+    category: null,
+    labels: [],
+    unsubscribeUrl: null,
+    hasInvite: false,
+    replied: false,
+    lastReplyAt: null,
+    addressedAs: 'to',
+    automated: false,
+    needsReply: false,
+  })),
+  nextPageToken,
+  syncedAt: '2026-12-13T10:00:00Z',
+})
+
+let holi: FakeHoli
+beforeEach(() => {
+  holi = installFakeHoli()
+  vi.clearAllMocks()
+  labelled.mockResolvedValue(page(['first'], 'next'))
+  counts.mockResolvedValue({ unread: 0, total: 0 })
+})
+afterEach(() => {
+  cleanup()
+  holi.restore()
+})
+
+function useFilteredList(account = 'account-a') {
+  return useMailList({
+    remote: 'owner/vault',
+    account,
+    visible: true,
+    drafts: false,
+    supported: true,
+    label: 'reply-needed',
+    params,
+    visibleRowCount: 1,
+    watchNotFound,
+  })
+}
+
+test('label filtering pages through annotations without Gmail cursors or prefetch and refresh removes old matches', async () => {
+  const { result } = renderHook(() => useFilteredList())
+  await waitFor(() => expect(result.current.list.kind).toBe('ready'))
+  expect(labelled).toHaveBeenCalledExactlyOnceWith('owner/vault', {
+    expectedAccountSub: 'account-a',
+    label: 'reply-needed',
+    mailbox: 'sent',
+    unread: true,
+    starred: true,
+    limit: 1,
+  })
+  expect(search).not.toHaveBeenCalled()
+  labelled.mockResolvedValueOnce(page(['second']))
+  act(() => result.current.loadMore())
+  await waitFor(() => {
+    expect(
+      result.current.list.kind === 'ready' && result.current.list.threads.map(({ id }) => id),
+    ).toEqual(['first', 'second'])
+  })
+  expect(labelled.mock.calls.at(-1)?.[1]).toMatchObject({ pageToken: 'next' })
+  labelled.mockResolvedValueOnce(page(['second']))
+  act(() => result.current.refresh())
+  await waitFor(() => {
+    expect(
+      result.current.list.kind === 'ready' && result.current.list.threads.map(({ id }) => id),
+    ).toEqual(['second'])
+  })
+  expect(labelled.mock.calls.at(-1)?.[1]).not.toHaveProperty('uiList')
+  expect(search).not.toHaveBeenCalled()
+})
+
+test('local label changes refresh only the matching vault and account', async () => {
+  const { result } = renderHook(() => useFilteredList())
+  await waitFor(() => expect(result.current.list.kind).toBe('ready'))
+  const notify = (remote: string, account: string) =>
+    window.dispatchEvent(
+      new CustomEvent('holi-mail-labels-changed', { detail: { remote, account } }),
+    )
+  act(() => {
+    notify('other/vault', 'account-a')
+    notify('owner/vault', 'account-b')
+  })
+  expect(labelled).toHaveBeenCalledTimes(1)
+  labelled.mockResolvedValueOnce(page([]))
+  act(() => {
+    notify('owner/vault', 'account-a')
+  })
+  await waitFor(() => {
+    expect(result.current.list.kind === 'ready' && result.current.list.threads).toEqual([])
+  })
+})
+
+test('an account change discards an old label-page completion', async () => {
+  let finish!: (value: ReturnType<typeof page>) => void
+  labelled.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve
+    }),
+  )
+  const { result, rerender } = renderHook(({ account }) => useFilteredList(account), {
+    initialProps: { account: 'account-a' },
+  })
+  labelled.mockResolvedValueOnce(page(['account-b-thread']))
+  rerender({ account: 'account-b' })
+  await waitFor(() => expect(result.current.list.kind).toBe('ready'))
+  await act(async () => {
+    finish(page(['stale']))
+  })
+  expect(
+    result.current.list.kind === 'ready' && result.current.list.threads.map(({ id }) => id),
+  ).toEqual(['account-b-thread'])
+})
+
+test('plugin label events refresh the bound account and ignore unrelated events', async () => {
+  const { result } = renderHook(() => useFilteredList())
+  await waitFor(() => expect(result.current.list.kind).toBe('ready'))
+  act(() => {
+    holi.pushPluginEvent('google', {
+      remote: 'owner/vault',
+      name: 'mail-labels-changed',
+      payload: { accountSub: 'account-b' },
+    })
+    holi.pushPluginEvent('google', {
+      remote: 'other/vault',
+      name: 'mail-labels-changed',
+      payload: { accountSub: 'account-a' },
+    })
+  })
+  expect(labelled).toHaveBeenCalledTimes(1)
+  labelled.mockResolvedValueOnce(page([]))
+  act(() => {
+    holi.pushPluginEvent('google', {
+      remote: 'owner/vault',
+      name: 'mail-labels-changed',
+      payload: { accountSub: 'account-a' },
+    })
+  })
+  await waitFor(() => {
+    expect(result.current.list.kind === 'ready' && result.current.list.threads).toEqual([])
+  })
+})

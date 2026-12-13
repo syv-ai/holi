@@ -1,9 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from '@/components/ui/item'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
-import { MAIL_LABELS, MAIL_LABEL_NAMES, type MailLabelPreferences } from '../shared/mail-labels'
+import {
+  MAIL_LABELS,
+  MAIL_LABEL_NAMES,
+  type MailLabelId,
+  type MailLabelPreferences,
+} from '../shared/mail-labels'
 import { googleCap } from './google-cap'
 
 type State = 'loading' | 'ready' | 'error'
@@ -23,15 +28,19 @@ export function MailLabelsSettings({
     generation.current++
   }
   const [state, setState] = useState<State>('loading')
-  const [preferences, setPreferences] = useState<MailLabelPreferences | null>(null)
+  const [preferences, setPreferences] = useState<
+    (MailLabelPreferences & { currentProvider?: string }) | null
+  >(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const current = (attempt: number) => identityRef.current === identity && generation.current === attempt
+  const current = (attempt: number) =>
+    identityRef.current === identity && generation.current === attempt
 
   const load = async () => {
     const attempt = ++generation.current
     setState('loading')
     setPreferences(null)
+    setPending(false)
     setError(null)
     try {
       const value = await googleCap.mailLabelPreferences(vault, { expectedAccountSub: accountSub })
@@ -45,19 +54,21 @@ export function MailLabelsSettings({
     }
   }
 
+  const invalidate = useCallback(() => {
+    generation.current++
+  }, [])
+
   useEffect(() => {
     void load()
-    return () => {
-      generation.current++
-    }
+    return invalidate
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vault, accountSub])
+  }, [vault, accountSub, invalidate])
 
-  const update = async (enabled: string[], automatic: boolean) => {
+  const update = async (enabled: MailLabelId[], automatic: boolean) => {
     if (pending || preferences === null) return
     const attempt = generation.current
     const before = preferences
-    const next = { enabled: enabled as MailLabelPreferences['enabled'], automatic }
+    const next = { enabled, automatic }
     setPreferences({ ...before, ...next })
     setPending(true)
     setError(null)
@@ -66,10 +77,15 @@ export function MailLabelsSettings({
         expectedAccountSub: accountSub,
         preferences: next,
         expectedRevision: before.revision,
-        expectedProvider: before.approvedProvider,
+        expectedProvider: automatic ? before.currentProvider : undefined,
       })
       if (!current(attempt)) return
-      setPreferences(saved)
+      setPreferences({ ...saved, currentProvider: before.currentProvider })
+      window.dispatchEvent(
+        new CustomEvent('holi-mail-labels-changed', {
+          detail: { remote: vault, account: accountSub },
+        }),
+      )
     } catch (cause) {
       if (!current(attempt)) return
       setPreferences(before)
@@ -82,26 +98,50 @@ export function MailLabelsSettings({
   return (
     <section aria-labelledby="mail-labels-heading" className="flex flex-col gap-3">
       <div className="flex flex-col gap-0.5">
-        <h3 id="mail-labels-heading" className="text-sm font-medium">Personal mail labels</h3>
-        <p className="type-label">Choose which labels can be newly assigned. Existing labels remain visible and removable.</p>
+        <h3 id="mail-labels-heading" className="text-sm font-medium">
+          Personal mail labels
+        </h3>
+        <p className="type-label">
+          Choose which labels can be newly assigned. Existing labels remain visible and removable.
+        </p>
       </div>
       {state === 'loading' ? (
-        <div role="status" aria-label="Loading personal mail labels" className="flex flex-col gap-2">
-          {MAIL_LABELS.map((label) => <Skeleton key={label} className="h-10 w-full" />)}
+        <div
+          role="status"
+          aria-label="Loading personal mail labels"
+          className="flex flex-col gap-2"
+        >
+          {MAIL_LABELS.map((label) => (
+            <Skeleton key={label} className="h-10 w-full" />
+          ))}
         </div>
       ) : state === 'error' ? (
-        <p role="alert" className="text-sm text-destructive">Could not load personal mail labels. {error}{' '}<Button type="button" size="sm" variant="text" onClick={() => void load()}>Retry</Button></p>
+        <p role="alert" className="text-sm text-destructive">
+          Could not load personal mail labels. {error}{' '}
+          <Button type="button" size="sm" variant="text" onClick={() => void load()}>
+            Retry
+          </Button>
+        </p>
       ) : preferences !== null ? (
         <div className="flex flex-col gap-2">
           {MAIL_LABELS.map((label) => (
             <Item key={label}>
-              <ItemContent><ItemTitle>{MAIL_LABEL_NAMES[label]}</ItemTitle></ItemContent>
+              <ItemContent>
+                <ItemTitle>{MAIL_LABEL_NAMES[label]}</ItemTitle>
+              </ItemContent>
               <ItemActions>
                 <Switch
                   aria-label={`Enable ${MAIL_LABEL_NAMES[label]}`}
                   checked={preferences.enabled.includes(label)}
                   disabled={pending}
-                  onCheckedChange={(checked) => void update(checked ? [...preferences.enabled, label] : preferences.enabled.filter((item) => item !== label), preferences.automatic)}
+                  onCheckedChange={(checked) =>
+                    void update(
+                      checked
+                        ? [...preferences.enabled, label]
+                        : preferences.enabled.filter((item) => item !== label),
+                      preferences.automatic,
+                    )
+                  }
                 />
               </ItemActions>
             </Item>
@@ -109,7 +149,11 @@ export function MailLabelsSettings({
           <Item>
             <ItemContent>
               <ItemTitle>Automatic classification</ItemTitle>
-              <ItemDescription>Uses this vault’s approved default agent provider for new mail only. It does not scan older mail. Private tasks are excluded.</ItemDescription>
+              <ItemDescription>
+                Uses this vault’s current default agent provider after your approval, for new mail
+                only. It never scans mail history. Reply needed, Action needed and Decision needed
+                create private tasks in this vault.
+              </ItemDescription>
             </ItemContent>
             <ItemActions>
               <Switch
@@ -120,8 +164,20 @@ export function MailLabelsSettings({
               />
             </ItemActions>
           </Item>
-          {error !== null && <p role="alert" className="text-sm text-destructive">Could not save personal mail labels. {error}</p>}
-          {pending ? <p role="status" className="type-label">Saving…</p> : error === null ? <p role="status" className="type-label">Saved on this machine.</p> : null}
+          {error !== null && (
+            <p role="alert" className="text-sm text-destructive">
+              Could not save personal mail labels. {error}
+            </p>
+          )}
+          {pending ? (
+            <p role="status" className="type-label">
+              Saving…
+            </p>
+          ) : error === null ? (
+            <p role="status" className="type-label">
+              Saved on this machine.
+            </p>
+          ) : null}
         </div>
       ) : null}
     </section>
