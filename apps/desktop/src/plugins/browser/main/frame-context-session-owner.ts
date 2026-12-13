@@ -1,209 +1,162 @@
 import type { WebContents } from 'electron'
 import { createFrameContextCancellation } from './frame-context-cancellation'
+import { createFrameContextSessionBackend } from './frame-context-session-backend'
 
 type ProtocolEvent = (method: string, params: any, sessionId?: string) => void
+type ContextDescriptor = { context: { id: number } }
+type Entry = {
+  backend: ReturnType<typeof createFrameContextSessionBackend>
+  subscribers: Set<Subscriber>
+  sessions: Map<string, { method: string; params: any; sessionId?: string }>
+  contexts: Map<string, { method: string; params: any; sessionId?: string }>
+}
+type Subscriber = {
+  onProtocolEvent: ProtocolEvent
+  onInvalidate: () => void
+  cancellation: ReturnType<typeof createFrameContextCancellation>
+  disposed: boolean
+  epoch: number
+  observed: Set<string>
+}
+
+const entries = new WeakMap<WebContents, Entry>()
 
 export function createFrameContextSessionOwner(
   contents: WebContents,
   onProtocolEvent: ProtocolEvent,
   onInvalidate: () => void,
 ) {
-  const client = contents.debugger
-  const initialized = new Set<string>()
-  const attached = new Set<string>()
-  const setups = new Map<string, Promise<void>>()
-  const sessionCancellations = new Map<string, ReturnType<typeof createFrameContextCancellation>>()
-  let owns = false
-  let terminal = false
-  let disposed = false
-  let epoch = 0
-  const cancellation = createFrameContextCancellation()
-  const identity = (sessionId?: string) => sessionId ?? ''
-
-  const assertAvailable = () => {
-    if (disposed || terminal) throw new Error('frame addressing is no longer available')
-    if (!owns || !client.isAttached()) {
-      fail('debugger ownership was lost')
-      throw new Error('debugger ownership was lost')
+  let entry = entries.get(contents)
+  if (!entry) {
+    const created: Entry = {
+      backend: undefined as never,
+      subscribers: new Set(),
+      sessions: new Map(),
+      contexts: new Map(),
     }
-  }
-  const send = async (
-    method: string,
-    params?: object,
-    sessionId?: string,
-    failOnCommandError = true,
-  ) => {
-    assertAvailable()
-    const before = epoch
-    const sessionCancellation =
-      sessionId === undefined || sessionId === '' ? undefined : sessionCancellations.get(sessionId)
-    if (sessionId && !sessionCancellation)
-      throw new Error('debugger session is no longer available')
-    try {
-      const command =
-        sessionId === undefined || sessionId === ''
-          ? client.sendCommand(method, params)
-          : client.sendCommand(method, params, sessionId)
-      const result = await (sessionCancellation ?? cancellation).run(command)
-      assertAvailable()
-      if (before !== epoch) throw new Error('debugger epoch changed during command')
-      return result
-    } catch (error) {
-      const detachedSession =
-        sessionCancellation !== undefined &&
-        sessionCancellations.get(sessionId!) !== sessionCancellation
-      if (failOnCommandError && !detachedSession) fail('debugger command failed')
-      throw error
-    }
-  }
-  const sendInput = async (method: string, params: object, sessionId?: string) => {
-    if (disposed || !owns || !client.isAttached())
-      throw new Error('frame input owner is no longer available')
-    if (sessionId && !attached.has(sessionId))
-      throw new Error('frame input session is no longer available')
-    return sessionId === undefined
-      ? client.sendCommand(method, params)
-      : client.sendCommand(method, params, sessionId)
-  }
-  const fail = (reason: string) => {
-    if (terminal) return
-    terminal = true
-    const error = new Error(reason || 'debugger ownership was lost')
-    cancellation.cancel(error)
-    for (const sessionCancellation of sessionCancellations.values())
-      sessionCancellation.cancel(error)
-    sessionCancellations.clear()
-    invalidate()
-    client.removeListener('message', onMessage)
-    client.removeListener('detach', onDetach)
-    const release = owns && client.isAttached()
-    owns = false
-    if (release) {
-      try {
-        client.detach()
-      } catch {}
-    }
-  }
-  function invalidate() {
-    epoch++
-    initialized.clear()
-    setups.clear()
-    attached.clear()
-    onInvalidate()
-  }
-  async function initializeSession(sessionId?: string): Promise<void> {
-    const id = identity(sessionId)
-    if (initialized.has(id)) return
-    assertAvailable()
-    const startEpoch = epoch
-    await send('Runtime.enable', {}, sessionId)
-    await send('Debugger.enable', {}, sessionId)
-    await send('Page.enable', {}, sessionId)
-    await send('DOM.enable', {}, sessionId)
-    await send(
-      'Target.setAutoAttach',
-      {
-        autoAttach: true,
-        waitForDebuggerOnStart: false,
-        flatten: true,
-        filter: [
-          { type: 'page', exclude: false },
-          { type: 'iframe', exclude: false },
-        ],
-      },
-      sessionId,
-    )
-    if (startEpoch !== epoch)
-      throw new Error('debugger epoch changed during session initialization')
-    if (sessionId !== undefined && !attached.has(sessionId)) return
-    initialized.add(id)
-  }
-  async function ensureReady() {
-    if (disposed || terminal) throw new Error('frame addressing is no longer available')
-    if (!owns) {
-      if (client.isAttached()) throw new Error('refusing to attach to an existing debugger')
-      client.attach('1.3')
-      epoch++
-      owns = true
-      client.on('message', onMessage)
-      client.on('detach', onDetach)
-    }
-    if (!initialized.has('')) await initializeSession()
-    while (true) {
-      const pending = [...setups.entries()]
-      if (!pending.length) break
-      await Promise.all(pending.map(([, setup]) => setup))
-      for (const [id, setup] of pending) if (setups.get(id) === setup) setups.delete(id)
-    }
-    assertAvailable()
-  }
-  const onMessage = (_event: unknown, method: string, params: any, session?: string) => {
-    session = session || undefined
-    if (terminal || disposed) return
-    if (method === 'Target.attachedToTarget') {
-      const id = params.sessionId
-      const type = params.targetInfo?.type
-      if (typeof id === 'string' && typeof type === 'string') {
-        if (type !== 'iframe' && type !== 'page') {
-          void send('Target.detachFromTarget', { sessionId: id }, session).catch(() => {})
-        } else if (!attached.has(id)) {
-          attached.add(id)
-          sessionCancellations.set(id, createFrameContextCancellation())
-          const setup = initializeSession(id)
-          setups.set(id, setup)
-          void setup.catch(() => {})
+    created.backend = createFrameContextSessionBackend(
+      contents,
+      (method, params, sessionId) => {
+        if (method === 'Target.attachedToTarget' && typeof params?.sessionId === 'string') {
+          created.sessions.set(params.sessionId, { method, params, sessionId })
+        } else if (method === 'Target.detachedFromTarget') {
+          created.sessions.delete(params?.sessionId)
+          for (const [key, event] of created.contexts)
+            if (event.sessionId === params?.sessionId) created.contexts.delete(key)
+        } else if (method === 'Runtime.executionContextCreated') {
+          const context = (params as ContextDescriptor | undefined)?.context
+          if (context && typeof context.id === 'number')
+            created.contexts.set(`${sessionId ?? ''}:${context.id}`, { method, params, sessionId })
+        } else if (method === 'Runtime.executionContextDestroyed') {
+          created.contexts.delete(`${sessionId ?? ''}:${params?.executionContextId}`)
+        } else if (method === 'Runtime.executionContextsCleared') {
+          for (const [key, event] of created.contexts)
+            if (event.sessionId === sessionId) created.contexts.delete(key)
         }
-      }
-    } else if (method === 'Target.detachedFromTarget') {
-      const id = params.sessionId
-      attached.delete(id)
-      initialized.delete(id)
-      setups.delete(id)
-      sessionCancellations.get(id)?.cancel(new Error('debugger session detached'))
-      sessionCancellations.delete(id)
+        for (const subscriber of created.subscribers) {
+          if (subscriber.disposed) continue
+          subscriber.epoch = created.backend.epoch
+          if (method === 'Target.attachedToTarget')
+            subscriber.observed.add(`session:${params?.sessionId}`)
+          else if (method === 'Target.detachedFromTarget')
+            subscriber.observed.delete(`session:${params?.sessionId}`)
+          else if (method === 'Runtime.executionContextCreated')
+            subscriber.observed.add(`context:${sessionId ?? ''}:${params?.context?.id}`)
+          else if (method === 'Runtime.executionContextDestroyed')
+            subscriber.observed.delete(`context:${sessionId ?? ''}:${params?.executionContextId}`)
+          else if (method === 'Runtime.executionContextsCleared')
+            for (const key of subscriber.observed)
+              if (key.startsWith(`context:${sessionId ?? ''}:`)) subscriber.observed.delete(key)
+          subscriber.onProtocolEvent(method, params, sessionId)
+        }
+      },
+      () => {
+        created.sessions.clear()
+        created.contexts.clear()
+        for (const subscriber of created.subscribers) {
+          if (subscriber.disposed) continue
+          subscriber.epoch = created.backend.epoch
+          subscriber.onInvalidate()
+        }
+      },
+    )
+    entry = created
+    entries.set(contents, entry)
+  }
+  const shared = entry
+  const subscriber: Subscriber = {
+    onProtocolEvent,
+    onInvalidate,
+    cancellation: createFrameContextCancellation(),
+    disposed: false,
+    epoch: shared.backend.epoch,
+    observed: new Set(),
+  }
+  shared.subscribers.add(subscriber)
+  const assertActive = () => {
+    if (subscriber.disposed) throw new Error('frame addressing lease is no longer available')
+  }
+  const assertLease = () => {
+    assertActive()
+    shared.backend.assertAvailable()
+  }
+  const run = <T>(operation: PromiseLike<T>) => {
+    assertActive()
+    return subscriber.cancellation.run(operation)
+  }
+  const ensureReady = async () => {
+    assertActive()
+    await run(shared.backend.ensureReady())
+    assertLease()
+    for (const [id, event] of shared.sessions) {
+      if (subscriber.disposed || subscriber.observed.has(`session:${id}`)) continue
+      subscriber.observed.add(`session:${id}`)
+      subscriber.onProtocolEvent(event.method, event.params, event.sessionId)
     }
-    onProtocolEvent(method, params, session)
+    for (const [id, event] of shared.contexts) {
+      if (subscriber.disposed || subscriber.observed.has(`context:${id}`)) continue
+      subscriber.observed.add(`context:${id}`)
+      subscriber.onProtocolEvent(event.method, event.params, event.sessionId)
+    }
   }
-  const onDetach = () => {
-    owns = false
-    fail('debugger detached')
+  const send = async (...args: Parameters<typeof shared.backend.send>) => {
+    assertLease()
+    return run(shared.backend.send(...args))
   }
-  function dispose() {
-    if (disposed) return
-    disposed = true
-    terminal = true
-    const error = new Error('frame addressing is no longer available')
-    cancellation.cancel(error)
-    for (const sessionCancellation of sessionCancellations.values())
-      sessionCancellation.cancel(error)
-    sessionCancellations.clear()
-    invalidate()
-    client.removeListener('message', onMessage)
-    client.removeListener('detach', onDetach)
-    const release = owns && client.isAttached()
-    owns = false
-    if (release) client.detach()
+  const sendInput = async (...args: Parameters<typeof shared.backend.sendInput>) => {
+    assertLease()
+    return run(shared.backend.sendInput(...args))
   }
-
+  const dispose = () => {
+    if (subscriber.disposed) return
+    subscriber.disposed = true
+    subscriber.cancellation.cancel(new Error('frame addressing lease is no longer available'))
+    shared.subscribers.delete(subscriber)
+    subscriber.onInvalidate()
+    if (shared.subscribers.size === 0) {
+      shared.backend.dispose()
+      entries.delete(contents)
+    }
+  }
   return Object.freeze({
     ensureReady,
-    assertAvailable,
+    assertAvailable: assertLease,
     send,
     sendInput,
-    fail,
+    fail: (reason: string) => shared.backend.fail(reason),
     dispose,
     get epoch() {
-      return epoch
+      return Math.max(subscriber.epoch, shared.backend.epoch)
     },
     get owned() {
-      return owns
+      return !subscriber.disposed && shared.backend.owned
     },
     get terminal() {
-      return terminal
+      return subscriber.disposed || shared.backend.terminal
     },
-    run: cancellation.run,
+    run,
     get pendingCount() {
-      return cancellation.pendingCount
+      return subscriber.cancellation.pendingCount
     },
   })
 }
