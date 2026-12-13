@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Toggle } from '@/components/ui/toggle'
 import { SaveStatus } from '@/composites/save-status'
 import { IconButton } from '@/composites/icon-button'
+import { documentSessionViewAtom } from '@/state/shell-tabs'
 import {
   documentSessionAvailableAtom,
   documentSessionCleanupAtom,
@@ -113,6 +114,8 @@ export function DocumentHeader({
 }: DocumentHeaderProps) {
   const state = useRichTextState(editor)
   const sessionAvailable = useAtomValue(documentSessionAvailableAtom)
+  const sessionView = useAtomValue(documentSessionViewAtom)(path)
+  const toggleSessionView = useSetAtom(documentSessionViewAtom)
   const cleanup = useAtomValue(documentSessionCleanupAtom)(path)
   const retryCleanup = useSetAtom(retryDocumentSessionCleanupAtom)
   const startSession = useSetAtom(startDocumentSessionAtom)
@@ -206,11 +209,22 @@ export function DocumentHeader({
           {visible && path.endsWith('.md') ? (
             <IconButton
               type="button"
-              label={sessionPending ? 'Starting document session…' : 'Start document session'}
-              body={sessionExplanation}
-              aria-disabled={sessionBlocked}
+              label={
+                sessionView
+                  ? 'Close document agent'
+                  : sessionPending
+                    ? 'Starting document session…'
+                    : 'Open document agent'
+              }
+              body={
+                sessionView
+                  ? 'Close the agent pane. The session keeps running.'
+                  : sessionExplanation
+              }
+              aria-disabled={sessionView ? undefined : sessionBlocked}
+              aria-pressed={sessionView !== null}
               aria-busy={sessionPending}
-              onClick={() => void onStartSession()}
+              onClick={() => (sessionView ? toggleSessionView(path) : void onStartSession())}
             >
               <BotIcon aria-hidden="true" />
             </IconButton>

@@ -6,13 +6,16 @@ import {
   openInSplit,
   openTab,
   pairDocumentSession,
+  closeTab,
+  entryOf,
+  isSplit,
   tabIsOpen,
   trackRecent,
   focusedTab,
   type ShellWorkspace,
 } from './shell-workspace'
 import { openingBeside } from './alt-open'
-import { tabKey, type TabDescriptor } from './tab-descriptor'
+import { parseTabKey, tabKey, type TabDescriptor } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
 import { advanceNavigationEpochAtom, navigationEpochAtom } from './navigation'
 
@@ -70,6 +73,34 @@ export const captureDocumentSessionAtom = atom(
       }
       return { remote, path, navigationEpoch: get(navigationEpochAtom) }
     },
+)
+
+export const documentSessionViewAtom = atom(
+  (get) =>
+    (path: string): string | null => {
+      const workspace = get(shellWorkspaceAtom)
+      const documentKey = tabKey({ kind: 'doc', path })
+      const entry = entryOf(workspace, documentKey)
+      if (!isSplit(entry)) return null
+      return (
+        entry.views.find((key) => {
+          const tab = parseTabKey(key)
+          return tab?.kind === 'session' && tab.owner === 'agent'
+        }) ?? null
+      )
+    },
+  (get, set, path: string) => {
+    const workspace = get(shellWorkspaceAtom)
+    const documentKey = tabKey({ kind: 'doc', path })
+    const entry = entryOf(workspace, documentKey)
+    if (!isSplit(entry)) return
+    const sessionKey = entry.views.find((key) => {
+      const tab = parseTabKey(key)
+      return tab?.kind === 'session' && tab.owner === 'agent'
+    })
+    if (sessionKey === undefined) return
+    set(shellWorkspaceAtom, (current) => closeTab(current, sessionKey, true))
+  },
 )
 
 export const openDocumentSessionAtom = atom(

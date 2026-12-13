@@ -176,7 +176,7 @@ test.each(['claude', 'codex', 'pi'])(
         </Provider>
       </>,
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Open document agent' }))
     act(() =>
       agentRenderer.events!.sessions!(
         {
@@ -192,6 +192,15 @@ test.each(['claude', 'codex', 'pi'])(
     expect(screen.queryByText(/start a session/i)).not.toBeInTheDocument()
     const paired = activeEntry(store.get(shellWorkspaceAtom))
     expect(paired && entryViews(paired)[0]).toBe(PATH)
+    const action = screen.getByRole('button', { name: 'Close document agent' })
+    expect(action).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(action)
+    expect(screen.queryByTestId('session-terminal')).not.toBeInTheDocument()
+    expect(activeEntry(store.get(shellWorkspaceAtom))).toBe(PATH)
+    expect(screen.getByRole('button', { name: 'Open document agent' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
   },
 )
 
@@ -199,7 +208,7 @@ test('the compact accessible action starts the clicked document once and guards 
   const pending = deferredResult()
   start.mockReturnValueOnce(pending.promise)
   render(header({ path: 'notes/Clicked.md' }))
-  const action = screen.getByRole('button', { name: 'Start document session' })
+  const action = screen.getByRole('button', { name: 'Open document agent' })
   await act(async () => {
     fireEvent.click(action)
     fireEvent.click(action)
@@ -217,7 +226,7 @@ test('the compact accessible action starts the clicked document once and guards 
 test('an ordinary start failure appears below the header and Retry starts the same path', async () => {
   start.mockResolvedValueOnce({ ok: false, message: 'The terminal could not open.' })
   render(header())
-  await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open document agent' }))
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('The terminal could not open.')
   expect(alert.closest('header')).toBeNull()
@@ -234,7 +243,7 @@ test('unconfirmed cleanup stays explicit and neither Retry nor the action starts
     cleanupUnconfirmed: true,
   })
   const view = render(header())
-  const action = screen.getByRole('button', { name: 'Start document session' })
+  const action = screen.getByRole('button', { name: 'Open document agent' })
   await userEvent.click(action)
   expect(await screen.findByRole('alert')).toHaveTextContent(/cleanup is unconfirmed/i)
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
@@ -243,7 +252,7 @@ test('unconfirmed cleanup stays explicit and neither Retry nor the action starts
   view.rerender(header({ visible: false }))
   view.rerender(header())
   expect(screen.getByRole('alert')).toHaveTextContent(/cleanup is unconfirmed/i)
-  await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open document agent' }))
   expect(start).toHaveBeenCalledOnce()
 })
 
@@ -251,7 +260,7 @@ test('a late unconfirmed cleanup survives navigation and remounts with its sessi
   const pending = deferredResult()
   start.mockReturnValueOnce(pending.promise)
   const view = render(header())
-  fireEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Open document agent' }))
   await waitFor(() => expect(start).toHaveBeenCalledOnce())
   view.rerender(header({ visible: false }))
   await act(async () =>
@@ -265,7 +274,7 @@ test('a late unconfirmed cleanup survives navigation and remounts with its sessi
   view.rerender(header())
   expect(await screen.findByRole('alert')).toHaveTextContent(/cleanup is unconfirmed/i)
   expect(screen.getByRole('alert')).toHaveTextContent('native-session-42')
-  const action = screen.getByRole('button', { name: 'Start document session' })
+  const action = screen.getByRole('button', { name: 'Open document agent' })
   expect(action).toHaveAttribute('aria-disabled', 'true')
   fireEvent.click(action)
   expect(start).toHaveBeenCalledOnce()
@@ -279,11 +288,11 @@ test('cleanup retry failures keep launch blocked; successful explicit retry clea
     sessionId: 'native-session-77',
   })
   render(header())
-  await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open document agent' }))
   cleanup.mockRejectedValueOnce(new Error('IPC unavailable'))
   await userEvent.click(await screen.findByRole('button', { name: 'Retry cleanup' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('IPC unavailable')
-  expect(screen.getByRole('button', { name: 'Start document session' })).toHaveAttribute(
+  expect(screen.getByRole('button', { name: 'Open document agent' })).toHaveAttribute(
     'aria-disabled',
     'true',
   )
@@ -292,7 +301,7 @@ test('cleanup retry failures keep launch blocked; successful explicit retry clea
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   expect(start).toHaveBeenCalledOnce()
   expect(cleanup).toHaveBeenLastCalledWith({ remote: 'syv/vault', id: 'native-session-77' })
-  expect(screen.getByRole('button', { name: 'Start document session' })).toHaveAttribute(
+  expect(screen.getByRole('button', { name: 'Open document agent' })).toHaveAttribute(
     'aria-disabled',
     'false',
   )
@@ -306,7 +315,7 @@ test('cleanup retry keeps its origin vault when the active vault changes', async
     sessionId: 'native-session-origin',
   })
   render(header())
-  await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Open document agent' }))
   const pending = deferredResult()
   cleanup.mockReturnValueOnce(pending.promise)
   await userEvent.click(await screen.findByRole('button', { name: 'Retry cleanup' }))
@@ -330,7 +339,7 @@ test('an unsupported custom default explains availability on keyboard focus and 
     settings: { ...VAULT_SETTING_DEFAULTS, agentProvider: 'custom', warnings: [] },
   })
   render(header())
-  const action = screen.getByRole('button', { name: 'Start document session' })
+  const action = screen.getByRole('button', { name: 'Open document agent' })
   expect(action).toHaveAttribute('aria-disabled', 'true')
   act(() => action.focus())
   expect(action).toHaveFocus()
@@ -343,11 +352,11 @@ test('an unsupported custom default explains availability on keyboard focus and 
 
 test('locked and hidden documents cannot start a session', () => {
   const view = render(header({ locked: true }))
-  const action = screen.getByRole('button', { name: 'Start document session' })
+  const action = screen.getByRole('button', { name: 'Open document agent' })
   expect(action).toHaveAttribute('aria-disabled', 'true')
   fireEvent.click(action)
   view.rerender(header({ visible: false }))
-  expect(screen.queryByRole('button', { name: 'Start document session' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Open document agent' })).not.toBeInTheDocument()
   expect(start).not.toHaveBeenCalled()
 })
 
@@ -357,7 +366,7 @@ test.each(['path', 'visibility'] as const)(
     const pending = deferredResult()
     start.mockReturnValueOnce(pending.promise)
     const view = render(header())
-    fireEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open document agent' }))
     if (change === 'path') {
       view.rerender(header({ path: 'notes/Other.md' }))
     } else {
@@ -366,7 +375,7 @@ test.each(['path', 'visibility'] as const)(
     }
     await act(async () => pending.resolve({ ok: false, message: 'A stale failure.' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Start document session' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Open document agent' })).toHaveAttribute(
       'aria-busy',
       'false',
     )

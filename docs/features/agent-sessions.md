@@ -506,7 +506,9 @@ runs itself. A start that fails says why in a toast. The command menu's **Ask th
 app card's **Ask about this app** and a document's Ask AI **Start chat** start a session the same
 way (the agent's slot `start`), the ask as its first turn and an app named ahead of it by its
 folder, or a selected passage quoted with its document's path; with only an app or a passage, its
-lines go in unsent for the person to finish.
+lines go in unsent for the person to finish. A document's header robot opens its contextual agent
+session beside the document; clicking it again closes only that pane, leaving the session running
+and its conversation in History.
 
 **Start a session with files as context.** **Start session with this context** (**Start session
 with these files** for several) is on a file or folder's row menu in the file tree, a document's
