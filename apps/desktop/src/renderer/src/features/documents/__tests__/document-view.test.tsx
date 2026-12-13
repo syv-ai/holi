@@ -3198,3 +3198,23 @@ test('a hidden failed leave-save reconciles newer metadata before a later flush'
   expect(files.get(taskPath)).toContain('local draft')
   expect(files.get(taskPath)).not.toContain('External body')
 })
+
+test('a displayed document keeps its close-agent robot when the agent pane has focus', async () => {
+  files.set(PATH, '# Plan\n')
+  store.set(openTabAtom, { kind: 'doc', path: PATH })
+  store.set(
+    openTabAtom,
+    { kind: 'session', owner: 'agent', id: 'session:beside-plan' },
+    { beside: true },
+  )
+  render(
+    <Provider store={store}>
+      <DocumentView path={PATH} visible focused={false} onOpen={() => undefined} />
+    </Provider>,
+  )
+  const box = await screen.findByRole('textbox', { name: 'Plan document' })
+  await userEvent.click(screen.getByRole('button', { name: 'Close document agent' }))
+  expect(box).toBeVisible()
+  expect(store.get(shellWorkspaceAtom).active).toBe(PATH)
+  expect(screen.queryByRole('button', { name: 'Close document agent' })).not.toBeInTheDocument()
+})

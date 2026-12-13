@@ -1221,7 +1221,8 @@ function DocumentEditor({
           {}
           <DocumentHeader
             editor={editor}
-            visible={visible && focused}
+            visible={visible}
+            focused={focused}
             path={path}
             title={documentTitle(path)}
             saveState={saveState}

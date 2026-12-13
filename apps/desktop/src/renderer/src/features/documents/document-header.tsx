@@ -94,6 +94,7 @@ interface DocumentHeaderProps extends Omit<DocumentActionsProps, 'editor'> {
     onSidebarChange: (sidebar: boolean) => void
   } | null
   visible?: boolean
+  focused?: boolean
   compact?: boolean
 }
 
@@ -110,6 +111,7 @@ export function DocumentHeader({
   properties = null,
   compact = false,
   visible = true,
+  focused = visible,
   ...actions
 }: DocumentHeaderProps) {
   const state = useRichTextState(editor)
@@ -133,7 +135,7 @@ export function DocumentHeader({
     return () => {
       request.current = null
     }
-  }, [path, visible])
+  }, [path, visible, focused])
 
   const sessionBlocked =
     !sessionAvailable || locked || !visible || sessionPending || cleanup !== null
@@ -205,7 +207,7 @@ export function DocumentHeader({
         <Contributors path={path} />
         <div className="flex shrink-0 items-center gap-1">
           <SaveStatus kind={saveState} label={SAVE_LABEL[saveState]} name={title} />
-          <FileHistoryButton path={path} visible={visible} />
+          <FileHistoryButton path={path} visible={visible && focused} />
           {visible && path.endsWith('.md') ? (
             <IconButton
               type="button"
@@ -284,7 +286,7 @@ export function DocumentHeader({
           ) : null}
         </div>
       </ViewHeader>
-      {visible && (cleanup !== null || sessionError?.path === path) ? (
+      {visible && focused && (cleanup !== null || sessionError?.path === path) ? (
         <div className="max-w-3xl px-4 pt-3">
           <Alert>
             <AlertTriangleIcon aria-hidden="true" />
