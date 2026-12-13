@@ -285,7 +285,7 @@ export function createNoteDrafts(options: {
             options.settings.set(key, next)
             writeFailed = false
             durability = dirty || candidate ? 'durable-draft' : 'saved-file'
-            error = undefined
+            if (!automaticBlocked) error = undefined
             return true
           } catch {
             writeFailed = true

@@ -139,11 +139,17 @@ describe('mobile note drafts', () => {
     while (!draft.getState().error && Date.now() < failureDeadline)
       await new Promise((resolve) => setTimeout(resolve, 20))
     expect(draft.getState().error).toBe('injected')
+    draft.change('latest after failure')
+    expect(draft.getState()).toMatchObject({
+      currentLFBody: 'latest after failure',
+      durability: 'durable-draft',
+      error: 'injected',
+    })
     await new Promise((resolve) => setTimeout(resolve, 600))
     expect(calls).toBe(3)
     f.storage.save = original
     await draft.retry()
-    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('failure')
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('latest after failure')
   })
 
   it('does not autosave queued newer typing after a slow save fails', async () => {
