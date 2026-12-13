@@ -87,13 +87,15 @@ export function createFrameContextSessionOwner(
         )
           void created.backend.send('Debugger.resume', {}, sessionId).catch(() => {})
       },
-      () => {
+      (reason) => {
         created.sessions.clear()
         created.contexts.clear()
         for (const subscriber of created.subscribers) {
           if (subscriber.disposed) continue
           subscriber.epoch = created.backend.epoch
-          subscriber.cancellation.cancel(new Error('frame addressing is no longer available'))
+          subscriber.cancellation.cancel(
+            reason ?? new Error('frame addressing is no longer available'),
+          )
           subscriber.onInvalidate()
         }
       },
@@ -141,11 +143,18 @@ export function createFrameContextSessionOwner(
   const send = async (...args: Parameters<typeof shared.backend.send>) => {
     assertLease()
     const [method, params, sessionId, failOnCommandError = true] = args
+    const sessionDescriptor = sessionId ? shared.sessions.get(sessionId) : undefined
     const operation = shared.backend
       .send(method, params, sessionId, false)
       .catch((error: unknown) => {
-        if (failOnCommandError && !subscriber.disposed)
-          dispose(error instanceof Error ? error.message : String(error))
+        if (
+          failOnCommandError &&
+          !subscriber.disposed &&
+          (!sessionId ||
+            (sessionDescriptor !== undefined &&
+              shared.sessions.get(sessionId) === sessionDescriptor))
+        )
+          dispose(error instanceof Error ? error : new Error(String(error)))
         throw error
       })
     return run(operation)
@@ -154,10 +163,10 @@ export function createFrameContextSessionOwner(
     assertLease()
     return run(shared.backend.sendInput(...args))
   }
-  const dispose = (reason = 'frame addressing lease is no longer available') => {
+  const dispose = (reason: string | Error = 'frame addressing lease is no longer available') => {
     if (subscriber.disposed) return
     subscriber.disposed = true
-    subscriber.cancellation.cancel(new Error(reason))
+    subscriber.cancellation.cancel(reason instanceof Error ? reason : new Error(reason))
     shared.subscribers.delete(subscriber)
     subscriber.onInvalidate()
     if (shared.subscribers.size === 0) {
@@ -170,7 +179,7 @@ export function createFrameContextSessionOwner(
     assertAvailable: assertLease,
     send,
     sendInput,
-    fail: (reason: string) => dispose(reason || 'frame addressing is no longer available'),
+    fail: (reason: string | Error) => dispose(reason || 'frame addressing is no longer available'),
     dispose: () => dispose(),
     get epoch() {
       return Math.max(subscriber.epoch, shared.backend.epoch)

@@ -115,6 +115,8 @@ interface Tab {
   vimNavigationPending: boolean
   childVim: ReturnType<typeof createChildFrameVim> | null
   cookieBanners: ReturnType<typeof createCookieBanners>
+  preflight: Promise<void>
+  preflightDone: boolean
   vimEnabled: boolean
   vimFocusedFrame: object | null
   hintRequest: number
@@ -315,6 +317,8 @@ export function createPages(deps: PagesDeps): Pages & {
   }
 
   async function inPage<T>(tab: Tab, call: string): Promise<T> {
+    if (!tab.preflightDone) await tab.preflight
+    if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${tab.id}`)
     try {
       return (await tab.view.webContents.executeJavaScriptInIsolatedWorld(WORLD, [
         { code: `${PAGE_SCRIPT}\n${call}` },
@@ -1198,13 +1202,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
   async function load(tab: Tab, url: string): Promise<PageInfo> {
     current = tab.id
-    try {
-      await Promise.race([tab.cookieBanners.ready, delay(1_000)])
-    } catch (error) {
-      if (!tab.view.webContents.isDestroyed())
-        console.warn('[browser] cookie banner handling unavailable', error)
-    }
-    if (!tab.view.webContents.isDestroyed())
+    await tab.preflight
+    if (isLive(tab))
       await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
     return info(tab)
   }
@@ -1495,6 +1494,8 @@ export function createPages(deps: PagesDeps): Pages & {
       vimNavigationPending: false,
       childVim: null,
       cookieBanners: createCookieBanners(view.webContents, COOKIE_BANNER_SCRIPT),
+      preflight: Promise.resolve(),
+      preflightDone: false,
       vimEnabled: false,
       vimFocusedFrame: null,
       hintRequest: 0,
@@ -1525,6 +1526,13 @@ export function createPages(deps: PagesDeps): Pages & {
         if (win && !win.isDestroyed()) win.webContents.focus()
       },
     )
+    tab.preflight = Promise.race([tab.cookieBanners.ready, delay(1_000)])
+      .catch((error: unknown) => {
+        if (isLive(tab)) console.warn('[browser] cookie banner handling unavailable', error)
+      })
+      .then(() => {
+        tab.preflightDone = true
+      })
     tabs.set(tab.id, tab)
     current = tab.id
     watch(tab)
@@ -1586,6 +1594,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async back(id) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       if (tab.view.webContents.navigationHistory.canGoBack()) {
         tab.view.webContents.navigationHistory.goBack()
@@ -1596,6 +1606,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async forward(id) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       if (tab.view.webContents.navigationHistory.canGoForward()) {
         tab.view.webContents.navigationHistory.goForward()
@@ -1606,6 +1618,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async reload(id) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       tab.view.webContents.reload()
       await settle(tab)
@@ -1633,6 +1647,8 @@ export function createPages(deps: PagesDeps): Pages & {
     async read(id) {
       const tab = tabOf(id)
       current = id
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       await stopped(tab.view.webContents, LOAD_MS)
       const page = info(tab)
       if (page.url === '') return { id, url: '', title: '', text: '', truncated: false }
@@ -1691,6 +1707,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async press(id, key) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       await press(tab, key)
       await settle(tab)
@@ -1708,6 +1726,8 @@ export function createPages(deps: PagesDeps): Pages & {
     async screenshot(id) {
       const tab = tabOf(id)
       current = id
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       await stopped(tab.view.webContents, LOAD_MS)
       const image = await tab.view.webContents.capturePage(undefined, { stayHidden: true })
       if (image.isEmpty()) {

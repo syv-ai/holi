@@ -6,7 +6,7 @@ type ProtocolEvent = (method: string, params: any, sessionId?: string) => void
 export function createFrameContextSessionBackend(
   contents: WebContents,
   onProtocolEvent: ProtocolEvent,
-  onInvalidate: () => void,
+  onInvalidate: (reason?: Error) => void,
 ) {
   const client = contents.debugger
   const initialized = new Set<string>()
@@ -53,7 +53,8 @@ export function createFrameContextSessionBackend(
       const detachedSession =
         sessionCancellation !== undefined &&
         sessionCancellations.get(sessionId!) !== sessionCancellation
-      if (failOnCommandError && !detachedSession) fail('debugger command failed')
+      if (failOnCommandError && !detachedSession)
+        fail(error instanceof Error ? error : new Error(String(error)))
       throw error
     }
   }
@@ -66,15 +67,16 @@ export function createFrameContextSessionBackend(
       ? client.sendCommand(method, params)
       : client.sendCommand(method, params, sessionId)
   }
-  const fail = (reason: string) => {
+  const fail = (reason: string | Error) => {
     if (terminal) return
     terminal = true
-    const error = new Error(reason || 'debugger ownership was lost')
+    const error =
+      reason instanceof Error ? reason : new Error(reason || 'debugger ownership was lost')
     cancellation.cancel(error)
     for (const sessionCancellation of sessionCancellations.values())
       sessionCancellation.cancel(error)
     sessionCancellations.clear()
-    invalidate()
+    invalidate(error)
     client.removeListener('message', onMessage)
     client.removeListener('detach', onDetach)
     const release = owns && client.isAttached()
@@ -85,12 +87,12 @@ export function createFrameContextSessionBackend(
       } catch {}
     }
   }
-  function invalidate() {
+  function invalidate(error: Error) {
     epoch++
     initialized.clear()
     setups.clear()
     attached.clear()
-    onInvalidate()
+    onInvalidate(error)
   }
   async function initializeSession(sessionId?: string): Promise<void> {
     const id = identity(sessionId)
@@ -174,7 +176,7 @@ export function createFrameContextSessionBackend(
   }
   const onDetach = () => {
     owns = false
-    fail('debugger detached')
+    fail('frame addressing is no longer available')
   }
   function dispose() {
     if (disposed) return
@@ -185,7 +187,7 @@ export function createFrameContextSessionBackend(
     for (const sessionCancellation of sessionCancellations.values())
       sessionCancellation.cancel(error)
     sessionCancellations.clear()
-    invalidate()
+    invalidate(error)
     client.removeListener('message', onMessage)
     client.removeListener('detach', onDetach)
     const release = owns && client.isAttached()

@@ -63,6 +63,7 @@ const native = vi.hoisted(() => ({
   pageZoom: 1,
   shellZoom: 1,
   externalDebugger: false,
+  commandGate: null as Promise<void> | null,
 }))
 vi.mock('electron', () => {
   class WebContentsView {
@@ -80,6 +81,7 @@ vi.mock('electron', () => {
           EventEmitter.prototype.emit.call(this, 'detach')
         },
         async sendCommand(method: string) {
+          await native.commandGate
           if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: '1' }
           return {}
         },
@@ -104,6 +106,13 @@ vi.mock('electron', () => {
       executeJavaScriptInIsolatedWorld: vi.fn(
         async (_world: number, scripts: { code: string }[]) => {
           const code = scripts.at(-1)?.code ?? ''
+          if (code.includes('__holiPage.read('))
+            return {
+              title: 'Popup',
+              url: 'https://example.com/new',
+              text: 'loaded popup',
+              truncated: false,
+            }
           if (code.includes('__holiPage.vim.rearm()')) return 'document-nonce'
           if (code.includes('__holiPage.vim.mode()')) return { revision: 1, mode: 'insert' }
           if (code.includes('__holiPage.hints.discover('))
@@ -807,6 +816,37 @@ describe('browser page activation', () => {
     pages.place('source', { x: 0, y: 0, width: 100, height: 100 })
     expect(guards[0]!()).toBe(false)
     pages.dispose()
+  })
+
+  it('reads a native popup only after its initial navigation finishes', async () => {
+    const { createPages } = await import('../main/pages')
+    const pages = createPages({
+      window: () => null,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+    })
+    await pages.open({ id: 'source', reveal: false })
+    let release!: () => void
+    native.commandGate = new Promise<void>((resolve) => (release = resolve))
+    try {
+      const popup = native.views[0].webContents.setWindowOpenHandler.mock.calls[0][0]
+      popup({ url: 'https://example.com/new' })
+      const id = pages.list()[1]!.id
+      const read = pages.read(id)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(native.views[1].webContents.loadURL).not.toHaveBeenCalled()
+      release()
+      await expect(read).resolves.toMatchObject({
+        url: 'https://example.com/new',
+        text: 'loaded popup',
+      })
+      expect(native.views[1].webContents.loadURL).toHaveBeenCalledWith('https://example.com/new')
+    } finally {
+      native.commandGate = null
+      pages.dispose()
+    }
   })
 
   it('keeps hidden page popups vault-bound without granting presentation authority', async () => {
