@@ -8,14 +8,26 @@ import { attachmentPath, saveAttachment } from '../main/attachment-save'
 let root: string
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'holi-mail-attachment-'))
-  await mkdir(join(root, 'attachments'))
 })
 afterEach(async () => rm(root, { recursive: true, force: true }))
 
 const none = () => false
 
 describe('saveAttachment', () => {
+  it('creates attachments on first use and saves the attachment bytes', async () => {
+    const bytes = Buffer.from([0, 1, 2, 255])
+    const result = await saveAttachment(root, {
+      filename: 'report.pdf',
+      mimeType: 'application/pdf',
+      bytes,
+    })
+
+    expect(result).toBe('attachments/report.local.pdf')
+    expect(await readFile(join(root, result))).toEqual(bytes)
+  })
+
   it('keeps a concurrent writer’s file and retries the next numbered name', async () => {
+    await mkdir(join(root, 'attachments'))
     let publishAttempts = 0
     const result = await saveAttachment(
       root,
