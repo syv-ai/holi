@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, readFile, readlink, realpath, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, readFile, readdir, readlink, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
@@ -155,6 +155,17 @@ export async function runProductionInboxScenario({
         if (error.code !== 'NATIVE_TARGET_MOVED') throw error
       }
     }
+  }
+  const setting = async (method, input) => {
+    const response = await evaluate(
+      `window.holi.trpc(${JSON.stringify({
+        path: `settings.${method}`,
+        type: method === 'read' ? 'query' : 'mutation',
+        input,
+      })})`,
+    )
+    if (!response?.ok) throw new Error(`settings.${method}: ${response?.message ?? 'no reply'}`)
+    return response.data
   }
   const cap = async (verb, params, remote = alpha.remote) => {
     const response = await evaluate(
@@ -585,19 +596,25 @@ export async function runProductionInboxScenario({
     const launcher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
     result.cli = launcher
     const title = `Native acceptance ${randomUUID()}`
-    const notify = async (name, line, session) => {
-      const output = await run(
-        policyExecutable,
-        [String(bridgePort), launcher.entry, 'agent', 'notify', name, line, '--session', session],
-        {
-          cwd: alpha.clone,
-          env: profile.env,
-          signal,
-          timeoutMs: 10000,
-          label: 'owned vault CLI notice',
-        },
-      )
-      return output.stdout.trim()
+    const notify = async (name, line, session, includeStatus = false) => {
+      let output
+      try {
+        output = await run(
+          policyExecutable,
+          [String(bridgePort), launcher.entry, 'agent', 'notify', name, line, '--session', session],
+          {
+            cwd: alpha.clone,
+            env: profile.env,
+            signal,
+            timeoutMs: 10000,
+            label: 'owned vault CLI notice',
+          },
+        )
+      } catch (error) {
+        if (!includeStatus || error.exitCode !== 1) throw error
+        return { status: error.exitCode, stderr: error.message, text: '' }
+      }
+      return includeStatus ? { ...output, text: output.stdout.trim() } : output.stdout.trim()
     }
     const notice = async (name, session) => {
       const entry = await wait('notice stored in production Inbox', async () => {
@@ -653,6 +670,87 @@ export async function runProductionInboxScenario({
     await ensureSameNative()
     result.canonicalTabs.reopened = 1
     await capture('reopened-terminal')
+
+    const originalSettings = await setting('read', { remote: alpha.remote })
+    const settingPatch = async (enabled) =>
+      setting('write', {
+        remote: alpha.remote,
+        committedJson: JSON.stringify({ agentInbox: enabled }),
+      })
+    const workLogDirectory = join(alpha.clone, '.holi/state/log')
+    const snapshotWorkLog = async () => {
+      const files = await readdir(workLogDirectory).catch((error) => {
+        if (error.code === 'ENOENT') return []
+        throw error
+      })
+      return Object.fromEntries(
+        await Promise.all(
+          files.map(async (file) => [file, await readFile(join(workLogDirectory, file), 'utf8')]),
+        ),
+      )
+    }
+    const entriesBeforeDisabled = (await cap('inbox')).entries
+    const inboxFile = join(alpha.clone, '.holi/state/inbox.local.json')
+    const persistedInboxBeforeDisabled = await readFile(inboxFile, 'utf8')
+    const betaInboxBeforeDisabled = (await cap('inbox', undefined, beta.remote)).entries
+    const workLogBeforeDisabled = await snapshotWorkLog()
+    const disabledTitle = `Disabled ${randomUUID()}`
+    const enabledTitle = `Enabled ${randomUUID()}`
+    try {
+      const disabledWrite = await settingPatch(false)
+      assert.equal(disabledWrite.warnings.length, 0)
+      result.settings = {
+        originalAgentInbox: originalSettings.agentInbox,
+        disabled: { title: disabledTitle, status: null, refusal: null },
+        reenabled: { title: enabledTitle, status: null },
+      }
+      await capture('inbox-disabled')
+      const refuse = () => notify(disabledTitle, 'Inbox disabled notice', sessionId, true)
+      const disabledNotify = desktop
+        ? await desktop.verifyNoNotification(refuse, signal)
+        : await refuse()
+      result.settings.disabled.noBanner = desktop ? true : null
+      result.settings.disabled.status = disabledNotify.status
+      result.settings.disabled.refusal = disabledNotify.stderr.trim() || disabledNotify.text
+      assert.match(result.settings.disabled.refusal, /Inbox is disabled in Settings\./)
+      assert.notEqual(disabledNotify.status, 0, 'Disabled CLI notice must be refused')
+      assert.deepEqual((await cap('inbox')).entries, [])
+      assert.equal(await readFile(inboxFile, 'utf8'), persistedInboxBeforeDisabled)
+      assert.deepEqual(await snapshotWorkLog(), workLogBeforeDisabled)
+      assert.deepEqual(
+        (await cap('inbox', undefined, beta.remote)).entries,
+        betaInboxBeforeDisabled,
+      )
+      await ensureSameNative()
+      await capture('inbox-disabled-refused')
+      const enabledWrite = await settingPatch(true)
+      assert.equal(enabledWrite.warnings.length, 0)
+      assert.deepEqual((await cap('inbox')).entries, entriesBeforeDisabled)
+      const betaInboxBeforeReenabled = (await cap('inbox', undefined, beta.remote)).entries
+      const enabledNotify = await notify(enabledTitle, 'Inbox re-enabled notice', sessionId, true)
+      result.settings.reenabled.status = enabledNotify.status
+      assert.equal(enabledNotify.status, 0)
+      assert.match(enabledNotify.text, /^(notified|added to the inbox)$/)
+      const enabledRow = await notice(enabledTitle, sessionId)
+      await openInbox()
+      await click('fresh enabled Inbox notice', enabledRow)
+      await canonical('re-enabled Inbox notice returns to the original session')
+      await ensureSameNative()
+      assert.deepEqual(
+        (await cap('inbox', undefined, beta.remote)).entries,
+        betaInboxBeforeReenabled,
+        'Re-enabled alpha Inbox notice must not change beta Inbox',
+      )
+      result.settings.reenabled.receipt = (await cap('inbox')).entries.find(
+        (entry) => entry.title === enabledTitle,
+      )
+      assert(result.settings.reenabled.receipt)
+      await capture('inbox-reenabled-notice')
+    } finally {
+      const restored = await settingPatch(originalSettings.agentInbox)
+      assert.equal(restored.warnings.length, 0)
+    }
+
     if (desktop) {
       await click('close canonical tab before native banner', {
         selector: `${tab} button[aria-label^="Close "]`,
