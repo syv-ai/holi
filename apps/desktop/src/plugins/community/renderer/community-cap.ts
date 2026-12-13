@@ -10,3 +10,12 @@ export async function setPluginSwitch(remote: string, id: string, on: boolean): 
     committedJson: JSON.stringify({ plugins: { ...settings.plugins.vault, [id]: on } }),
   })
 }
+
+export const fingerprintForDisplay = (input: {
+  remote: string
+  path: string
+  ownerToken: string
+}) => trpc.subscriptions.fingerprintForDisplay.query(input)
+
+export const acknowledgeDisplay = (input: { remote: string; path: string; receipt: string }) =>
+  trpc.subscriptions.acknowledgeDisplay.mutate(input)

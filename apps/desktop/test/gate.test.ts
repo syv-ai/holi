@@ -27,6 +27,11 @@ beforeAll(async () => {
       r.messages as Message[],
     )
   }
+  const suite = await eslint.lintText(
+    "import './other.test.ts'\nexport * from './another-suite.spec'\nvoid import('./lazy-suite.test.js')\nrequire('./required-suite.spec.ts')\nvoid import(`./template.test.ts`)",
+    { filePath: `${cwd}/test/example.test.ts` },
+  )
+  results.set('test/virtual-suite.test.ts', suite[0].messages as Message[])
 }, 30_000)
 
 const msgs = (file: string): Message[] => {
@@ -46,10 +51,17 @@ const gateRules = (file: string): string[] =>
 describe('layers and the plugin seam', () => {
   const expected: Record<string, string[]> = {
     'renderer/components/ui/vendored.tsx': [],
+    'renderer/components/ui/vendored-imports.tsx': ['holi-policy/browser-import'],
+    'renderer/main.tsx': ['holi-policy/browser-import'],
+    'plugins/p/renderer/test-cap.ts': ['holi-policy/browser-import'],
     'renderer/components/ui/imports-composite.tsx': ['boundaries/element-types'],
     'renderer/composites/imports-feature.tsx': ['boundaries/element-types'],
     'renderer/lib/imports-state.ts': ['boundaries/element-types'],
     'renderer/state/count.ts': [],
+    'renderer/features/b/browser-imports.ts': ['holi-policy/browser-import'],
+    'renderer/features/b/browser-imports-ok.ts': [],
+    'plugins/p/renderer/cap-bypass.ts': ['holi-policy/capability-seam'],
+    'plugins/p/renderer/cap-bypass-ok.ts': [],
     'renderer/composites/radix.tsx': ['boundaries/external'],
     'renderer/features/a/uses-feature-b.tsx': [],
     'renderer/features/a/imports-plugin.tsx': ['boundaries/element-types', 'no-restricted-imports'],
@@ -71,6 +83,25 @@ describe('layers and the plugin seam', () => {
       ).toEqual([])
     }
   })
+})
+
+test('browser and capability policies cover supported load forms without matching unrelated properties', () => {
+  expect(
+    msgs('renderer/features/b/browser-imports.ts')
+      .filter((m) => m.ruleId === 'holi-policy/browser-import')
+      .map((m) => m.line),
+  ).toEqual([1, 2, 3, 4, 5, 7, 8])
+  expect(
+    msgs('plugins/p/renderer/cap-bypass.ts')
+      .filter((m) => m.ruleId === 'holi-policy/capability-seam')
+      .map((m) => m.line),
+  ).toEqual([1, 1, 4, 6, 7, 8, 9, 10, 11])
+  expect(msgs('plugins/p/renderer/cap-bypass.ts').filter((m) => m.line >= 12)).toEqual([])
+})
+
+test('suites cannot import suites, while helper imports and strings remain valid', () => {
+  expect(msgs('test/virtual-suite.test.ts').map((m) => m.line)).toEqual([1, 2, 3, 4, 5])
+  expect(msgs('test/suite-import-ok.ts')).toEqual([])
 })
 
 describe('native elements, colour and title', () => {

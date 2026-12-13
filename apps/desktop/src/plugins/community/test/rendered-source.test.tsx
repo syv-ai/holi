@@ -21,7 +21,8 @@ const mocks = vi.hoisted(() => ({
   acknowledge: vi.fn(),
   send: vi.fn(),
 }))
-vi.mock('../renderer/community-cap', () => ({
+vi.mock('../renderer/community-cap', async (actual) => ({
+  ...(await actual<typeof import('../renderer/community-cap')>()),
   communityCap: {
     acquire: mocks.acquire,
     sidebarAcquire: mocks.acquire,

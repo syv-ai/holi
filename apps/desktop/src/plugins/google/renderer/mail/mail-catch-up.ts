@@ -1,10 +1,7 @@
 import { atom, getDefaultStore } from 'jotai'
-import {
-  activeRemoteRevisionValueAtom,
-  capClient,
-  type AskResult,
-  type UiCapability,
-} from '@/plugin-api'
+import { activeRemoteRevisionValueAtom, type AskResult } from '@/plugin-api'
+
+import { recoveryCap } from '../recovery-cap'
 
 type Store = ReturnType<typeof getDefaultStore>
 
@@ -21,10 +18,6 @@ type MailCatchUpState =
   | { kind: 'pending'; id: symbol }
   | { kind: 'failed'; id: symbol; revision: number; error: string }
   | Uncertain
-
-const recoveryCap = capClient<{
-  'agent.stop': UiCapability<{ id: string }, AskResult>
-}>('agent')
 
 export const mailCatchUpByVaultAtom = atom<ReadonlyMap<string, MailCatchUpState>>(new Map())
 

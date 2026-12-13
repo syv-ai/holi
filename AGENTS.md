@@ -117,9 +117,10 @@ component tests (`src/plugins/**/*.test.tsx`). Where a new test goes is in
 file at a time. Do not “fix” flakes by parallelising that project or merely
 increasing event waits. Shared-package tests run from its own Vitest script.
 
-`pnpm typecheck` runs each package's `tsc --noEmit`. `pnpm lint` is ESLint with the
+`pnpm typecheck` runs each package's `tsc --noEmit`. `pnpm lint` runs ESLint with the
 layer boundaries and `@shadcn/lint` over `apps/desktop/src/renderer/src/**` and
-`apps/desktop/src/plugins/**` (`--max-warnings 0`); main and preload are not
+`apps/desktop/src/plugins/**` (`--max-warnings 0`), and applies only the test-to-test
+import policy to desktop Node tests under `apps/desktop/test/`. Main and preload are not
 ESLint-covered, so use typecheck, tests, and the Electron build for those areas.
 There is no `lint:gate`.
 

@@ -25,7 +25,9 @@
   "lint-staged": {
     "apps/desktop/src/{renderer/src,plugins}/**/*.{ts,tsx}": "pnpm --filter @holi/desktop exec eslint --max-warnings 0",
     "apps/mobile/**/*.{ts,js,mjs,cjs}": "pnpm --filter @holi/mobile exec eslint --max-warnings 0",
-    "*.{ts,tsx,js,mjs,cjs,json,jsonc,md,css,yml,yaml}": "prettier --check"
+    "*.{ts,tsx,js,mjs,cjs,json,jsonc,md,css,yml,yaml}": "prettier --check",
+    "apps/desktop/test/*.test.{ts,tsx,mjs}": "pnpm --filter @holi/desktop exec eslint --max-warnings 0",
+    "apps/desktop/test/!(fixtures)/**/*.test.{ts,tsx,mjs}": "pnpm --filter @holi/desktop exec eslint --max-warnings 0"
   },
   "devDependencies": {
     "@syv-ai/rulecast": "0.6.0",

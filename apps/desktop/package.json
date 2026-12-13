@@ -30,7 +30,7 @@
     "smoke:mdx-diagnostics:native": "node scripts/run-mdx-diagnostics-native-smoke.mjs",
     "smoke:mdx-diagnostics:typecheck": "tsc --noEmit --project tsconfig.mdx-diagnostics-native-smoke.json",
     "package:mac": "pnpm build && electron-builder --mac --publish never",
-    "lint": "eslint --max-warnings 0 \"src/renderer/src/**/*.{ts,tsx}\" \"src/plugins/**/*.{ts,tsx}\"",
+    "lint": "eslint --max-warnings 0 \"src/renderer/src/**/*.{ts,tsx}\" \"src/plugins/**/*.{ts,tsx}\" \"test/**/*.test.{ts,tsx,mjs}\" --ignore-pattern \"test/fixtures/**\"",
     "smoke:community-hints:native": "node scripts/run-community-hints-native-smoke.mjs",
     "smoke:github-storage:native": "node scripts/run-github-storage-native-smoke.mjs",
     "smoke:github-storage:typecheck": "tsc --noEmit --project tsconfig.github-storage-native-smoke.json",

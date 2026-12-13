@@ -3,6 +3,7 @@ import boundaries from 'eslint-plugin-boundaries'
 import reactHooks from 'eslint-plugin-react-hooks'
 import tseslint from 'typescript-eslint'
 import policy from './design-system.lint.json' with { type: 'json' }
+import rendererPolicies from './eslint-policy.mjs'
 
 const RENDERER_ROOTS = ['src/renderer/src', 'test/fixtures/gate/renderer']
 const PLUGIN_ROOTS = ['src/plugins', 'test/fixtures/gate/plugins']
@@ -22,6 +23,7 @@ const TESTS = [
   'src/plugins/*/test/**',
   'src/renderer/src/test/**',
 ]
+const DESKTOP_NODE_TESTS = ['test/**/*.test.{ts,tsx,mjs}']
 const STYLED = [
   'src/renderer/src/**/*.{ts,tsx}',
   'src/plugins/*/renderer/**/*.{ts,tsx}',
@@ -243,6 +245,21 @@ export default [
   ...policy.overrides,
 
   {
+    files: [...CORE_RENDERER_FILES, ...PLUGIN_FILES],
+    ignores: [...TESTS, 'src/plugins/*/main/**', 'src/plugins/*/shared/**'],
+    plugins: { 'holi-policy': rendererPolicies },
+    rules: { 'holi-policy/browser-import': 'error' },
+  },
+  {
+    files: [
+      'src/plugins/*/renderer/**/*.{ts,tsx}',
+      'test/fixtures/gate/plugins/*/renderer/**/*.{ts,tsx}',
+    ],
+    ignores: [...TESTS, '**/*-cap.ts'],
+    plugins: { 'holi-policy': rendererPolicies },
+    rules: { 'holi-policy/capability-seam': 'error' },
+  },
+  {
     files: CORE_RENDERER_FILES,
     ignores: ROOT_FILES,
     rules: { 'no-restricted-imports': ['error', { patterns: [intoPlugins] }] },
@@ -272,6 +289,31 @@ export default [
         },
       ],
     },
+  },
+  {
+    files: [
+      'src/plugins/*/renderer/**/*.{ts,tsx}',
+      'test/fixtures/gate/plugins/*/renderer/**/*.{ts,tsx}',
+    ],
+    ignores: TESTS,
+    rules: {
+      'no-restricted-syntax': ['error', nativeRule, ...GATE],
+    },
+  },
+  {
+    files: [
+      ...DESKTOP_NODE_TESTS,
+      'src/renderer/src/**/*.test.{ts,tsx}',
+      'src/plugins/**/*.test.{ts,tsx}',
+      'test/fixtures/gate/test/**/*.{ts,tsx,mjs}',
+    ],
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: { ecmaFeatures: { jsx: true }, sourceType: 'module' },
+    },
+    plugins: { '@typescript-eslint': tseslint.plugin, 'holi-policy': rendererPolicies },
+    linterOptions: { reportUnusedDisableDirectives: 'off' },
+    rules: { 'holi-policy/suite-import': 'error' },
   },
   {
     files: ['src/plugins/*/test/**/*.ts'],
