@@ -62,6 +62,7 @@ export async function rig(
         prepareClone?: RouterDeps['prepareClone']
         htmlPages?: RouterDeps['htmlPages']
         htmlPageOwner?: RouterDeps['htmlPageOwner']
+        initializeGit?: boolean
       })
     | (() => Promise<void>) = {},
   onSeed: typeof seedVault = seedVault,
@@ -73,13 +74,19 @@ export async function rig(
   const base = await mkdtemp(join(tmpdir(), 'holi-rt-'))
   dirs.push(base)
   const root = await makeClone(await makeRemote())
+  if (overrides.initializeGit === false)
+    await rm(join(root, '.git'), { recursive: true, force: true })
   for (const [rel, text] of Object.entries(files)) {
     await mkdir(join(root, rel, '..'), { recursive: true })
     await writeFile(join(root, rel), text, 'utf8')
   }
   await seedVault(root)
-  await plainGit(root, ['add', '-A'])
-  await plainGit(root, ['commit', '-m', 'fixture vault'])
+  if (overrides.initializeGit !== false) {
+    await plainGit(root, ['add', '-A'])
+    await plainGit(root, ['-c', 'core.hooksPath=/dev/null', 'commit', '-m', 'fixture vault'])
+    await plainGit(root, ['push', 'origin', 'main'])
+    await plainGit(root, ['fetch', 'origin'])
+  }
   const registry = new VaultRegistry(join(base, 'vaults.json'))
   await registry.add({
     remote: REMOTE,

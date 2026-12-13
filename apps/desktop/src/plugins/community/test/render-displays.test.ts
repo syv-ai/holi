@@ -39,7 +39,7 @@ const commit = (root: string) => {
 
 async function fixture() {
   installCommunityCatalogue()
-  const h = await rig()
+  const h = await rig({}, undefined, { initializeGit: false })
   const { root, userData, host, session } = h
   git(root, 'init', '-b', 'main')
   git(root, 'config', 'user.name', 'Test')
