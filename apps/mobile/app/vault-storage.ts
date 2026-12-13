@@ -116,6 +116,7 @@ export function createVaultStorage(
       return serialize(async (resolved) => {
         const current = await adapter.read(resolved, path)
         if (revision(current) !== expectedRevision) throw new Error('Stale document revision')
+        if (equalBytes(current, bytes)) return { path, bytes: current, revision: revision(current) }
         await adapter.publish(resolved, path, bytes, current)
         const saved = await adapter.read(resolved, path)
         if (!equalBytes(saved, bytes)) throw new Error('Published bytes did not verify')

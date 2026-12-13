@@ -12,6 +12,7 @@ import { createNativeVaultRoot } from './native-vault-root.ios'
 import { nativeFiles } from './native-files.ios'
 import { createVaultStorage } from './vault-storage'
 import { createNotesBrowser } from './notes-browser'
+import { createNoteDrafts } from './note-drafts'
 import type { ShellDependencies } from './shell-model'
 
 export function createProductionMobileShell() {
@@ -56,6 +57,15 @@ export function createProductionMobileShell() {
               root: createNativeVaultRoot()(selection.remote, false),
             }),
             () => createNoteMetadata(noteMetadataSettings, selection.remote),
+            createNoteDrafts({
+              remote: selection.remote,
+              branch: selection.branch,
+              storage: createVaultStorage(nativeFiles, {
+                remote: selection.remote,
+                root: createNativeVaultRoot()(selection.remote, false),
+              }),
+              settings: noteMetadataSettings,
+            }).open,
           ),
       },
       publish,

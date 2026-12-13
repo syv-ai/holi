@@ -1,0 +1,34 @@
+# 0024: Durable mobile note drafts
+
+- Status: Accepted
+- Date: 2026-12-13
+
+## Context
+
+The mobile note browser is replaced with pages and vault selections, while note
+buffers must survive both those lifetimes and process restarts. Draft recovery
+must not overwrite a note changed elsewhere, and Markdown frontmatter and line
+endings must remain lossless.
+
+## Options considered
+
+- Keep buffers in the browser: simple, but page disposal loses typing.
+- Store draft files in the vault: exposes transient edits to Git and sync.
+- Store versioned projections in machine-local settings and publish through
+  revision-checked vault storage: survives restart without changing vault files
+  until explicit flush.
+
+## Decision
+
+Use machine-local settings keyed by remote, branch and normalized path. Persist
+original source, expected revision and edited LF body; reconstruct through the
+shared Markdown-body projection. Flush through vault storage and retain recovery
+state when publication refuses. The browser may expose a draft handle, but does
+not own its lifetime.
+
+## Consequences
+
+Drafts remain local and do not enter Git or network sync. Settings persistence
+is limited in size and depends on confirmed flush; a persistence failure remains
+memory-only. Changed or unreadable notes must be resolved rather than rebased or
+silently overwritten.

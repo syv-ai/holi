@@ -25,6 +25,7 @@ const publicMarkdown = (path: string) => path.toLowerCase().endsWith('.md') && p
 export function createNotesBrowser(
   storage: VaultStorage,
   metadataFor?: () => import('./note-metadata').NoteMetadata,
+  openDraft?: (path: VaultRelPath) => Promise<import('./note-drafts').NoteDraftHandle>,
 ) {
   let disposed = false
   let metadata: import('./note-metadata').NoteMetadata | undefined
@@ -129,6 +130,7 @@ export function createNotesBrowser(
       text: string
       favourite: boolean | null
       metadataError?: string
+      draft?: import('./note-drafts').NoteDraftHandle
     }> {
       const safe = vaultRelPath(path)
       if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)
@@ -161,6 +163,7 @@ export function createNotesBrowser(
         path: document.path,
         text,
         favourite,
+        ...(openDraft ? { draft: await openDraft(safe) } : {}),
         ...(metadataError ? { metadataError } : {}),
       }
     },
