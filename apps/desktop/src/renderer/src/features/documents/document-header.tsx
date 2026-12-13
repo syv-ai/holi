@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Toggle } from '@/components/ui/toggle'
 import { SaveStatus } from '@/composites/save-status'
 import { IconButton } from '@/composites/icon-button'
+import { documentSessionViewAtom } from '@/state/shell-tabs'
 import {
   documentSessionAvailableAtom,
   documentSessionCleanupAtom,
@@ -93,6 +94,7 @@ interface DocumentHeaderProps extends Omit<DocumentActionsProps, 'editor'> {
     onSidebarChange: (sidebar: boolean) => void
   } | null
   visible?: boolean
+  focused?: boolean
   compact?: boolean
 }
 
@@ -109,10 +111,13 @@ export function DocumentHeader({
   properties = null,
   compact = false,
   visible = true,
+  focused = visible,
   ...actions
 }: DocumentHeaderProps) {
   const state = useRichTextState(editor)
   const sessionAvailable = useAtomValue(documentSessionAvailableAtom)
+  const sessionView = useAtomValue(documentSessionViewAtom)(path)
+  const toggleSessionView = useSetAtom(documentSessionViewAtom)
   const cleanup = useAtomValue(documentSessionCleanupAtom)(path)
   const retryCleanup = useSetAtom(retryDocumentSessionCleanupAtom)
   const startSession = useSetAtom(startDocumentSessionAtom)
@@ -130,7 +135,7 @@ export function DocumentHeader({
     return () => {
       request.current = null
     }
-  }, [path, visible])
+  }, [path, visible, focused])
 
   const sessionBlocked =
     !sessionAvailable || locked || !visible || sessionPending || cleanup !== null
@@ -202,15 +207,26 @@ export function DocumentHeader({
         <Contributors path={path} />
         <div className="flex shrink-0 items-center gap-1">
           <SaveStatus kind={saveState} label={SAVE_LABEL[saveState]} name={title} />
-          <FileHistoryButton path={path} visible={visible} />
+          <FileHistoryButton path={path} visible={visible && focused} />
           {visible && path.endsWith('.md') ? (
             <IconButton
               type="button"
-              label={sessionPending ? 'Starting document session…' : 'Start document session'}
-              body={sessionExplanation}
-              aria-disabled={sessionBlocked}
+              label={
+                sessionView
+                  ? 'Close document agent'
+                  : sessionPending
+                    ? 'Starting document session…'
+                    : 'Start document session'
+              }
+              body={
+                sessionView
+                  ? 'Close the agent pane. The session keeps running.'
+                  : sessionExplanation
+              }
+              aria-disabled={sessionView ? undefined : sessionBlocked}
+              aria-pressed={sessionView !== null}
               aria-busy={sessionPending}
-              onClick={() => void onStartSession()}
+              onClick={() => (sessionView ? toggleSessionView(path) : void onStartSession())}
             >
               <BotIcon aria-hidden="true" />
             </IconButton>
@@ -270,7 +286,7 @@ export function DocumentHeader({
           ) : null}
         </div>
       </ViewHeader>
-      {visible && (cleanup !== null || sessionError?.path === path) ? (
+      {visible && focused && (cleanup !== null || sessionError?.path === path) ? (
         <div className="max-w-3xl px-4 pt-3">
           <Alert>
             <AlertTriangleIcon aria-hidden="true" />
