@@ -3,10 +3,11 @@ import type { MemoryEntry } from '@holi/shared'
 import { useAtomValue, useSetAtom } from 'jotai'
 import { Brain, SquarePen } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { activeRemoteAtom, openDocumentAtom, snapshotAtom, trpc } from '@/plugin-api'
+import { activeRemoteAtom, openDocumentAtom, snapshotAtom } from '@/plugin-api'
 import { Button } from '@/components/ui/button'
 import { IconStackEmpty } from '@/components/ui/icon-stack-empty'
 import { Skeleton } from '@/components/ui/skeleton'
+import { readAgentMemory } from '../agent-cap'
 import { newSessionAtom } from '../state/session-list'
 
 type Memory = MemoryEntry & { personal: boolean; expired: boolean }
@@ -63,7 +64,7 @@ export function MemoryList(): React.JSX.Element {
     const now = new Date()
     void Promise.allSettled(
       files.map(async ({ path }): Promise<Memory> => {
-        const text = await trpc.notes.read.query({ remote, path })
+        const text = await readAgentMemory(remote, path)
         return {
           ...readMemoryEntry(path, text),
           personal: isLocalOnlyPath(path),

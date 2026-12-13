@@ -1,10 +1,8 @@
 import { isBoardTaskPath } from '@holi/shared'
-import { capClient, type RendererPlugin } from '@/plugin-api'
+import { type RendererPlugin } from '@/plugin-api'
 import type { PathClaim } from '@/plugin-api/types'
-import type { taskCapabilities } from '../main/capabilities'
+import { tasksCap } from './tasks-cap'
 import { TASKS_INFO } from '../info'
-
-const tasksCap = capClient<ReturnType<typeof taskCapabilities>>('tasks')
 
 const TASK_CLAIM: PathClaim = {
   match: isBoardTaskPath,

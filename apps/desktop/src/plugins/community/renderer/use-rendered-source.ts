@@ -11,9 +11,8 @@ import {
   historyEpoch,
   historyEpochsAtom,
   subscriptionEpochAtom,
-  trpc,
 } from '@/plugin-api'
-import { communityCap } from './community-cap'
+import { acknowledgeDisplay, communityCap, fingerprintForDisplay } from './community-cap'
 import { observeRenderedSource } from './rendered-source'
 
 export function useRenderedSource({
@@ -109,7 +108,7 @@ export function useRenderedSource({
                 if (evidence === id) retire()
                 return
               }
-              const captured = await trpc.subscriptions.fingerprintForDisplay.query({
+              const captured = await fingerprintForDisplay({
                 remote,
                 path,
                 ownerToken,
@@ -118,7 +117,7 @@ export function useRenderedSource({
                 if (evidence === id) retire()
                 return
               }
-              await trpc.subscriptions.acknowledgeDisplay.mutate({
+              await acknowledgeDisplay({
                 remote,
                 path,
                 receipt: captured.receipt,
