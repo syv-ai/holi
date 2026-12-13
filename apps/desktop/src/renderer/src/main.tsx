@@ -14,6 +14,7 @@ import { watchPendingSkills } from '@/state/skills'
 import { subscribeToUpdates } from '@/state/updates'
 import { subscribeToVault } from '@/state/vaults'
 import { subscribeToUnread } from '@/state/unread'
+import { subscribeToWorkspaces } from '@/state/shell-tabs'
 import { RENDERER_PLUGINS } from '../../plugins/renderer'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
@@ -29,6 +30,7 @@ checkPluginCatalogue(RENDERER_PLUGINS.map((p) => p.info))
 store.set(installedPluginsAtom, RENDERER_PLUGINS)
 subscribeToVault(store, RENDERER_PLUGINS)
 subscribeToUnread(store)
+subscribeToWorkspaces(store)
 subscribeToUpdates(store)
 watchPendingSkills(store)
 hostPluginVaults(store)

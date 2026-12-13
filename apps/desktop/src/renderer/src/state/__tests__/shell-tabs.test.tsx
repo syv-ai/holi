@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   openTabAtom,
   shellWorkspaceAtom,
+  subscribeToWorkspaces,
   updateWorkspaceAtom,
   workspaceOfAtom,
 } from '../shell-tabs'
@@ -20,6 +21,7 @@ import {
 import { tabKey, type TabDescriptor } from '../tab-descriptor'
 import { navigationEpochAtom } from '../navigation'
 import { activeRemoteAtom } from '../vaults'
+import { installedPluginsAtom } from '@/state/plugins'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => vi.restoreAllMocks())
@@ -247,6 +249,53 @@ test('destination navigation persists per vault and hidden maintenance does not 
   store.set(openTabAtom, { kind: 'doc', path: 'A.md' })
   expect(store.get(shellWorkspaceAtom).destination).toBeNull()
   expect(store.get(navigationEpochAtom)).toBeGreaterThan(visited)
+})
+
+test('recognized sidebar aliases stay migrated after removal and restart without navigation', () => {
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      entries: ['Note.md', 'holi:surface:meetings'],
+      active: 'holi:surface:meetings',
+      recent: ['holi:surface:meetings', 'Note.md'],
+    }),
+  )
+  const store = launch()
+  const off = subscribeToWorkspaces(store)
+  const glyph = () => null
+  try {
+    expect(allTabs(store.get(shellWorkspaceAtom))).toContain('holi:surface:meetings')
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'example', label: 'Example', default: true, description: '', whenOff: '' },
+        sidebarApps: [{ id: 'meetings', label: 'Meetings', icon: glyph, order: 1, render: glyph }],
+      },
+    ])
+    expect(store.get(shellWorkspaceAtom)).toMatchObject({
+      entries: ['Note.md'],
+      active: 'Note.md',
+      destination: 'holi:app:meetings',
+    })
+    store.set(installedPluginsAtom, [])
+    expect(store.get(shellWorkspaceAtom)).toMatchObject({
+      entries: ['Note.md'],
+      active: 'Note.md',
+      destination: 'holi:app:meetings',
+    })
+    expect(launch().get(shellWorkspaceAtom)).toMatchObject({
+      entries: ['Note.md'],
+      active: 'Note.md',
+      destination: 'holi:app:meetings',
+    })
+    store.set(openTabAtom, { kind: 'doc', path: 'Note.md' })
+    expect(store.get(shellWorkspaceAtom)).toMatchObject({
+      entries: ['Note.md'],
+      active: 'Note.md',
+      destination: null,
+    })
+  } finally {
+    off()
+  }
 })
 
 test('migration collapses a destination split without closing survivors or losing MRU selection', () => {
