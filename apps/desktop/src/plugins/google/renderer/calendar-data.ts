@@ -23,6 +23,7 @@ export interface GoogleEventData {
   mine: boolean
   recurring: boolean
   editable: boolean
+  canRespond?: boolean
 }
 
 export type GoogleCalendarItem = CalendarItem<GoogleEventData>
@@ -71,6 +72,7 @@ export function toCalendarItem(
       mine: event.mine,
       recurring: event.recurring,
       editable,
+      ...(event.canRespond === true ? { canRespond: true } : {}),
     },
   }
 }
