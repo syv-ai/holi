@@ -345,8 +345,9 @@ vaults receive `mail-labels-changed` invalidations scoped by `expectedAccountSub
 Unlinking preserves annotations; permanent account removal purges annotations and
 classifier state.
 
-Automatic classification is off until explicitly approved for the vault's selected
-agent provider. A changed provider cannot use an old approval. Each active vault
+Automatic classification is off by default. Enabling it gives general consent to
+use whichever agent is selected in vault settings (`agentProvider`), including after
+a provider change; switching agents does not pause it or require reapproval. Each active vault
 polls Gmail history once a minute; first enablement, preference changes, and expired
 or overlarge history establish a fresh cursor rather than scanning old mail. Only
 new message additions since enablement qualify; sent, draft, spam and trash are
@@ -364,7 +365,15 @@ pauses automatic runs for that activation. Results are accepted only while appro
 provider, account binding and annotation revision remain current. Stopping the
 activation aborts the classifier and fences its task projection and invalidations.
 
-Reply, action and decision labels project into one private follow-up task per
-thread while Tasks runs. Completing it clears those three labels with durable
-negative overrides, preserving informational choices. See [Tasks](tasks.md) and
+The account-scoped **Sync actionable mail to board** switch defaults to on,
+including for saved preferences without the setting. Reply, action and decision
+labels project into one private follow-up task per thread while it and Tasks are
+on. Completing it clears those three labels with durable negative overrides,
+preserving informational choices. Turning sync off pauses both directions: no
+owned task creation, updates or deletion, and no completion-driven label clearing.
+Existing tasks and labels stay, including when an account disconnects while
+paused. Reenabling reconciles current annotations and task completion without
+duplicates. This switch is independent of automatic classification approval and
+**Link to task**. Legacy named-provider approvals become general consent without
+changing the saved automatic opt-in. See [Tasks](tasks.md) and
 [ADR 0024](../adr/0024-personal-mail-labels.md).

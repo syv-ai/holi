@@ -10,7 +10,7 @@ import { createMailLabelStore } from './mail-label-store'
 const DEFAULT_PREFERENCES: MailLabelPreferences = {
   enabled: [...MAIL_LABELS],
   automatic: false,
-  approvedProvider: null,
+  boardSync: true,
   revision: 0,
 }
 const TASK_LABELS = new Set<MailLabelId>(['reply-needed', 'action-needed', 'decision-needed'])
@@ -103,7 +103,6 @@ export function createMailLabels(userData: string) {
       connectionId: string,
       value: Omit<MailLabelPreferences, 'revision'>,
       expectedRevision: number,
-      expectedProvider: string,
       assertCurrent?: MutationGuard,
     ) =>
       mutate(() =>
@@ -113,12 +112,12 @@ export function createMailLabels(userData: string) {
           if (current.revision !== expectedRevision)
             throw new Error('Mail label preferences changed; refresh and retry')
           const enabled = validIds(value.enabled)
-          if (typeof value.automatic !== 'boolean' || (value.automatic && !expectedProvider))
+          if (typeof value.automatic !== 'boolean' || typeof value.boardSync !== 'boolean')
             throw new Error('Invalid mail label preferences')
           owner.preferences = {
             enabled,
             automatic: value.automatic,
-            approvedProvider: value.automatic ? expectedProvider : null,
+            boardSync: value.boardSync,
             revision: current.revision + 1,
           }
           return { data, result: structuredClone(owner.preferences) }
@@ -169,6 +168,7 @@ export function createMailLabels(userData: string) {
           if (!threadId) throw new Error('Mail thread is required')
           const owner = account(data, connectionId)
           const current = owner.threads[threadId] ?? base()
+          if (!owner.preferences.boardSync) throw new Error('Mail board sync is paused')
           if (current.revision !== expectedRevision)
             throw new Error('Mail labels changed; refresh and retry')
           const labels = current.labels.filter((label) => !TASK_LABELS.has(label))

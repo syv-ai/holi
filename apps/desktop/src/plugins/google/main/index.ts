@@ -97,7 +97,6 @@ export const googleMain: MainPlugin = {
     const capabilities = googleCapabilities({
       accounts,
       mailLabels,
-      currentMailLabelProvider: async () => (await readVaultSettings(ctx.root)).agentProvider,
       mailInvitations,
       meetings: createMeetingCreation({ userData: ctx.userData, accounts }),
       permissionReceipts: createPermissionReceipts(ctx.userData),

@@ -20,7 +20,7 @@ import {
   writeAtomic,
   type PluginCtx,
 } from '../../../main/plugin-api'
-import type { MailLabelState } from '../shared/mail-labels'
+import type { MailLabelPreferences, MailLabelState } from '../shared/mail-labels'
 import type { GoogleAccountsManager } from './accounts'
 
 const ACTIONABLE = ['reply-needed', 'action-needed', 'decision-needed'] as const
@@ -28,6 +28,7 @@ const OWNER = 'holi-google-mail-label'
 const MARKER = 'holiMailLabelOwner'
 
 export type MailLabelTaskLabels = {
+  preferences(connectionId: string): Promise<MailLabelPreferences>
   read(connectionId: string, threadId: string): Promise<MailLabelState>
   complete(
     connectionId: string,
@@ -171,6 +172,7 @@ export function createMailLabelTaskProjection(input: {
     })
     for (const [path, { connectionId, threadId }] of ordered) {
       if (!live(generation)) return
+      if (!(await labels.preferences(connectionId)).boardSync) continue
       const key = mailLabelTaskPath(connectionId, threadId)
       if (blocked.has(key)) continue
       const safePath = vaultRelPath(path)
@@ -183,6 +185,8 @@ export function createMailLabelTaskProjection(input: {
             !(await input.enabled()) ||
             !live(generation) ||
             (await exactPath(ctx.root, path)) !== absolute ||
+            !live(generation) ||
+            !(await labels.preferences(connectionId)).boardSync ||
             !live(generation)
           )
             throw cancelled
@@ -244,6 +248,8 @@ export function createMailLabelTaskProjection(input: {
               actionable(latest).length
             )
               return
+            await assertCurrent()
+            if (!connections().has(connectionId)) return
             await removeDocFile(ctx.root, safePath)
           }
           seen.delete(key)
@@ -284,6 +290,7 @@ export function createMailLabelTaskProjection(input: {
             latest.revision !== state.revision
           )
             throw cancelled
+          await assertCurrent()
         })
         seen.add(key)
         tracked.set(path, { connectionId, threadId })

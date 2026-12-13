@@ -42,6 +42,8 @@ async function fixture() {
   }
   let connected = true
   let enabled = true
+  let boardSync = true
+  let annotationRead = () => {}
   let currentSnapshot: VaultSnapshot | null = {
     claimed: { tasks: { items: [], broken: [] } },
   } as unknown as VaultSnapshot
@@ -51,15 +53,26 @@ async function fixture() {
   let entriesRead = () => {}
   let completions = 0
   const labels: MailLabelTaskLabels = {
+    async preferences() {
+      return {
+        enabled: ['reply-needed', 'action-needed', 'decision-needed'],
+        automatic: false,
+        boardSync,
+        revision: 0,
+      }
+    },
     async entries() {
       const entries = [{ threadId: 'thread', ...state }]
       entriesRead()
       return entries
     },
     async read() {
+      annotationRead()
       return state
     },
-    async complete(_connectionId, _threadId, revision) {
+    async complete(_connectionId, _threadId, revision, assertCurrent) {
+      await assertCurrent?.()
+      if (!boardSync) throw new Error('Mail board sync is paused')
       if (state.revision === revision) {
         completions++
         state = {
@@ -126,6 +139,13 @@ async function fixture() {
     },
     enable(value: boolean) {
       enabled = value
+    },
+    boardSync(value: boolean) {
+      boardSync = value
+      labelsChanged()
+    },
+    onRead(listener: () => void) {
+      annotationRead = listener
     },
     disconnect() {
       connected = false
@@ -407,6 +427,81 @@ describe('mail label task projection', () => {
     f.enable(true)
     await projection.reconcile()
     await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('pauses creation, updates, deletion and completion independently, then resumes without duplicates', async () => {
+    const f = await fixture()
+    f.boardSync(false)
+    const projection = f.start()
+    await projection.reconcile()
+    await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+    f.boardSync(true)
+    await projection.reconcile()
+    const before = await f.text()
+    f.boardSync(false)
+    f.setState({ labels: ['decision-needed'], revision: 2 })
+    await projection.reconcile()
+    expect(await f.text()).toBe(before)
+    f.setState({ labels: [], revision: 3 })
+    await projection.reconcile()
+    expect(await f.text()).toBe(before)
+    f.setState({ labels: ['reply-needed', 'notification'], revision: 4 })
+    await f.edit((task) => {
+      task.status = 'done'
+    })
+    const completed = await f.text()
+    await projection.reconcile()
+    expect(f.completions).toBe(0)
+    expect(f.state.labels).toEqual(['reply-needed', 'notification'])
+    expect(await f.text()).toBe(completed)
+    f.boardSync(true)
+    await projection.reconcile()
+    expect(f.completions).toBe(1)
+    expect(f.state.labels).toEqual(['notification'])
+    await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+    f.setState({ labels: ['decision-needed'], revision: 6 })
+    await projection.reconcile()
+    await projection.reconcile()
+    expect((await readdir(f.root)).filter((path) => path.startsWith('task.'))).toEqual([f.path])
+  })
+
+  it.each(['create', 'update', 'delete', 'complete'] as const)(
+    'rechecks board sync after asynchronous annotation reads before %s',
+    async (operation) => {
+      const f = await fixture()
+      const projection = f.start()
+      await projection.reconcile()
+      if (operation === 'create') {
+        await projection.stop()
+        await rm(join(f.root, f.path))
+      } else if (operation === 'complete') {
+        await f.edit((task) => {
+          task.status = 'done'
+        })
+      }
+      const before = operation === 'create' ? null : await f.text()
+      f.onRead(() => f.boardSync(false))
+      f.setState({ labels: operation === 'delete' ? [] : ['decision-needed'], revision: 2 })
+      const active = operation === 'create' ? f.start() : projection
+      await active.reconcile()
+      if (before === null) await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+      else expect(await f.text()).toBe(before)
+      expect(f.completions).toBe(0)
+      expect(f.state.labels).toEqual(operation === 'delete' ? [] : ['decision-needed'])
+    },
+  )
+
+  it('keeps projected tasks and annotations on unlink while board sync is paused', async () => {
+    const f = await fixture()
+    const projection = f.start()
+    await projection.reconcile()
+    const before = await f.text()
+    f.boardSync(false)
+    f.disconnect()
+    await projection.reconcile()
+    expect(await f.text()).toBe(before)
+    expect(f.completions).toBe(0)
+    expect(f.state.labels).toEqual(['reply-needed', 'action-needed', 'fyi'])
   })
 
   it('retires only its owned private projections on unlink even without a snapshot', async () => {

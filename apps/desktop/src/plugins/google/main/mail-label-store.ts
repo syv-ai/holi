@@ -31,11 +31,13 @@ function parse(raw: unknown): Data {
       !Array.isArray(preferences.enabled) ||
       preferences.enabled.some((id) => !isMailLabelId(id)) ||
       typeof preferences.automatic !== 'boolean' ||
-      (preferences.approvedProvider !== null && typeof preferences.approvedProvider !== 'string') ||
+      (preferences.boardSync !== undefined && typeof preferences.boardSync !== 'boolean') ||
       !Number.isSafeInteger(preferences.revision) ||
       (preferences.revision as number) < 0
     )
       throw new Error('Invalid mail labels store')
+    preferences.boardSync ??= true
+    delete preferences.approvedProvider
     for (const state of Object.values(account.threads)) {
       if (
         !record(state) ||

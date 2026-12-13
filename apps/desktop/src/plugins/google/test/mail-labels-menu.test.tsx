@@ -33,7 +33,7 @@ const actions: ThreadActions = {
 beforeEach(() => {
   vi.clearAllMocks()
   states = { thread: { labels: [], revision: 3 } }
-  preferences = { enabled: [...MAIL_LABELS], automatic: false, approvedProvider: null, revision: 0 }
+  preferences = { enabled: [...MAIL_LABELS], automatic: false, boardSync: true, revision: 0 }
   cap.mailLabelPreferences.mockImplementation(async () => preferences)
   cap.mailLabels.mockImplementation(async (_remote, { ids }: { ids: string[] }) =>
     Object.fromEntries(ids.map((id) => [id, states[id] ?? { labels: [], revision: 0 }])),
