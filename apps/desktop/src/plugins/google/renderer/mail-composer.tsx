@@ -1,4 +1,6 @@
 import { useAtomValue } from 'jotai'
+import { PaperclipIcon } from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   useCallback,
   useEffect,
@@ -35,6 +37,7 @@ import { sanitizeMailHtml } from './mail-html'
 import { describeSendFailure, type SendFailure } from './mail-send-failure'
 import { useErrorToast } from './use-error-toast'
 import type { MailAddress } from './mail-types'
+import type { MailAttachment } from '../shared/types'
 import { googleCap } from './google-cap'
 
 const AUTOSAVE_IDLE_MS = 2000
@@ -81,6 +84,7 @@ interface LoadedDraft {
   markdown: string
   foreign: boolean
   threadId: string | undefined
+  attachments: MailAttachment[]
 }
 
 export function MailComposer({
@@ -124,6 +128,16 @@ export function MailComposer({
   const [showBcc, setShowBcc] = useState(false)
   const [subject, setSubject] = useState(opening.subject)
   const [markdown, setMarkdown] = useState(opening.body)
+  const [attachments, setAttachments] = useState<MailAttachment[]>([])
+  const attachmentsEditedRef = useRef(false)
+  const [selectingAttachments, setSelectingAttachments] = useState(false)
+  const [loadingForwardAttachments, setLoadingForwardAttachments] = useState(false)
+  const [forwardLoadAttempt, setForwardLoadAttempt] = useState(0)
+  const [forwardLoadFailed, setForwardLoadFailed] = useState(false)
+  const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  const attachButtonRef = useRef<HTMLButtonElement | null>(null)
+  const selectingAttachmentsRef = useRef(false)
+  const selectionBarrierRef = useRef<Promise<void> | null>(null)
   const [loads, setLoads] = useState(0)
   const [tab, setTab] = useState<'edit' | 'preview'>('edit')
   const [foreign, setForeign] = useState(false)
@@ -142,8 +156,8 @@ export function MailComposer({
   const dirtyRef = useRef(false)
   const mountedRef = useRef(true)
 
-  const latest = useRef({ to, cc, bcc, subject, markdown })
-  latest.current = { to, cc, bcc, subject, markdown }
+  const latest = useRef({ to, cc, bcc, subject, markdown, attachments })
+  latest.current = { to, cc, bcc, subject, markdown, attachments }
   const editVersion = useRef(0)
   const loadingRef = useRef(draftId !== undefined)
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -181,6 +195,7 @@ export function MailComposer({
       bcc: draft.bcc ?? [],
       subject: draft.subject,
       markdown: draft.markdown,
+      attachments: draft.attachments,
     }
     setTo(draft.to)
     const loadedBcc = draft.bcc ?? []
@@ -190,6 +205,8 @@ export function MailComposer({
     setShowBcc(loadedBcc.length > 0)
     setSubject(draft.subject)
     setMarkdown(draft.markdown)
+    setAttachments(draft.attachments)
+    attachmentsEditedRef.current = false
     setLoads((n) => n + 1)
     setForeign(draft.foreign)
     if (draft.threadId !== undefined) setThreadId(draft.threadId)
@@ -217,6 +234,7 @@ export function MailComposer({
           markdown: body,
           foreign: draft.foreign,
           threadId: draft.threadId ?? undefined,
+          attachments: draft.attachments ?? [],
         })
       })
       .catch((error: unknown) => {
@@ -231,6 +249,44 @@ export function MailComposer({
     }
   }, [draftId, remote, currentSub, loadAttempt])
 
+  useEffect(() => {
+    if (
+      intent.kind !== 'forward' ||
+      draftId !== undefined ||
+      remote === null ||
+      accountSubRef.current === null
+    )
+      return
+    let cancelled = false
+    setLoadingForwardAttachments(true)
+    void googleCap
+      .forwardAttachments(remote, {
+        messageId: intent.parent.id,
+        expectedAccountSub: accountSubRef.current,
+      })
+      .then((parts) => {
+        if (cancelled || !mountedRef.current) return
+        latest.current = { ...latest.current, attachments: parts }
+        setAttachments(parts)
+        setForwardLoadFailed(false)
+        setAttachmentError(null)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled && mountedRef.current) {
+          setForwardLoadFailed(true)
+          setAttachmentError(
+            error instanceof Error ? error.message : 'Attachments could not be loaded.',
+          )
+        }
+      })
+      .finally(() => {
+        if (!cancelled && mountedRef.current) setLoadingForwardAttachments(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [intent, draftId, remote, forwardLoadAttempt])
+
   const html = useMemo(() => renderMailMarkdown(markdown), [markdown])
 
   const payload = useCallback(() => {
@@ -243,6 +299,7 @@ export function MailComposer({
       subject: current.subject,
       body: current.markdown,
       html: sanitizeMailHtml(rendered, { allowRemoteContent: true }).html,
+      ...(attachmentsEditedRef.current ? { attachments: current.attachments } : {}),
     }
   }, [])
 
@@ -294,6 +351,7 @@ export function MailComposer({
   const inFlightRef = useRef<Promise<void> | null>(null)
 
   const save = useCallback(async (): Promise<void> => {
+    if (selectionBarrierRef.current !== null) await selectionBarrierRef.current
     if (savingRef.current) {
       await inFlightRef.current
       return
@@ -308,22 +366,30 @@ export function MailComposer({
     }
   }, [runSave])
 
-  const markDirty = useCallback((patch?: Partial<typeof latest.current>): boolean => {
-    if (loadingRef.current || sendingRef.current || departingRef.current || discardingRef.current)
-      return false
-    if (patch !== undefined) latest.current = { ...latest.current, ...patch }
-    editVersion.current += 1
-    dirtyRef.current = true
-    if (savingRef.current) queuedRef.current = true
-    setSaveState((state) => (state === 'saving' ? state : 'dirty'))
-    return true
-  }, [])
+  const markDirty = useCallback(
+    (patch?: Partial<typeof latest.current>, allowDeparture = false): boolean => {
+      if (
+        loadingRef.current ||
+        sendingRef.current ||
+        (departingRef.current && !allowDeparture) ||
+        discardingRef.current
+      )
+        return false
+      if (patch !== undefined) latest.current = { ...latest.current, ...patch }
+      editVersion.current += 1
+      dirtyRef.current = true
+      if (savingRef.current) queuedRef.current = true
+      setSaveState((state) => (state === 'saving' ? state : 'dirty'))
+      return true
+    },
+    [],
+  )
 
   useEffect(() => {
     if (!dirtyRef.current) return
     const timer = setTimeout(() => void save().catch(() => {}), AUTOSAVE_IDLE_MS)
     return () => clearTimeout(timer)
-  }, [to, cc, bcc, subject, markdown, save])
+  }, [to, cc, bcc, subject, markdown, attachments, save])
 
   useEffect(
     () =>
@@ -355,12 +421,26 @@ export function MailComposer({
   const sendingRef = useRef(false)
   const departingRef = useRef(false)
   const discardingRef = useRef(false)
-  const canSend = to.length > 0 && !sending && !departing && !discarding && !loadingRef.current
+  const canSend =
+    to.length > 0 &&
+    !forwardLoadFailed &&
+    !sending &&
+    !departing &&
+    !discarding &&
+    !loadingRef.current &&
+    !loadingForwardAttachments &&
+    !selectingAttachments
   const fieldIdentity = `${accountSubProp ?? currentSub ?? 'no-account'}:${draftId ?? 'new'}:${loads}:${tab}:${confirmingSubject}:${confirmingDiscard}`
   const subjectVim = useVimField(`google-subject:${fieldIdentity}`, subject)
 
   const send = useCallback(async (): Promise<void> => {
-    if (sendingRef.current || discardingRef.current || departingRef.current || loadingRef.current)
+    if (
+      sendingRef.current ||
+      discardingRef.current ||
+      departingRef.current ||
+      loadingRef.current ||
+      selectingAttachmentsRef.current
+    )
       return
     sendingRef.current = true
     setSending(true)
@@ -409,7 +489,13 @@ export function MailComposer({
   }
 
   const discard = async (): Promise<void> => {
-    if (discardingRef.current || sendingRef.current || departingRef.current) return
+    if (
+      discardingRef.current ||
+      sendingRef.current ||
+      departingRef.current ||
+      selectingAttachmentsRef.current
+    )
+      return
     discardingRef.current = true
     setDiscarding(true)
     if (inFlightRef.current !== null) {
@@ -450,6 +536,7 @@ export function MailComposer({
   const prepareToLeave = useCallback(async (): Promise<boolean> => {
     if (!mountedRef.current || sendingRef.current || discardingRef.current || departingRef.current)
       return false
+    if (selectionBarrierRef.current !== null) await selectionBarrierRef.current
     if (!dirtyRef.current) return true
     departingRef.current = true
     setDeparting(true)
@@ -618,12 +705,125 @@ export function MailComposer({
         <VimFieldMode mode={subjectVim.vimFieldMode} />
       </div>
 
-      {forwarded.length > 0 && (
+      {forwarded.length > 0 && attachments.length === 0 && (
         <p className="type-caption" data-testid="forwarded-attachments">
-          {}
           Attached: {forwarded.map((file) => file.filename).join(', ')}
         </p>
       )}
+
+      {attachmentError !== null && (
+        <div className="flex items-center gap-2" role="status">
+          <span>{attachmentError}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              forwardLoadFailed
+                ? setForwardLoadAttempt((attempt) => attempt + 1)
+                : attachButtonRef.current?.click()
+            }
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2" aria-label="Attachments">
+        {attachments.map((file, index) => (
+          <div key={`${file.filename}:${index}`} className="flex items-center gap-2 type-caption">
+            <span>
+              {file.filename} ({((file.data.length * 3) / 4 / 1024).toFixed(0)} KB)
+            </span>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              aria-label={`Remove ${file.filename}`}
+              disabled={selectingAttachments || sending || departing || discarding}
+              onClick={() => {
+                const next = attachments.filter((_, position) => position !== index)
+                if (markDirty({ attachments: next })) {
+                  setAttachments(next)
+                  attachmentsEditedRef.current = true
+                }
+              }}
+            >
+              ×
+            </Button>
+          </div>
+        ))}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              ref={attachButtonRef}
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Attach files"
+              aria-busy={loadingForwardAttachments || selectingAttachments}
+              disabled={
+                loadingRef.current ||
+                selectingAttachments ||
+                loadingForwardAttachments ||
+                forwardLoadFailed ||
+                sending ||
+                departing ||
+                discarding
+              }
+              onClick={async () => {
+                if (selectingAttachmentsRef.current || accountSubRef.current === null) return
+                let releaseSelection!: () => void
+                const selectionBarrier = new Promise<void>((resolve) => {
+                  releaseSelection = resolve
+                })
+                selectionBarrierRef.current = selectionBarrier
+                selectingAttachmentsRef.current = true
+                setSelectingAttachments(true)
+                const ownerVersion = editVersion.current
+                try {
+                  const selected = await googleCap.chooseMailAttachments(vault(), {
+                    expectedAccountSub: accountSubRef.current,
+                  })
+                  if (
+                    selected === null ||
+                    !mountedRef.current ||
+                    discardingRef.current ||
+                    sendingRef.current
+                  )
+                    return
+                  const next = [...latest.current.attachments, ...selected]
+                  setAttachmentError(null)
+                  if (markDirty({ attachments: next }, true)) {
+                    setAttachments(next)
+                    attachmentsEditedRef.current = true
+                  }
+                } catch (error) {
+                  if (mountedRef.current && editVersion.current === ownerVersion) {
+                    setAttachmentError(
+                      error instanceof Error ? error.message : 'Files could not be attached.',
+                    )
+                  }
+                } finally {
+                  selectingAttachmentsRef.current = false
+                  if (selectionBarrierRef.current === selectionBarrier)
+                    selectionBarrierRef.current = null
+                  releaseSelection()
+                  if (mountedRef.current) setSelectingAttachments(false)
+                }
+              }}
+            >
+              <PaperclipIcon aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Attach files</TooltipContent>
+        </Tooltip>
+        {(loadingForwardAttachments || selectingAttachments) && (
+          <span role="status" className="type-caption">
+            {loadingForwardAttachments ? 'Loading attachments…' : 'Reading files…'}
+          </span>
+        )}
+      </div>
 
       <ToggleGroup
         type="single"
@@ -716,9 +916,18 @@ export function MailComposer({
         <Button
           size="sm"
           variant="ghost"
-          disabled={sending || departing || discarding}
+          disabled={
+            sending || departing || discarding || selectingAttachments || loadingForwardAttachments
+          }
           onClick={() => {
-            if (sendingRef.current || departingRef.current || discardingRef.current) return
+            if (
+              sendingRef.current ||
+              departingRef.current ||
+              discardingRef.current ||
+              selectingAttachments ||
+              loadingForwardAttachments
+            )
+              return
             if (draftRef.current === null && !dirtyRef.current) {
               if (mountedRef.current) onDiscarded()
             } else setConfirmingDiscard(true)

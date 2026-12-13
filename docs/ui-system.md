@@ -114,9 +114,10 @@ distinct `destructive-foreground` text token. A neutral badge uses `secondary`. 
 **On macOS the window is glass** (`main/liquid-glass.ts`): the root, body and shadcn's sidebar
 wrapper paint no ground, and the sidebar, title band and view lay one ground over it, the
 page's colour at the strength the vault's Transparency asks (`state/window-glass.ts`,
-`data-glass`, `--glass-ground` in `index.css`). The sidebar is flat with the page at every
-level: `--sidebar` is `--background`. A new full-screen ground that should carry that tint once marks itself
-`data-glass-ground`.
+`data-glass`, `--glass-ground` in `index.css`). In dark mode the sidebar and title band use
+a lighter tone derived from the page and foreground tokens, separating navigation from the
+document ground. Light mode keeps the sidebar on the page ground. A new full-screen ground
+that should carry that tint once marks itself `data-glass-ground`.
 
 ## Focus
 
@@ -331,9 +332,11 @@ The paint-only whitelist and component ownership contract are recorded in
 - The renderer applies the resolved theme as custom properties on `<html>`
   (`state/vault-theme.ts`). Tokens outside the whitelist that a stock component reads, such as
   shadcn's `sidebar-*` set, point at whitelisted ones in `index.css`, so a theme reaches them too.
-- Holi's seeded dark theme holds contrast well above AA, because thin grey text on a near-black
-  ground reads fainter than its ratio: `foreground` is about 18:1 on `background`,
-  `muted-foreground` about 10:1, and neither drops under 8:1 on any surface.
+- Holi's default dark theme uses charcoal rather than near-black grounds, with lighter
+  navigation chrome and raised surfaces. Foreground and muted text retain at least AA
+  contrast on the document, sidebar and raised surfaces. Existing vault-owned theme files
+  are preserved; the new page colour is used by new vaults and when restoring Holi's dark
+  theme defaults.
 
 ## Rules
 

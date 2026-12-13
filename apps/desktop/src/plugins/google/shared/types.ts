@@ -1,3 +1,11 @@
+export interface MailAttachment {
+  filename: string
+  mimeType: string
+  data: string
+  disposition?: 'attachment' | 'inline'
+  contentId?: string
+}
+
 export interface MailAttentionSnapshot {
   accountSub: string | null
   unreadThreads: number | null

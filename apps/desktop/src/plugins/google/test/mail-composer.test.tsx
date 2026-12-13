@@ -1,4 +1,5 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { emptyVaultSnapshot } from '@holi/shared'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -18,6 +19,8 @@ const saveDraft = vi.fn()
 const send = vi.fn()
 const discardDraft = vi.fn()
 const draftQuery = vi.fn()
+const chooseMailAttachments = vi.fn()
+const forwardAttachments = vi.fn()
 
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 Range.prototype.getClientRects ??= () =>
@@ -44,6 +47,8 @@ const google: Record<string, (params: unknown) => unknown> = {
   'google.send': (p) => send(p),
   'google.discardDraft': (p) => discardDraft(p),
   'google.draftBody': (p) => draftQuery(p),
+  'google.chooseMailAttachments': (p) => chooseMailAttachments(p),
+  'google.forwardAttachments': (p) => forwardAttachments(p),
 }
 
 vi.mock('@/lib/trpc', () => ({
@@ -99,15 +104,17 @@ async function mount(
   store.set(vimCodeEditingAtom, vimEnabled)
   const { unmount } = render(
     <Provider store={store}>
-      <MailComposer
-        intent={REPLY}
-        sendAs={['ada@syv.ai']}
-        accountSub="sub-1"
-        onSent={onSent}
-        onDiscarded={onDiscarded}
-        onClose={onClose}
-        {...props}
-      />
+      <TooltipProvider>
+        <MailComposer
+          intent={REPLY}
+          sendAs={['ada@syv.ai']}
+          accountSub="sub-1"
+          onSent={onSent}
+          onDiscarded={onDiscarded}
+          onClose={onClose}
+          {...props}
+        />
+      </TooltipProvider>
     </Provider>,
   )
   return { onSent, onDiscarded, onClose, unmount, store }
@@ -122,6 +129,8 @@ beforeEach(async () => {
   saveDraft.mockResolvedValue({ id: 'd-1' })
   send.mockResolvedValue({ id: 'm-9' })
   discardDraft.mockResolvedValue(undefined)
+  chooseMailAttachments.mockResolvedValue([])
+  forwardAttachments.mockResolvedValue([])
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })
 
@@ -218,12 +227,80 @@ describe('composer focus', () => {
         </>
       )
     }
-    render(<Host />)
+    render(
+      <TooltipProvider>
+        <Host />
+      </TooltipProvider>,
+    )
     const trigger = screen.getByRole('button', { name: 'Compose' })
     await user.click(trigger)
     expect(screen.getByRole('combobox', { name: /to/i })).toHaveFocus()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(trigger).toHaveFocus())
+  })
+})
+
+describe('forwarded attachment snapshots', () => {
+  it('does not replace originals after their load fails', async () => {
+    const user = setup()
+    const handle = createRef<MailComposerHandle>()
+    const original = { filename: 'original.txt', mimeType: 'text/plain', data: 'b3JpZ2luYWw=' }
+    const local = { filename: 'local.txt', mimeType: 'text/plain', data: 'bG9jYWw=' }
+    forwardAttachments
+      .mockRejectedValueOnce(new Error('Original attachments unavailable'))
+      .mockResolvedValueOnce([original])
+    chooseMailAttachments.mockResolvedValueOnce([local])
+    await mount({
+      ref: handle,
+      intent: { kind: 'forward', threadId: 't1', subject: 'Forward', parent: PARENT },
+    })
+
+    await screen.findByText('Original attachments unavailable')
+    expect(screen.getByRole('button', { name: 'Attach files' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Attach files' })).not.toBeDisabled(),
+    )
+    await user.click(screen.getByRole('button', { name: 'Attach files' }))
+    await screen.findByRole('button', { name: 'Remove local.txt' })
+    expect(await handle.current!.prepareToLeave()).toBe(true)
+    expect(saveDraft.mock.calls.at(-1)?.[0]).toMatchObject({
+      mail: { attachments: [original, local] },
+    })
+  })
+
+  it('keeps the original attachments when message text changes during their load', async () => {
+    const user = setup()
+    let resolveOriginal!: (parts: { filename: string; mimeType: string; data: string }[]) => void
+    forwardAttachments.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOriginal = resolve
+        }),
+    )
+    chooseMailAttachments.mockResolvedValueOnce([
+      { filename: 'local.txt', mimeType: 'text/plain', data: 'bG9jYWw=' },
+    ])
+    await mount({ intent: { kind: 'forward', threadId: 't1', subject: 'Forward', parent: PARENT } })
+    await waitFor(() => expect(forwardAttachments).toHaveBeenCalledOnce())
+    await user.type(subjectField(), ' latest')
+    await act(async () => {
+      resolveOriginal([{ filename: 'original.txt', mimeType: 'text/plain', data: 'b3JpZ2luYWw=' }])
+    })
+    await user.click(await screen.findByRole('button', { name: 'Attach files' }))
+    await user.click(screen.getByRole('combobox', { name: /to/i }))
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'ada@example.com{Enter}')
+    await user.click(await screen.findByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      mail: {
+        subject: 'Fwd: Forward latest',
+        attachments: [
+          { filename: 'original.txt', data: 'b3JpZ2luYWw=' },
+          { filename: 'local.txt', data: 'bG9jYWw=' },
+        ],
+      },
+    })
   })
 })
 
@@ -250,6 +327,36 @@ describe('the pristine guard', () => {
 })
 
 describe('leaving the composer', () => {
+  it('flushes a file selection admitted before departure', async () => {
+    const handle = createRef<MailComposerHandle>()
+    let release!: (parts: { filename: string; mimeType: string; data: string }[]) => void
+    chooseMailAttachments.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve
+        }),
+    )
+    await mount({ ref: handle })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attach files' }))
+    await waitFor(() => expect(chooseMailAttachments).toHaveBeenCalledOnce())
+    const leaving = handle.current!.prepareToLeave()
+    expect(saveDraft).not.toHaveBeenCalled()
+
+    await act(async () => {
+      release([{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }])
+    })
+
+    expect(await leaving).toBe(true)
+    expect(saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mail: expect.objectContaining({
+          attachments: [{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }],
+        }),
+      }),
+    )
+  })
+
   it('pristine leave creates no draft; dirty leave waits for the latest content', async () => {
     const user = setup()
     const handle = createRef<MailComposerHandle>()
