@@ -7,6 +7,9 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 
+import { MailLabelsMenu } from './mail-labels-menu'
+import type { MailLabelsControl } from './use-mail-labels'
+
 export interface ThreadActions {
   setRead: (id: string, read: boolean) => void
   toggleStar: (id: string, starred: boolean) => void
@@ -32,12 +35,14 @@ export function ThreadMenu({
   onOpen,
   children,
   visible = true,
+  labels,
 }: {
   thread: MenuThread
   actions: ThreadActions
   onOpen: () => void
   children: React.ReactNode
   visible?: boolean
+  labels?: MailLabelsControl
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -59,6 +64,8 @@ export function ThreadMenu({
         <ContextMenuItem onSelect={() => actions.toggleStar(thread.id, thread.starred)}>
           {thread.starred ? 'Unstar' : 'Star'}
         </ContextMenuItem>
+
+        {labels !== undefined && <MailLabelsMenu control={labels} threadId={thread.id} context />}
 
         <ContextMenuSeparator />
 

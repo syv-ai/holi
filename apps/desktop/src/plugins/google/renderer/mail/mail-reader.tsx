@@ -28,6 +28,11 @@ import {
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
+import { PaneToolbar } from '@/composites/pane-toolbar'
+import { LabelBadge } from '@/composites/label-badge'
+import { MailLabelsMenu } from '../mail-labels-menu'
+import { useMailLabels } from '../use-mail-labels'
+import { MAIL_LABEL_NAMES } from '../../shared/mail-labels'
 import { messageStamp } from '../mail-stamp'
 import type { MailAddress, MailAttachment, ThreadMessage } from '../mail-types'
 import { SandboxedHtml } from '../sandboxed-html'
@@ -69,6 +74,11 @@ export function MailReader({
   addressActions: AddressActions
 }) {
   const reader = mail.reader
+  const labels = useMailLabels({
+    remote: mail.remote,
+    accountSub,
+    ids: reader.kind === 'ready' && standaloneComposer === null ? [reader.thread.id] : [],
+  })
   const attachmentActions = useAttachmentActions()
   useErrorToast(
     'mail-thread-refresh',
@@ -141,6 +151,18 @@ export function MailReader({
   const { thread } = reader
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <PaneToolbar>
+        <MailLabelsMenu
+          key={`${mail.remote}:${accountSub}:${thread.id}:${visible}`}
+          control={labels}
+          threadId={thread.id}
+        />
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {labels.get(thread.id)?.labels.map((label) => (
+            <LabelBadge key={label} name={MAIL_LABEL_NAMES[label]} />
+          ))}
+        </div>
+      </PaneToolbar>
       <div className="flex flex-col px-4 pb-8">
         {mail.threadRefreshing ? (
           <div role="status" aria-label="Refreshing the thread" className="py-4">
