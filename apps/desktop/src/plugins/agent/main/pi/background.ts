@@ -295,6 +295,7 @@ export function createPiBackground(deps: PiBackgroundDeps) {
 
   async function runTurn(job: PiJob, turn: PiTurn, prompt: string): Promise<void> {
     job.state = 'working'
+    job.reply = undefined
     job.outcome = undefined
     job.error = undefined
     changed()
@@ -557,7 +558,13 @@ export function createPiBackground(deps: PiBackgroundDeps) {
     launch: (args: PiLaunch) => track(launch(args)),
     reply(id: string): string | null {
       const job = jobs.get(id)
-      return invalidated || job === undefined || job.remote !== remote ? null : (job.reply ?? null)
+      return invalidated ||
+        job === undefined ||
+        job.remote !== remote ||
+        job.state !== 'idle' ||
+        job.outcome !== 'completed'
+        ? null
+        : (job.reply ?? null)
     },
     async message(id: string, text: string) {
       if (invalidated) throw new Error(`no running Pi session ${id}`)

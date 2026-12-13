@@ -140,6 +140,7 @@ async function setup() {
     own,
     jobs: {
       has: () => false,
+      reply: () => null,
       sessions: () => [],
       start: unexpected,
       message: unexpected,

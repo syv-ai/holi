@@ -20,6 +20,7 @@ import {
 import { postToSession } from './messaging'
 import { registerAgentRoutes } from './routes'
 import { claudeSeed } from './seed'
+import { claudeJobCommand, readClaudeJobEvent } from './jobs'
 
 export interface ClaudeProviderDeps {
   userData: string
@@ -30,13 +31,14 @@ export interface ClaudeProviderDeps {
 
 export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
   const resolveBin = deps.resolveBin ?? (() => resolveClaudeBin())
+  const configs = new Map<string, string>()
   return {
     id: 'claude',
     label: 'Claude Code',
     notInstalled: NOT_INSTALLED,
     installed: () => resolveBin() !== null,
     configure: async ({ remote, root }) => {
-      return resolveVaultAgentConfig({
+      const config = await resolveVaultAgentConfig({
         trustWorkspace: resolveBin() !== null,
         userDataDir: deps.userData,
         remote,
@@ -52,6 +54,8 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
           ).find(([key]) => key.toUpperCase() === 'PATH')![1],
         },
       })
+      configs.set(root, config.dir)
+      return config
     },
     terminal: (target, opts = {}) =>
       terminalCommand(target, opts.attach, resolveBin, opts.fork, opts.login),
@@ -59,6 +63,14 @@ export function claudeProvider(deps: ClaudeProviderDeps): BackgroundProvider {
     seed: claudeSeed,
     capabilities: {
       documentContext: true,
+      jobs: {
+        command(run) {
+          const configDir = configs.get(run.root)
+          if (configDir === undefined) throw new Error('The Claude vault is not configured.')
+          return claudeJobCommand(resolveBin(), run, configDir)
+        },
+        event: readClaudeJobEvent,
+      },
       background: {
         cli: createClaudeCli({ resolveBin }),
         parseListing,

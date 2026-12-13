@@ -83,7 +83,8 @@ interface BackgroundCapability {
 export type JobEvent =
   | { kind: 'thread'; id: string }
   | { kind: 'turn-started' }
-  | { kind: 'turn-completed'; tokens?: number }
+  | { kind: 'assistant-output'; text: string }
+  | { kind: 'turn-completed'; tokens?: number; output?: string }
   | { kind: 'turn-failed'; message: string }
   | { kind: 'error'; message: string }
 
@@ -96,6 +97,7 @@ export interface JobRun {
   readOnly?: boolean
   resume?: string
   state: string
+  noTools?: boolean
 }
 
 interface JobsCapability {
