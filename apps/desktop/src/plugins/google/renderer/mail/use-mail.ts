@@ -6,6 +6,7 @@ import { useMailMarkers } from '../use-mail-markers'
 import { useMailMarkerActions } from '../use-mail-marker-actions'
 import { explainWriteFailure, messageOf } from '../google-errors'
 import type { MailAddress, ThreadMessage } from '../mail-types'
+import type { MailLabelId } from '../../shared/mail-labels'
 import type { MailFolder } from './data'
 import { useMailList } from './use-mail-list'
 import { useMailThread } from './use-mail-thread'
@@ -14,9 +15,6 @@ type SearchPage = Awaited<ReturnType<typeof googleCap.search>>
 export type ThreadSummary = SearchPage['threads'][number]
 export type Thread = Awaited<ReturnType<typeof googleCap.thread>>
 export type DraftSummary = Awaited<ReturnType<typeof googleCap.drafts>>[number]
-export type MailCategory = NonNullable<
-  NonNullable<Parameters<typeof googleCap.search>[1]>['category']
->
 export type { MailAddress }
 
 export type DraftsState =
@@ -49,7 +47,7 @@ export function useMail(account: string | null, visible = true) {
   )
 
   const [folder, setFolderState] = useState<MailFolder>('inbox')
-  const [category, setCategory] = useState<MailCategory | null>(null)
+  const [label, setLabelState] = useState<MailLabelId | null>(null)
   const [unreadOnly, setUnreadOnly] = useState(false)
   const [submitted, setSubmitted] = useState('')
   const [visibleRowCount, setVisibleRowCount] = useState<number | null>(null)
@@ -72,20 +70,16 @@ export function useMail(account: string | null, visible = true) {
           : { kind: 'loading', id: openId }
   const [openSummary, setOpenSummary] = useState<ThreadSummary | null>(null)
   const searching = submitted !== ''
-  const showsDrafts = folder === 'drafts' && !searching
-  const params = useMemo(() => {
-    if (searching)
-      return {
-        query: submitted,
-        unread: unreadOnly && folder !== 'sent' ? true : undefined,
-      }
-    if (folder === 'sent') return { mailbox: 'sent' as const }
-    if (folder === 'starred') return { query: 'is:starred', unread: unreadOnly ? true : undefined }
-    return {
-      category: category ?? undefined,
-      unread: unreadOnly ? true : undefined,
-    }
-  }, [searching, submitted, unreadOnly, folder, category])
+  const showsDrafts = folder === 'drafts' && !searching && label === null
+  const params = useMemo(
+    () => ({
+      ...(searching ? { query: submitted } : {}),
+      mailbox: folder === 'sent' ? ('sent' as const) : ('inbox' as const),
+      unread: unreadOnly && folder !== 'sent' ? true : undefined,
+      starred: folder === 'starred' ? true : undefined,
+    }),
+    [searching, submitted, unreadOnly, folder],
+  )
 
   const mailList = useMailList({
     remote,
@@ -94,6 +88,7 @@ export function useMail(account: string | null, visible = true) {
     drafts: showsDrafts,
     supported: !searching && !showsDrafts,
     params,
+    label,
     visibleRowCount,
     watchNotFound: threadReader.watchNotFound,
   })
@@ -105,10 +100,8 @@ export function useMail(account: string | null, visible = true) {
     retryPartial,
     working,
     counts,
-    categoryCounts,
     write,
     writeError,
-    loadCategoryCounts,
     reportError: setWriteError,
   } = mailList
 
@@ -222,19 +215,25 @@ export function useMail(account: string | null, visible = true) {
   const setFolder = (next: MailFolder) => {
     setFolderState(next)
     setSubmitted('')
-    if (next !== 'inbox') setCategory(null)
+    if (next === 'drafts') setLabelState(null)
   }
 
   return {
     remote,
     folder,
     setFolder,
-    category,
-    setCategory,
+    label,
+    setLabel: (next: MailLabelId | null) => {
+      setSubmitted('')
+      setLabelState(next)
+    },
     unreadOnly,
     setUnreadOnly,
     submitted,
-    search: setSubmitted,
+    search: (query: string) => {
+      setLabelState(null)
+      setSubmitted(query)
+    },
     searchQuery: submitted,
     searching,
     showsDrafts,
@@ -250,8 +249,6 @@ export function useMail(account: string | null, visible = true) {
     loadMore,
     retryPartial,
     counts,
-    categoryCounts,
-    loadCategoryCounts,
     contacts,
     sendAs,
     writeError,

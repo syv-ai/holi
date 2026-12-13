@@ -328,7 +328,7 @@ function MailAccountShell({
   navigateToInbox.current = () => {
     void navigate(() => {
       mail.setFolder('inbox')
-      mail.setCategory(null)
+      mail.setLabel(null)
       mail.setUnreadOnly(false)
       mail.search('')
       mail.closeThread()
@@ -442,8 +442,8 @@ function MailAccountShell({
     openThread: (row: Parameters<typeof mail.openThread>[0]) => {
       void navigate(() => mail.openThread(row))
     },
-    setCategory: (value: Parameters<typeof mail.setCategory>[0]) => {
-      void navigate(() => mail.setCategory(value))
+    setLabel: (value: Parameters<typeof mail.setLabel>[0]) => {
+      void navigate(() => mail.setLabel(value))
     },
     setUnreadOnly: (value: Parameters<typeof mail.setUnreadOnly>[0]) => {
       void navigate(() => mail.setUnreadOnly(value))
