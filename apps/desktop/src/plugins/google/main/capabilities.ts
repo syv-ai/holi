@@ -78,6 +78,7 @@ import type { PermissionReceipts } from './permission-receipts'
 import type { createLocalEventUploads } from './local-event-uploads'
 import type { EventAttachmentTarget } from '../shared/event-attachments'
 import type { MailAttentionSnapshot } from '../shared/types'
+import { createMailLabelCapabilities, type MailLabelCoordinator } from './mail-label-capabilities'
 
 const ATTACHMENT_READ_SCOPES = [GOOGLE_CALENDAR_READ_SCOPE]
 const ATTACHMENT_DRIVE_SCOPES = [...ATTACHMENT_READ_SCOPES, GOOGLE_DRIVE_SCOPE]
@@ -129,6 +130,8 @@ export const GOOGLE_NAMESPACES = ['google'] as const
 
 export interface GoogleCapabilityDeps {
   accounts: GoogleAccountsManager
+  mailLabels?: MailLabelCoordinator
+  currentMailLabelProvider?(): Promise<string>
   meetings?: MeetingCreation
   mailInvitations?: ReturnType<typeof createMailInvitationSession>
   permissionReceipts?: PermissionReceipts
@@ -991,6 +994,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   const overrides = async (root: string) => (await deps.settings.read(root)).calendars
 
   const capabilities = {
+    ...createMailLabelCapabilities({
+      accounts: deps.accounts,
+      coordinator: deps.mailLabels,
+      currentMailLabelProvider: deps.currentMailLabelProvider,
+      isDisposed: () => disposed,
+    }),
     'google.status': cap({
       doors: ['ui'],
       params: noParams,
