@@ -47,12 +47,12 @@ describe('managed merge provenance lifecycle', () => {
     const fetcher = join(await tmp('holi-merge-fetch-'), 'git')
     await writeFile(
       fetcher,
-      '#!/bin/sh\nif [ "$1" = fetch ]; then exec git fetch "$LOCAL_BARE_REMOTE" +refs/heads/*:refs/remotes/origin/*; fi\nexec git "$@"\n',
+      '#!/bin/sh\nexec git -c "url.${LOCAL_BARE_REMOTE}.insteadOf=${CANONICAL_REMOTE}" "$@"\n',
     )
     await chmod(fetcher, 0o755)
     const result = await openRepo(local, {
       gitPath: fetcher,
-      env: { LOCAL_BARE_REMOTE: remote },
+      env: { LOCAL_BARE_REMOTE: remote, CANONICAL_REMOTE: 'https://github.com/owner/repo.git' },
       commitProvenance: recorder,
     }).pull()
     expect(result.kind).toBe('merged')
@@ -100,16 +100,17 @@ describe('managed merge provenance lifecycle', () => {
       await writeFile(
         fetcher,
         '#!/bin/sh\n' +
-          'case "$1" in\n' +
-          '  fetch) exec git fetch "$LOCAL_BARE_REMOTE" +refs/heads/*:refs/remotes/origin/* ;;\n' +
-          '  --no-replace-objects) sleep "$EVIDENCE_DELAY" ;;\n' +
-          'esac\n' +
-          'exec git "$@"\n',
+          'if [ "$1" = --no-replace-objects ]; then sleep "$EVIDENCE_DELAY"; fi\n' +
+          'exec git -c "url.${LOCAL_BARE_REMOTE}.insteadOf=${CANONICAL_REMOTE}" "$@"\n',
       )
       await chmod(fetcher, 0o755)
       const result = await openRepo(local, {
         gitPath: fetcher,
-        env: { LOCAL_BARE_REMOTE: remote, EVIDENCE_DELAY: String(delay) },
+        env: {
+          LOCAL_BARE_REMOTE: remote,
+          CANONICAL_REMOTE: 'https://github.com/owner/repo.git',
+          EVIDENCE_DELAY: String(delay),
+        },
         commitProvenance: recorder,
       }).pull()
       expect(result.kind).toBe('merged')
@@ -161,7 +162,7 @@ describe('managed merge provenance lifecycle', () => {
     const fetcher = join(await tmp('holi-merge-fetch-'), 'git')
     await writeFile(
       fetcher,
-      '#!/bin/sh\nif [ "$1" = fetch ]; then exec git fetch "$LOCAL_BARE_REMOTE" +refs/heads/*:refs/remotes/origin/*; fi\nexec git "$@"\n',
+      '#!/bin/sh\nexec git -c "url.${LOCAL_BARE_REMOTE}.insteadOf=${CANONICAL_REMOTE}" "$@"\n',
     )
     await chmod(fetcher, 0o755)
     const makeRecorder = (remote: string) =>
@@ -175,12 +176,18 @@ describe('managed merge provenance lifecycle', () => {
     const [resultA, resultB] = await Promise.all([
       openRepo(localA, {
         gitPath: fetcher,
-        env: { LOCAL_BARE_REMOTE: remoteA },
+        env: {
+          LOCAL_BARE_REMOTE: remoteA,
+          CANONICAL_REMOTE: 'https://github.com/owner/alpha.git',
+        },
         commitProvenance: makeRecorder('owner/alpha'),
       }).pull(),
       openRepo(localB, {
         gitPath: fetcher,
-        env: { LOCAL_BARE_REMOTE: remoteB },
+        env: {
+          LOCAL_BARE_REMOTE: remoteB,
+          CANONICAL_REMOTE: 'https://github.com/owner/beta.git',
+        },
         commitProvenance: makeRecorder('owner/beta'),
       }).pull(),
     ])
@@ -256,14 +263,17 @@ describe('managed merge provenance lifecycle', () => {
       const fetcher = join(await tmp('holi-merge-fetch-'), 'git')
       await writeFile(
         fetcher,
-        '#!/bin/sh\nif [ "$1" = fetch ]; then exec git fetch "$LOCAL_BARE_REMOTE" +refs/heads/*:refs/remotes/origin/*; fi\nexec git "$@"\n',
+        '#!/bin/sh\nexec git -c "url.${LOCAL_BARE_REMOTE}.insteadOf=${CANONICAL_REMOTE}" "$@"\n',
       )
       await chmod(fetcher, 0o755)
       expect(
         (
           await openRepo(local, {
             gitPath: fetcher,
-            env: { LOCAL_BARE_REMOTE: remote },
+            env: {
+              LOCAL_BARE_REMOTE: remote,
+              CANONICAL_REMOTE: 'https://github.com/owner/repo.git',
+            },
             commitProvenance: wrapped,
           }).pull()
         ).kind,
