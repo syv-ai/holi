@@ -23,7 +23,8 @@ import { openDocumentAtom, pendingHeadingAtom } from './open-document'
 import { revealInFilesAtom } from './reveal-in-files'
 import { documentRunsAtom, documentUpgradesAtom, isRunLive } from './document-runs'
 import { settledRect } from '@/lib/settled-rect'
-import { folderSurfacesAtom } from './plugins'
+import { enabledPluginsAtom, folderSurfacesAtom, installedPluginsAtom } from './plugins'
+import { loadVaultSettingsAtom, vaultSettingsAtom } from './settings'
 
 type JotaiStore = ReturnType<typeof createStore>
 
@@ -410,12 +411,28 @@ export function subscribeToVault(
         store.get(openedRemoteAtom) !== request.remote
       )
         return
+      const knownPlugin = store
+        .get(installedPluginsAtom)
+        .some((candidate) => candidate.info.id === request.plugin)
+      if (knownPlugin) {
+        await store.set(loadVaultSettingsAtom)
+        const settings = store.get(vaultSettingsAtom)
+        if (
+          store.get(documentOpenIntentAtom) !== id ||
+          store.get(activeRemoteAtom) !== request.remote ||
+          store.get(openedRemoteAtom) !== request.remote ||
+          settings?.remote !== request.remote ||
+          settings.settings === undefined
+        )
+          return
+      }
       const events = plugins.find((candidate) => candidate.info.id === request.plugin)?.events
       const handler =
         events !== undefined && Object.hasOwn(events, request.name)
           ? events[request.name]
           : undefined
-      handler?.({ remote: request.remote, payload: request.payload }, store)
+      if (handler && (!knownPlugin || store.get(enabledPluginsAtom).has(request.plugin)))
+        handler({ remote: request.remote, payload: request.payload }, store)
     }
     void navigate().catch((error: unknown) => {
       if (

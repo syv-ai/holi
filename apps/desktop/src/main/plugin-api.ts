@@ -163,6 +163,7 @@ export interface AppCtx {
   vaults(): Promise<LiveVault[]>
   scan(root: string): Promise<VaultSnapshot>
   open(remote: string, path: string): void
+  navigate(remote: string, name: string, payload: unknown): void
   viewerLogin(): string | null
   notify(notice: Notice): void
 }
