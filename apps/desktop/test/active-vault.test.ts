@@ -87,6 +87,7 @@ const CLAIMS = async () => [{ ...taskClaim, plugin: 'tasks' }]
 const paths = (s: VaultSnapshotLike) => s.docs.map((d) => d.path).sort()
 
 async function preparedRepo(dir: string) {
+  await writeFile(join(dir, '.git', 'info', 'exclude'), `\n${HELD_BACK_FILE}\n`, { flag: 'a' })
   const repo = openRepo(dir)
   expect(await repo.prepareDefaultBranch()).toMatchObject({ kind: 'ready' })
   return repo
@@ -803,7 +804,7 @@ describe('ActiveVault — commit', () => {
     const reopened = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: await preparedRepo(dir),
+      repo: openRepo(dir),
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: {
@@ -872,7 +873,7 @@ describe('ActiveVault — commit', () => {
     const reopened = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: await preparedRepo(dir),
+      repo: openRepo(dir),
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: {
@@ -1792,6 +1793,10 @@ describe('ActiveVault — sync', () => {
 
     await plainGit(dir, ['checkout', '-b', 'spike/idea'])
     await active.commitNow()
+    expect(active.syncState().kind).toBe('paused')
+
+    await plainGit(dir, ['checkout', 'main'])
+    await active.commitNow()
     expect(active.syncState().kind).toBe('conflict')
   })
 
@@ -2048,7 +2053,9 @@ describe('ActiveVault — sync', () => {
     const dir = await makeClone(origin)
     const repo = await preparedRepo(dir)
     await plainGit(dir, ['switch', '-c', 'spike/idea'])
-    await commitFile(dir, 'feature.md', 'feature history\n')
+    await writeFile(join(dir, 'feature.md'), 'feature history\n')
+    await plainGit(dir, ['add', '-A'])
+    await plainGit(dir, ['commit', '-m', 'feature history'])
     const featureHead = await plainGit(dir, ['rev-parse', 'HEAD'])
     const active = await openActiveVault({
       claims: CLAIMS,
@@ -2062,7 +2069,7 @@ describe('ActiveVault — sync', () => {
     await writeFile(join(dir, 'local-feature.md'), 'kept locally\n', 'utf8')
 
     await active.commitNow()
-    await active.pullNow()
+    await active.syncNow()
     await active.pushNow()
 
     expect(await plainGit(dir, ['rev-parse', 'HEAD'])).toBe(featureHead)
