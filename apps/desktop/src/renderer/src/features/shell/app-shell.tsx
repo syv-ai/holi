@@ -37,7 +37,7 @@ import {
   entryIds,
   entryOf,
   entryViews,
-  focusedTab,
+  focusedView,
   focusMember,
   openInSplit,
   openNewTab as openNewTabIn,
@@ -161,9 +161,9 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       ? tabKey(store.get(shellTabForPathAtom)(id))
       : id
 
-  const split = activeSplit(ws)
+  const split = ws.destination === null ? activeSplit(ws) : null
 
-  const focusedKey = focusedTab(ws)
+  const focusedKey = focusedView(ws)
   const activeTab = focusedKey === null ? null : parseTabKey(focusedKey)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
@@ -265,6 +265,10 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
   }
 
   function closeTab(key: string) {
+    if (ws.destination !== null) {
+      setWs((w) => ({ ...w, destination: null }))
+      return
+    }
     requestEntryClose({ kind: 'member', id: key })
   }
 
@@ -347,7 +351,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   function resizeMember(key: string, share: number) {
     setWs((w) => {
-      const s = activeSplit(w)
+      const s = w.destination === null ? activeSplit(w) : null
       if (s === null) return w
       const fill = s.views.length >= 3 ? 1 : 0
       const shares = s.views.map((v, i) => (v === key ? share : s.shares[i]!))
@@ -412,7 +416,9 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
     closeTab,
     closeAllTabs: () => requestEntryClose({ kind: 'all' }),
     reopenTab: () => setWs(reopenClosed),
-    splitRight: () => setWs(splitActive),
+    splitRight: () => {
+      if (ws.destination === null) setWs(splitActive)
+    },
     newDocument,
     openScratchpad,
     toggleFiles: toggleSidebar,
@@ -522,16 +528,12 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
             <TabView
               tab={tab}
               visible={visible}
-              focused={isFocused}
+              focused={visible && isFocused}
               settingsNavInSidebar={
                 isFocused && settingsActive && front.id === SETTINGS && !isMobile && sidebarOpen
               }
               onOpen={openTabKey}
-              onOpenBeside={(id) =>
-                setWs((w) =>
-                  openInSplit(w, keyFor(id), parseTabKey(key)?.kind === 'board' ? key : undefined),
-                )
-              }
+              onOpenBeside={(id) => setWs((w) => openInSplit(w, keyFor(id)))}
               reading={
                 tab === null
                   ? null
@@ -601,7 +603,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
               retained.slot(focusedKey ?? NO_TAB)
             ) : (
               <SplitView
-                entryId={ws.active}
+                entryId={ws.destination ?? ws.active}
                 members={members}
                 renderMember={retained.slot}
                 onShareChange={resizeMember}

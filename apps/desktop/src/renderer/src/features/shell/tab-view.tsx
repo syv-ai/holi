@@ -59,7 +59,7 @@ export function TabView({
         />
       )
     case 'board':
-      return <PlanningView onOpenTask={onOpenBeside} visible={visible} focused={focused} />
+      return <PlanningView onOpenTask={onOpen} visible={visible} focused={focused} />
     case 'graph':
       return <GraphView onOpen={onOpenBeside} reading={reading} displayed={visible} />
     case 'apps':

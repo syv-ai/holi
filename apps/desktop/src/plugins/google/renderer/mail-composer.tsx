@@ -1,4 +1,6 @@
 import { useAtomValue } from 'jotai'
+import { PaperclipIcon } from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
   useCallback,
   useEffect,
@@ -751,69 +753,76 @@ export function MailComposer({
             </Button>
           </div>
         ))}
-        <Button
-          ref={attachButtonRef}
-          type="button"
-          size="sm"
-          variant="outline"
-          aria-label="Attach files"
-          disabled={
-            loadingRef.current ||
-            selectingAttachments ||
-            loadingForwardAttachments ||
-            forwardLoadFailed ||
-            sending ||
-            departing ||
-            discarding
-          }
-          onClick={async () => {
-            if (selectingAttachmentsRef.current || accountSubRef.current === null) return
-            let releaseSelection!: () => void
-            const selectionBarrier = new Promise<void>((resolve) => {
-              releaseSelection = resolve
-            })
-            selectionBarrierRef.current = selectionBarrier
-            selectingAttachmentsRef.current = true
-            setSelectingAttachments(true)
-            const ownerVersion = editVersion.current
-            try {
-              const selected = await googleCap.chooseMailAttachments(vault(), {
-                expectedAccountSub: accountSubRef.current,
-              })
-              if (
-                selected === null ||
-                !mountedRef.current ||
-                discardingRef.current ||
-                sendingRef.current
-              )
-                return
-              const next = [...latest.current.attachments, ...selected]
-              setAttachmentError(null)
-              if (markDirty({ attachments: next }, true)) {
-                setAttachments(next)
-                attachmentsEditedRef.current = true
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              ref={attachButtonRef}
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Attach files"
+              aria-busy={loadingForwardAttachments || selectingAttachments}
+              disabled={
+                loadingRef.current ||
+                selectingAttachments ||
+                loadingForwardAttachments ||
+                forwardLoadFailed ||
+                sending ||
+                departing ||
+                discarding
               }
-            } catch (error) {
-              if (mountedRef.current && editVersion.current === ownerVersion) {
-                setAttachmentError(
-                  error instanceof Error ? error.message : 'Files could not be attached.',
-                )
-              }
-            } finally {
-              selectingAttachmentsRef.current = false
-              if (selectionBarrierRef.current === selectionBarrier)
-                selectionBarrierRef.current = null
-              releaseSelection()
-              if (mountedRef.current) setSelectingAttachments(false)
-            }
-          }}
-        >
-          {loadingForwardAttachments
-            ? 'Loading attachments…'
-            : selectingAttachments
-              ? 'Reading files…'
-              : 'Attach files'}
-        </Button>
+              onClick={async () => {
+                if (selectingAttachmentsRef.current || accountSubRef.current === null) return
+                let releaseSelection!: () => void
+                const selectionBarrier = new Promise<void>((resolve) => {
+                  releaseSelection = resolve
+                })
+                selectionBarrierRef.current = selectionBarrier
+                selectingAttachmentsRef.current = true
+                setSelectingAttachments(true)
+                const ownerVersion = editVersion.current
+                try {
+                  const selected = await googleCap.chooseMailAttachments(vault(), {
+                    expectedAccountSub: accountSubRef.current,
+                  })
+                  if (
+                    selected === null ||
+                    !mountedRef.current ||
+                    discardingRef.current ||
+                    sendingRef.current
+                  )
+                    return
+                  const next = [...latest.current.attachments, ...selected]
+                  setAttachmentError(null)
+                  if (markDirty({ attachments: next }, true)) {
+                    setAttachments(next)
+                    attachmentsEditedRef.current = true
+                  }
+                } catch (error) {
+                  if (mountedRef.current && editVersion.current === ownerVersion) {
+                    setAttachmentError(
+                      error instanceof Error ? error.message : 'Files could not be attached.',
+                    )
+                  }
+                } finally {
+                  selectingAttachmentsRef.current = false
+                  if (selectionBarrierRef.current === selectionBarrier)
+                    selectionBarrierRef.current = null
+                  releaseSelection()
+                  if (mountedRef.current) setSelectingAttachments(false)
+                }
+              }}
+            >
+              <PaperclipIcon aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Attach files</TooltipContent>
+        </Tooltip>
+        {(loadingForwardAttachments || selectingAttachments) && (
+          <span role="status" className="type-caption">
+            {loadingForwardAttachments ? 'Loading attachments…' : 'Reading files…'}
+          </span>
+        )}
       </div>
 
       <ToggleGroup

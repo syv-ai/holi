@@ -1,4 +1,5 @@
 import { vaultWorkflow } from '@/test/vault-workflow'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { emptyVaultSnapshot } from '@holi/shared'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -103,15 +104,17 @@ async function mount(
   store.set(vimCodeEditingAtom, vimEnabled)
   const { unmount } = render(
     <Provider store={store}>
-      <MailComposer
-        intent={REPLY}
-        sendAs={['ada@syv.ai']}
-        accountSub="sub-1"
-        onSent={onSent}
-        onDiscarded={onDiscarded}
-        onClose={onClose}
-        {...props}
-      />
+      <TooltipProvider>
+        <MailComposer
+          intent={REPLY}
+          sendAs={['ada@syv.ai']}
+          accountSub="sub-1"
+          onSent={onSent}
+          onDiscarded={onDiscarded}
+          onClose={onClose}
+          {...props}
+        />
+      </TooltipProvider>
     </Provider>,
   )
   return { onSent, onDiscarded, onClose, unmount, store }
@@ -224,7 +227,11 @@ describe('composer focus', () => {
         </>
       )
     }
-    render(<Host />)
+    render(
+      <TooltipProvider>
+        <Host />
+      </TooltipProvider>,
+    )
     const trigger = screen.getByRole('button', { name: 'Compose' })
     await user.click(trigger)
     expect(screen.getByRole('combobox', { name: /to/i })).toHaveFocus()

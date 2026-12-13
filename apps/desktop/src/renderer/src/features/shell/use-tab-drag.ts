@@ -2,7 +2,7 @@ import { atom, useSetAtom, useStore } from 'jotai'
 import { useCallback, useEffect, useRef, type DragEvent } from 'react'
 
 import { activeSplit, tabIsOpen, type ShellWorkspace } from '@/state/shell-workspace'
-import { tabKey, type TabDescriptor } from '@/state/tab-descriptor'
+import { isDestinationKey, tabKey, type TabDescriptor } from '@/state/tab-descriptor'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/state/vaults'
 
@@ -90,6 +90,7 @@ export function useTabDrag(): {
     (tab: TabDescriptor | null, options?: { alongside: true }) => {
       if (tab === null) return {}
       const key = tabKey(tab)
+      if (isDestinationKey(key)) return {}
       if (options?.alongside !== true) return source(key)
       return {
         onDragStartCapture: (event: DragEvent) => {

@@ -2,29 +2,30 @@ import { createStore } from 'jotai'
 import { describe, expect, test } from 'vitest'
 
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
-import { allTabs, entryViews, isSplit, type ShellEntry } from '@/state/shell-workspace'
+import { openInSplit, setSticky } from '@/state/shell-workspace'
 import { parseTabKey, tabKey } from '@/state/tab-descriptor'
 
 const CALENDAR = { kind: 'app', id: 'calendar' } as const
 
-describe('the Calendar shell tab', () => {
-  test('uses its registered app identity, deduplicates, and opens beside a note', () => {
+describe('the Calendar destination', () => {
+  test('uses its registered app identity, deduplicates, and preserves the saved workspace even with beside', () => {
     const store = createStore()
     const calendarTab = tabKey(CALENDAR)
-    const noteTab = tabKey({ kind: 'doc', path: 'Today.md' })
 
     store.set(openTabAtom, { kind: 'doc', path: 'Today.md' })
+    store.set(shellWorkspaceAtom, (ws) => setSticky(openInSplit(ws, 'Plan.md'), 'Today.md', true))
+    const saved = store.get(shellWorkspaceAtom)
     store.set(openTabAtom, CALENDAR)
+    const visited = store.get(shellWorkspaceAtom)
+    expect(visited).toEqual({ ...saved, destination: calendarTab })
+    expect(parseTabKey(visited.destination!)).toEqual(CALENDAR)
+
     store.set(openTabAtom, CALENDAR)
-
-    expect(allTabs(store.get(shellWorkspaceAtom))).toEqual([noteTab, calendarTab])
-    expect(parseTabKey(calendarTab)).toEqual(CALENDAR)
-
-    store.set(openTabAtom, { kind: 'doc', path: 'Today.md' })
+    expect(store.get(shellWorkspaceAtom)).toBe(visited)
     store.set(openTabAtom, CALENDAR, { beside: true })
-    const workspace = store.get(shellWorkspaceAtom)
-    const split = workspace.entries.find((entry: ShellEntry) => isSplit(entry))
-    expect(split).toBeDefined()
-    expect(entryViews(split!)).toEqual([noteTab, calendarTab])
+    expect(store.get(shellWorkspaceAtom)).toBe(visited)
+
+    store.set(openTabAtom, { kind: 'doc', path: 'Plan.md' })
+    expect(store.get(shellWorkspaceAtom)).toEqual(saved)
   })
 })

@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { surfacesAtom } from '@/state/plugins'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { allTabs } from '@/state/shell-workspace'
-import { parseTabKey } from '@/state/tab-descriptor'
+import { isDestinationKey, parseTabKey } from '@/state/tab-descriptor'
 import { activeRemoteAtom } from '@/state/vaults'
 import { useSidebarApps } from '@/features/sidebar/sidebar-apps'
 
@@ -47,7 +47,9 @@ export function useRetainedSurfaces(
     )
   }
   const keep = new Set(
-    visited.remote === remote ? visited.keys.filter((key) => open.has(key) && retained(key)) : [],
+    visited.remote === remote
+      ? visited.keys.filter((key) => (open.has(key) || isDestinationKey(key)) && retained(key))
+      : [],
   )
   for (const key of visibleKeys) if (retained(key)) keep.add(key)
   const keys = [...keep]

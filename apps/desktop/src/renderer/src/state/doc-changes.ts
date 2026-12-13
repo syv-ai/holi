@@ -5,7 +5,7 @@ import { differsBeyondTidy, fileRefreshToken, type Normalizer } from '@holi/shar
 import { trpc } from '@/lib/trpc'
 
 import { shellWorkspaceAtom } from './shell-tabs'
-import { activeEntry, entryViews, type ShellWorkspace } from './shell-workspace'
+import { presentedEntry, entryViews, type ShellWorkspace } from './shell-workspace'
 import { claimsAtom } from './plugins'
 import { parseTabKey } from './tab-descriptor'
 import { activeRemoteAtom, snapshotAtom } from './vaults'
@@ -21,7 +21,7 @@ export function docTabs(ws: ShellWorkspace): {
   }
   const paths = (keys: string[]) =>
     new Set(keys.map(pathOf).filter((path): path is string => path !== null))
-  const front = activeEntry(ws)
+  const front = presentedEntry(ws)
   return {
     open: paths(ws.entries.flatMap(entryViews)),
     showing: paths(front === null ? [] : entryViews(front)),

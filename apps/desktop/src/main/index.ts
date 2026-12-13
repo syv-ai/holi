@@ -478,6 +478,13 @@ async function main(): Promise<void> {
       await prepareManagedClone(entry.path)
       await plugins.seed(entry.path)
     },
+    resolveDefaultBranch: async (remote) => {
+      if (session.token() === null)
+        throw new Error('GitHub sign-in is required to verify the default branch')
+      const branch = (await session.api.repo(remote)).defaultBranch
+      if (branch === null) throw new Error(`GitHub did not report a default branch for ${remote}`)
+      return branch
+    },
     gitDeps: { token: () => session.token() },
     commitProvenance: (remote, _root) =>
       createManagedCommitProvenance({
@@ -1051,10 +1058,7 @@ async function main(): Promise<void> {
           if (entry === undefined) return
           await host.withRuntime(
             remote,
-            async (coldStart) => {
-              if (coldStart) await prepareManagedClone(entry.path)
-              await plugins.seed(entry.path)
-            },
+            async () => {},
             (runtime) => plugins.reconcile(runtime, 'open'),
           )
           updateSkillsOnOpen(remote)

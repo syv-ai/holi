@@ -34,8 +34,10 @@ goes to the views, and runs the shell's actions with the same handlers their key
   a split to act on. A key that does nothing in the current state is not offered.
 - **Choosing** closes the menu first, then opens or runs on the next frame. Whatever opens takes
   focus, and a dialog an action opens is not closed along with the menu.
-  - ↵ opens a row in the tab in front.
-  - ⌘↵ (Ctrl ↵) or ⌥↵ opens it beside, in split view.
+  - ↵ opens a file or session in the workspace; a sidebar destination comes forward without
+    joining or changing its tabs.
+  - ⌘↵ (Ctrl ↵) or ⌥↵ opens a file or session beside, in split view. Sidebar destinations
+    remain full-width instead of becoming split members.
   - The menu's foot lists these keys.
 - **Ask the agent.** With text typed (outside `>`), the last row sends it to the agent as the
   first turn of a new session, in this machine's default agent. The session opens in its terminal
@@ -50,7 +52,7 @@ goes to the views, and runs the shell's actions with the same handlers their key
   that lists only once something is typed) and a `run` that takes the id. The agent adds the
   Inbox, History, Memory and its conversations, automations their list, New automation and each
   one, and the Holis New Holi, How Holis work and each Holi. Each opens what its sidebar row
-  opens, so it becomes a tab the same way.
+  opens: files and sessions become tabs; sidebar destinations stay outside the tab strip.
 
 ## Rules
 

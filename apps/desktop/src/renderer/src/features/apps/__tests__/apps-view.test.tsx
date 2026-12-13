@@ -1,4 +1,4 @@
-import { emptyWorkspace } from '@/state/shell-workspace'
+import { emptyWorkspace, openInSplit, openTab, setSticky } from '@/state/shell-workspace'
 import { atom, createStore, Provider } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
@@ -9,7 +9,7 @@ import { agentsSelectionAtom } from '@/state/agents-slots'
 import { openNextBeside } from '@/state/alt-open'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { revealInFilesRequestAtom } from '@/state/reveal-in-files'
-import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 import { useSessionTabs } from '../../../hooks/use-session-tabs'
 import { AppsView } from '../apps-view'
@@ -240,22 +240,22 @@ test("right-click offers the app's actions, and each does its thing", async () =
   expect(refresh).toHaveBeenCalledWith('tools/Budget.app')
 })
 
-test('Open beside opens the app in split view, as ⌥-click does', async () => {
+test('Open beside from Apps opens a regular app tab without changing the saved split', async () => {
   const store = withApps()
-  store.set(shellWorkspaceAtom, {
-    ...emptyWorkspace(),
-    entries: ['holi:apps'],
-    active: 'holi:apps',
-    closed: [],
-    seq: 0,
-    recent: [],
-  })
+  store.set(
+    shellWorkspaceAtom,
+    setSticky(openInSplit(openTab(emptyWorkspace(), 'Plan.md'), 'Ideas.md'), 'Plan.md', true),
+  )
+  const saved = store.get(shellWorkspaceAtom)
+  store.set(openTabAtom, { kind: 'apps' })
   renderView(store)
   await userEvent.click(within(openMenu('Budget')).getByRole('menuitem', { name: 'Open beside' }))
   const ws = store.get(shellWorkspaceAtom)
-  expect(ws.entries).toHaveLength(1)
-  expect(ws.entries[0]).toMatchObject({
-    views: ['holi:apps', 'tools/Budget.app'],
+  expect(ws).toEqual({
+    ...saved,
+    entries: [...saved.entries, 'tools/Budget.app'],
+    active: 'tools/Budget.app',
+    recent: ['tools/Budget.app', ...saved.recent],
   })
 })
 
@@ -303,16 +303,14 @@ function SessionTabs() {
   return null
 }
 
-test('Ask about this app opens a new chat beside the page, carrying the app', async () => {
+test('Ask about this app carries the app into a new chat tab without splitting the destination', async () => {
   const store = withApps()
-  store.set(shellWorkspaceAtom, {
-    ...emptyWorkspace(),
-    entries: ['holi:apps'],
-    active: 'holi:apps',
-    closed: [],
-    seq: 0,
-    recent: [],
-  })
+  store.set(
+    shellWorkspaceAtom,
+    setSticky(openInSplit(openTab(emptyWorkspace(), 'Plan.md'), 'Ideas.md'), 'Plan.md', true),
+  )
+  const saved = store.get(shellWorkspaceAtom)
+  store.set(openTabAtom, { kind: 'apps' })
   const started: ConversationStart[] = []
   store.set(installedPluginsAtom, [
     {
@@ -346,8 +344,11 @@ test('Ask about this app opens a new chat beside the page, carrying the app', as
     },
   ])
   await vi.waitFor(() =>
-    expect(store.get(shellWorkspaceAtom).entries[0]).toMatchObject({
-      views: ['holi:apps', 'holi:agents'],
+    expect(store.get(shellWorkspaceAtom)).toEqual({
+      ...saved,
+      entries: [...saved.entries, 'holi:agents'],
+      active: 'holi:agents',
+      recent: ['holi:agents', ...saved.recent],
     }),
   )
 })
