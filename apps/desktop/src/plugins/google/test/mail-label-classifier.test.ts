@@ -94,13 +94,16 @@ async function fixture() {
     answer: (fn: typeof answer) => {
       answer = fn
     },
-    add(id: string, options: { labels?: string[]; date?: number; thread?: string } = {}) {
+    add(
+      id: string,
+      options: { labels?: string[]; date?: number; thread?: string; snippet?: string } = {},
+    ) {
       const message = {
         id,
         threadId: options.thread ?? id,
         internalDate: String(options.date ?? at),
         labelIds: options.labels ?? ['INBOX'],
-        snippet: 'Please reply to this request.',
+        snippet: options.snippet ?? 'Please reply to this request.',
       }
       messages.set(id, message)
       events.push({
@@ -195,6 +198,117 @@ describe('future-only personal mail classification', () => {
     expect((await f.labels.read('connection', '1')).revision).toBe(1)
     expect((await f.labels.read('connection', 'a')).labels).toEqual(['reply-needed'])
     await restarted.stop()
+  })
+
+  it('shares the vault budget fairly between continuously busy accounts across restarts', async () => {
+    const f = await fixture()
+    await f.labels.setPreferences(
+      'second',
+      { enabled: ['reply-needed'], automatic: true, approvedProvider: 'claude' },
+      0,
+      'claude',
+    )
+    f.deps.connectionIds = () => ['connection', 'second']
+    const first = f.classifier()
+    await first.poll()
+    for (let i = 1; i <= 10; i++) f.add(i.toString(16))
+    await first.poll()
+    expect((await f.labels.read('connection', '1')).labels).toEqual(['reply-needed'])
+    expect((await f.labels.read('second', '1')).labels).toEqual([])
+    expect(f.calls).toHaveLength(1)
+    await first.stop()
+    f.advance()
+    for (let i = 11; i <= 20; i++) f.add(i.toString(16))
+    const restarted = f.classifier()
+    await restarted.poll()
+    expect((await f.labels.read('second', '1')).labels).toEqual(['reply-needed'])
+    expect(f.calls).toHaveLength(2)
+    f.advance()
+    await restarted.poll()
+    expect((await f.labels.read('connection', '9')).labels).toEqual(['reply-needed'])
+    expect(f.calls).toHaveLength(3)
+    await restarted.stop()
+  })
+
+  it('reports an account API failure after allowing a healthy account to classify', async () => {
+    const f = await fixture()
+    await f.labels.setPreferences(
+      'second',
+      { enabled: ['reply-needed'], automatic: true, approvedProvider: 'claude' },
+      0,
+      'claude',
+    )
+    f.deps.connectionIds = () => ['connection', 'second']
+    const bind = f.deps.bind
+    let failed = false
+    const failure = new GoogleApiError('unknown', 503, 'Unavailable')
+    f.deps.bind = async (id) => {
+      const binding = (await bind(id))!
+      return id === 'connection' && failed
+        ? {
+            ...binding,
+            api: {
+              get: async () => {
+                throw failure
+              },
+            },
+          }
+        : binding
+    }
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a')
+    failed = true
+    await expect(classifier.poll()).rejects.toBe(failure)
+    expect((await f.labels.read('second', 'a')).labels).toEqual(['reply-needed'])
+    expect(f.calls).toHaveLength(1)
+    await classifier.stop()
+  })
+
+  it.each([false, true])(
+    'uses the newest same-thread arrival first, including tied dates (%s)',
+    async (tie) => {
+      const f = await fixture()
+      const classifier = f.classifier()
+      await classifier.poll()
+      f.add('a', {
+        thread: 'f',
+        date: tie ? 1_000_000 : 1_000_001,
+        snippet: tie ? 'Old update' : 'Please approve the latest request',
+      })
+      f.add('b', {
+        thread: 'f',
+        date: 1_000_000,
+        snippet: tie ? 'Please approve the latest request' : 'Old update',
+      })
+      await classifier.poll()
+      const emails = JSON.parse(f.calls[0]!.split('```json\n')[1]!.split('\n```')[0]!) as {
+        threadId: string
+        snippet: string
+      }[]
+      expect(emails).toHaveLength(1)
+      expect(emails[0]!.snippet.startsWith('Please approve the latest request')).toBe(true)
+      expect(emails[0]!.snippet).toContain('Old update')
+      f.advance()
+      await classifier.poll()
+      expect(f.calls).toHaveLength(1)
+      await classifier.stop()
+    },
+  )
+
+  it('keeps arrivals outside the bounded context available for a later run', async () => {
+    const f = await fixture()
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a', { thread: 'f', snippet: 'Earlier request' })
+    f.add('b', { thread: 'f', snippet: 'Newest request '.padEnd(500, 'x') })
+    await classifier.poll()
+    expect(f.calls[0]).toContain('Newest request')
+    expect(f.calls[0]).not.toContain('Earlier request')
+    f.advance()
+    await classifier.poll()
+    expect(f.calls[1]).toContain('Earlier request')
+    await classifier.stop()
   })
 
   it('lets manual changes and completion win over late responses', async () => {
@@ -340,8 +454,15 @@ describe('future-only personal mail classification', () => {
     expect((await f.labels.read('connection', 'a')).labels).toEqual([])
   })
 
-  it('pauses future runs when cleanup cannot be confirmed', async () => {
+  it('pauses every account when cleanup cannot be confirmed', async () => {
     const f = await fixture()
+    await f.labels.setPreferences(
+      'second',
+      { enabled: ['reply-needed'], automatic: true, approvedProvider: 'claude' },
+      0,
+      'claude',
+    )
+    f.deps.connectionIds = () => ['connection', 'second']
     let starts = 0
     f.deps.run = async () => {
       starts++
@@ -355,6 +476,7 @@ describe('future-only personal mail classification', () => {
     f.add('b')
     await classifier.poll()
     expect(starts).toBe(1)
+    expect((await f.labels.read('second', 'a')).labels).toEqual([])
     await classifier.stop()
   })
 })
