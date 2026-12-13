@@ -112,7 +112,11 @@ export interface RepoStatus {
   merging: boolean
   detached: boolean
   unborn: boolean
+  syncBlockedReason?: string
 }
+
+export type DefaultBranchPreparation =
+  { kind: 'ready'; branch: string } | { kind: 'blocked'; reason: string }
 
 export type PullResult =
   | { kind: 'up-to-date' }
@@ -144,12 +148,6 @@ export interface RangeFile {
   status: string
 }
 
-export interface BranchList {
-  current: string | null
-  local: { name: string; upstream: string | null }[]
-  remote: { name: string }[]
-}
-
 export class BranchRefusedError extends Error {
   constructor(message: string) {
     super(message)
@@ -160,6 +158,7 @@ export class BranchRefusedError extends Error {
 export interface GitRepo {
   readonly root: string
   status(): Promise<RepoStatus>
+  prepareDefaultBranch(): Promise<DefaultBranchPreparation>
   head(): Promise<string | null>
   historicalHead(): Promise<
     { kind: 'commit'; sha: string } | { kind: 'unborn' } | { kind: 'unavailable' }
@@ -196,9 +195,6 @@ export interface GitRepo {
   abortMerge(): Promise<void>
   commitAll(message: string, paths: string[]): Promise<string | null>
   commitFileNoVerify(path: string): Promise<string | null>
-  branches(): Promise<BranchList>
-  fetch(): Promise<void>
-  switchBranch(name: string, opts?: { create?: boolean }): Promise<void>
   excludeLocally(path: string): Promise<void>
 }
 
@@ -553,14 +549,28 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return mergeRemote({ abortOnConflict: false })
   }
 
+  async function requireLocalDefaultBranch(): Promise<void> {
+    const s = await status()
+    if (s.defaultBranch === null || s.branch !== s.defaultBranch || s.detached || s.merging)
+      throw new BranchRefusedError('Local saves require the cached verified default branch.')
+  }
+
   async function requireDefaultBranch(): Promise<{ branch: string; oid: string }> {
     const authority = deps.resolveDefaultBranch
-      ? await deps.resolveDefaultBranch()
-      : await defaultBranch()
+      ? await deps.resolveDefaultBranch().catch(() => null)
+      : await resolveRemoteDefaultBranch()
     const branch = await currentBranch()
     const repoStatus = await status()
+    if (authority !== null && (await validBranchName(root, authority, opts))) {
+      await runGit(
+        root,
+        ['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${authority}`],
+        opts,
+      ).catch(() => '')
+    }
     if (
       authority === null ||
+      !(await validBranchName(root, authority, opts)) ||
       branch === null ||
       branch !== authority ||
       repoStatus.detached ||
@@ -574,9 +584,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${authority}`],
       opts,
     )
+    const s = await status()
     const head = await tryGit(root, ['rev-parse', '--verify', 'HEAD'], opts)
-    if (!head.ok)
+    if (!head.ok && !(s.unborn && !target.ok))
       throw new BranchRefusedError('The verified default branch is unavailable locally.')
+    if (s.unborn) return { branch: authority, oid: '' }
     return { branch: authority, oid: head.stdout.trim() }
   }
 
@@ -1479,7 +1491,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function commitAll(message: string, paths: string[]): Promise<string | null> {
     if (paths.length === 0) return null
-    await requireDefaultBranch()
+    await requireLocalDefaultBranch()
     const indexed = new Set(
       (await runGit(root, ['ls-files', '-z', '--', ...paths], opts)).split('\0'),
     )
@@ -1498,7 +1510,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function commitFileNoVerify(path: string): Promise<string | null> {
-    await requireDefaultBranch()
+    await requireLocalDefaultBranch()
     if (!(await status()).dirtyPaths.includes(path)) return null
     await runGit(root, ['--literal-pathspecs', 'add', '-A', '--', path], opts)
     return commitWithProvenance([
@@ -1597,9 +1609,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       }
     }
 
+    const cachedDefault = await cachedDefaultBranch()
     return {
       branch,
-      defaultBranch: await defaultBranch(),
+      defaultBranch: cachedDefault,
       ahead,
       behind,
       dirty: dirtyPaths.length > 0,
@@ -1607,6 +1620,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       merging: await isMerging(),
       detached,
       unborn,
+      ...(cachedDefault === null
+        ? { syncBlockedReason: 'The repository default branch is not cached.' }
+        : branch !== cachedDefault
+          ? { syncBlockedReason: `Switch to ${cachedDefault} to resume sync.` }
+          : {}),
     }
   }
 
@@ -1628,89 +1646,91 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return ok.ok ? `origin/${branch}` : null
   }
 
-  async function branches(): Promise<BranchList> {
-    const raw = await runGit(
-      root,
-      [
-        'for-each-ref',
-        '--sort=-committerdate',
-        '--format=%(refname)%00%(upstream)',
-        'refs/heads',
-        'refs/remotes/origin',
-      ],
-      opts,
-    ).catch(() => '')
-    const local: BranchList['local'] = []
-    const remoteNames: string[] = []
-    for (const line of raw.split('\n')) {
-      const [ref = '', upstream = ''] = line.split('\0')
-      if (ref.startsWith('refs/heads/')) {
-        local.push({
-          name: ref.slice('refs/heads/'.length),
-          upstream: upstream === '' ? null : upstream.replace(/^refs\/remotes\//, ''),
-        })
-      } else if (ref.startsWith('refs/remotes/origin/')) {
-        const name = ref.slice('refs/remotes/origin/'.length)
-        if (name !== 'HEAD') remoteNames.push(name)
-      }
-    }
-    const current = await currentBranch()
-    if (current !== null && !local.some((b) => b.name === current)) {
-      local.unshift({ name: current, upstream: null })
-    }
-    const localNames = new Set(local.map((b) => b.name))
-    return {
-      current,
-      local,
-      remote: remoteNames.filter((n) => !localNames.has(n)).map((name) => ({ name })),
-    }
-  }
-
-  async function fetch(): Promise<void> {
-    await runGit(root, ['fetch', 'origin'], opts)
-  }
-
-  async function switchBranch(name: string, o: { create?: boolean } = {}): Promise<void> {
-    const valid = await validBranchName(root, name, opts)
-    if (!valid) throw new BranchRefusedError(`“${name}” is not a valid branch name`)
-    const s = await status()
-    if (s.merging) throw new BranchRefusedError('A merge is in progress. Finish or abort it first.')
-    if (s.dirty) {
-      throw new BranchRefusedError(
-        `${s.dirtyPaths.length} ${s.dirtyPaths.length === 1 ? 'file is' : 'files are'} not committed. Commit or keep them local first.`,
-      )
-    }
-    const has = async (ref: string) =>
-      (await tryGit(root, ['rev-parse', '--verify', '--quiet', ref], opts)).ok
-    if (o.create) {
-      if (await has(`refs/heads/${name}`)) {
-        throw new BranchRefusedError(`A branch named “${name}” already exists`)
-      }
-      await runGit(root, ['switch', '--no-track', '-c', name], opts)
-      return
-    }
-    if (name === (await currentBranch())) return
-    if (await has(`refs/heads/${name}`)) {
-      await runGit(root, ['switch', name], opts)
-    } else if (await has(`refs/remotes/origin/${name}`)) {
-      await runGit(root, ['switch', '--track', `origin/${name}`], opts)
-    } else {
-      throw new BranchRefusedError(`There is no branch named “${name}”`)
-    }
-  }
-
-  async function defaultBranch(): Promise<string | null> {
-    if (deps.resolveDefaultBranch !== undefined) return deps.resolveDefaultBranch()
+  async function cachedDefaultBranch(): Promise<string | null> {
     const ref = await runGit(
       root,
       ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'],
       opts,
-    ).catch(() => null)
-    if (ref !== null) return ref.replace(/^origin\//, '')
+    ).catch(() => '')
+    const branch = ref.replace(/^origin\//, '')
+    return branch !== '' && (await validBranchName(root, branch, opts)) ? branch : null
+  }
+
+  async function prepareDefaultBranch(): Promise<DefaultBranchPreparation> {
+    const block = (reason: string): DefaultBranchPreparation => ({ kind: 'blocked', reason })
+    const before = await status()
+    if (before.detached) return block('Sync is paused while HEAD is detached.')
+    if (before.merging) return block('Finish or abort the in-progress merge before syncing.')
+    const operation = await tryGit(
+      root,
+      ['rev-parse', '--verify', '--quiet', 'CHERRY_PICK_HEAD'],
+      opts,
+    )
+    if (operation.ok) return block('Finish or abort the in-progress Git operation before syncing.')
+    const authority = deps.resolveDefaultBranch
+      ? await deps.resolveDefaultBranch().catch(() => null)
+      : await resolveRemoteDefaultBranch()
+    if (authority === null || !(await validBranchName(root, authority, opts)))
+      return block('The repository default branch could not be verified.')
+    await runGit(
+      root,
+      ['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${authority}`],
+      opts,
+    ).catch(() => '')
+    if (before.branch === authority) return { kind: 'ready', branch: authority }
+    if (before.dirty || before.dirtyPaths.length > 0)
+      return block('Commit or keep local changes before changing branches.')
+    if (!(await tryGit(root, ['diff', '--cached', '--quiet'], opts)).ok)
+      return block('The index is not clean.')
+    if ((await tryGit(root, ['ls-files', '-u'], opts)).stdout !== '')
+      return block('Resolve unmerged index entries before changing branches.')
+    const defaultRef = `refs/remotes/origin/${authority}`
+    const defaultTip = await tryGit(root, ['rev-parse', '--verify', '--quiet', defaultRef], opts)
+    if (before.unborn)
+      return defaultTip.ok
+        ? block('The default branch has history that cannot be safely adopted.')
+        : { kind: 'ready', branch: authority }
+    if (!defaultTip.ok) return block('The verified default branch is unavailable locally.')
+    const oldTip = await tryGit(root, ['rev-parse', '--verify', 'HEAD'], opts)
+    if (!oldTip.ok) return block('The current branch tip could not be verified.')
+    const oldOid = oldTip.stdout.trim()
+    if (
+      !(await tryGit(root, ['merge-base', '--is-ancestor', oldOid, defaultTip.stdout.trim()], opts))
+        .ok
+    )
+      return block('The current branch has history outside the verified default branch.')
+    const destination = await tryGit(
+      root,
+      ['rev-parse', '--verify', '--quiet', `refs/heads/${authority}`],
+      opts,
+    )
+    if (
+      destination.ok &&
+      !(
+        await tryGit(
+          root,
+          ['merge-base', '--is-ancestor', destination.stdout.trim(), defaultTip.stdout.trim()],
+          opts,
+        )
+      ).ok
+    )
+      return block('The local default branch has divergent or unpublished history.')
+    if (!(await tryGit(root, ['switch', '--no-overwrite-ignore', authority], opts)).ok)
+      return block('The default branch could not be checked out without overwriting local files.')
+    return { kind: 'ready', branch: authority }
+  }
+
+  async function resolveRemoteDefaultBranch(): Promise<string | null> {
     const advertised = await tryGit(root, ['ls-remote', '--symref', 'origin', 'HEAD'], opts)
     if (!advertised.ok) return null
-    const match = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(advertised.stdout)
-    return match?.[1] ?? null
+    const branch = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(advertised.stdout)?.[1] ?? null
+    if (branch === null || !(await validBranchName(root, branch, opts))) {
+      await runGit(root, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD'], opts).catch(
+        () => '',
+      )
+      return null
+    }
+    return branch
   }
 
   async function isMerging(): Promise<boolean> {
@@ -1723,6 +1743,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   return {
     root,
     status,
+    prepareDefaultBranch,
     log,
     show,
     receiptMatchesBytes,
@@ -1741,17 +1762,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     remerge,
     push,
     abortMerge,
-    branches,
-    fetch,
-    switchBranch,
   }
 }
 
-export async function validBranchName(
-  cwd: string,
-  name: string,
-  opts: RunOpts = {},
-): Promise<boolean> {
+async function validBranchName(cwd: string, name: string, opts: RunOpts = {}): Promise<boolean> {
   if (name === '' || name === '@' || name.startsWith('-') || name.length > 200) return false
   const res = await tryGit(cwd, ['check-ref-format', '--branch', name], opts)
   return res.ok && res.stdout.trim() === name
