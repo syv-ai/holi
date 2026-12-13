@@ -1,4 +1,4 @@
-import { atom } from 'jotai'
+import { atom, type createStore } from 'jotai'
 import { atomWithLazy } from 'jotai/utils'
 
 import {
@@ -27,8 +27,9 @@ const storedWorkspacesAtom = atomWithLazy<Record<string, ShellWorkspace>>(readWo
 const workspacesAtom = atom(
   (get) => {
     const apps = get(sidebarAppsAtom)
-    return Object.fromEntries(
-      Object.entries(get(storedWorkspacesAtom)).map(([remote, ws]) => [
+    const stored = get(storedWorkspacesAtom)
+    const normalized = Object.fromEntries(
+      Object.entries(stored).map(([remote, ws]) => [
         remote,
         normalizeDestinations(ws, (key) => {
           const tab = parseTabKey(key)
@@ -40,9 +41,28 @@ const workspacesAtom = atom(
         }),
       ]),
     )
+    return Object.entries(normalized).every(([remote, ws]) => ws === stored[remote])
+      ? stored
+      : normalized
   },
   (_get, set, all: Record<string, ShellWorkspace>) => set(storedWorkspacesAtom, all),
 )
+
+export function subscribeToWorkspaces(store: ReturnType<typeof createStore>): () => void {
+  const sync = (): void => {
+    const stored = store.get(storedWorkspacesAtom)
+    const normalized = store.get(workspacesAtom)
+    if (normalized === stored) return
+    store.set(storedWorkspacesAtom, normalized)
+    for (const [remote, ws] of Object.entries(normalized)) {
+      if (ws !== stored[remote]) writeWorkspace(remote, ws)
+    }
+  }
+  const off = store.sub(workspacesAtom, sync)
+  sync()
+  return off
+}
+
 const EMPTY = emptyWorkspace()
 
 function entryIdOrNull(ws: ShellWorkspace): string | null {
