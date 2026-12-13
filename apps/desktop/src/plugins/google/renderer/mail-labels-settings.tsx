@@ -64,7 +64,7 @@ export function MailLabelsSettings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault, accountSub, invalidate])
 
-  const update = async (enabled: MailLabelId[], automatic: boolean) => {
+  const update = async (enabled: MailLabelId[], automatic: boolean, approve = false) => {
     if (pending || preferences === null) return
     const attempt = generation.current
     const before = preferences
@@ -77,10 +77,10 @@ export function MailLabelsSettings({
         expectedAccountSub: accountSub,
         preferences: next,
         expectedRevision: before.revision,
-        expectedProvider: automatic ? before.currentProvider : undefined,
+        expectedProvider: automatic && approve ? before.currentProvider : undefined,
       })
       if (!current(attempt)) return
-      setPreferences({ ...saved, currentProvider: before.currentProvider })
+      setPreferences({ ...saved, currentProvider: saved.currentProvider ?? before.currentProvider })
       window.dispatchEvent(
         new CustomEvent('holi-mail-labels-changed', {
           detail: { remote: vault, account: accountSub },
@@ -150,20 +150,41 @@ export function MailLabelsSettings({
             <ItemContent>
               <ItemTitle>Automatic classification</ItemTitle>
               <ItemDescription>
-                Uses this vault’s current default agent provider after your approval, for new mail
-                only. It never scans mail history. Reply needed, Action needed and Decision needed
-                create private tasks in this vault.
+                Uses {preferences.currentProvider ?? 'this vault’s current default agent provider'}{' '}
+                after your approval, for new mail only. It never scans mail history. Reply needed,
+                Action needed and Decision needed create private tasks in this vault.
               </ItemDescription>
             </ItemContent>
             <ItemActions>
               <Switch
                 aria-label="Enable automatic mail classification"
                 checked={preferences.automatic}
-                disabled={pending}
-                onCheckedChange={(checked) => void update(preferences.enabled, checked)}
+                disabled={pending || !preferences.currentProvider}
+                onCheckedChange={(checked) => void update(preferences.enabled, checked, checked)}
               />
             </ItemActions>
           </Item>
+          {preferences.automatic &&
+            preferences.approvedProvider !== preferences.currentProvider && (
+              <Item>
+                <ItemContent>
+                  <ItemTitle>Automatic classification paused</ItemTitle>
+                  <ItemDescription>
+                    The selected provider changed. Label edits do not approve a new provider.
+                  </ItemDescription>
+                </ItemContent>
+                <ItemActions>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={pending || !preferences.currentProvider}
+                    onClick={() => void update(preferences.enabled, true, true)}
+                  >
+                    Approve {preferences.currentProvider ?? 'provider'}
+                  </Button>
+                </ItemActions>
+              </Item>
+            )}
           {error !== null && (
             <p role="alert" className="text-sm text-destructive">
               Could not save personal mail labels. {error}

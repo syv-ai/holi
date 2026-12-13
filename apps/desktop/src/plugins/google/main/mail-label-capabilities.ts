@@ -189,21 +189,34 @@ export function createMailLabelCapabilities(dependencies: {
       run: async (ctx, p) => {
         const b = await bound(ctx, p.expectedAccountSub)
         let currentProvider: string | undefined
+        let approvedProvider: string | null = null
         if (p.preferences.automatic) {
+          const previous = await b.coordinator.preferences(b.connectionId)
+          b.assertCurrent()
           currentProvider = await dependencies.currentMailLabelProvider?.()
           b.assertCurrent()
-          if (!currentProvider || currentProvider !== p.expectedProvider)
-            throw new CapabilityError(
-              'CONFLICT',
-              'Agent provider changed; review mail label preferences',
-            )
+          if (p.expectedProvider !== undefined) {
+            if (!currentProvider || currentProvider !== p.expectedProvider)
+              throw new CapabilityError(
+                'CONFLICT',
+                'Agent provider changed; review mail label preferences',
+              )
+            approvedProvider = currentProvider
+          } else {
+            if (!previous.automatic || !previous.approvedProvider)
+              throw new CapabilityError(
+                'CONFLICT',
+                'Approve an agent provider to enable classification',
+              )
+            approvedProvider = previous.approvedProvider
+          }
         }
         b.assertCurrent()
         const result = await b.coordinator.setPreferences(
           b.connectionId,
-          { ...p.preferences, approvedProvider: currentProvider ?? null },
+          { ...p.preferences, approvedProvider },
           p.expectedRevision,
-          currentProvider ?? '',
+          approvedProvider ?? '',
           b.assertCurrent,
         )
         b.assertCurrent()
