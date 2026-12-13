@@ -9,7 +9,10 @@ import { codeOf, explainWriteFailure, isDisconnected, messageOf } from '../googl
 
 type Page = Awaited<ReturnType<typeof googleCap.search>>
 type Summary = Page['threads'][number]
-type Params = NonNullable<Parameters<typeof googleCap.search>[1]> & { starred?: boolean }
+type Params = Omit<NonNullable<Parameters<typeof googleCap.search>[1]>, 'mailbox'> & {
+  mailbox?: 'inbox' | 'sent' | 'all'
+  starred?: boolean
+}
 type Counts = Awaited<ReturnType<typeof googleCap.mailCounts>>
 type List =
   | { kind: 'loading' }
@@ -365,6 +368,7 @@ export function useMailList({
             ? labelPage
             : await googleCap.search(remote, {
                 ...params,
+                mailbox: params.mailbox === 'all' ? undefined : params.mailbox,
                 query: params.starred
                   ? [params.query, 'is:starred'].filter(Boolean).join(' ')
                   : params.query,
@@ -659,19 +663,8 @@ export function useMailList({
       const detail = event.detail as { remote?: unknown; account?: unknown }
       refreshLabels(detail.remote, detail.account)
     }
-    const stop = window.holi.plugin.on('google', (event) => {
-      if (
-        event.name !== 'mail-labels-changed' ||
-        typeof event.payload !== 'object' ||
-        event.payload === null
-      )
-        return
-      const payload = event.payload as { account?: unknown; accountSub?: unknown }
-      refreshLabels(event.remote, payload.accountSub ?? payload.account)
-    })
     window.addEventListener('holi-mail-labels-changed', local)
     return () => {
-      stop()
       window.removeEventListener('holi-mail-labels-changed', local)
     }
   }, [remote, account, owner, active])

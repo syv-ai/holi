@@ -13,15 +13,6 @@ export const MAIL_LABEL_FILTERS = [
   ...MAIL_LABELS.map((value) => ({ value, label: MAIL_LABEL_NAMES[value] })),
 ]
 
-export const CATEGORIES = [
-  { value: null, label: 'All tabs' },
-  { value: 'primary', label: 'Primary' },
-  { value: 'social', label: 'Social' },
-  { value: 'promotions', label: 'Promotions' },
-  { value: 'updates', label: 'Updates' },
-  { value: 'forums', label: 'Forums' },
-] as const
-
 export function initialsOf(name: string, email = ''): string {
   const source = name.trim() !== '' ? name : email
   const words = source

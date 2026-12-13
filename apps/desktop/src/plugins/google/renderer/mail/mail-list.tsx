@@ -566,11 +566,6 @@ export function MailList({
                 ? 'Nothing unread'
                 : `Nothing in ${title}`
           }
-          description={
-            inbox && mail.category !== null
-              ? 'Gmail’s tabs only apply if your inbox uses them.'
-              : undefined
-          }
           action={
             mail.searching ? (
               <Button variant="outline" size="xs" onClick={clearSearch}>

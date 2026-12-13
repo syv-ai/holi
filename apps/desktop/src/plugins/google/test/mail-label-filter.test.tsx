@@ -1,5 +1,5 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { installFakeHoli, type FakeHoli } from '@/test/fake-holi'
+import { mailLabelsChanged } from '../renderer/use-mail-labels'
 import { atom } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ThreadSummary } from '../renderer/mail/use-mail'
@@ -50,9 +50,7 @@ const page = (ids: string[], nextPageToken: string | null = null) => ({
   syncedAt: '2026-12-13T10:00:00Z',
 })
 
-let holi: FakeHoli
 beforeEach(() => {
-  holi = installFakeHoli()
   vi.clearAllMocks()
   labelled.mockResolvedValue(page(['first'], 'next'))
   counts.mockResolvedValue({ unread: 0, total: 0 })
@@ -60,7 +58,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
-  holi.restore()
 })
 
 function useFilteredList(account = 'account-a') {
@@ -168,10 +165,9 @@ test('plugin label events refresh the bound account and ignore unrelated events'
   expect(labelled).toHaveBeenCalledTimes(1)
   labelled.mockResolvedValueOnce(page([]))
   act(() => {
-    holi.pushPluginEvent('google', {
+    mailLabelsChanged({
       remote: 'owner/vault',
-      name: 'mail-labels-changed',
-      payload: { accountSub: 'account-a' },
+      payload: { expectedAccountSub: 'account-a' },
     })
   })
   await waitFor(() => {
@@ -181,9 +177,10 @@ test('plugin label events refresh the bound account and ignore unrelated events'
 
 test('polling revalidates the loaded range, removes stale matches, and retains pagination progress', async () => {
   let poll!: () => void
-  vi.spyOn(window, 'setInterval').mockImplementation((callback) => {
-    poll = callback as () => void
-    return 1
+  const interval = window.setInterval.bind(window)
+  vi.spyOn(window, 'setInterval').mockImplementation((callback, delay, ...args) => {
+    if (delay === 30_000) poll = callback as () => void
+    return interval(callback, delay, ...args)
   })
   labelled.mockResolvedValueOnce(page(['stale'], 'page-2'))
   const { result } = renderHook(() => useFilteredList())
