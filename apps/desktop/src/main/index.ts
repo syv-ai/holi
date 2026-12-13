@@ -1058,10 +1058,7 @@ async function main(): Promise<void> {
           if (entry === undefined) return
           await host.withRuntime(
             remote,
-            async (coldStart) => {
-              if (coldStart) await prepareManagedClone(entry.path)
-              await plugins.seed(entry.path)
-            },
+            async () => {},
             (runtime) => plugins.reconcile(runtime, 'open'),
           )
           updateSkillsOnOpen(remote)

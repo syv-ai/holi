@@ -14,9 +14,6 @@ sidebar is a full-height column with its own foot (the profile), and the band at
 row that crosses both. It is drawn on desktop only. Each item is a ghost button (`size="xs"`) with a
 tooltip, its words and, where it says something, a Lucide icon at `size-3.5`. Only what is true is drawn:
 
-- **Branch**: a branch glyph; once the vault is off `origin`'s default branch, the checked-out
-  branch beside it, with `*` while the tree has uncommitted changes. Clicking it opens the branch
-  picker (below); the Output has its own toggle on the right.
 - **Sync**: behind and ahead (`2↓ 0↑`), drawn only when one of them is not zero, with a sync glyph that turns while pulling or reconciling
   (`animate-spin`, held still under reduced motion). Holi syncs in the background, so the glyph
   shows only while there is something to sync (unsynced work, or commits ahead or behind); hidden,
@@ -160,8 +157,7 @@ row and the same header search, with Filters over level, process, scope and mess
 with its short sha and message, a pull that merged, a merge conflict with its paths, a push and
 how many commits it took, a push that was refused or failed with git's own words, a reconcile and
 an abandoned merge, and each change of the sync state where it settles; plus a vault opening and
-closing; and each branch switch and creation (`Switched to branch topic`, `Created branch
-feat/notes`), with the push naming its branch (`Pushed 1 commit to origin/feat/notes`). The agent: a session starting and ending, and a turn ending. Plugins: one that would not
+closing, with each push naming the verified default branch. The agent: a session starting and ending, and a turn ending. Plugins: one that would not
 start, and whatever a plugin writes with `ctx.log`. The app: Holi starting, and an update found,
 ready or failing. Every line is scrubbed of anything shaped like a credential before it is kept.
 
@@ -209,11 +205,10 @@ keys back rather than typing them. See [keyboard shortcuts](keyboard-shortcuts.m
 - `apps/desktop/src/main/terminal/`: the PTY and the panel's shells; `shell-integration.ts` (the
   zsh, bash and PowerShell shims), `default-shell.ts` (the shell with no `$SHELL`),
   `terminal-context.ts` (OSC 7, lsof, the git summary)
-- `apps/desktop/src/main/router.ts` (`sync.info`, `sync.now`, `sync.branches`,
-  `sync.fetchBranches`, `sync.branchNameValid`, `sync.switchBranch`, `activity`, `terminal`),
+- `apps/desktop/src/main/router.ts` (`sync.info`, `sync.now`, `activity`, `terminal`),
   `src/preload/index.ts` (`activity`, `terminal` pushes)
 - `apps/desktop/src/plugins/agent/main/host/session-log.ts`: the agent's lines
-- `apps/desktop/src/renderer/src/features/status-bar/`: `status-bar.tsx`, `branch-picker.tsx`
+- `apps/desktop/src/renderer/src/features/status-bar/`: `status-bar.tsx`
 - `apps/desktop/src/renderer/src/features/bottom-panel/`: `bottom-panel.tsx`, `panel-terminal.tsx`,
   `terminal-context-chips.tsx`, `log-table.tsx`, `log-detail.tsx`, `log-search.tsx`,
   `panel-output.tsx`, `output-search.tsx`, `output-columns.tsx`, `output-filters.tsx`,
