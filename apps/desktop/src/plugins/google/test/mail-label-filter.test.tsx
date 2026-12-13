@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { mailLabelsChanged } from '../renderer/use-mail-labels'
-import { atom } from 'jotai'
+import { createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ThreadSummary } from '../renderer/mail/use-mail'
 import { useMailList } from '../renderer/mail/use-mail-list'
@@ -10,12 +10,18 @@ const { labelled, search, counts } = vi.hoisted(() => ({
   search: vi.fn(),
   counts: vi.fn(),
 }))
-vi.mock('@/plugin-api', () => ({ activeRemoteRevisionValueAtom: atom(0) }))
-vi.mock('../renderer/account', () => ({
-  googleAccountRevisionAtom: atom(0),
-  mailContinuityAtom: atom(null),
-  useGoogleAccount: () => ({ loading: false, readError: false, currentSub: 'account-a' }),
-}))
+vi.mock('@/plugin-api', async () => {
+  const { atom } = await import('jotai')
+  return { activeRemoteRevisionValueAtom: atom(0) }
+})
+vi.mock('../renderer/account', async () => {
+  const { atom } = await import('jotai')
+  return {
+    googleAccountRevisionAtom: atom(0),
+    mailContinuityAtom: atom(null),
+    useGoogleAccount: () => ({ loading: false, readError: false, currentSub: 'account-a' }),
+  }
+})
 vi.mock('../renderer/google-cap', () => ({
   googleCap: { mailLabelThreads: labelled, search, mailCounts: counts },
 }))
@@ -151,24 +157,22 @@ test('plugin label events refresh the bound account and ignore unrelated events'
   const { result } = renderHook(() => useFilteredList())
   await waitFor(() => expect(result.current.list.kind).toBe('ready'))
   act(() => {
-    holi.pushPluginEvent('google', {
-      remote: 'owner/vault',
-      name: 'mail-labels-changed',
-      payload: { accountSub: 'account-b' },
-    })
-    holi.pushPluginEvent('google', {
-      remote: 'other/vault',
-      name: 'mail-labels-changed',
-      payload: { accountSub: 'account-a' },
-    })
+    mailLabelsChanged(
+      { remote: 'owner/vault', payload: { expectedAccountSub: 'account-b' } },
+      createStore(),
+    )
+    mailLabelsChanged(
+      { remote: 'other/vault', payload: { expectedAccountSub: 'account-a' } },
+      createStore(),
+    )
   })
   expect(labelled).toHaveBeenCalledTimes(1)
   labelled.mockResolvedValueOnce(page([]))
   act(() => {
-    mailLabelsChanged({
-      remote: 'owner/vault',
-      payload: { expectedAccountSub: 'account-a' },
-    })
+    mailLabelsChanged(
+      { remote: 'owner/vault', payload: { expectedAccountSub: 'account-a' } },
+      createStore(),
+    )
   })
   await waitFor(() => {
     expect(result.current.list.kind === 'ready' && result.current.list.threads).toEqual([])
@@ -177,7 +181,7 @@ test('plugin label events refresh the bound account and ignore unrelated events'
 
 test('polling revalidates the loaded range, removes stale matches, and retains pagination progress', async () => {
   let poll!: () => void
-  const interval = window.setInterval.bind(window)
+  const interval = setInterval
   vi.spyOn(window, 'setInterval').mockImplementation((callback, delay, ...args) => {
     if (delay === 30_000) poll = callback as () => void
     return interval(callback, delay, ...args)

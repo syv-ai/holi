@@ -518,6 +518,7 @@ export function useMailList({
               try {
                 const next = await googleCap.search(remote, {
                   ...params,
+                  mailbox: params.mailbox === 'all' ? undefined : params.mailbox,
                   query: params.starred
                     ? [params.query, 'is:starred'].filter(Boolean).join(' ')
                     : params.query,

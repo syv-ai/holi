@@ -76,7 +76,7 @@ async function replyRun(
     )
     stdout.end(events.map((event) => JSON.stringify(event) + '\n').join(''))
     stderr.end()
-    child.exitCode = code
+    Object.assign(child, { exitCode: code })
     child.emit('exit', code, null)
     await closed
     child.emit('close', code, null)
