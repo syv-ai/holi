@@ -53,14 +53,7 @@ import { importFiles } from './vault/import-files'
 import { exportFiles } from './vault/export-files'
 import { moveNotes } from './vault/move'
 import { getOrCreateDaily, sweepDaily } from './vault/daily'
-import {
-  BranchRefusedError,
-  openRepo,
-  remoteUrl,
-  validBranchName,
-  type BranchList,
-  type Commit,
-} from './git'
+import { openRepo, remoteUrl, type Commit } from './git'
 import { GitHubApiError, type Contributor, type Repo } from './github/api'
 import type { DeviceFlow } from './github/device-flow'
 import { createMembersCache, type MembersCache } from './github/members-cache'
@@ -79,7 +72,6 @@ import type { ActivityEntry, ActivityLog } from './activity/log'
 import type { AppLog, AppLogEntry } from './logs/app-log'
 import type { TerminalInfo, TerminalOpened, Terminals } from './terminal/terminals'
 import { ensureClone } from './vault/clone'
-import { prepareManagedClone } from './vault/prepare-clone'
 import {
   absPathFor,
   carryFolder,
@@ -421,8 +413,6 @@ export function createRouter(deps: RouterDeps) {
               `${remote} is not a Holi vault. Create a new vault instead of adopting this repo.`,
             )
           }
-          await (deps.prepareClone ?? prepareManagedClone)(repo.root)
-          await deps.seed(repo.root)
           if (opts.readme !== undefined) {
             await writeFile(join(repo.root, 'README.md'), opts.readme, { flag: 'wx' }).catch(
               (err: NodeJS.ErrnoException) => {
@@ -528,20 +518,16 @@ export function createRouter(deps: RouterDeps) {
       const { ahead, dirty } = await active.repo.status()
       return { ahead, dirty }
     }
-    const repo = openRepo(await rootFor(remote), { token: () => deps.session.token() })
-    let status = await repo.status()
-    if (status.ahead > 0 && !status.dirty) {
-      try {
-        let pushed = await repo.push()
-        if (pushed.kind === 'rejected' && pushed.reason === 'non-fast-forward') {
-          if ((await repo.pull()).kind !== 'conflict') pushed = await repo.push()
-        }
-      } catch (err) {
-        console.error(`[vaults] could not push ${remote}:`, err)
-      }
-      status = await repo.status()
-    }
-    return { ahead: status.ahead, dirty: status.dirty }
+    return deps.host.withRuntime(
+      remote,
+      async () => {},
+      async (vault) => {
+        await vault.commitNow()
+        await vault.pushNow()
+        const status = await vault.repo.status()
+        return { ahead: status.ahead, dirty: status.dirty }
+      },
+    )
   }
 
   async function refuseIfStuck(remote: string): Promise<void> {
@@ -670,11 +656,7 @@ export function createRouter(deps: RouterDeps) {
         mdxDiagnostics.invalidate()
         deps.mdxCompiler?.invalidate()
         try {
-          const root = await rootFor(input.remote)
-          await deps.host.prepare(input.remote, async (coldStart) => {
-            if (coldStart) await (deps.prepareClone ?? prepareManagedClone)(root)
-            await deps.seed(root)
-          })
+          await deps.host.prepare(input.remote)
           await deps.registry.touch(input.remote, now())
           if (revision !== vaultOpenRevision) return snapshotFor(input.remote)
           const active = await deps.host.open(input.remote, undefined, async (runtime) => {
@@ -1657,33 +1639,6 @@ export function createRouter(deps: RouterDeps) {
       await activeOrThrow().syncNow()
       return { ok: true as const }
     }),
-
-    branches: t.procedure.query((): Promise<BranchList> => activeOrThrow().branches()),
-
-    fetchBranches: t.procedure.mutation(async () => {
-      await activeOrThrow().fetchBranches()
-      return { ok: true as const }
-    }),
-
-    branchNameValid: t.procedure
-      .input(fields({ name: 'string' }))
-      .query(async ({ input }): Promise<boolean> =>
-        validBranchName(activeOrThrow().root, input.name),
-      ),
-
-    switchBranch: t.procedure
-      .input(fields({ name: 'string', create: 'boolean?' }))
-      .mutation(async ({ input }) => {
-        try {
-          await activeOrThrow().switchBranch(input.name, { create: input.create === true })
-        } catch (err) {
-          if (err instanceof BranchRefusedError) {
-            throw new TRPCError({ code: 'PRECONDITION_FAILED', message: err.message })
-          }
-          throw err
-        }
-        return { ok: true as const }
-      }),
 
     commitNow: t.procedure.mutation(() => activeOrThrow().commitNow()),
 
