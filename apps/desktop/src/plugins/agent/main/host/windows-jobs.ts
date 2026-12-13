@@ -199,12 +199,12 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       id: j.id,
       provider: j.provider.id,
       name: j.name,
-      state: j.busy && !j.finalizing ? 'working' : 'idle',
+      state: j.busy ? 'working' : 'idle',
       startedAt: j.startedAt,
       ...(j.model === undefined ? {} : { model: j.model }),
       ...(j.tokens > 0 ? { usage: { total: j.tokens } } : {}),
-      ...((j.busy && !j.finalizing) || j.outcome === undefined ? {} : { outcome: j.outcome }),
-      ...((j.busy && !j.finalizing) || j.message === undefined
+      ...(j.busy || j.outcome === undefined ? {} : { outcome: j.outcome }),
+      ...(j.busy || j.message === undefined
         ? {}
         : j.outcome === 'failed'
           ? { error: j.message }
