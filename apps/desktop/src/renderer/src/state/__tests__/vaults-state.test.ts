@@ -2,8 +2,9 @@ import { atom, createStore } from 'jotai'
 import { flushAllBuffers, registerBuffer } from '@/lib/buffer-registry'
 import { toast } from 'sonner'
 import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
+import { tabKey } from '@/state/tab-descriptor'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { VaultSnapshot } from '@holi/shared'
+import { VAULT_SETTING_DEFAULTS, type VaultSnapshot } from '@holi/shared'
 import { installFakeHoli, type FakeHoli } from '@/test/fake-holi'
 import {
   openDocumentAtom,
@@ -297,6 +298,77 @@ describe('vaults', () => {
     expect(store.get(activeRemoteAtom)).toBe('syv-ai/beta')
     expect(store.get(syncStateAtom)).toEqual({ kind: 'conflict', paths: ['main.md'] })
     expect(store.get(heldBackAtom).map((file) => file.path)).toEqual(['beta.bin'])
+  })
+
+  it('waits for target settings before dispatching navigation events', async () => {
+    const betaSettings = deferred<unknown>()
+    const gammaSettings = deferred<unknown>()
+    holi = installFakeHoli((op) => {
+      if (op.path === 'vaults.open') return snapshot()
+      if (op.path === 'settings.read') {
+        const { remote } = op.input as { remote: string }
+        return remote === 'syv-ai/beta' ? betaSettings.promise : gammaSettings.promise
+      }
+      return undefined
+    })
+    const store = createStore()
+    const handled = atom<string[]>([])
+    const plugin: RendererPlugin = {
+      info: { id: 'google', label: 'Google', default: true },
+      events: {
+        'mail-open': ({ remote }, eventStore) => {
+          eventStore.set(handled, (events) => [...events, remote])
+          eventStore.set(openTabAtom, { kind: 'app', id: 'mail' })
+        },
+      },
+    }
+    store.set(installedPluginsAtom, [plugin])
+    store.set(activeRemoteAtom, 'syv-ai/origin')
+    store.set(openedRemoteAtom, 'syv-ai/origin')
+    unsubscribe = subscribeToVault(store, [plugin])
+
+    holi.pushNavigate({
+      remote: 'syv-ai/beta',
+      plugin: 'google',
+      name: 'mail-open',
+      payload: {},
+    })
+    await vi.waitFor(() =>
+      expect(holi?.calls).toContainEqual({
+        path: 'settings.read',
+        input: { remote: 'syv-ai/beta' },
+      }),
+    )
+    betaSettings.resolve({
+      ...VAULT_SETTING_DEFAULTS,
+      plugins: { ...VAULT_SETTING_DEFAULTS.plugins, google: false },
+      warnings: [],
+    })
+    await vi.waitFor(() => expect(store.get(activeRemoteAtom)).toBe('syv-ai/beta'))
+    expect(store.get(handled)).toEqual([])
+    expect(store.get(openTabAtom)).not.toEqual({ kind: 'app', id: 'mail' })
+
+    holi.pushNavigate({
+      remote: 'syv-ai/gamma',
+      plugin: 'google',
+      name: 'mail-open',
+      payload: {},
+    })
+    await vi.waitFor(() =>
+      expect(holi?.calls).toContainEqual({
+        path: 'settings.read',
+        input: { remote: 'syv-ai/gamma' },
+      }),
+    )
+    store.set(openTabAtom, { kind: 'settings' })
+    gammaSettings.resolve({
+      ...VAULT_SETTING_DEFAULTS,
+      plugins: { ...VAULT_SETTING_DEFAULTS.plugins, google: true },
+      warnings: [],
+    })
+    await vi.waitFor(() => expect(store.get(activeRemoteAtom)).toBe('syv-ai/gamma'))
+    expect(store.get(handled)).toEqual([])
+    expect(store.get(shellWorkspaceAtom).active).toBe(tabKey({ kind: 'settings' }))
   })
 
   it('refuses navigation into a plugin disabled in the target vault', async () => {

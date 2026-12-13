@@ -8,8 +8,9 @@ import { atom, createStore, getDefaultStore, Provider } from 'jotai'
 import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
 import { refreshGoogleAtom } from '../renderer/account'
 import { MailShell } from '../renderer/mail/mail-shell'
+import { CalendarView } from '../renderer/calendar/calendar-view'
 import { googleRenderer } from '../renderer'
-import { OPEN_MAIL_EVENT } from '../shared/types'
+import { OPEN_CALENDAR_EVENT, OPEN_MAIL_EVENT } from '../shared/types'
 import type { googleCap } from '../renderer/google-cap'
 import { mailCatchUpByVaultAtom } from '../renderer/mail/mail-catch-up'
 import { ConnectionsSection } from '../renderer/connections-section'
@@ -110,6 +111,20 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
     return invitationMock(remote, target)
   },
   mailEvents: () => ({ events: [], bindingRevision: `shell-binding-${accountBinding}` }),
+  validateNotificationBinding: async (p, remote) => {
+    const target = p as unknown as {
+      expectedAccountSub: string
+      expectedBindingRevision: string
+    }
+    if (
+      !remote ||
+      !(await statusMock()).accounts.some(
+        (entry: { sub: string }) => entry.sub === target.expectedAccountSub,
+      ) ||
+      target.expectedBindingRevision !== `shell-binding-${accountBinding}`
+    )
+      throw new Error('Google account binding changed')
+  },
   validateMailInvitationBinding: async (p) => {
     await validateBinding()
     const target = p as Parameters<typeof googleCap.validateMailInvitationBinding>[1]
@@ -463,8 +478,15 @@ test('an open-mail notification loads the originating account inbox from another
       summary({ subject: owner === 'a' ? 'Origin account message' : 'Selected account message' }),
     ])
   })
-  const store = getDefaultStore()
-  render(<MailShell />)
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  render(
+    <Provider store={store}>
+      <MailShell />
+    </Provider>,
+  )
   await screen.findByRole('list', { name: 'Inbox' })
   expect(screen.getByRole('button', { name: 'Google account ada@home.test' })).toBeVisible()
 
@@ -472,7 +494,11 @@ test('an open-mail notification loads the originating account inbox from another
     googleRenderer.events![OPEN_MAIL_EVENT]!(
       {
         remote: 'syv-ai/vault',
-        payload: { mailbox: 'inbox', expectedAccountSub: 'a' },
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'a',
+          expectedBindingRevision: 'shell-binding-1',
+        },
       },
       store,
     )
@@ -481,6 +507,102 @@ test('an open-mail notification loads the originating account inbox from another
   expect(await screen.findByText('Origin account message')).toBeVisible()
   expect(screen.queryByText('Selected account message')).not.toBeInTheDocument()
   expect(screen.queryByText('Gmail')).not.toBeInTheDocument()
+})
+
+test('a failed composer save blocks an account notification without losing the draft', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  saveDraftMock.mockRejectedValue(new Error('offline'))
+  const store = getDefaultStore()
+  render(<MailShell />)
+  await screen.findByRole('list', { name: 'Inbox' })
+  await user.click(screen.getByRole('button', { name: 'Compose new email' }))
+  const subject = await screen.findByRole('textbox', { name: 'Subject' })
+  await user.type(subject, 'keep this draft')
+
+  await act(async () => {
+    googleRenderer.events![OPEN_MAIL_EVENT]!(
+      {
+        remote: 'syv-ai/vault',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'b',
+          expectedBindingRevision: 'shell-binding-1',
+        },
+      },
+      store,
+    )
+  })
+
+  await screen.findByText('offline')
+  expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue('keep this draft')
+  expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeVisible()
+  expect(screen.queryByText('Origin account message')).not.toBeInTheDocument()
+})
+
+test('a calendar notification preserves a retained Mail composer when its draft cannot save', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  google.agenda = () => []
+  google.agendaCached = () => null
+  google.calendars = () => []
+  saveDraftMock.mockRejectedValue(new Error('offline'))
+  try {
+    render(
+      <>
+        <MailShell />
+        <CalendarView />
+      </>,
+    )
+    await screen.findByRole('list', { name: 'Inbox' })
+    await user.click(screen.getByRole('button', { name: 'Compose new email' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Subject' }), 'retained mail draft')
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: 'syv-ai/vault',
+          payload: {
+            expectedAccountSub: 'b',
+            expectedBindingRevision: 'shell-binding-1',
+            calendarId: 'ada@home.test',
+            eventId: 'target-event',
+            start: new Date().toISOString(),
+            allDay: false,
+          },
+        },
+        getDefaultStore(),
+      )
+    })
+    await screen.findByText('offline')
+    expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('retained mail draft')
+    expect(
+      screen.queryByRole('button', { name: 'Google account ada@home.test' }),
+    ).not.toBeInTheDocument()
+  } finally {
+    delete google.agenda
+    delete google.agendaCached
+    delete google.calendars
+  }
 })
 
 test('lists the inbox from Gmail with its sender, subject, tab and labels', async () => {

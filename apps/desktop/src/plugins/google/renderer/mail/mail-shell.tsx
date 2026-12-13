@@ -29,7 +29,14 @@ import { ComposeSessionGate } from '../compose-session'
 import { buildPersonPrompt, buildSummarizePrompt } from '../summarize-prompt'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
 import { googleCap } from '../google-cap'
-import { googleAccountRevisionAtom, selectGoogleAccountAtom, useGoogleAccount } from '../account'
+import {
+  googleAccountRevisionAtom,
+  googleAccountLeaveRevisionAtom,
+  registerGoogleAccountLeaveGuardAtom,
+  selectGoogleAccountGuardedAtom,
+  selectedGoogleAccountIdAtom,
+  useGoogleAccount,
+} from '../account'
 import { MailAccountPending } from '../mail-account-pending'
 import { AppHeader, type ThreadCommands } from './mail-header'
 import { MailColumns } from './mail-sidebar'
@@ -222,7 +229,7 @@ function MailAccountShell({
   visible: boolean
   catchUp: CatchUpControl
 }) {
-  const { currentSub } = useGoogleAccount()
+  const { currentSub, loading: accountLoading, readError: accountReadError } = useGoogleAccount()
   const mail = useMail(account, visible)
   const remote = useAtomValue(activeRemoteAtom)
   const openSettingsSection = useSetAtom(openSettingsSectionAtom)
@@ -266,6 +273,7 @@ function MailAccountShell({
   const mailNavigation = useAtomValue(mailNavigationRequestAtom)
   const consumeMailNavigation = useSetAtom(consumeMailNavigationAtom)
   const handledMailNavigation = useRef(0)
+  const leaveRevision = useAtomValue(googleAccountLeaveRevisionAtom)
   const requestNewEvent = useSetAtom(requestNewEventAtom)
 
   const openConnections = () => openSettingsSection('connections')
@@ -304,6 +312,18 @@ function MailAccountShell({
       }
     })
 
+  useEffect(() => {
+    const owner = {}
+    return store.set(registerGoogleAccountLeaveGuardAtom, {
+      owner,
+      prepare: (isCurrent) => {
+        if (!isCurrent()) return false
+        const handle = composerRef.current
+        return handle === null ? true : handle.prepareToLeave()
+      },
+    })
+  }, [composition?.identity, store])
+
   const navigateToInbox = useRef<() => void>(() => undefined)
   navigateToInbox.current = () => {
     void navigate(() => {
@@ -317,6 +337,8 @@ function MailAccountShell({
   useEffect(() => {
     if (
       mailNavigation === null ||
+      accountLoading ||
+      accountReadError ||
       mailNavigation.remote !== remote ||
       mailNavigation.remoteRevision !== store.get(activeRemoteRevisionValueAtom) ||
       mailNavigation.mailbox !== 'inbox' ||
@@ -324,26 +346,60 @@ function MailAccountShell({
     )
       return
     handledMailNavigation.current = mailNavigation.id
-    void transition(() => {
-      if (
-        store.get(activeRemoteAtom) !== mailNavigation.remote ||
-        store.get(activeRemoteRevisionValueAtom) !== mailNavigation.remoteRevision ||
-        store.get(mailNavigationRequestAtom)?.id !== mailNavigation.id
-      )
-        return
-      if (!store.set(selectGoogleAccountAtom, mailNavigation.expectedAccountSub)) {
+    let active = true
+    const isCurrent = () =>
+      active &&
+      store.get(activeRemoteAtom) === mailNavigation.remote &&
+      store.get(activeRemoteRevisionValueAtom) === mailNavigation.remoteRevision &&
+      store.get(mailNavigationRequestAtom)?.id === mailNavigation.id
+    void store
+      .set(selectGoogleAccountGuardedAtom, {
+        sub: mailNavigation.expectedAccountSub,
+        isCurrent,
+        validate: async () => {
+          await googleCap.validateNotificationBinding(mailNavigation.remote, {
+            expectedAccountSub: mailNavigation.expectedAccountSub,
+            expectedBindingRevision: mailNavigation.expectedBindingRevision,
+          })
+          return isCurrent()
+        },
+      })
+      .then(async (selected) => {
+        if (!isCurrent()) return
+        if (!selected) {
+          handledMailNavigation.current = 0
+          return
+        }
+        if (mailNavigation.expectedAccountSub === store.get(selectedGoogleAccountIdAtom)) {
+          await googleCap.validateNotificationBinding(mailNavigation.remote, {
+            expectedAccountSub: mailNavigation.expectedAccountSub,
+            expectedBindingRevision: mailNavigation.expectedBindingRevision,
+          })
+          if (!isCurrent()) return
+          consumeMailNavigation(mailNavigation.id)
+          navigateToInbox.current()
+        }
+      })
+      .catch(() => {
+        if (!isCurrent()) return
         consumeMailNavigation(mailNavigation.id)
-        return
-      }
-      if (mailNavigation.expectedAccountSub === currentSub) {
-        consumeMailNavigation(mailNavigation.id)
-        navigateToInbox.current()
-      }
-    }).then((left) => {
-      if (!left && handledMailNavigation.current === mailNavigation.id)
-        handledMailNavigation.current = 0
-    })
-  }, [consumeMailNavigation, currentSub, mailNavigation, remote, store, transition])
+        toast.error('This mail notification is no longer current.')
+      })
+    return () => {
+      active = false
+      if (handledMailNavigation.current === mailNavigation.id) handledMailNavigation.current = 0
+    }
+  }, [
+    accountLoading,
+    accountReadError,
+    composition,
+    leaveRevision,
+    consumeMailNavigation,
+    currentSub,
+    mailNavigation,
+    remote,
+    store,
+  ])
 
   const beginComposition = (intent: ComposeIntent, draftId?: string) => {
     transition(() => {

@@ -44,6 +44,7 @@ export interface MailAttentionDeps<S extends MailAttentionSession> {
   sessionFor(remote: string): Promise<S | null>
   grantFor(session: S): object
   apiFor(session: S): GoogleApi
+  bindingFor(remote: string, session: S): Promise<{ revision: string; isCurrent(): boolean } | null>
   now?: () => Date
   pollMs?: number
   schedule?: (poll: () => void, everyMs: number) => () => void
@@ -343,6 +344,23 @@ export function createMailAttention<S extends MailAttentionSession>(
         continue
       }
       if (!isLive(subscriber) || subscriber.state !== state || !preference.enabled) continue
+      let binding: { revision: string; isCurrent(): boolean } | null
+      try {
+        binding = await deps.bindingFor(subscriber.remote, subscriber.session!)
+      } catch (error) {
+        log(`binding ${subscriber.remote}: ${String(error)}`)
+        continue
+      }
+      if (
+        !isLive(subscriber) ||
+        subscriber.state !== state ||
+        subscriber.session === null ||
+        binding === null ||
+        !binding.isCurrent()
+      )
+        continue
+      const expectedAccountSub = subscriber.session.accountSub
+      if (expectedAccountSub === null) continue
       const before = state.pendingCell.pending
       const count = (before?.count ?? 0) + arrivals.length
       const candidate = { key: before?.key ?? {}, count }
@@ -368,7 +386,11 @@ export function createMailAttention<S extends MailAttentionSession>(
         },
         navigate: {
           name: OPEN_MAIL_EVENT,
-          payload: { mailbox: 'inbox', expectedAccountSub: subscriber.session!.accountSub },
+          payload: {
+            mailbox: 'inbox',
+            expectedAccountSub,
+            expectedBindingRevision: binding.revision,
+          },
           guard: async () => {
             if (!isLive(subscriber) || subscriber.state !== state) return false
             try {
@@ -378,7 +400,8 @@ export function createMailAttention<S extends MailAttentionSession>(
                 subscriber.state === state &&
                 current === subscriber.session &&
                 current !== null &&
-                deps.grantFor(current) === state.grant
+                deps.grantFor(current) === state.grant &&
+                binding.isCurrent()
               )
             } catch {
               return false

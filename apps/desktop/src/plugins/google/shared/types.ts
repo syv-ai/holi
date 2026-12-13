@@ -10,6 +10,12 @@ export const MAIL_ATTENTION_EVENT = 'mail-attention-changed'
 
 export const OPEN_MAIL_EVENT = 'open-mail'
 
+export interface OpenMailEventRequest {
+  mailbox: 'inbox'
+  expectedAccountSub: string
+  expectedBindingRevision: string
+}
+
 export const OPEN_CALENDAR_EVENT = 'open-calendar-event'
 
 export interface OpenCalendarEventRequest {

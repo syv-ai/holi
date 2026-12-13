@@ -7,6 +7,7 @@ import {
   OPEN_CALENDAR_EVENT,
   OPEN_MAIL_EVENT,
   type OpenCalendarEventRequest,
+  type OpenMailEventRequest,
 } from '../shared/types'
 import { googleConnectedAtom } from './account'
 import { ConnectionsSection } from './connections-section'
@@ -29,12 +30,19 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
         (payload as { mailbox?: unknown }).mailbox !== 'inbox'
       )
         return
-      const request = payload as { mailbox: 'inbox'; expectedAccountSub?: string }
-      if (typeof request.expectedAccountSub !== 'string') return
+      const request = payload as Partial<OpenMailEventRequest>
+      if (
+        request.mailbox !== 'inbox' ||
+        typeof request.expectedAccountSub !== 'string' ||
+        typeof request.expectedBindingRevision !== 'string' ||
+        request.expectedBindingRevision.length === 0
+      )
+        return
       store.set(requestMailNavigationAtom, {
         remote,
         mailbox: 'inbox',
         expectedAccountSub: request.expectedAccountSub,
+        expectedBindingRevision: request.expectedBindingRevision,
       })
       store.set(openTabAtom, { kind: 'app', id: 'mail' })
     },

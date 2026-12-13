@@ -150,15 +150,23 @@ export function useGoogleCalendar(
   const [window, setWindow] = useState<{ from: string; to: string } | null>(null)
   const latest = useRef(0)
   const latestLoad = useRef<() => void>(() => {})
-  const context = useRef({ remote, expectedAccountSub, accountReady, generation: 0 })
+  const context = useRef({
+    remote,
+    expectedAccountSub,
+    accountReady,
+    expectedBindingRevision,
+    generation: 0,
+  })
   if (
     context.current.remote !== remote ||
-    context.current.expectedAccountSub !== expectedAccountSub
+    context.current.expectedAccountSub !== expectedAccountSub ||
+    context.current.expectedBindingRevision !== expectedBindingRevision
   ) {
     context.current = {
       remote,
       expectedAccountSub,
       accountReady,
+      expectedBindingRevision,
       generation: context.current.generation + 1,
     }
     latest.current += 1

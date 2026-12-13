@@ -6,6 +6,7 @@ interface MailNavigationRequest {
   remote: string
   mailbox: 'inbox'
   expectedAccountSub: string
+  expectedBindingRevision: string
   remoteRevision: number
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useAtomValue, useSetAtom } from 'jotai'
+import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
   EventCalendar,
   type EventCalendarRenderEventProps,
@@ -55,7 +55,13 @@ import {
   RepeatIcon,
   UsersIcon,
 } from 'lucide-react'
-import { googleAccountRevisionAtom, selectGoogleAccountAtom, useGoogleAccount } from '../account'
+import {
+  googleAccountRevisionAtom,
+  googleAccountLeaveRevisionAtom,
+  registerGoogleAccountLeaveGuardAtom,
+  selectGoogleAccountGuardedAtom,
+  useGoogleAccount,
+} from '../account'
 import {
   FALLBACK_COLOR,
   midnightAfter,
@@ -130,11 +136,14 @@ function draftFromOccurrence(occurrence: Occurrence): EventDraft {
 
 export function CalendarView({ visible = true }: { visible?: boolean }): React.JSX.Element {
   const hosted = useSidebarHosted()
+  const store = useStore()
+  const leaveRevision = useAtomValue(googleAccountLeaveRevisionAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const {
     account,
+    accounts,
     currentSub,
     loading: accountLoading,
     readError: accountReadError,
@@ -148,7 +157,9 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     remote,
     currentSub,
     accountReady,
-    calendarNavigation?.remote === remote && calendarNavigation.expectedAccountSub === currentSub
+    calendarNavigation?.remote === remote &&
+      calendarNavigation.remoteRevision === remoteRevision &&
+      calendarNavigation.expectedAccountSub === currentSub
       ? calendarNavigation.expectedBindingRevision
       : undefined,
   )
@@ -202,6 +213,18 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const cardIdentity = useRef(0)
   const pending = useRef(false)
   const contextIdentity = useRef(currentContext)
+  useEffect(() => {
+    const owner = {}
+    return store.set(registerGoogleAccountLeaveGuardAtom, {
+      owner,
+      prepare: (isCurrent) =>
+        isCurrent() &&
+        !saving &&
+        !pending.current &&
+        card?.mode !== 'create' &&
+        card?.mode !== 'edit',
+    })
+  }, [card?.mode, saving, store])
 
   const attachmentContext =
     remote && currentSub && account && contextIdentity.current === currentContext
@@ -356,31 +379,60 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   )
 
   const consumeCalendarNavigation = useSetAtom(consumeCalendarNavigationAtom)
-  const selectGoogleAccount = useSetAtom(selectGoogleAccountAtom)
+  const selectGoogleAccount = useSetAtom(selectGoogleAccountGuardedAtom)
   const handledCalendarNavigation = useRef(0)
   const notifiedNavigation = useRef<number | null>(null)
   const selectedNavigation = useRef<number | null>(null)
+  const admittedNavigation = useRef<{ id: number; accountRevision: number } | null>(null)
   useEffect(() => {
+    if (!calendarNavigation) return
     if (
-      !calendarNavigation ||
-      !visible ||
       calendarNavigation.remote !== remote ||
       calendarNavigation.remoteRevision !== remoteRevision ||
-      handledCalendarNavigation.current === calendarNavigation.id
-    )
+      (admittedNavigation.current?.id === calendarNavigation.id &&
+        admittedNavigation.current.accountRevision !== accountRevision)
+    ) {
+      consumeCalendarNavigation(calendarNavigation.id)
       return
-    if (card !== null || saving || pending.current) {
+    }
+    if (!visible || handledCalendarNavigation.current === calendarNavigation.id) return
+    if (card?.mode === 'create' || card?.mode === 'edit' || saving || pending.current) {
       if (notifiedNavigation.current !== calendarNavigation.id) {
         notifiedNavigation.current = calendarNavigation.id
         toast.info('Finish or close the current event before opening this request.')
       }
       return
     }
-    if (!accountReady || calendarNavigation.expectedAccountSub !== currentSub) {
-      if (accountReady && selectedNavigation.current !== calendarNavigation.id) {
+    if (accountLoading || accountReadError) return
+    if (!accounts.some((entry) => entry.sub === calendarNavigation.expectedAccountSub)) {
+      consumeCalendarNavigation(calendarNavigation.id)
+      toast.info('The account for this calendar notification is no longer connected.')
+      return
+    }
+    if (calendarNavigation.expectedAccountSub !== currentSub) {
+      if (selectedNavigation.current !== calendarNavigation.id) {
         selectedNavigation.current = calendarNavigation.id
-        selectGoogleAccount(calendarNavigation.expectedAccountSub)
+        void selectGoogleAccount({
+          sub: calendarNavigation.expectedAccountSub,
+          isCurrent: () =>
+            store.get(calendarNavigationRequestAtom)?.id === calendarNavigation.id &&
+            store.get(activeRemoteAtom) === calendarNavigation.remote &&
+            store.get(activeRemoteRevisionValueAtom) === calendarNavigation.remoteRevision,
+        }).then((selected) => {
+          if (!selected && selectedNavigation.current === calendarNavigation.id)
+            selectedNavigation.current = null
+        })
       }
+      return
+    }
+    if (!accountReady) return
+    admittedNavigation.current = { id: calendarNavigation.id, accountRevision }
+    if (
+      calendar.status.kind === 'disconnected' ||
+      (calendar.status.kind === 'error' && calendar.status.refreshConnection)
+    ) {
+      consumeCalendarNavigation(calendarNavigation.id)
+      toast.info('This calendar notification is no longer current.')
       return
     }
     const targetDate = calendarNavigation.allDay
@@ -446,9 +498,15 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     calendarNavigation,
     visible,
     accountReady,
+    accountLoading,
+    accountReadError,
+    accounts,
+    accountRevision,
+    leaveRevision,
     remote,
     remoteRevision,
     currentSub,
+    store,
     selectGoogleAccount,
     card,
     saving,

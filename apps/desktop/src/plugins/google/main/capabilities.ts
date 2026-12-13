@@ -1264,6 +1264,18 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         assertBinding()
       },
     }),
+    'google.validateNotificationBinding': cap({
+      doors: ['ui'],
+      params: invitationBindingParams,
+      run: async (ctx, { expectedAccountSub, expectedBindingRevision }): Promise<void> => {
+        const { assertBinding } = await invitationBinding(
+          ctx.remote,
+          expectedAccountSub,
+          expectedBindingRevision,
+        )
+        assertBinding()
+      },
+    }),
     'google.respondToMailInvitation': cap({
       doors: ['ui'],
       params: invitationResponseParams,
