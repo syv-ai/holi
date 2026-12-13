@@ -2,6 +2,7 @@ const { dirname, relative, join } = require('node:path')
 const { builtinModules } = require('node:module')
 
 const expected = [
+  'markdown-body.ts',
   'markdown-move-links.ts',
   'mobile-git-path-policy.ts',
   'mobile-path-safety.ts',
@@ -21,6 +22,7 @@ class SharedGraphPlugin {
         const root = dirname(require.resolve('@holi/shared/vault-format'))
         const markdown = require.resolve('@lezer/markdown', { paths: [root] })
         const reviewed = new Map(expected.map((name) => [join(root, name), name]))
+        reviewed.set(require.resolve('fast-diff', { paths: [root] }), 'fast-diff')
         for (const name of ['@lezer/markdown', '@lezer/common', '@lezer/highlight']) {
           const entry = require.resolve(name, { paths: [dirname(markdown)] })
           reviewed.set(join(dirname(entry), 'index.js'), name)
@@ -38,6 +40,7 @@ class SharedGraphPlugin {
         const resources = bundled.map((module) => reviewed.get(module.resource)).sort()
         const allowed = [
           ...expected,
+          'fast-diff',
           '@lezer/common',
           '@lezer/highlight',
           '@lezer/markdown',
