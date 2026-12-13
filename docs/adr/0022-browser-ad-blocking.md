@@ -27,12 +27,19 @@ revision `2ec0d7e2ea3f1966826f4e8592a20007fe5b13db`, version `202612130528`, and
 license URL. The snapshot SHA-256 is
 `2fd3b47c196c527aabb8b16637572880032a34472053c4c28798bb49b822bc73`. The engine's
 required MPL notice is included alongside it in `filters/GHOSTERY-MPL-2.0.txt`.
+EasyList is redistributed under its CC BY-SA 3.0 option, with the full terms in
+`filters/EASYLIST-CC-BY-SA-3.0.txt` and attribution in `filters/NOTICE.txt`. The
+packaged app includes this filters directory, preserving the unmodified snapshot,
+provenance and license terms alongside the compiled matcher.
 
 The `installBrowserAdBlocking(session)` module parses the snapshot locally once and
 installs `onBeforeRequest` idempotently per session. `createPages().open` does this
 before constructing any guest; initialization failure therefore prevents an
-unprotected guest. The listener uses native resource types and the initiating frame URL
-(or referrer when the frame is absent), and always completes its callback once. It is
+unprotected guest. The listener uses native resource types and the initiating document: parent
+context for subframe navigation, inherited document ancestors for blank frames,
+and the native referrer when frame context is unavailable. Frame-access failures
+still permit referrer-based matching. It completes its callback once and records
+installation only after native listener registration succeeds. It is
 never removed when a vault closes because the session is shared across vaults.
 
 Use EasyList only, not EasyList's Acceptable Ads companion list. Do not fetch lists,
