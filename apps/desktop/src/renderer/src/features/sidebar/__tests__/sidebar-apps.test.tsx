@@ -16,7 +16,9 @@ import {
   snapshotAtom,
 } from '@/state/vaults'
 import { SidebarProvider } from '@/components/ui/sidebar'
-import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
+import { APPS_KEY, BOARD_KEY, parseTabKey } from '@/state/tab-descriptor'
+import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
+import { openInSplit, openTab } from '@/state/shell-workspace'
 import { SidebarApps } from '../sidebar-apps'
 import { TAB_MIME } from '@/features/shell/use-tab-drag'
 
@@ -117,7 +119,7 @@ test('apps navigation keeps Board before Apps and routes active tabs accessibly'
   expect(board).toHaveAttribute('data-size', 'rail')
   const boardDrag = transfer()
   fireEvent.dragStart(board, { dataTransfer: boardDrag })
-  expect(boardDrag.getData(TAB_MIME)).toBe(BOARD_KEY)
+  expect(boardDrag.getData(TAB_MIME)).toBe('')
   fireEvent.dragEnd(board)
   expect(screen.getByRole('button', { name: 'Mail, 4 unread threads' })).toHaveAttribute(
     'data-size',
@@ -172,4 +174,22 @@ test('disabled destinations are omitted', () => {
   expect(
     screen.queryByText('1', { selector: '[data-slot="sidebar-menu-badge"]' }),
   ).not.toBeInTheDocument()
+})
+
+test('footer destination visits never add strip entries or reshape the saved split', async () => {
+  const { store, sidebar, onOpen, onOpenApp } = setup()
+  store.set(shellWorkspaceAtom, (ws) => openInSplit(openTab(ws, 'plan.md'), 'draft.md'))
+  const before = store.get(shellWorkspaceAtom)
+  onOpen.mockImplementation((key: string) => store.set(openTabAtom, parseTabKey(key)!))
+  onOpenApp.mockImplementation((id: string) => store.set(openTabAtom, { kind: 'app', id }))
+  render(sidebar())
+  const user = userEvent.setup()
+  for (const label of [/^Mail,/, /^Calendar$/, /^Board$/, /^Apps$/, /^Meetings$/]) {
+    await user.click(screen.getByRole('button', { name: label }))
+    const workspace = store.get(shellWorkspaceAtom)
+    expect(workspace.destination).not.toBeNull()
+    expect(workspace.entries).toEqual(before.entries)
+    expect(workspace.active).toBe(before.active)
+    expect(workspace.closed).toEqual(before.closed)
+  }
 })

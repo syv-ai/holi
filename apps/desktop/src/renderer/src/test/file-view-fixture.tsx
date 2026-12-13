@@ -21,8 +21,23 @@ export let lastStore: ReturnType<typeof createStore>
 export const compiledGeneration = new Map<string, number>()
 export const read = vi.fn()
 export const write = vi.fn()
-export const readForDisplay = vi.fn(async () => ({ text: '', receipt: null as string | null }))
+export const readForDisplay = vi.fn(async (_input?: unknown) => ({
+  text: '',
+  receipt: null as string | null,
+}))
+export const binaryRead = vi.fn(async (_input: unknown) => new Uint8Array([1, 2, 3]))
+export const fingerprintForDisplay = vi.fn(async (_input: unknown) => ({
+  fingerprint: '',
+  receipt: null as string | null,
+  revision: null as string | null,
+}))
 export const acknowledgeDisplay = vi.fn(async (_input: unknown) => ({}))
+export const htmlAcquire = vi.fn(async (_input: unknown) => ({
+  nonce: 'html-visit',
+  url: 'holi-page://page',
+}))
+export const htmlState = vi.fn(async (_input: unknown) => ({ fingerprint: null as string | null }))
+export const htmlRelease = vi.fn(async (_input: unknown) => ({ ok: true as const }))
 export const move = vi.fn()
 export const commitNow = vi.fn()
 export const historyList = vi.fn()
@@ -70,10 +85,17 @@ export const mdxRevokeResource =
 
 vi.mock('@/lib/trpc', () => ({
   trpc: {
+    htmlPages: {
+      acquire: { mutate: (input: unknown) => htmlAcquire(input) },
+      state: { query: (input: unknown) => htmlState(input) },
+      release: { mutate: (input: unknown) => htmlRelease(input) },
+    },
     subscriptions: {
-      readForDisplay: { query: () => readForDisplay() },
+      readForDisplay: { query: (input: unknown) => readForDisplay(input) },
+      fingerprintForDisplay: { query: (input: unknown) => fingerprintForDisplay(input) },
       acknowledgeDisplay: { mutate: (input: unknown) => acknowledgeDisplay(input) },
     },
+    files: { read: { query: (input: unknown) => binaryRead(input) } },
     notes: {
       read: { query: (input: unknown) => read(input) },
       write: { mutate: (input: unknown) => write(input) },
@@ -132,7 +154,14 @@ vi.mock('@/lib/trpc', () => ({
 afterEach(() => {
   read.mockReset()
   readForDisplay.mockReset().mockResolvedValue({ text: '', receipt: null })
+  binaryRead.mockReset().mockResolvedValue(new Uint8Array([1, 2, 3]))
+  fingerprintForDisplay
+    .mockReset()
+    .mockResolvedValue({ fingerprint: '', receipt: null, revision: null })
   acknowledgeDisplay.mockClear()
+  htmlAcquire.mockReset().mockResolvedValue({ nonce: 'html-visit', url: 'holi-page://page' })
+  htmlState.mockReset().mockResolvedValue({ fingerprint: null })
+  htmlRelease.mockReset().mockResolvedValue({ ok: true })
   write.mockReset()
   move.mockReset()
   commitNow.mockReset()

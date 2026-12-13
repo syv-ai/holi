@@ -207,6 +207,7 @@ function agendaParams(raw: unknown): {
   from: string
   to: string
   expectedAccountSub?: string
+  expectedBindingRevision?: string
 } {
   const p = paramsObject(raw)
   const fromText = optionalStringParam(p, 'from')
@@ -218,10 +219,21 @@ function agendaParams(raw: unknown): {
     throw new CapabilityError('BAD_REQUEST', `at most ${MAX_AGENDA_DAYS} days at a time`)
   }
   const expectedAccountSub = expectedAccountParam(p)
+  const expectedBindingRevision = optionalStringParam(p, 'expectedBindingRevision')
+  if (expectedBindingRevision !== undefined && expectedBindingRevision.length === 0) {
+    throw new CapabilityError('BAD_REQUEST', 'expectedBindingRevision must not be empty')
+  }
+  if (expectedBindingRevision !== undefined && expectedAccountSub === undefined) {
+    throw new CapabilityError(
+      'BAD_REQUEST',
+      'expectedAccountSub is required with expectedBindingRevision',
+    )
+  }
   return {
     from: new Date(start).toISOString(),
     to: new Date(end).toISOString(),
     ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
+    ...(expectedBindingRevision === undefined ? {} : { expectedBindingRevision }),
   }
 }
 
@@ -699,7 +711,11 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         throw new CapabilityError('FORBIDDEN', `Google account changed; reload ${view}`)
     }
 
-  const boundAgenda = async (ctx: CapabilityContext, expectedAccountSub: string | undefined) => {
+  const boundAgenda = async (
+    ctx: CapabilityContext,
+    expectedAccountSub: string | undefined,
+    expectedBindingRevision?: string,
+  ) => {
     const scoped = cliRequests.get(ctx)
     if (scoped) return { data: cliData(ctx)!, assertCurrent: scoped.assertCurrent }
     const remote = ctx.remote
@@ -707,7 +723,12 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     const binding = await deps.accounts.bindingFor(remote, expectedAccountSub)
     const changed = () =>
       new CapabilityError('FORBIDDEN', 'Google account changed; reload the agenda')
-    if (!binding || binding.session.accountSub !== expectedAccountSub) throw changed()
+    if (
+      !binding ||
+      binding.session.accountSub !== expectedAccountSub ||
+      (expectedBindingRevision !== undefined && binding.revision !== expectedBindingRevision)
+    )
+      throw changed()
     if (!deps.dataForSession) {
       throw new CapabilityError('UNAVAILABLE', 'account-bound Google data is unavailable')
     }
@@ -1089,8 +1110,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           summary: 'the agenda, from and to ISO instants (next 7 days)',
         },
         params: agendaParams,
-        run: async (ctx, { expectedAccountSub, ...window }) => {
-          const bound = await boundAgenda(ctx, expectedAccountSub)
+        run: async (ctx, { expectedAccountSub, expectedBindingRevision, ...window }) => {
+          const bound = await boundAgenda(ctx, expectedAccountSub, expectedBindingRevision)
           const data = bound?.data ?? (await dataOf(ctx))
           return google(async () => {
             bound?.assertCurrent()
@@ -1107,8 +1128,8 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     'google.agendaCached': cap({
       doors: ['ui'],
       params: agendaParams,
-      run: async (ctx, { expectedAccountSub, ...window }) => {
-        const bound = await boundAgenda(ctx, expectedAccountSub)
+      run: async (ctx, { expectedAccountSub, expectedBindingRevision, ...window }) => {
+        const bound = await boundAgenda(ctx, expectedAccountSub, expectedBindingRevision)
         bound?.assertCurrent()
         const data = bound?.data ?? (await deps.dataFor(ctx.remote))
         const events =
@@ -1232,6 +1253,18 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         }),
     }),
     'google.validateMailInvitationBinding': cap({
+      doors: ['ui'],
+      params: invitationBindingParams,
+      run: async (ctx, { expectedAccountSub, expectedBindingRevision }): Promise<void> => {
+        const { assertBinding } = await invitationBinding(
+          ctx.remote,
+          expectedAccountSub,
+          expectedBindingRevision,
+        )
+        assertBinding()
+      },
+    }),
+    'google.validateNotificationBinding': cap({
       doors: ['ui'],
       params: invitationBindingParams,
       run: async (ctx, { expectedAccountSub, expectedBindingRevision }): Promise<void> => {

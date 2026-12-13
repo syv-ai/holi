@@ -653,6 +653,12 @@ describe('vault-owned mail attention', () => {
     const attention = createMailAttention({
       sessionFor: (remote) => accounts.sessionFor(remote),
       grantFor: (session) => session.grantIdentity,
+      bindingFor: async (remote, session) => {
+        const binding = await accounts.bindingFor(remote, session.accountSub ?? undefined)
+        return binding?.session === session
+          ? { revision: binding.revision, isCurrent: binding.isCurrent }
+          : null
+      },
       apiFor: (session) => accountApi(session.accountSub!, (sub) => accounts.sessionForSub(sub))(),
       schedule: () => () => {},
     })

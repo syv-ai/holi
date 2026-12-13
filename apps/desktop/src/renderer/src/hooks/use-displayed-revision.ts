@@ -4,6 +4,7 @@ import {
   isSecretPath,
   OS_JUNK_FILES,
   vaultRelPath,
+  type MdxExecutionRef,
 } from '@holi/shared'
 import { useAtomValue, useStore } from 'jotai'
 import { useLayoutEffect, useRef } from 'react'
@@ -25,6 +26,9 @@ interface DisplayedRevisionOptions {
   displayed: boolean
   version: unknown
   matches: (capturedText: string) => boolean
+  representation?: 'text' | 'fingerprint'
+  publication?: string
+  mdxExecution?: MdxExecutionRef
 }
 
 export function useDisplayedRevision({
@@ -33,6 +37,9 @@ export function useDisplayedRevision({
   displayed,
   version,
   matches,
+  representation = 'text',
+  publication,
+  mdxExecution,
 }: DisplayedRevisionOptions): void {
   const store = useStore()
   const activeRemote = useAtomValue(activeRemoteAtom)
@@ -56,9 +63,17 @@ export function useDisplayedRevision({
     )
       return
     let live = true
-    trpc.subscriptions.readForDisplay
-      .query({ remote, path })
+    const captured =
+      representation === 'fingerprint'
+        ? trpc.subscriptions.fingerprintForDisplay
+            .query({ remote, path, ...(publication === undefined ? {} : { publication }) })
+            .then((result) => ({ value: result.fingerprint, receipt: result.receipt }))
+        : trpc.subscriptions.readForDisplay
+            .query({ remote, path, ...(mdxExecution === undefined ? {} : { mdxExecution }) })
+            .then((result) => ({ value: result.text, receipt: result.receipt }))
+    captured
       .then(async (result) => {
+        const displayedValue = result.value
         if (
           !live ||
           generation.current !== request ||
@@ -67,7 +82,8 @@ export function useDisplayedRevision({
           store.get(sessionAtom) !== session ||
           store.get(subscriptionEpochAtom) !== subscriptionEpoch ||
           historyEpoch(store.get(historyEpochsAtom), path) !== epoch ||
-          !matchesRef.current(result.text)
+          displayedValue == null ||
+          !matchesRef.current(displayedValue)
         )
           return
         if (!result.receipt) return
@@ -97,6 +113,9 @@ export function useDisplayedRevision({
     subscriptionEpoch,
     session,
     store,
+    representation,
+    publication,
+    mdxExecution,
   ])
 }
 

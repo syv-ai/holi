@@ -288,6 +288,11 @@ the next session at once: main tells the renderer (`providers`) and the + menu a
 
 ## How it works
 
+The Files sidebar’s **+** menu offers **New agent session** alongside file
+creation. It uses the same session action and default provider as the New tab
+screen, without attaching the selected file or folder as context. The item
+appears only while a running agent exposes session creation.
+
 **Claude Code's sessions are its supervisor's.** Holi never runs a Claude Code conversation in a
 PTY of its own, except the terminal that signs it in (Providers, above). It asks Claude Code for one (`claude --bg [--name] [prompt]`, `--resume <id> --fork-session` for a copy), or the
 person starts one in the agent list. A session is keyed by its **job id** everywhere: capabilities, the turn
@@ -501,11 +506,13 @@ runs itself. A start that fails says why in a toast. The command menu's **Ask th
 app card's **Ask about this app** and a document's Ask AI **Start chat** start a session the same
 way (the agent's slot `start`), the ask as its first turn and an app named ahead of it by its
 folder, or a selected passage quoted with its document's path; with only an app or a passage, its
-lines go in unsent for the person to finish.
+lines go in unsent for the person to finish. A document's header robot opens its contextual agent
+session beside the document; clicking it again closes only that pane, leaving the session running
+and its conversation in History.
 
 **Start a session with files as context.** **Start session with this context** (**Start session
-with these files** for several) is on a file or folder's row menu in the file tree, a document's
-menu and a tab's right-click menu. It starts a session the same way and sends its first message
+with these files** for several) is on a file or folder's row menu in the file tree and a
+tab's right-click menu, not the document header's menu. It starts a session the same way and sends its first message
 at once, with no further click: the vault paths (a whole tree selection when the row is part of
 it; a folder, or a vault app's bundle, marked to look inside), which of them are binary (PDFs,
 images, office documents, by `fileKind`) for the agent to extract with its own tools, and an ask

@@ -84,6 +84,7 @@ export async function buildProfile(
   await git(clone, ['add', '-A'], ADA, env)
   await git(clone, ['commit', '--quiet', '-m', 'Customers, projects and Holis'], ADA, env)
   await git(clone, ['push', '--quiet', '-u', 'origin', 'main'], ADA, env)
+  await git(clone, ['remote', 'set-head', 'origin', '--auto'], ADA, env)
 
   const entry = {
     remote: DEMO_REMOTE,

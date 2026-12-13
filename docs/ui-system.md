@@ -114,9 +114,10 @@ distinct `destructive-foreground` text token. A neutral badge uses `secondary`. 
 **On macOS the window is glass** (`main/liquid-glass.ts`): the root, body and shadcn's sidebar
 wrapper paint no ground, and the sidebar, title band and view lay one ground over it, the
 page's colour at the strength the vault's Transparency asks (`state/window-glass.ts`,
-`data-glass`, `--glass-ground` in `index.css`). The sidebar is flat with the page at every
-level: `--sidebar` is `--background`. A new full-screen ground that should carry that tint once marks itself
-`data-glass-ground`.
+`data-glass`, `--glass-ground` in `index.css`). In dark mode the sidebar and title band use
+a lighter tone derived from the page and foreground tokens, separating navigation from the
+document ground. Light mode keeps the sidebar on the page ground. A new full-screen ground
+that should carry that tint once marks itself `data-glass-ground`.
 
 ## Focus
 
@@ -288,7 +289,7 @@ lint gate rejects any className on the overlay contents. Exceptions, each with i
 2. The lightbox is `size="media"`: a picture or a diagram at its own size.
 3. The Holi wizard draws two columns edge to edge (its steps and the page), so it has no header,
    body or footer; its ✕ sits at the top of the steps.
-4. A popover that is a list or a menu (the branch picker, the tab switcher) is `variant="flush"`:
+4. A popover that is a list or a menu (the tab switcher) is `variant="flush"`:
    its rows run to its edges.
 5. The calendar's event card is `size="calendar"`: as tall as the window allows, beside the slot
    it came from.
@@ -331,9 +332,11 @@ The paint-only whitelist and component ownership contract are recorded in
 - The renderer applies the resolved theme as custom properties on `<html>`
   (`state/vault-theme.ts`). Tokens outside the whitelist that a stock component reads, such as
   shadcn's `sidebar-*` set, point at whitelisted ones in `index.css`, so a theme reaches them too.
-- Holi's seeded dark theme holds contrast well above AA, because thin grey text on a near-black
-  ground reads fainter than its ratio: `foreground` is about 18:1 on `background`,
-  `muted-foreground` about 10:1, and neither drops under 8:1 on any surface.
+- Holi's default dark theme uses charcoal rather than near-black grounds, with lighter
+  navigation chrome and raised surfaces. Foreground and muted text retain at least AA
+  contrast on the document, sidebar and raised surfaces. Existing vault-owned theme files
+  are preserved; the new page colour is used by new vaults and when restoring Holi's dark
+  theme defaults.
 
 ## Rules
 

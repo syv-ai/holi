@@ -448,12 +448,23 @@ test("a member moves out of its split from the pill's menu", async () => {
   expect(ws.active).toBe('B.md')
 })
 
-test('⌘T opens New task in Planning without adding a tab', async () => {
-  const store = mount([BOARD_KEY])
-  fireEvent.keyDown(window, { key: 't', ctrlKey: true })
-  expect(await screen.findByRole('dialog', { name: 'New task' })).toBeInTheDocument()
-  expect(store.get(shellWorkspaceAtom).entries).toEqual([BOARD_KEY])
-})
+test.each([
+  { platform: 'mac', modifier: { metaKey: true } },
+  { platform: 'linux', modifier: { ctrlKey: true } },
+])(
+  '$platform shortcut opens a New tab while the Board is active',
+  async ({ platform, modifier }) => {
+    document.documentElement.dataset.platform = platform
+    const store = mount([BOARD_KEY])
+    fireEvent.keyDown(window, { key: 't', ...modifier })
+    const strip = within(stripOf())
+    expect(await strip.findByRole('tab', { name: /New tab/ })).toBeInTheDocument()
+    expect(strip.queryByRole('tab', { name: 'Board' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'New task' })).not.toBeInTheDocument()
+    expect(store.get(shellWorkspaceAtom).entries).not.toContain(BOARD_KEY)
+    delete document.documentElement.dataset.platform
+  },
+)
 
 test('⌘T opens a New tab; ⇧⌘\\ separates; ⌃⌥→ focuses the next member', async () => {
   const store = mount()
@@ -818,14 +829,9 @@ test('the visited Planning board retains its view and unfinished dialog across t
   expect(screen.queryByRole('heading', { name: 'New task' })).toBeNull()
   act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, board)))
   expect(await screen.findByDisplayValue('an unfinished draft')).toBeTruthy()
-
-  act(() => store.set(shellWorkspaceAtom, (ws) => closeTab(ws, board)))
-  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, board)))
-  expect(await screen.findByRole('textbox', { name: 'Search tasks' })).not.toBe(view)
-  expect(screen.getByRole('textbox', { name: 'Search tasks' })).toHaveValue('retain this search')
 })
 
-test('Planning stays displayed but unfocused in a split without losing its host', async () => {
+test('opening a file beside Planning returns to the workspace without splitting the destination', async () => {
   const store = mount()
   const board = tabKey({ kind: 'board' })
   act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, board)))
@@ -835,9 +841,10 @@ test('Planning stays displayed but unfocused in a split without losing its host'
   act(() => store.set(shellWorkspaceAtom, (ws) => openInSplit(ws, 'A.md')))
 
   expect(input.isConnected).toBe(true)
-  expect(host.parentElement).not.toHaveAttribute('data-retained-parking')
-  expect(activeSplit(store.get(shellWorkspaceAtom))?.views).toContain(board)
-  expect(activeSplit(store.get(shellWorkspaceAtom))?.focused).toBe('A.md')
+  expect(host.parentElement).toHaveAttribute('data-retained-parking')
+  expect(activeSplit(store.get(shellWorkspaceAtom))).toBeNull()
+  expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('A.md')
+  expect(store.get(shellWorkspaceAtom).entries).not.toContain(board)
 })
 
 test('Planning pauses and refreshes recent activity while its tab is hidden', async () => {

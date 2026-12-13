@@ -90,6 +90,10 @@ export interface PluginCtx extends LiveVault, SchemeContext {
   reportDrainFailure(error: unknown): void
   displayed(): string | null
   presentationLease(): () => boolean
+  issueSubscriptionDisplayOwner(input: { path: string; valid: () => boolean }): {
+    token: string
+    dispose: () => void
+  }
   onDisplayChange(cb: (remote: string | null) => void): () => void
   window(): BrowserWindow | null
   userData: string
@@ -159,6 +163,7 @@ export interface AppCtx {
   vaults(): Promise<LiveVault[]>
   scan(root: string): Promise<VaultSnapshot>
   open(remote: string, path: string): void
+  navigate(remote: string, name: string, payload: unknown): void
   viewerLogin(): string | null
   notify(notice: Notice): void
 }

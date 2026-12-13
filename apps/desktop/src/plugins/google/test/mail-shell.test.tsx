@@ -8,6 +8,9 @@ import { atom, createStore, getDefaultStore, Provider } from 'jotai'
 import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
 import { refreshGoogleAtom } from '../renderer/account'
 import { MailShell } from '../renderer/mail/mail-shell'
+import { CalendarView } from '../renderer/calendar/calendar-view'
+import { googleRenderer } from '../renderer'
+import { OPEN_CALENDAR_EVENT, OPEN_MAIL_EVENT } from '../shared/types'
 import type { googleCap } from '../renderer/google-cap'
 import { mailCatchUpByVaultAtom } from '../renderer/mail/mail-catch-up'
 import { ConnectionsSection } from '../renderer/connections-section'
@@ -108,6 +111,20 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
     return invitationMock(remote, target)
   },
   mailEvents: () => ({ events: [], bindingRevision: `shell-binding-${accountBinding}` }),
+  validateNotificationBinding: async (p, remote) => {
+    const target = p as unknown as {
+      expectedAccountSub: string
+      expectedBindingRevision: string
+    }
+    if (
+      !remote ||
+      !(await statusMock()).accounts.some(
+        (entry: { sub: string }) => entry.sub === target.expectedAccountSub,
+      ) ||
+      target.expectedBindingRevision !== `shell-binding-${accountBinding}`
+    )
+      throw new Error('Google account binding changed')
+  },
   validateMailInvitationBinding: async (p) => {
     await validateBinding()
     const target = p as Parameters<typeof googleCap.validateMailInvitationBinding>[1]
@@ -150,6 +167,7 @@ vi.mock('sonner', async (original) => {
         return sonner.toast.dismiss(id)
       },
       error: sonner.toast.error,
+      info: sonner.toast.info,
       warning: sonner.toast.warning,
     }),
   }
@@ -439,6 +457,327 @@ test('removed selection cannot read the surviving default account through Drafts
   } finally {
     contacts.mockRestore()
     sendAs.mockRestore()
+  }
+})
+
+test('an open-mail notification loads the originating account inbox from another selected account', async () => {
+  accountSub = 'b'
+  statusMock.mockImplementation(() => ({
+    account: { email: 'ada@home.test' },
+    currentSub: 'b',
+    defaultSub: 'b',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  }))
+  searchMock.mockImplementation(async (params: SearchParams) => {
+    const owner = (params as SearchParams & { expectedAccountSub?: string }).expectedAccountSub
+    return page([
+      summary({ subject: owner === 'a' ? 'Origin account message' : 'Selected account message' }),
+    ])
+  })
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  render(
+    <Provider store={store}>
+      <MailShell />
+    </Provider>,
+  )
+  await screen.findByRole('list', { name: 'Inbox' })
+  expect(screen.getByRole('button', { name: 'Google account ada@home.test' })).toBeVisible()
+
+  await act(async () => {
+    googleRenderer.events![OPEN_MAIL_EVENT]!(
+      {
+        remote: 'syv-ai/vault',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'a',
+          expectedBindingRevision: 'shell-binding-1',
+        },
+      },
+      store,
+    )
+  })
+
+  expect(await screen.findByText('Origin account message')).toBeVisible()
+  expect(screen.queryByText('Selected account message')).not.toBeInTheDocument()
+  expect(screen.queryByText('Gmail')).not.toBeInTheDocument()
+})
+
+test('a failed composer save blocks an account notification without losing the draft', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  saveDraftMock.mockRejectedValue(new Error('offline'))
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  render(
+    <Provider store={store}>
+      <MailShell />
+    </Provider>,
+  )
+  await screen.findByRole('list', { name: 'Inbox' })
+  await user.click(screen.getByRole('button', { name: 'Compose new email' }))
+  const subject = await screen.findByRole('textbox', { name: 'Subject' })
+  await user.type(subject, 'keep this draft')
+
+  await act(async () => {
+    googleRenderer.events![OPEN_MAIL_EVENT]!(
+      {
+        remote: 'syv-ai/vault',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'b',
+          expectedBindingRevision: 'shell-binding-1',
+        },
+      },
+      store,
+    )
+  })
+
+  await screen.findByText('offline')
+  expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue('keep this draft')
+  expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeVisible()
+  expect(screen.queryByText('Origin account message')).not.toBeInTheDocument()
+})
+
+test('a calendar notification preserves a retained Mail composer when its draft cannot save', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  google.agenda = () => []
+  google.agendaCached = () => null
+  google.calendars = () => []
+  saveDraftMock.mockRejectedValue(new Error('offline'))
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  try {
+    render(
+      <Provider store={store}>
+        <MailShell />
+        <CalendarView />
+      </Provider>,
+    )
+    await screen.findByRole('list', { name: 'Inbox' })
+    await user.click(screen.getByRole('button', { name: 'Compose new email' }))
+    await user.type(await screen.findByRole('textbox', { name: 'Subject' }), 'retained mail draft')
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: 'syv-ai/vault',
+          payload: {
+            expectedAccountSub: 'b',
+            expectedBindingRevision: 'shell-binding-1',
+            calendarId: 'ada@home.test',
+            eventId: 'target-event',
+            start: new Date().toISOString(),
+            allDay: false,
+          },
+        },
+        store,
+      )
+    })
+    await screen.findByText('offline')
+    expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('retained mail draft')
+    expect(
+      screen.queryByRole('button', { name: 'Google account ada@home.test' }),
+    ).not.toBeInTheDocument()
+  } finally {
+    delete google.agenda
+    delete google.agendaCached
+    delete google.calendars
+  }
+})
+
+test('a calendar edit survives a pending mail notification and resumes it on close', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  const eventStart = new Date()
+  eventStart.setHours(10, 0, 0, 0)
+  const calendarEvent = {
+    id: 'existing-event',
+    title: 'Calendar title',
+    editable: true,
+    start: eventStart.toISOString(),
+    end: new Date(eventStart.getTime() + 60 * 60 * 1000).toISOString(),
+    allDay: false,
+    htmlLink: 'https://calendar.google.com/event?eid=existing-event',
+    calendarId: 'ada@syv.ai',
+    calendarName: 'Ada',
+    mine: true,
+    color: '#039be5',
+    myResponse: null,
+    kind: 'default',
+    busy: true,
+    description: null,
+    attendeeCount: 0,
+    organizer: null,
+    organizerEmail: null,
+    conferenceUrl: null,
+    recurring: false,
+  }
+  google.localEventFileStatus = () => null
+  google.agenda = () => [calendarEvent]
+  google.agendaCached = () => null
+  google.calendars = () => [
+    { id: 'ada@syv.ai', name: 'Ada', mine: true, color: '#039be5', enabled: true },
+  ]
+  searchMock.mockImplementation(async (params: SearchParams) => {
+    const owner = (params as SearchParams & { expectedAccountSub?: string }).expectedAccountSub
+    return page([summary({ subject: owner === 'b' ? 'B Inbox message' : 'A Inbox message' })])
+  })
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  try {
+    render(
+      <Provider store={store}>
+        <MailShell />
+        <CalendarView />
+      </Provider>,
+    )
+    await screen.findByRole('list', { name: 'Inbox' })
+    await user.click((await screen.findAllByText('Calendar title'))[0]!)
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    const title = await screen.findByRole('textbox', { name: /title/i })
+    await user.clear(title)
+    await user.type(title, 'Unsaved calendar title')
+
+    act(() => {
+      googleRenderer.events![OPEN_MAIL_EVENT]!(
+        {
+          remote: 'syv-ai/vault',
+          payload: {
+            mailbox: 'inbox',
+            expectedAccountSub: 'b',
+            expectedBindingRevision: 'shell-binding-1',
+          },
+        },
+        store,
+      )
+    })
+
+    expect(await screen.findByRole('textbox', { name: /title/i })).toHaveValue(
+      'Unsaved calendar title',
+    )
+    await user.click(await screen.findByRole('button', { name: 'Close' }))
+    expect(await screen.findByText('B Inbox message')).toBeVisible()
+  } finally {
+    delete google.localEventFileStatus
+    delete google.agenda
+    delete google.agendaCached
+    delete google.calendars
+  }
+})
+
+test('a stale mail notification cannot replace the composer after its target reconnects', async () => {
+  const user = userEvent.setup()
+  statusMock.mockResolvedValue({
+    account: { email: 'ada@syv.ai' },
+    currentSub: 'a',
+    defaultSub: 'a',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  })
+  const pendingSave = deferred<{ id: string }>()
+  let bRevision = 'b-old'
+  const validator = vi
+    .spyOn(google, 'validateNotificationBinding')
+    .mockImplementation(async (params) => {
+      const target = params as { expectedAccountSub: string; expectedBindingRevision: string }
+      if (target.expectedAccountSub === 'b' && target.expectedBindingRevision !== bRevision)
+        throw new Error('Google account binding changed')
+    })
+  saveDraftMock.mockImplementationOnce(() => pendingSave.promise)
+  searchMock.mockImplementation(async (params: SearchParams) =>
+    page([
+      summary({
+        subject: params.expectedAccountSub === 'b' ? 'B Inbox message' : 'A Inbox message',
+      }),
+    ]),
+  )
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  try {
+    render(
+      <Provider store={store}>
+        <MailShell />
+      </Provider>,
+    )
+    await screen.findByRole('list', { name: 'Inbox' })
+    await user.click(screen.getByRole('button', { name: 'Compose new email' }))
+    const subject = await screen.findByRole('textbox', { name: 'Subject' })
+    await user.type(subject, 'A draft survives reconnect')
+    act(() => {
+      googleRenderer.events![OPEN_MAIL_EVENT]!(
+        {
+          remote: 'syv-ai/vault',
+          payload: {
+            mailbox: 'inbox',
+            expectedAccountSub: 'b',
+            expectedBindingRevision: 'b-old',
+          },
+        },
+        store,
+      )
+    })
+    await waitFor(() => expect(saveDraftMock).toHaveBeenCalled())
+    bRevision = 'b-new'
+    await act(async () => pendingSave.resolve({ id: 'saved-a-draft' }))
+    expect(await screen.findByText(/notification.*no longer current/i)).toBeVisible()
+
+    expect(await screen.findByRole('textbox', { name: 'Subject' })).toHaveValue(
+      'A draft survives reconnect',
+    )
+    expect(screen.getByRole('button', { name: 'Google account ada@syv.ai' })).toBeVisible()
+    expect(screen.queryByText('B Inbox message')).not.toBeInTheDocument()
+  } finally {
+    validator.mockRestore()
   }
 })
 

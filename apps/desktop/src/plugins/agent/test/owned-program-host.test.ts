@@ -309,7 +309,8 @@ async function gitVault(parent: string, remote: Remote): Promise<OpenVault> {
   }
   await runGit(root, ['init', '--quiet', '--template='], { env })
   const repo = openRepo(root, { env })
-  await repo.commitAll('fixture settings', ['.holi/settings/plugins.yaml'])
+  await runGit(root, ['add', '.holi/settings/plugins.yaml'], { env })
+  await runGit(root, ['commit', '--quiet', '-m', 'fixture settings'], { env })
   return {
     remote,
     root: await realpath(root),

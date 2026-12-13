@@ -63,3 +63,15 @@ test('a new time with the same text, or only the tidy, is not a change', async (
   await act(async () => {})
   expect(store.get(changedDocsAtom).size).toBe(0)
 })
+
+test('a file covered by a destination stays Updated until its workspace is displayed', async () => {
+  sawText(REMOTE, PLAN, '# Original')
+  const { store, at } = setup()
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(openTab(ws, PLAN), 'holi:app:mail')))
+  read.mockResolvedValue('# Changed behind Mail')
+  act(() => at('2026-10-25T10:09:00Z'))
+  await waitFor(() => expect(store.get(changedDocsAtom).has(PLAN)).toBe(true))
+  expect(docTabs(store.get(shellWorkspaceAtom)).showing.size).toBe(0)
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, PLAN)))
+  expect(store.get(changedDocsAtom).has(PLAN)).toBe(false)
+})

@@ -334,8 +334,13 @@ export function MailComposer({
           departingRef.current = frozen
           setDeparting(frozen)
         },
+        {
+          remote,
+          path: `Mail draft ${draftId ?? 'new message'}`,
+          tab: 'holi:app:mail',
+        },
       ),
-    [save],
+    [save, remote, draftId],
   )
 
   const saveOnUnmount = useRef(save)

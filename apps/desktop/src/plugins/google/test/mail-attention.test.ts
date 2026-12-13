@@ -168,6 +168,10 @@ function rig() {
     grantFor: (session) => session,
     sessionFor: async (remote) => sessions.get(remote) ?? null,
     apiFor: (session) => servers.get(session)!.api,
+    bindingFor: async (remote, session) =>
+      sessions.get(remote) === session
+        ? { revision: session.id, isCurrent: () => sessions.get(remote) === session }
+        : null,
     schedule: () => () => {},
     now: () => new Date('2026-11-25T08:00:00.000Z'),
     log: () => {},
@@ -554,7 +558,7 @@ describe('mail attention', () => {
     const guard = r.notices.get('vault/a')![0]!.navigate!.guard!
     expect(await guard()).toBe(true)
 
-    r.sessions.set('vault/a', { id: 'replacement', accountSub: 'sub-two' })
+    r.sessions.set('vault/a', { id: 'replacement', accountSub: 'sub-one' })
     expect(await guard()).toBe(false)
     await lease.stop()
     expect(await guard()).toBe(false)
@@ -602,7 +606,14 @@ describe('mail attention', () => {
     expect(r.notices.get('vault/a')?.[0]).toMatchObject({
       title: 'New mail',
       body: '2 unread messages arrived.',
-      navigate: { name: 'open-mail', payload: { mailbox: 'inbox' } },
+      navigate: {
+        name: 'open-mail',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'sub-one',
+          expectedBindingRevision: 'one',
+        },
+      },
     })
 
     server.setHistory({

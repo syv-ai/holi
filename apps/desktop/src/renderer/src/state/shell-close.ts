@@ -38,12 +38,11 @@ export async function saveEntryClose(
   if (!current() || applyEntryClose(intent.workspace, intent.request) === intent.workspace) return
   const proposed = applyEntryClose(intent.workspace, intent.request)
   const retained = new Set(allTabs(proposed))
-  const paths = new Set(
-    allTabs(intent.workspace)
-      .filter((key) => !retained.has(key))
-      .map((key) => tabPath(key))
-      .filter((path): path is string => path !== null),
-  )
+  const removed = allTabs(intent.workspace).filter((key) => !retained.has(key))
+  const paths = new Set([
+    ...removed,
+    ...removed.map((key) => tabPath(key)).filter((path): path is string => path !== null),
+  ])
   const scope: BufferScope = { remote: intent.remote, paths }
   await saveBeforeClosing(
     () => {

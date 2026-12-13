@@ -1422,6 +1422,24 @@ test('Stop ends the run', async () => {
   expect(await screen.findByText('Stopped')).toBeInTheDocument()
 })
 
+test('document actions omit the legacy session action while the robot remains available', async () => {
+  const user = userEvent.setup()
+  store.set(installedPluginsAtom, [
+    {
+      ...store.get(installedPluginsAtom)[0],
+      info: { id: 'stand-in', label: 'Stand-in', builtIn: true },
+      agentsSlot: { start: vi.fn(async () => ({ ok: true })) },
+    } as never,
+  ])
+  open('# Plan\n')
+  await editorBox()
+  expect(screen.getByRole('button', { name: 'Start document session' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Document actions' }))
+  expect(
+    screen.queryByRole('menuitem', { name: 'Start session with this context' }),
+  ).not.toBeInTheDocument()
+})
+
 test("the narrow document menu copies a heading's Holi link and disables it without one", async () => {
   const user = userEvent.setup()
   const writeText = vi.fn(() => Promise.resolve())
@@ -3197,4 +3215,24 @@ test('a hidden failed leave-save reconciles newer metadata before a later flush'
   expect(files.get(taskPath)).toContain('status: in-progress')
   expect(files.get(taskPath)).toContain('local draft')
   expect(files.get(taskPath)).not.toContain('External body')
+})
+
+test('a displayed document keeps its close-agent robot when the agent pane has focus', async () => {
+  files.set(PATH, '# Plan\n')
+  store.set(openTabAtom, { kind: 'doc', path: PATH })
+  store.set(
+    openTabAtom,
+    { kind: 'session', owner: 'agent', id: 'session:beside-plan' },
+    { beside: true },
+  )
+  render(
+    <Provider store={store}>
+      <DocumentView path={PATH} visible focused={false} onOpen={() => undefined} />
+    </Provider>,
+  )
+  const box = await screen.findByRole('textbox', { name: 'Plan document' })
+  await userEvent.click(screen.getByRole('button', { name: 'Close document agent' }))
+  expect(box).toBeVisible()
+  expect(store.get(shellWorkspaceAtom).active).toBe(PATH)
+  expect(screen.queryByRole('button', { name: 'Close document agent' })).not.toBeInTheDocument()
 })

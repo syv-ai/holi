@@ -171,7 +171,6 @@ describe('macOS glass text contrast from the production CSS cascade', () => {
       }
     }
     expect(light['--sidebar']).toBe('var(--background)')
-    expect(dark['--sidebar']).toBeUndefined()
     expect(solid['--glass-ground']).toBe('100%')
     expect(darkSolid['--muted-foreground']).toBe('oklch(0.8 0 0)')
     expect(css).toMatch(

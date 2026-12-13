@@ -137,6 +137,7 @@ async function fixture() {
         if (name === 'commands') commandEvents++
       },
       hear: () => () => {},
+      on: () => () => {},
       activationSignal: new AbortController().signal,
       reportDrainFailure() {},
       frameOrigin: () => () => {},

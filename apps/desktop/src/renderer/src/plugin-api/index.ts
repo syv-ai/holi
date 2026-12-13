@@ -50,6 +50,7 @@ export { prefersReducedMotion } from '@/lib/motion'
 export { /** @public */ openExternal } from '@/lib/open-external'
 export { /** @public */ vaultAssetUrl } from '@/lib/vault-asset'
 export { useAck } from '@/hooks/use-ack'
+export { /** @public */ useBinaryFileDisplay } from '@/hooks/use-binary-file-display'
 export { useNow } from '@/hooks/use-now'
 export { DRAWER_WIDTH } from '@/lib/drawer'
 export { readStoredSize, writeStoredSize } from '@/lib/stored-size'
@@ -58,6 +59,7 @@ export {
   readyVaultAtom,
   /** @public */ activeRemoteRevisionValueAtom,
   historyEpochsAtom,
+  historyEpoch,
   snapshotAtom,
   /** @public */ snapshotLoadedAtom,
   syncStateAtom,
@@ -81,7 +83,15 @@ export {
   /** @public */ HoliArcade,
 } from '@/composites/arcade/holi-arcade'
 export { sessionAtom } from '@/state/session'
-export { forgetAgentLabelsAtom, useAgentLabel } from '@/state/document-runs'
+export {
+  forgetAgentLabelsAtom,
+  useAgentLabel,
+  documentRunsAtom,
+  documentUpgradesAtom,
+  locksDocument,
+} from '@/state/document-runs'
+export { invalidateUnread } from '@/state/unread'
+export { subscriptionEpochAtom } from '@/state/subscriptions'
 export {
   activeVaultSettingsAtom,
   agentProviderSettingAtom,

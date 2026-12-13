@@ -28,27 +28,33 @@ function pageRelPath(requestUrl: string): VaultRelPath | null {
   return rel
 }
 
-export const pageScheme: PluginScheme = {
-  scheme: 'holi-page',
-  privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
-  frame: true,
-  async handle(request, ctx) {
-    const vault = ctx.active()
-    if (vault === null) return new Response(null, { status: 404 })
-    const rel = pageRelPath(request.url)
-    const abs = rel === null ? null : await exactPath(vault.root, rel)
-    if (abs === null) return new Response(null, { status: 403 })
-    try {
-      const bytes = await readFile(abs)
-      return new Response(bytes, {
-        headers: {
-          'content-type': webMimeFor(abs),
-          'x-content-type-options': 'nosniff',
-          'cache-control': 'no-store',
-        },
-      })
-    } catch {
-      return new Response(null, { status: 404 })
-    }
-  },
+export function createPageScheme(
+  onServed?: (input: { request: Request; nonce: string; bytes: Uint8Array }) => void,
+): PluginScheme {
+  return {
+    scheme: 'holi-page',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+    frame: true,
+    async handle(request, ctx) {
+      const vault = ctx.active()
+      if (vault === null) return new Response(null, { status: 404 })
+      const rel = pageRelPath(request.url)
+      const abs = rel === null ? null : await exactPath(vault.root, rel)
+      if (abs === null) return new Response(null, { status: 403 })
+      try {
+        const bytes = await readFile(abs)
+        const nonce = new URL(request.url).searchParams.get('publication')
+        if (nonce !== null) onServed?.({ request, nonce, bytes })
+        return new Response(bytes, {
+          headers: {
+            'content-type': webMimeFor(abs),
+            'x-content-type-options': 'nosniff',
+            'cache-control': 'no-store',
+          },
+        })
+      } catch {
+        return new Response(null, { status: 404 })
+      }
+    },
+  }
 }

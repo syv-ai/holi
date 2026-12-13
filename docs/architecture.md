@@ -36,6 +36,11 @@ entrypoint.
 
 ### Mobile native Git preparation
 
+Mobile vault storage creates files exclusively. Callers that must stay inside an
+existing folder opt into `createParents: false` when constructing storage; the native
+adapter refuses missing or unsafe ancestors and revalidates the path after staging.
+Other callers retain automatic parent creation.
+
 `apps/mobile/App_Resources/iOS/src/HoliNativeGit.m` prepares integrations with libgit2
 in an owned `HoliGitSnapshot`. `HoliGitIntegration` owns publication and recovery
 through the existing journal and integration file modules. The mobile authorizer checks
@@ -175,6 +180,15 @@ mount in the app shell for the life of the active vault: a store loaded by which
 view reads it first cannot tell "not loaded" from "empty", and the failure looks like
 data loss.
 
+The desktop shell separates the saved regular workspace from its selected destination.
+Board, the Apps launcher and sidebar apps fill the content area without becoming tab
+entries or changing a hidden split. Both render through `TabView` and the same retained
+portal hosts; domain state is never copied into navigation. Actual presentation drives
+sidebar hosting, focus reports and read badges, while tab inventory drives session
+attachment and file lifetime. Machine-local workspace storage restores the destination
+and regular layout separately. See [tabs and panes](features/tabs-panes.md) and
+[ADR 0022](adr/0022-workspace-destinations.md).
+
 What a vault app or the agent's `holi` CLI may ask main for is one capability registry
 (`src/main/capabilities/`). Each entry is named `<namespace>.<verb>`, says which doors
 reach it (an app's bridge, the CLI) and holds its own refusals, and, for the CLI, how
@@ -313,7 +327,13 @@ Activation-owned intent cancellation and failure reporting live in
 fingerprint admission and post-port revalidation. The existing supervisor and owner
 server events supply process ownership and exit observations. Ordinary refresh observes
 pending starts without awaiting readiness; disposal fences starts before joining cleanup.
-See [ADR 0019](adr/0019-community-background-sidebar-servers.md). Its backend may delegate
+See [ADR 0019](adr/0019-community-background-sidebar-servers.md). File frames may opt into
+render-source reporting through a shipped browser ES module. Community owns authenticated
+frame correlation and exact file-server lease admission; core owns revocable subscription
+display receipts and their only seen-state writer. The host compares captured entry bytes
+before acknowledging, and retirement remains effective through asynchronous publication.
+Load and sidebar readiness never acknowledge content. No receipt or capability reaches the
+iframe; see [ADR 0020](adr/0020-community-render-source-displays.md). Its backend may delegate
 owned runs through the configured agent only after separate vault/install/provider-bound approval.
 A private route lease on the existing bridge supplies a serve-generation credential, never a
 vault CLI token or privileged frame API. Server closure revokes that route; plugin disablement,
@@ -355,8 +375,10 @@ for a vault that is not open. It starts at launch while some registered vault ru
 plugin, so a launch's catch-up runs whichever vault opens, and is looked at again
 whenever that may change: a change to what the open vault runs, a vault leaving the
 registry, or no vault being open. Its context (`AppCtx`) lists those vaults, scans their
-files, can show a path, knows the signed-in login and raises a notification whatever has
-focus, and holds no vault open. While any runs, Holi stays in the tray with its window
+files, can show a path or navigate to its own plugin in a vault, knows the signed-in
+login and raises a notification whatever has focus, and holds no vault open. Background
+navigation is retired with its worker; the renderer checks plugin enablement after
+opening the target vault. While any runs, Holi stays in the tray with its window
 closed; with none, closing the last window quits (except on macOS). Turning off a plugin
 whose renderer side says stopping it costs something (`leaveGuard`, the agent's busy
 sessions) asks before the write; a hand edit stops it without asking. Dispatch refuses a
@@ -384,6 +406,7 @@ by remote so they cannot drift to whichever vault happens to be displayed.
 
 - **Autosave commits** keep each working tree clean, so a pull can always merge.
 - **Auto-push** sends them within seconds; quit commits and pushes every active vault.
+- **Managed sync is restricted to the verified repository default branch.** Unsafe or unknown branch state pauses without rewriting local work; see [ADR 0022](adr/0022-default-branch-sync-safety.md).
 - **Auto-pull merges, never rebases.**
 - **A conflicting merge is aborted** at once, and the user may hand it to that vault's
   agent to reconcile.
@@ -508,6 +531,12 @@ See [agent-sessions](features/agent-sessions.md),
   header's absence is what keeps apps out.
 - **An html file's page** runs its scripts in the same opaque sandbox, on core's
   `holi-page://`, which sends no CORS header either; see [editor](features/editor.md).
+- **Rendered HTML read receipts are native publication evidence.** The page protocol
+  captures its actual response bytes, correlated through the shared native request
+  listener with the owning window and frame. Exact current-frame completion, not
+  an iframe load callback, publishes a fingerprint. Context and navigation changes
+  retire the proof, including committed receipts already in flight
+  ([decision](adr/0021-rendered-html-source-receipts.md)).
 - **MDX compilation and execution are separate.** `mdx-resources` runs the compiler in a
   sandbox and takes its diagnostics and generated module text as data. Resource consent
   is scoped to the exact vault, GitHub remote, signed-in account and origin. Its purpose

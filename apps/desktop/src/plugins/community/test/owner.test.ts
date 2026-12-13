@@ -141,6 +141,7 @@ describe('community installation owner', () => {
           githubToken: null,
           register: () => () => {},
           hear: () => () => {},
+          on: () => () => {},
           emit: () => {
             emitted[index]!++
           },

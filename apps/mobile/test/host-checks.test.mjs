@@ -104,6 +104,8 @@ const report = {
     listingFiltered: true,
     caseAliasRejected: true,
     symlinkRejected: true,
+    removedParentRejected: true,
+    collisionRejected: true,
     finalBytes: 'winner A',
   },
   storageRoot: `${context.storageRoot}/holi-storage-check-${runId}`,
@@ -190,6 +192,17 @@ test('host accepts only fresh complete native evidence for every bundled case', 
   assert.ok(corpus.total > 0)
   assert.equal(corpus.failed, 0)
   validateReport(report, context)
+})
+
+test('host rejects missing or failed existing-parent creation evidence', () => {
+  for (const field of ['removedParentRejected', 'collisionRejected']) {
+    for (const value of [undefined, false]) {
+      const candidate = structuredClone(report)
+      if (value === undefined) delete candidate.storage[field]
+      else candidate.storage[field] = value
+      assert.throws(() => validateReport(candidate, context))
+    }
+  }
 })
 
 test('host requires valid foundation model evidence but accepts SDK unavailability reasons', () => {

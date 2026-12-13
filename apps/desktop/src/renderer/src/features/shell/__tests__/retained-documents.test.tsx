@@ -20,6 +20,8 @@ import { flushAllBuffers, freezeBuffers, registerBuffer } from '@/lib/buffer-reg
 import { activeRemoteAtom, openedRemoteAtom, snapshotAtom, vaultsAtom } from '@/state/vaults'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { Input } from '@/components/ui/input'
+import { MailIcon } from 'lucide-react'
 import { AGENTS_HOME_KEY } from '@/state/tab-descriptor'
 import {
   activeSplit,
@@ -1522,4 +1524,107 @@ test('a retained ordinary text tab records its displayed baseline before the fir
   expect(screen.getAllByText('Updated').length).toBeGreaterThan(0)
   select(store, plain)
   await waitFor(() => expect(store.get(changedDocsAtom).has(plain)).toBe(false))
+})
+
+test('rail destinations cover a split without selecting or replacing its tabs and close returns intact', async () => {
+  const menuCommand = nativeMenuCommand()
+  const store = fixture()
+  const one = await editor(ONE)
+  act(() => store.set(shellWorkspaceAtom, (ws) => openInSplit(ws, TWO)))
+  const two = await editor(TWO)
+  const split = activeSplit(store.get(shellWorkspaceAtom))!
+  act(() =>
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'mail-fixture', label: 'Mail fixture', default: true },
+        sidebarApps: [
+          {
+            id: 'mail',
+            label: 'Mail',
+            icon: MailIcon,
+            order: 10,
+            keepMounted: true,
+            render: ({ visible, focused }) => (
+              <Input
+                aria-label="Destination draft"
+                data-visible={String(visible)}
+                data-focused={String(focused)}
+              />
+            ),
+          },
+        ],
+      },
+    ]),
+  )
+  const railMail = screen.getByRole('button', { name: 'Mail' })
+  fireEvent.click(railMail)
+  const draft = await screen.findByRole('textbox', { name: 'Destination draft' })
+  fireEvent.change(draft, { target: { value: 'unsaved destination state' } })
+  expect(railMail).toHaveAttribute('aria-current', 'page')
+  expect(
+    screen.getAllByRole('tab').every((tab) => tab.getAttribute('aria-selected') === 'false'),
+  ).toBe(true)
+  expect(screen.queryByRole('textbox', { name: 'one document' })).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'two document' })).toBeNull()
+  expect(store.get(shellWorkspaceAtom).entries).toEqual([split])
+  menuCommand('pane.split')
+  menuCommand('split.next')
+  menuCommand('split.separate')
+  expect(store.get(shellWorkspaceAtom).entries).toEqual([split])
+  menuCommand('tab.close')
+  await waitFor(() => expect(store.get(shellWorkspaceAtom).destination).toBeNull())
+  expect(activeSplit(store.get(shellWorkspaceAtom))).toEqual(split)
+  expect(await editor(ONE)).toBe(one)
+  expect(await editor(TWO)).toBe(two)
+  expect(draft.isConnected).toBe(true)
+  expect(draft).toHaveAttribute('data-visible', 'false')
+  expect(draft).toHaveAttribute('data-focused', 'false')
+  fireEvent.click(railMail)
+  expect(screen.getByRole('textbox', { name: 'Destination draft' })).toBe(draft)
+  expect(draft).toHaveValue('unsaved destination state')
+  fireEvent.click(screen.getByRole('tab'))
+  expect(store.get(shellWorkspaceAtom).destination).toBeNull()
+  expect(await editor(TWO)).toBe(two)
+  menuCommand('search.open')
+  const query = await screen.findByPlaceholderText('Search documents, or type > for actions…')
+  await userEvent.setup().type(query, '>Mail')
+  await userEvent.setup().click(await screen.findByRole('option', { name: /^Mail/ }))
+  expect(await screen.findByRole('textbox', { name: 'Destination draft' })).toBe(draft)
+  expect(store.get(shellWorkspaceAtom).entries).toEqual([split])
+})
+
+test('Ctrl-Tab from a rail destination returns the most recent workspace entry', async () => {
+  const menuCommand = nativeMenuCommand()
+  const store = fixture()
+  const one = await editor(ONE)
+  const entries = store.get(shellWorkspaceAtom).entries
+  act(() => store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'holi:board')))
+  menuCommand('tab.next')
+  expect(store.get(shellWorkspaceAtom).destination).toBeNull()
+  expect(store.get(shellWorkspaceAtom).active).toBe(ONE)
+  expect(store.get(shellWorkspaceAtom).entries).toEqual(entries)
+  expect(await editor(ONE)).toBe(one)
+})
+
+test('opening a Board task creates an ordinary file tab, not a split with Board', async () => {
+  const taskPath = 'tasks/task.ship.md'
+  const text = '---\nstatus: todo\n---\n\n# Ship the integration\n'
+  disk.set(`${REMOTE}:${taskPath}`, text)
+  const store = fixture()
+  const one = await editor(ONE)
+  act(() => {
+    store.set(installedPluginsAtom, [{ info: { id: 'tasks', label: 'Tasks', default: true } }])
+    store.set(snapshotAtom, (snapshot) => ({
+      ...snapshot,
+      claimed: { [TASKS_CLAIM]: { items: [parseTaskFile(text, taskPath)], broken: [] } },
+    }))
+  })
+  fireEvent.click(screen.getByRole('button', { name: /^Board/ }))
+  fireEvent.click(await screen.findByText('Ship the integration'))
+  await editor(taskPath)
+  expect(store.get(shellWorkspaceAtom).destination).toBeNull()
+  expect(store.get(shellWorkspaceAtom).active).toBe(taskPath)
+  expect(activeSplit(store.get(shellWorkspaceAtom))).toBeNull()
+  expect(store.get(shellWorkspaceAtom).entries).toEqual([ONE, taskPath, TWO])
+  expect(host(ONE).querySelector('.tiptap')).toBe(one.view.dom)
 })

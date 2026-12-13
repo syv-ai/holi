@@ -112,6 +112,8 @@ export interface GoogleCalendarData {
   status: CalendarStatus
   loading: boolean
   events: GoogleEvent[]
+  liveWindow: { from: string; to: string } | null
+  liveBindingRevision: string | undefined
   calendars: CalendarChoice[]
   showRange: (range: { start: Date; end: Date }) => void
   reload: () => void
@@ -131,11 +133,14 @@ export function useGoogleCalendar(
   remote: string | null,
   expectedAccountSub: string | null,
   accountReady = true,
+  expectedBindingRevision?: string,
 ): GoogleCalendarData {
   const [agenda, setAgenda] = useState<{
     generation: number
     events: GoogleEvent[]
     status: CalendarStatus
+    liveWindow: { from: string; to: string } | null
+    liveBindingRevision: string | undefined
   } | null>(null)
   const [loadingGeneration, setLoadingGeneration] = useState<number | null>(null)
   const [choices, setChoices] = useState<{
@@ -145,15 +150,23 @@ export function useGoogleCalendar(
   const [window, setWindow] = useState<{ from: string; to: string } | null>(null)
   const latest = useRef(0)
   const latestLoad = useRef<() => void>(() => {})
-  const context = useRef({ remote, expectedAccountSub, accountReady, generation: 0 })
+  const context = useRef({
+    remote,
+    expectedAccountSub,
+    accountReady,
+    expectedBindingRevision,
+    generation: 0,
+  })
   if (
     context.current.remote !== remote ||
-    context.current.expectedAccountSub !== expectedAccountSub
+    context.current.expectedAccountSub !== expectedAccountSub ||
+    context.current.expectedBindingRevision !== expectedBindingRevision
   ) {
     context.current = {
       remote,
       expectedAccountSub,
       accountReady,
+      expectedBindingRevision,
       generation: context.current.generation + 1,
     }
     latest.current += 1
@@ -190,7 +203,11 @@ export function useGoogleCalendar(
     const asked = ++latest.current
     const generation = contextGeneration
     const current = () => asked === latest.current && ownsContext()
-    const request = { ...window, expectedAccountSub }
+    const request = {
+      ...window,
+      expectedAccountSub,
+      ...(expectedBindingRevision === undefined ? {} : { expectedBindingRevision }),
+    }
     const lostAuthority = (error: unknown) => codeOf(error) === 'FORBIDDEN' || isDisconnected(error)
     let liveAnswered = false
     let authorityLost = false
@@ -207,6 +224,8 @@ export function useGoogleCalendar(
               message: messageOf(error, 'Could not load your calendar.'),
               refreshConnection: authorityLost,
             },
+        liveWindow: null,
+        liveBindingRevision: undefined,
       }))
     }
     setLoadingGeneration(generation)
@@ -216,7 +235,13 @@ export function useGoogleCalendar(
           setAgenda((shown) =>
             shown?.generation === generation && shown.events.length > 0
               ? shown
-              : { generation, events: cached, status: { kind: 'ready' } },
+              : {
+                  generation,
+                  events: cached,
+                  status: { kind: 'ready' },
+                  liveWindow: null,
+                  liveBindingRevision: undefined,
+                },
           )
         }
       },
@@ -228,7 +253,13 @@ export function useGoogleCalendar(
       (events) => {
         liveAnswered = true
         if (!current() || authorityLost) return
-        setAgenda({ generation, events, status: { kind: 'ready' } })
+        setAgenda({
+          generation,
+          events,
+          status: { kind: 'ready' },
+          liveWindow: window,
+          liveBindingRevision: expectedBindingRevision,
+        })
         setLoadingGeneration(null)
       },
       (error: unknown) => {
@@ -236,7 +267,7 @@ export function useGoogleCalendar(
         if (current() && !authorityLost) reject(error)
       },
     )
-  }, [remote, window, expectedAccountSub, contextGeneration, ownsContext])
+  }, [remote, window, expectedAccountSub, expectedBindingRevision, contextGeneration, ownsContext])
   latestLoad.current = load
 
   useEffect(load, [load])
@@ -345,6 +376,8 @@ export function useGoogleCalendar(
   return {
     sourceGeneration: contextGeneration,
     status: remote === null ? { kind: 'disconnected' } : (shown?.status ?? { kind: 'loading' }),
+    liveWindow: shown?.liveWindow ?? null,
+    liveBindingRevision: shown?.liveBindingRevision,
     loading: !shown || loadingGeneration === contextGeneration,
     events: shown?.events ?? NO_EVENTS,
     calendars:

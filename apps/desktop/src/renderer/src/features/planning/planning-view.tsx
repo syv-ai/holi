@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react'
-import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { columnFor, isOverdue, openingStatus, type Task } from '@holi/shared'
 import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { ListTodoIcon, PlusIcon } from 'lucide-react'
@@ -99,7 +98,6 @@ function PlanningViewContent({
   }
 
   const openNewTask = (status = openingStatus(statuses).id) => setNewTask({ status })
-  useShortcutHandlers({ 'tab.new': visible && focused ? () => openNewTask() : undefined })
   const menu = useTaskMenu({ statuses, people, today, onOpenTask, onMove: moveTo })
 
   const noTasks = loaded && tasks.length === 0
