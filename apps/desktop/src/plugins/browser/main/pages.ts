@@ -26,7 +26,7 @@ import {
 } from '../shared/page'
 import type { Pages, Rect } from './capabilities'
 import PAGE_SCRIPT from './page-script.js?raw'
-import COOKIE_BANNER_SCRIPT from './cookie-banner-source'
+import { COOKIE_BANNER_SCRIPT } from './cookie-banner-source'
 import { createChildFrameVim } from './child-frame-vim'
 import { createCookieBanners } from './cookie-banners'
 

@@ -63,5 +63,3 @@ const rules = maintained.autoconsent.flatMap((rule) => {
 export const COOKIE_BANNER_SCRIPT = script.replace('__HOLI_COOKIE_RULES__', () =>
   JSON.stringify(rules),
 )
-
-export default COOKIE_BANNER_SCRIPT
