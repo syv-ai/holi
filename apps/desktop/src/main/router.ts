@@ -413,13 +413,6 @@ export function createRouter(deps: RouterDeps) {
               `${remote} is not a Holi vault. Create a new vault instead of adopting this repo.`,
             )
           }
-          if (opts.readme !== undefined) {
-            await writeFile(join(repo.root, 'README.md'), opts.readme, { flag: 'wx' }).catch(
-              (err: NodeJS.ErrnoException) => {
-                if (err.code !== 'EEXIST') throw err
-              },
-            )
-          }
           await deps.registry.add({
             remote,
             path: repo.root,
@@ -433,6 +426,22 @@ export function createRouter(deps: RouterDeps) {
           deps.opened?.(remote)
         },
       )
+      if (opts.readme !== undefined) {
+        const status = await active.repo.status()
+        if (
+          status.syncBlockedReason === undefined &&
+          !status.detached &&
+          !status.merging &&
+          status.defaultBranch !== null &&
+          status.branch === status.defaultBranch
+        ) {
+          await writeFile(join(active.root, 'README.md'), opts.readme, { flag: 'wx' }).catch(
+            (err: NodeJS.ErrnoException) => {
+              if (err.code !== 'EEXIST') throw err
+            },
+          )
+        }
+      }
       return await active.snapshot()
     } finally {
       finishTransition()
@@ -510,13 +519,37 @@ export function createRouter(deps: RouterDeps) {
     return login
   }
 
-  async function settleVault(remote: string): Promise<{ ahead: number; dirty: boolean }> {
+  function settlementBlockReason(
+    status: Awaited<ReturnType<ActiveVault['repo']['status']>>,
+    syncState: ReturnType<ActiveVault['syncState']>,
+  ): string | null {
+    if (status.syncBlockedReason !== undefined) return status.syncBlockedReason
+    if (status.detached) return 'HEAD is detached; sync is paused'
+    if (status.merging) return 'a Git merge is unfinished; sync is paused'
+    if (status.defaultBranch === null)
+      return 'the repository default branch is unknown; sync is paused'
+    if (status.branch !== status.defaultBranch)
+      return `the checkout is on ${status.branch}, not the default branch ${status.defaultBranch}`
+    if (syncState.kind === 'paused') return syncState.reason
+    if (syncState.kind === 'conflict') return 'a merge conflict is waiting to be resolved'
+    if (syncState.kind === 'reconciling') return 'a merge conflict is being reconciled'
+    return null
+  }
+
+  async function settleVault(
+    remote: string,
+  ): Promise<{ ahead: number; dirty: boolean; blocked: string | null }> {
     const active = deps.host.get(remote)
     if (active !== null) {
       await active.commitNow()
       await active.pushNow()
-      const { ahead, dirty } = await active.repo.status()
-      return { ahead, dirty }
+      const status = await active.repo.status()
+      const syncState = active.syncState()
+      return {
+        ahead: status.ahead,
+        dirty: status.dirty,
+        blocked: settlementBlockReason(status, syncState),
+      }
     }
     return deps.host.withRuntime(
       remote,
@@ -525,17 +558,22 @@ export function createRouter(deps: RouterDeps) {
         await vault.commitNow()
         await vault.pushNow()
         const status = await vault.repo.status()
-        return { ahead: status.ahead, dirty: status.dirty }
+        const syncState = vault.syncState()
+        return {
+          ahead: status.ahead,
+          dirty: status.dirty,
+          blocked: settlementBlockReason(status, syncState),
+        }
       },
     )
   }
 
   async function refuseIfStuck(remote: string): Promise<void> {
-    const { ahead, dirty } = await settleVault(remote)
-    if (ahead > 0 || dirty) {
+    const { ahead, dirty, blocked } = await settleVault(remote)
+    if (blocked !== null || ahead > 0 || dirty) {
       throw new TRPCError({
         code: 'PRECONDITION_FAILED',
-        message: 'this vault has work that has not reached GitHub',
+        message: blocked ?? 'this vault has work that has not reached GitHub',
       })
     }
   }

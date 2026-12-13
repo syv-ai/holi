@@ -80,7 +80,6 @@ async function fixture() {
   await active.drainSync()
   active.repo.push = vi.fn(async () => ({ kind: 'nothing-to-push' as const }))
   active.repo.pull = vi.fn(async () => ({ kind: 'up-to-date' as const }))
-  active.repo.fetch = vi.fn(async () => {})
   Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
   await caller.subscriptions.set({ remote: REMOTE, path: 'talk.deck', enabled: true })
   await writeFile(join(root, 'talk.deck/slides.md'), 'installed source\n')
