@@ -690,6 +690,9 @@ export async function runProductionInboxScenario({
       )
     }
     const entriesBeforeDisabled = (await cap('inbox')).entries
+    const inboxFile = join(alpha.clone, '.holi/state/inbox.local.json')
+    const persistedInboxBeforeDisabled = await readFile(inboxFile, 'utf8')
+    const betaInboxBeforeDisabled = (await cap('inbox', undefined, beta.remote)).entries
     const workLogBeforeDisabled = await snapshotWorkLog()
     const disabledTitle = `Disabled ${randomUUID()}`
     const enabledTitle = `Enabled ${randomUUID()}`
@@ -711,12 +714,18 @@ export async function runProductionInboxScenario({
       result.settings.disabled.refusal = disabledNotify.stderr.trim() || disabledNotify.text
       assert.match(result.settings.disabled.refusal, /Inbox is disabled in Settings\./)
       assert.notEqual(disabledNotify.status, 0, 'Disabled CLI notice must be refused')
-      assert.deepEqual((await cap('inbox')).entries, entriesBeforeDisabled)
+      assert.deepEqual((await cap('inbox')).entries, [])
+      assert.equal(await readFile(inboxFile, 'utf8'), persistedInboxBeforeDisabled)
       assert.deepEqual(await snapshotWorkLog(), workLogBeforeDisabled)
+      assert.deepEqual(
+        (await cap('inbox', undefined, beta.remote)).entries,
+        betaInboxBeforeDisabled,
+      )
       await ensureSameNative()
       await capture('inbox-disabled-refused')
       const enabledWrite = await settingPatch(true)
       assert.equal(enabledWrite.warnings.length, 0)
+      assert.deepEqual((await cap('inbox')).entries, entriesBeforeDisabled)
       const betaInboxBeforeReenabled = (await cap('inbox', undefined, beta.remote)).entries
       const enabledNotify = await notify(enabledTitle, 'Inbox re-enabled notice', sessionId, true)
       result.settings.reenabled.status = enabledNotify.status
