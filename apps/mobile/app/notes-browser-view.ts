@@ -198,7 +198,10 @@ export function createNotesBrowserView(navigation: Navigation) {
             draftOpenError.value = null
             unsubscribeDraft = draft.subscribe((state) => {
               draftState.value = state
-              text.value = state.currentLFBody
+              text.value =
+                !state.editable && state.durability === 'memory-only' && !state.currentLFBody
+                  ? note.text
+                  : state.currentLFBody
             })
           } else if (initial) {
             draftOpenError.value = note.draftError ?? null
@@ -334,7 +337,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                           ? h('StackLayout', { row: 0 }, [
                               label(saveStatus, 'note-save-status'),
                               (draftOpenError.value ?? draftState.value?.error) &&
-                              (draftOpenError.value || draftState.value?.editable)
+                              (!draft || draftState.value?.editable)
                                 ? button(
                                     'Retry save',
                                     'note-save-retry',
@@ -343,6 +346,20 @@ export function createNotesBrowserView(navigation: Navigation) {
                                     !draftState.value?.saving,
                                   )
                                 : null,
+                              draftState.value && !draftState.value.editable && draft?.reloadSaved
+                                ? button(
+                                    'Keep draft and reload saved note',
+                                    'note-reload-saved',
+                                    () => void draft?.reloadSaved?.().catch(() => {}),
+                                  )
+                                : null,
+                              ...(draftState.value?.recoveredLFBodies ?? []).map((body, index) =>
+                                button(
+                                  `Copy recovered draft ${index + 1}`,
+                                  `note-copy-recovered-${index}`,
+                                  () => void copyToClipboard(body),
+                                ),
+                              ),
                               (draftOpenError.value ?? draftState.value?.error) &&
                               draftState.value?.dirty &&
                               draftState.value.currentLFBody.length > 0

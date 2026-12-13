@@ -119,7 +119,11 @@ The native note page edits only the Markdown body through its app-owned draft ha
 opening a note neither focuses the keyboard nor writes the source. It reports whether
 text is saved to the local file, retained as a durable draft, or only held in memory,
 and exposes retained text and explicit retry after recoverable failures. A stale source
-or corrupt recovery remains read-only. Autosave is serialized by the draft coordinator,
+or corrupt recovery remains read-only. An explicit stale-note reload retains the draft
+body in the confirmed record before adopting the current saved revision; recovered
+bodies remain available to copy after restart. See the
+[stale-draft recovery decision](adr/0025-mobile-stale-draft-recovery.md).
+Autosave is serialized by the draft coordinator,
 which follows newer typing after an older publication and stops automatic retries after
 failure. Page and browser disposal do not own save work. App suspension attempts a
 best-effort flush; confirmed draft persistence remains the recovery guarantee. These

@@ -34,6 +34,61 @@ afterEach(async () => {
 })
 
 describe('mobile note drafts', () => {
+  it('reloads a changed saved note only on request and keeps the previous draft across restart', async () => {
+    const f = await fixture()
+    const live = await f.create().open('note.md')
+    live.change('retained local draft')
+    const old = await f.storage.read('note.md')
+    await f.storage.save(
+      'note.md',
+      utf8Encode('---\ntitle: External\n---\nexternal body'),
+      old.revision,
+    )
+    await expect(live.flush()).rejects.toThrow()
+    const recovered = await f.create().open('note.md')
+    expect(recovered.getState().editable).toBe(false)
+    await recovered.reloadSaved!()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(
+      '---\ntitle: External\n---\nexternal body',
+    )
+    const reopened = await f.create().open('note.md')
+    expect(reopened.getState()).toMatchObject({
+      editable: true,
+      currentLFBody: 'external body',
+      recoveredLFBodies: ['retained local draft'],
+    })
+    reopened.change('new approved edit')
+    await reopened.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(
+      '---\ntitle: External\n---\nnew approved edit',
+    )
+    expect((await f.create().open('note.md')).getState().recoveredLFBodies).toEqual([
+      'retained local draft',
+    ])
+  })
+
+  it('does not lose the old draft if recording its recovery fails', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    draft.change('keep me')
+    const old = await f.storage.read('note.md')
+    await f.storage.save('note.md', utf8Encode('external'), old.revision)
+    await expect(draft.flush()).rejects.toThrow()
+    const set = f.settings.set
+    f.settings.set = () => {
+      throw new Error('settings unavailable')
+    }
+    await expect(draft.reloadSaved!()).rejects.toThrow('settings unavailable')
+    expect(draft.getState()).toMatchObject({ currentLFBody: 'keep me', editable: false })
+    expect((await f.create().open('note.md')).getState().currentLFBody).toBe('keep me')
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('external')
+    f.settings.set = set
+    await draft.reloadSaved!()
+    expect(draft.getState()).toMatchObject({
+      currentLFBody: 'external',
+      recoveredLFBodies: ['keep me'],
+    })
+  })
   it('autosaves the latest edit, follows typing during a save, and stops after failure', async () => {
     const f = await fixture()
     const draft = await f.create().open('note.md')

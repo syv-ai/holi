@@ -28,6 +28,7 @@ export type NoteDraftState = {
   durability: 'saved-file' | 'durable-draft' | 'memory-only'
   error?: string
   editable: boolean
+  recoveredLFBodies?: string[]
 }
 export type NoteDraftHandle = {
   getState(): NoteDraftState
@@ -35,6 +36,7 @@ export type NoteDraftHandle = {
   change(body: string): void
   flush(): Promise<void>
   retry(): Promise<void>
+  reloadSaved?(): Promise<void>
 }
 type Candidate = { source: string; body: string; revision: string }
 type DraftRecord = {
@@ -48,6 +50,7 @@ type DraftRecord = {
   savedBody: string
   body: string
   candidate?: Candidate
+  recovered?: string[]
 }
 const prefix = 'holi.mobile.note-draft.v2:'
 const keyFor = (remote: string, branch: string, path: VaultRelPath) =>
@@ -74,15 +77,11 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     'savedBody',
     'body',
     'candidate',
+    'recovered',
   ]
   if (
-    Object.keys(value).length !== fields.length - 1 &&
-    Object.keys(value).length !== fields.length
-  )
-    throw new Error('Invalid draft record')
-  if (
     Object.keys(value).some((field) => !fields.includes(field)) ||
-    fields.some((field) => field !== 'candidate' && !(field in value))
+    fields.some((field) => !['candidate', 'recovered'].includes(field) && !(field in value))
   )
     throw new Error('Invalid draft record')
   if (
@@ -97,6 +96,12 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     typeof record.savedBody !== 'string' ||
     typeof record.body !== 'string' ||
     record.body.includes('\r')
+  )
+    throw new Error('Invalid draft record')
+  if (
+    record.recovered !== undefined &&
+    (!Array.isArray(record.recovered) ||
+      record.recovered.some((body) => typeof body !== 'string' || body.includes('\r')))
   )
     throw new Error('Invalid draft record')
   const projection = markdownBody(record.basis)
@@ -200,6 +205,8 @@ export function createNoteDrafts(options: {
             'memory-only',
           )
         }
+        let staleSource = false
+        let recovered = record?.recovered ?? []
         if (record) {
           const intent = record.body !== record.savedBody || !!record.candidate
           if (!intent) {
@@ -213,12 +220,7 @@ export function createNoteDrafts(options: {
               candidate: undefined,
             }
           } else if (source !== record.source || saved.revision !== record.revision) {
-            return blockedHandle(
-              record.body,
-              source,
-              'Saved note changed; draft was not replayed',
-              'durable-draft',
-            )
+            staleSource = true
           }
         }
         if (!record) {
@@ -228,19 +230,21 @@ export function createNoteDrafts(options: {
             return blockedHandle('', source, 'Note content is unavailable', 'memory-only')
           }
         }
-        const basis = record?.basis ?? source
+        let basis = record?.basis ?? source
         let revision = record?.revision ?? saved.revision
         let savedSource = record?.source ?? source
         let savedBody = record?.savedBody ?? projection.text
         let currentBody = record?.body ?? projection.text
         let candidate = record?.candidate
-        let error: string | undefined
+        let error: string | undefined = staleSource
+          ? 'Saved note changed; draft was not replayed'
+          : undefined
         let dirty = currentBody !== savedBody || !!candidate
         let saving = false
         let durability: NoteDraftState['durability'] = dirty ? 'durable-draft' : 'saved-file'
         let writeFailed = false
         let automaticBlocked = false
-        let stale = false
+        let stale = staleSource
         let generation = 0
         let serial: Promise<void> = Promise.resolve()
         let timer: ReturnType<typeof setTimeout> | undefined
@@ -259,6 +263,7 @@ export function createNoteDrafts(options: {
           durability,
           error,
           editable: !stale,
+          recoveredLFBodies: [...recovered],
         })
         const serialize = () =>
           JSON.stringify({
@@ -272,6 +277,7 @@ export function createNoteDrafts(options: {
             savedBody,
             body: currentBody,
             ...(candidate ? { candidate } : {}),
+            ...(recovered.length ? { recovered } : {}),
           } satisfies DraftRecord)
         const persist = () => {
           const next = serialize()
@@ -320,6 +326,53 @@ export function createNoteDrafts(options: {
               clearTimeout(timer)
               timer = undefined
             }
+          },
+          reloadSaved() {
+            const current = handles.get(key)
+            if (current && current !== handle)
+              return (
+                current.reloadSaved?.() ?? Promise.reject(new Error('Draft recovery is blocked'))
+              )
+            const task = serial.then(async () => {
+              if (!stale) throw new Error('Saved note reload requires a stale draft')
+              try {
+                const latest = await options.storage.read(path)
+                const source = utf8Decode(latest.bytes)
+                const body = markdownBody(source).text
+                const retained = [...recovered, currentBody]
+                options.settings.set(
+                  key,
+                  JSON.stringify({
+                    version: 3,
+                    remote,
+                    branch: options.branch,
+                    path,
+                    basis: source,
+                    source,
+                    revision: latest.revision,
+                    savedBody: body,
+                    body,
+                    recovered: retained,
+                  } satisfies DraftRecord),
+                )
+                basis = savedSource = source
+                revision = latest.revision
+                savedBody = currentBody = body
+                recovered = retained
+                candidate = undefined
+                dirty = saving = stale = writeFailed = automaticBlocked = false
+                durability = 'saved-file'
+                error = undefined
+                generation++
+              } catch (cause) {
+                error = cause instanceof Error ? cause.message : 'Draft recovery could not be saved'
+                throw cause
+              } finally {
+                notify(handle)
+              }
+            })
+            serial = task.catch(() => {})
+            return task
           },
           retry() {
             automaticBlocked = false
@@ -417,6 +470,7 @@ export function createNoteDrafts(options: {
           return task
         }
         handles.set(key, handle)
+        if (dirty && !error) schedule()
         return handle
       })()
       openings.set(key, openingTask)
@@ -427,7 +481,11 @@ export function createNoteDrafts(options: {
       }
     },
     async flushAll() {
-      await Promise.all([...handles.values()].map((handle) => handle.flush().catch(() => {})))
+      await Promise.all(
+        [...handles.values()]
+          .filter((handle) => !handle.getState().error && handle.getState().editable)
+          .map((handle) => handle.flush().catch(() => {})),
+      )
     },
   }
 }

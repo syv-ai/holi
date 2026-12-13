@@ -543,7 +543,7 @@ final class HoliShellAcceptance: XCTestCase {
         returnFromNotes()
     }
 
-    func testNativeNotesEditingFaultRetrySwitchAndRestart() {
+    func testNativeNotesEditingFaultRetrySwitchAndRestart() throws {
         launchOffline("notes-save-error-once")
         openShellBrowser()
         let note = app.buttons["note-Editing.md"]
@@ -551,19 +551,21 @@ final class HoliShellAcceptance: XCTestCase {
         note.tap()
         let source = app.textViews["note-source"]
         XCTAssertTrue(source.waitForExistence(timeout: 20))
-        XCTAssertEqual(source.value as? String, "")
+        let initialBody = "Original [link](Note%2002.md)\nliteral \\r stays\n"
+        let editedBody = initialBody + "Edited native body \\r"
+        XCTAssertEqual(source.value as? String, initialBody)
         XCTAssertEqual(app.keyboards.count, 0)
         XCTAssertEqual(app.staticTexts["note-save-status"].label, "Saved on this device")
-        source.tap()
-        source.typeText("Edited native body")
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
+        source.typeText("Edited native body \\r")
         let retry = app.buttons["note-save-retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 20))
-        XCTAssertEqual(source.value as? String, "Edited native body")
+        XCTAssertEqual(source.value as? String, editedBody)
         XCTAssertTrue(app.buttons["note-copy-retained"].exists)
         capture("native-notes-edit-failure-retained")
         showSettings()
         overlayBack()
-        XCTAssertEqual(source.value as? String, "Edited native body")
+        XCTAssertEqual(source.value as? String, editedBody)
         let edgeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
         let edgeShort = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5))
         edgeStart.press(
@@ -573,28 +575,30 @@ final class HoliShellAcceptance: XCTestCase {
             thenHoldForDuration: 0.3
         )
         XCTAssertTrue(source.waitForExistence(timeout: 20))
-        XCTAssertEqual(source.value as? String, "Edited native body")
+        XCTAssertEqual(source.value as? String, editedBody)
         returnFromNotes()
-        XCTAssertTrue(app.buttons["note-Note 02.md"].waitForExistence(timeout: 20))
-        app.buttons["note-Note 02.md"].tap()
+        try notesRow("note-Note 02.md").tap()
         expectSource("Note 02.md", "Public note 02.\n")
         returnFromNotes()
         XCTAssertTrue(app.buttons["note-Editing.md"].waitForExistence(timeout: 20))
         app.buttons["note-Editing.md"].tap()
-        expectSource("Editing.md", "Edited native body")
+        expectSource("Editing.md", editedBody)
         XCTAssertTrue(app.buttons["note-save-retry"].waitForExistence(timeout: 20))
         capture("native-notes-edit-after-switch")
-        XCUIDevice.shared.press(.home)
-        app.activate()
-        expectSource("Editing.md", "Edited native body")
+        app.terminate()
+        app.launch()
+        openShellBrowser()
+        try notesRow("note-Editing.md").tap()
+        expectSource("Editing.md", editedBody)
+        XCTAssertTrue(app.buttons["note-save-retry"].waitForExistence(timeout: 20))
+        capture("native-notes-unsaved-restart")
         app.buttons["note-save-retry"].tap()
         let saved = app.staticTexts["note-save-status"]
         let savedPredicate = NSPredicate(format: "label == %@", "Saved on this device")
         expectation(for: savedPredicate, evaluatedWith: saved)
         waitForExpectations(timeout: 20)
         returnFromNotes()
-        XCTAssertTrue(app.buttons["note-Suspension.md"].waitForExistence(timeout: 20))
-        app.buttons["note-Suspension.md"].tap()
+        try notesRow("note-Suspension.md").tap()
         let suspendedSource = app.textViews["note-source"]
         XCTAssertTrue(suspendedSource.waitForExistence(timeout: 20))
         XCTAssertEqual(suspendedSource.value as? String, "")
@@ -614,8 +618,7 @@ final class HoliShellAcceptance: XCTestCase {
         app.terminate()
         app.launch()
         openShellBrowser()
-        XCTAssertTrue(app.buttons["note-Suspension.md"].waitForExistence(timeout: 20))
-        app.buttons["note-Suspension.md"].tap()
+        try notesRow("note-Suspension.md").tap()
         expectSource("Suspension.md", "Suspended native body")
         capture("native-notes-edit-after-restart")
     }

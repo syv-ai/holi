@@ -230,7 +230,10 @@ async function runShellSimulator() {
         await mkdir(join(shellFixture, 'Empty'), { recursive: true })
         await mkdir(join(shellFixture, 'Assets'), { recursive: true })
         await writeFile(join(shellFixture, 'Projects', 'nested.md'), 'Nested source fixture.\n')
-        await writeFile(join(shellFixture, 'Editing.md'), '')
+        await writeFile(
+          join(shellFixture, 'Editing.md'),
+          '\uFEFF---\r\ntitle: Kept\r\n---\r\nOriginal [link](Note%2002.md)\r\nliteral \\r stays\n',
+        )
         await writeFile(join(shellFixture, 'Suspension.md'), '')
         await writeFile(
           join(shellFixture, 'Searchable.md'),
@@ -739,7 +742,12 @@ async function runShellSimulator() {
             },
             after: async () => {
               const actual = await readFile(join(shellFixture, 'Editing.md'))
-              assert.deepEqual(actual, Buffer.from('Edited native body'))
+              assert.deepEqual(
+                actual,
+                Buffer.from(
+                  '\uFEFF---\r\ntitle: Kept\r\n---\r\nOriginal [link](Note%2002.md)\r\nliteral \\r stays\nEdited native body \\r',
+                ),
+              )
               offlineSnapshot.shell.notes['Editing.md'] = createHash('sha256')
                 .update(actual)
                 .digest('hex')
@@ -757,7 +765,11 @@ async function runShellSimulator() {
                 sourceHead: provenance.sourceHead,
                 binaryHash: provenance.binaryHash,
                 bundleHash: provenance.bundleHash,
-                source: { path: 'Editing.md', bytesBefore: 0, bytesAfter: actual.length },
+                source: {
+                  path: 'Editing.md',
+                  preservedFrontmatterAndLineEndings: true,
+                  bytesAfter: actual.length,
+                },
                 savedBytes: actual.toString('utf8'),
                 suspension: {
                   path: 'Suspension.md',
@@ -765,6 +777,7 @@ async function runShellSimulator() {
                   savedBytes: suspended.toString('utf8'),
                 },
                 retryAndRestartVerified: true,
+                unsavedRestartVerified: true,
                 switchRetained: true,
                 networkRequests: 0,
               })
