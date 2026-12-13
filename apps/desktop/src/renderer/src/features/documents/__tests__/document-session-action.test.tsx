@@ -11,8 +11,18 @@ import { activeRemoteAtom } from '@/state/vaults'
 import { openTabAtom } from '@/state/shell-tabs'
 import { DocumentHeader } from '../document-header'
 import { documentSessionCleanupAtom } from '@/state/agents-slots'
-import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { activeEntry, entryViews, focusedTab } from '@/state/shell-workspace'
+import {
+  captureDocumentSessionAtom,
+  openDocumentSessionAtom,
+  shellWorkspaceAtom,
+} from '@/state/shell-tabs'
+import {
+  activeEntry,
+  combineOnStrip,
+  entryId,
+  entryViews,
+  focusedTab,
+} from '@/state/shell-workspace'
 import { parseTabKey, tabKey } from '@/state/tab-descriptor'
 // eslint-disable-next-line no-restricted-imports
 import { agentCap } from '../../../../../plugins/agent/renderer/agent-cap'
@@ -413,6 +423,39 @@ test('dismissing an agent preserves other split members and works while the docu
   )
   expect(start).not.toHaveBeenCalled()
   expect(agentCap.stop).not.toHaveBeenCalled()
+})
+
+test('the second document closes only its own adjacent agent after combining two pairs', async () => {
+  const secondPath = 'notes/Second.md'
+  const firstSession = { kind: 'session', owner: 'agent', id: 'session:first' } as const
+  const secondSession = { kind: 'session', owner: 'agent', id: 'session:second' } as const
+  render(header({ path: secondPath }))
+  act(() => {
+    store.set(openTabAtom, { kind: 'doc', path: PATH })
+    store.set(openDocumentSessionAtom, store.get(captureDocumentSessionAtom)(PATH)!, firstSession)
+    const firstPair = activeEntry(store.get(shellWorkspaceAtom))!
+    store.set(openTabAtom, { kind: 'doc', path: secondPath })
+    store.set(
+      openDocumentSessionAtom,
+      store.get(captureDocumentSessionAtom)(secondPath)!,
+      secondSession,
+    )
+    const secondPair = activeEntry(store.get(shellWorkspaceAtom))!
+    store.set(shellWorkspaceAtom, (workspace) =>
+      combineOnStrip(workspace, entryId(secondPair), entryId(firstPair)),
+    )
+  })
+  await userEvent.click(screen.getByRole('button', { name: 'Close document agent' }))
+  const remaining = activeEntry(store.get(shellWorkspaceAtom))!
+  expect(entryViews(remaining)).toEqual([PATH, tabKey(firstSession), secondPath])
+  expect(agentCap.stop).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: 'Start document session' }))
+  expect(start).toHaveBeenCalledExactlyOnceWith({ path: secondPath })
+  expect(entryViews(activeEntry(store.get(shellWorkspaceAtom))!)).toEqual([
+    PATH,
+    tabKey(firstSession),
+    secondPath,
+  ])
 })
 
 test('a session in another entry does not turn the document action into a close control', () => {
