@@ -20,10 +20,12 @@ endings must remain lossless.
 
 ## Decision
 
-Use machine-local settings keyed by remote, branch and normalized path. Persist
-original source, expected revision and edited LF body; reconstruct through the
-shared Markdown-body projection. Flush through vault storage and retain recovery
-state when publication refuses. The application owns draft coordinators keyed by
+Use machine-local settings keyed by remote, branch and normalized path.
+Persist the original Markdown projection basis separately from the latest expected
+source and revision, along with the edited LF body. Retain the basis across saves so
+typed body text that resembles frontmatter and the initial newline convention survive
+cold recovery. Flush through vault storage and retain recovery state when publication
+refuses. The application owns draft coordinators keyed by
 remote and branch; browsers may expose handles but do not own their lifetime.
 Settings mutations are accepted only after flush confirmation. On failure, restore
 the prior cache value and confirm that rollback; if confirmation fails, refuse all

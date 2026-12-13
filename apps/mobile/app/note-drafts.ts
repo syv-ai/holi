@@ -34,15 +34,16 @@ export type NoteDraftHandle = {
   flush(): Promise<void>
 }
 type DraftRecord = {
-  version: 1
+  version: 2
   remote: string
   branch: string
   path: string
+  basis: string
   source: string
   revision: string
   body: string
 }
-const prefix = 'holi.mobile.note-draft.v1:'
+const prefix = 'holi.mobile.note-draft.v2:'
 const keyFor = (remote: string, branch: string, path: VaultRelPath) =>
   `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(branch)}:${encodeURIComponent(path)}`
 const publicMarkdown = (path: string) =>
@@ -56,14 +57,15 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
   const value: unknown = JSON.parse(raw)
   if (!value || typeof value !== 'object') throw new Error('Invalid draft record')
   const record = value as Partial<DraftRecord>
-  const fields = ['version', 'remote', 'branch', 'path', 'source', 'revision', 'body']
+  const fields = ['version', 'remote', 'branch', 'path', 'basis', 'source', 'revision', 'body']
   if (Object.keys(value).length !== fields.length || fields.some((field) => !(field in value)))
     throw new Error('Invalid draft record')
   if (
-    record.version !== 1 ||
+    record.version !== 2 ||
     record.remote !== remote ||
     record.branch !== branch ||
     record.path !== path ||
+    typeof record.basis !== 'string' ||
     typeof record.source !== 'string' ||
     typeof record.revision !== 'string' ||
     !record.revision ||
@@ -71,7 +73,7 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     record.body.includes('\r')
   )
     throw new Error('Invalid draft record')
-  markdownBody(record.source)
+  markdownBody(record.basis)
   return record as DraftRecord
 }
 
@@ -105,10 +107,9 @@ export function createNoteDrafts(options: {
           }
         }
         if (record && (record.source !== source || record.revision !== saved.revision)) {
-          const projected = markdownBody(record.source).replace(record.body)
-          if (utf8Decode(utf8Encode(projected)) === source) {
-            options.settings.remove(key)
-            record = undefined
+          const projected = markdownBody(record.basis).replace(record.body)
+          if (projected === source) {
+            record = { ...record, source, revision: saved.revision }
           } else {
             return blockedHandle(
               record.body,
@@ -121,25 +122,19 @@ export function createNoteDrafts(options: {
         let state: NoteDraftState = {
           currentLFBody: record?.body ?? projection.text,
           savedSource: source,
-          dirty: !!record && record.body !== projection.text,
+          dirty: !!record && record.body !== markdownBody(record.basis).text,
           saving: false,
           durability: record ? 'durable-draft' : 'saved-file',
         }
+        const basis = record?.basis ?? source
         let revision = saved.revision
         let generation = 0
         let ackRaw = raw
         let poisoned = false
         let serial: Promise<void> = Promise.resolve()
         const persist = (body: string) => {
-          const base = markdownBody(state.savedSource).text
-          if (body === base) {
-            try {
-              options.settings.remove(key)
-              ackRaw = undefined
-              state = { ...state, durability: 'saved-file', error: undefined }
-            } catch {
-              state = { ...state, durability: 'durable-draft', error: 'Draft cleanup failed' }
-            }
+          if (body === markdownBody(basis).text && !state.saving) {
+            state = { ...state, durability: ackRaw === undefined ? 'saved-file' : 'durable-draft' }
             return
           }
           if (poisoned) {
@@ -147,10 +142,11 @@ export function createNoteDrafts(options: {
             return
           }
           const next: DraftRecord = {
-            version: 1,
+            version: 2,
             remote: options.remote,
             branch: options.branch,
             path,
+            basis,
             source: state.savedSource,
             revision,
             body,
@@ -183,7 +179,7 @@ export function createNoteDrafts(options: {
             state = {
               ...state,
               currentLFBody: body,
-              dirty: body !== markdownBody(state.savedSource).text,
+              dirty: body !== markdownBody(basis).text,
             }
             persist(body)
           },
@@ -191,14 +187,13 @@ export function createNoteDrafts(options: {
             const task = serial.then(async () => {
               if (!state.dirty) return
               const body = state.currentLFBody
-              const startingSource = state.savedSource
               const startingRevision = revision
               const captured = generation
               state = { ...state, saving: true }
               try {
                 const current = await options.storage.read(path)
                 if (current.revision !== startingRevision) throw new Error('Saved note changed')
-                const bytes = utf8Encode(markdownBody(startingSource).replace(body))
+                const bytes = utf8Encode(markdownBody(basis).replace(body))
                 const published = await options.storage.save(path, bytes, startingRevision)
                 const publishedSource = utf8Decode(published.bytes)
                 state = { ...state, savedSource: publishedSource }
@@ -206,25 +201,15 @@ export function createNoteDrafts(options: {
                 if (generation === captured) {
                   state = {
                     ...state,
-                    currentLFBody: markdownBody(publishedSource).text,
                     dirty: false,
-                    durability: 'saved-file',
+                    durability: 'durable-draft',
                     error: undefined,
                   }
-                  try {
-                    options.settings.remove(key)
-                    ackRaw = undefined
-                  } catch {
-                    state = {
-                      ...state,
-                      durability: 'durable-draft',
-                      error: 'Saved note; draft cleanup failed',
-                    }
-                  }
+                  persist(body)
                 } else {
                   state = {
                     ...state,
-                    dirty: state.currentLFBody !== markdownBody(publishedSource).text,
+                    dirty: state.currentLFBody !== body,
                   }
                   persist(state.currentLFBody)
                 }

@@ -58,7 +58,26 @@ describe('mobile note drafts', () => {
     expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(
       '\ufeff---\r\ntitle: Note\r\n---\r\ntyped ---\r\n[[link]]\r\nnext',
     )
-    expect(f.values.size).toBe(0)
+    expect(f.values.size).toBe(1)
+  })
+
+  it('keeps a typed leading fence as editable body across save and restart', async () => {
+    const f = await fixture('# Note\noriginal\n')
+    const draft = await f.create().open('note.md')
+    draft.change('---\nliteral\n---\nremaining')
+    await draft.flush()
+    const reopened = await f.create().open('note.md')
+    expect(reopened.getState().currentLFBody).toBe('---\nliteral\n---\nremaining')
+  })
+
+  it('keeps the original newline convention over repeated saves', async () => {
+    const f = await fixture('# Note\r\noriginal\r\n')
+    const draft = await f.create().open('note.md')
+    draft.change('first')
+    await draft.flush()
+    draft.change('second\nline')
+    await draft.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('second\r\nline')
   })
 
   it('keeps the previous acknowledged draft when persistence fails', async () => {
@@ -81,10 +100,10 @@ describe('mobile note drafts', () => {
 
   it('preserves corrupt records and blocks editing', async () => {
     const f = await fixture()
-    f.values.set('holi.mobile.note-draft.v1:holi%2Fnotes:main:note.md', '{broken')
+    f.values.set('holi.mobile.note-draft.v2:holi%2Fnotes:main:note.md', '{broken')
     const handle = await f.create().open('note.md')
     expect(handle.getState().error).toBe('Draft recovery unavailable')
-    expect(f.values.get('holi.mobile.note-draft.v1:holi%2Fnotes:main:note.md')).toBe('{broken')
+    expect(f.values.get('holi.mobile.note-draft.v2:holi%2Fnotes:main:note.md')).toBe('{broken')
     expect(() => handle.change('overwrite')).toThrow()
   })
 

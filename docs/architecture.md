@@ -102,13 +102,14 @@ the current page and its pending note read intact. Committed departure cancels t
 and a vault switch disposes the old browser. Collections refresh their metadata on return
 without replacing their lists.
 Existing-note body drafts are owned by an app-lifetime registry keyed by remote and
-branch, not by a browser page. A versioned machine-local settings record stores the
-source snapshot, expected revision and LF body; confirmed settings flush publishes
-through revision-checked vault storage. A failed write restores the prior value when
-rollback is confirmed; otherwise that key is unavailable for the rest of the process.
-Draft recovery refuses changed source rather than rebasing, and the shared Markdown-body
-projection preserves frontmatter and newline conventions. Settings are size-limited;
-confirmed flush supports ordinary process restart, not guarantees against power loss.
+branch, not by a browser page. A versioned machine-local settings record stores the original Markdown projection basis,
+latest expected source and revision, and LF body; confirmed settings flush publishes
+through revision-checked vault storage. The original basis is retained across saves so
+body text that resembles frontmatter and the original newline convention remain
+interpretable after restart. A failed write restores the prior value when rollback is
+confirmed; otherwise that key is unavailable for the rest of the process. Draft recovery
+refuses changed source rather than rebasing. Settings are size-limited; confirmed flush
+supports ordinary process restart, not guarantees against power loss.
 The browser keeps saved-note previews available when a draft cannot be opened. This
 integration does not add native editing or promise that switching pages cancels save
 work. See the [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
