@@ -476,14 +476,17 @@ console.log(JSON.stringify({local,denied}));`,
       await sendInput(action, [...Buffer.from(text)], text)
     }
     const newestUser = (request) => {
-      const message = request?.body?.messages?.at(-1)
+      const message = request?.body?.messages?.findLast((entry) => entry.role === 'user')
       if (message?.role !== 'user') return null
       if (typeof message.content === 'string') return message.content
       if (
         Array.isArray(message.content) &&
         message.content.every((part) => part.type === 'text' && typeof part.text === 'string')
       )
-        return message.content.map((part) => part.text).join('')
+        return message.content
+          .filter((part) => !/^<system-reminder>[\s\S]*<\/system-reminder>\s*$/.test(part.text))
+          .map((part) => part.text)
+          .join('')
       return null
     }
     const messageRequests = () => model.requests.filter((request) => request.body?.messages)

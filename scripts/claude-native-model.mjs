@@ -49,7 +49,7 @@ export function startModelServer({ holdFirstResponse = false } = {}) {
         !body.messages.every(
           (message) =>
             message &&
-            ['user', 'assistant'].includes(message.role) &&
+            ['user', 'assistant', 'system'].includes(message.role) &&
             (typeof message.content === 'string' || Array.isArray(message.content)),
         )
       ) {

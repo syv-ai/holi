@@ -447,7 +447,15 @@ for (const scenario of [
           count++
           const messages =
             count === 1
-              ? [{ role: 'user', content: prompt }]
+              ? [
+                  {
+                    role: 'user',
+                    content: [
+                      { type: 'text', text: '<system-reminder>Fixture metadata</system-reminder>' },
+                      { type: 'text', text: prompt },
+                    ],
+                  },
+                ]
               : [
                   { role: 'user', content: 'f held-open cancellation' },
                   { role: 'assistant', content: 'Interrupted' },
@@ -465,6 +473,7 @@ for (const scenario of [
                         : [{ type: 'text', text: prompt }],
                   },
                 ]
+          messages.push({ role: 'system', content: 'Synthetic native environment' })
           const request = http.request(
             process.env.ANTHROPIC_BASE_URL + '/v1/messages',
             {
