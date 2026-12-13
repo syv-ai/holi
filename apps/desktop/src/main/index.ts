@@ -478,6 +478,14 @@ async function main(): Promise<void> {
       await prepareManagedClone(entry.path)
       await plugins.seed(entry.path)
     },
+    resolveDefaultBranch: async (remote) => {
+      if (session.token() === null) return null
+      try {
+        return (await session.api.repo(remote)).defaultBranch
+      } catch {
+        return null
+      }
+    },
     gitDeps: { token: () => session.token() },
     commitProvenance: (remote, _root) =>
       createManagedCommitProvenance({
