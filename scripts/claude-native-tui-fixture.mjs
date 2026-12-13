@@ -41,6 +41,7 @@ export async function consentToSyntheticWorkspace({
   deadline,
   requestCount,
   sendInput,
+  fakeApiKey,
   onDecision = () => {},
 }) {
   let terminal,
@@ -176,7 +177,82 @@ export async function consentToSyntheticWorkspace({
       if (Date.now() >= deadline) throw new Error('Native API-key consent prompt deadline exceeded')
       await delay(20)
     }
-    return { selected: 'Yes, I trust this folder', confirmed: true, apiKeyApproved: false }
+    if (fakeApiKey === undefined)
+      return { selected: 'Yes, I trust this folder', confirmed: true, apiKeyApproved: false }
+    if (fakeApiKey !== 'synthetic-local-fixture-not-a-credential')
+      throw new Error('Native API-key consent is restricted to the fixture key')
+    const expectedKey = 'ANTHROPIC_API_KEY:sk-ant-...' + fakeApiKey.slice(-20)
+    const apiSelection = () => {
+      const lines = currentScreen()
+        .split('\n')
+        .map((line) => line.replace(/\s/g, ''))
+        .filter((line) => line && !/^[─━-]+$/.test(line))
+      if (
+        lines.length !== 6 ||
+        lines[0] !== 'DetectedacustomAPIkeyinyourenvironment' ||
+        lines[1] !== expectedKey ||
+        lines[2] !== 'DoyouwanttousethisAPIkey?' ||
+        lines[5] !== 'Entertoconfirm·Esctocancel'
+      )
+        return null
+      if (lines[3] === 'Yes' && lines[4] === '❯No(recommended)') return 'no'
+      if (lines[3] === '❯Yes' && lines[4] === 'No(recommended)') return 'yes'
+      return null
+    }
+    await flushTerminal()
+    if (apiSelection() !== 'no')
+      throw new Error('Current native API-key selector is not unambiguous')
+    if (requestCount()) throw new Error('Unexpected request before native API-key consent')
+    await sendInput('select-native-api-key-consent', [27, 91, 65], '\u001b[A')
+    for (;;) {
+      if (tui.failure) throw tui.failure
+      if (tui.nativeExit) throw new Error('Native process exited before API-key consent selection')
+      await flushTerminal()
+      const selected = apiSelection()
+      if (selected === null) throw new Error('Native API-key consent changed during selection')
+      if (selected === 'yes') break
+      if (Date.now() >= deadline)
+        throw new Error('Native API-key consent selection deadline exceeded')
+      await delay(20)
+    }
+    await delay(150)
+    await flushTerminal()
+    if (tui.failure) throw tui.failure
+    if (tui.nativeExit) throw new Error('Native process exited before API-key consent confirmation')
+    if (requestCount()) throw new Error('Unexpected request before native API-key confirmation')
+    if (apiSelection() !== 'yes')
+      throw new Error('Current native API-key selection is not unambiguous')
+    if (Date.now() >= deadline)
+      throw new Error('Native API-key consent confirmation deadline exceeded')
+    const confirmationOffset = tui.output.length
+    await sendInput('confirm-native-api-key-consent', [13], '\r')
+    onDecision({ kind: 'native-api-key-consent', approved: true })
+    let acknowledgementSince
+    for (;;) {
+      await flushTerminal()
+      if (tui.failure) throw tui.failure
+      if (tui.nativeExit)
+        throw new Error('Native process exited before API-key consent acknowledgement')
+      const observed = currentScreen().replace(/\s/g, '')
+      if (
+        terminalOffset > confirmationOffset &&
+        observed &&
+        !observed.includes('DoyouwanttousethisAPIkey?')
+      ) {
+        acknowledgementSince ??= Date.now()
+        if (Date.now() - acknowledgementSince >= 150)
+          return {
+            selected: 'Yes, I trust this folder',
+            confirmed: true,
+            apiKeyApproved: true,
+            apiKeyPromptObserved: true,
+            progressedBeyondApiKeyConsent: true,
+          }
+      } else acknowledgementSince = undefined
+      if (Date.now() >= deadline)
+        throw new Error('Native API-key consent acknowledgement deadline exceeded')
+      await delay(20)
+    }
   } finally {
     terminal?.dispose()
   }
@@ -343,13 +419,14 @@ console.log(JSON.stringify({local,denied}));`,
       deadline,
       requestCount: () => nativeRequests,
       sendInput,
+      fakeApiKey: 'synthetic-local-fixture-not-a-credential',
       onDecision: (decision) => {
         decisionNeeded = decision
       },
     })
-    decisionNeeded = { kind: 'native-api-key-consent', approved: false }
+    decisionNeeded = { kind: 'native-api-key-consent', approved: true }
     detail =
-      'Native workspace consent selected and confirmed; native API-key consent is required and was not approved.'
+      'Native workspace and synthetic API-key consent progressed beyond the confirmation screen.'
   } catch (error) {
     detail = error.message.slice(0, 1000)
   } finally {
