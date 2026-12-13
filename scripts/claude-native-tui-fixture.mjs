@@ -180,18 +180,46 @@ export async function consentToSyntheticWorkspace({
     const apiConsentStart = tui.output.length
     await flushTerminal()
     const apiConsent = currentScreen().replace(/\s/g, '')
-    const expectedPrompt = `DoyouwanttousethisAPIkey?${fakeApiKey}`.replace(/\s/g, '')
-    if (!fakeApiKey || !apiConsent.includes(expectedPrompt))
+    const expectedKey = 'ANTHROPIC_API_KEY:sk-ant-...' + fakeApiKey?.slice(-20)
+    const isApiPrompt = (screen) =>
+      screen.includes('DetectedacustomAPIkeyinyourenvironment') &&
+      screen.includes(expectedKey) &&
+      screen.includes('DoyouwanttousethisAPIkey?')
+    if (fakeApiKey !== 'synthetic-local-fixture-not-a-credential' || !isApiPrompt(apiConsent))
       throw new Error('Current native API-key prompt does not identify the fixture key')
-    if (!apiConsent.includes('❯No') || !apiConsent.includes('Yes'))
+    if (!apiConsent.includes('❯No(recommended)') || apiConsent.includes('❯Yes'))
       throw new Error('Current native API-key selector is not unambiguous')
     if (requestCount()) throw new Error('Unexpected request before native API-key consent')
-    await sendInput('select-native-api-key-consent', [27, 91, 66], '\u001b[B')
+    await sendInput('select-native-api-key-consent', [27, 91, 65], '\u001b[A')
+    for (;;) {
+      if (tui.failure) throw tui.failure
+      if (tui.nativeExit) throw new Error('Native process exited before API-key consent selection')
+      await flushTerminal()
+      const selectedApiConsent = currentScreen().replace(/\s/g, '')
+      if (!isApiPrompt(selectedApiConsent))
+        throw new Error('Native API-key consent changed during selection')
+      if (selectedApiConsent.includes('❯Yes') && !selectedApiConsent.includes('❯No(recommended)'))
+        break
+      if (Date.now() >= deadline)
+        throw new Error('Native API-key consent selection deadline exceeded')
+      await delay(20)
+    }
+    await delay(150)
     await flushTerminal()
-    const selectedApiConsent = currentScreen().replace(/\s/g, '')
-    if (!selectedApiConsent.includes(expectedPrompt) || !selectedApiConsent.includes('❯Yes'))
-      throw new Error('Native API-key consent changed during selection')
+    const confirmApiConsent = currentScreen().replace(/\s/g, '')
+    if (tui.failure) throw tui.failure
+    if (tui.nativeExit) throw new Error('Native process exited before API-key consent confirmation')
+    if (requestCount()) throw new Error('Unexpected request before native API-key confirmation')
+    if (
+      !isApiPrompt(confirmApiConsent) ||
+      !confirmApiConsent.includes('❯Yes') ||
+      confirmApiConsent.includes('❯No(recommended)')
+    )
+      throw new Error('Current native API-key selection is not unambiguous')
+    if (Date.now() >= deadline)
+      throw new Error('Native API-key consent confirmation deadline exceeded')
     await sendInput('confirm-native-api-key-consent', [13], '\r')
+    onDecision({ kind: 'native-api-key-consent', approved: true })
     for (;;) {
       await flushTerminal()
       const observed = currentScreen().replace(/\s/g, '')

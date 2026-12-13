@@ -4,7 +4,11 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { runClaudeNativeDeliveryAcceptance } from './claude-native-delivery-acceptance.mjs'
-import { isolatedEnvironment, runClaudeNativeTuiFixture } from './claude-native-tui-fixture.mjs'
+import {
+  consentToSyntheticWorkspace,
+  isolatedEnvironment,
+  runClaudeNativeTuiFixture,
+} from './claude-native-tui-fixture.mjs'
 
 test('Claude native fixture rejects unsupported versions and timeouts before launch', async () => {
   await assert.rejects(runClaudeNativeTuiFixture({ version: 'latest' }), /2.1.319/)
@@ -200,6 +204,104 @@ for (const scenario of [
         assert.deepEqual(result.decisionNeeded, { kind: 'native-api-key-consent', approved: false })
     },
   )
+}
+
+for (const scenario of [
+  'delayed native selection',
+  'different key',
+  'repainted selection',
+  'replaced prompt',
+  'request before confirmation',
+  'exited selector',
+]) {
+  test('synthetic API consent handles ' + scenario, async () => {
+    const clear = '\x1b[2J\x1b[H'
+    const workspace = (selected) =>
+      clear +
+      'Quick safety check: Is this a project you created or one you trust?\r\n' +
+      (selected
+        ? '  No, exit\r\n❯ Yes, I trust this folder\r\n'
+        : '❯ No, exit\r\n  Yes, I trust this folder\r\n')
+    const key = 'synthetic-local-fixture-not-a-credential'
+    const api = (selected, different = false) =>
+      clear +
+      'Detected a custom API key in your environment\r\nANTHROPIC_API_KEY: sk-ant-...' +
+      (different ? 'a-different-key-value' : key.slice(-20)) +
+      '\r\nDo you want to use this API key?\r\n' +
+      (selected ? '❯ Yes\r\n  No (recommended)\r\n' : '  Yes\r\n❯ No (recommended)\r\n') +
+      'Enter to confirm · Esc to cancel\r\n'
+    const tui = { output: Buffer.from(workspace(false) + '\x1b[?u\x1b[c\x1b[>0q') }
+    let requests = 0
+    const inputs = []
+    let selection
+    try {
+      const result = await consentToSyntheticWorkspace({
+        tui,
+        deadline: Date.now() + 2000,
+        fakeApiKey: key,
+        requestCount: () => requests,
+        sendInput: async (action, bytes) => {
+          inputs.push({ action, bytes })
+          if (action === 'terminal-readiness')
+            tui.output = Buffer.concat([tui.output, Buffer.from('\x1b[>4;2m')])
+          if (action === 'select-native-workspace-consent')
+            tui.output = Buffer.concat([tui.output, Buffer.from(workspace(true))])
+          if (action === 'confirm-native-workspace-consent')
+            tui.output = Buffer.concat([
+              tui.output,
+              Buffer.from(api(false, scenario === 'different key')),
+            ])
+          if (action === 'select-native-api-key-consent') {
+            assert.deepEqual(bytes, [27, 91, 65])
+            selection = setTimeout(() => {
+              tui.output = Buffer.concat([
+                tui.output,
+                Buffer.from(
+                  scenario === 'repainted selection'
+                    ? api(true) + api(false)
+                    : scenario === 'replaced prompt'
+                      ? clear + 'Allow tool execution?\r\n❯ Yes\r\n'
+                      : api(true),
+                ),
+              ])
+              if (scenario === 'request before confirmation') requests++
+              if (scenario === 'exited selector') tui.nativeExit = { code: 0 }
+            }, 20)
+          }
+          if (action === 'confirm-native-api-key-consent') {
+            assert.equal(scenario, 'delayed native selection')
+            tui.output = Buffer.concat([
+              tui.output,
+              Buffer.from(clear + 'Allow tool execution?\r\n❯ Yes\r\n'),
+            ])
+          }
+        },
+      })
+      assert.equal(scenario, 'delayed native selection')
+      assert.equal(result.apiKeyApproved, true)
+      assert.equal(result.progressedBeyondApiKeyConsent, true)
+    } catch (error) {
+      if (scenario === 'delayed native selection') throw error
+      assert.match(error.message, /key|consent|selector|request|exited/i)
+    } finally {
+      clearTimeout(selection)
+    }
+    assert.equal(
+      inputs.filter(({ action }) => action === 'confirm-native-api-key-consent').length,
+      scenario === 'delayed native selection' ? 1 : 0,
+    )
+    assert.ok(
+      inputs.every(({ action }) =>
+        [
+          'terminal-readiness',
+          'select-native-workspace-consent',
+          'confirm-native-workspace-consent',
+          'select-native-api-key-consent',
+          'confirm-native-api-key-consent',
+        ].includes(action),
+      ),
+    )
+  })
 }
 
 test('fixture environment exposes only isolated config and does not inherit credentials or proxies', async (t) => {
