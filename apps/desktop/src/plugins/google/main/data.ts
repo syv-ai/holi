@@ -94,6 +94,7 @@ export interface ComposeWrite {
   draftId?: string
   threadId?: string
   forwardOf?: { messageId: string }
+  attachments?: MailPart[]
 }
 
 export interface GoogleDataDeps {
@@ -122,6 +123,7 @@ export function createGoogleData({
 
   const resolved = async (input: ComposeWrite): Promise<OutgoingMail> => {
     if (input.forwardOf === undefined) return input.mail
+    if (input.attachments !== undefined) return { ...input.mail, attachments: input.attachments }
     const { messageId } = input.forwardOf
     if (forwarded === null || forwarded.messageId !== messageId) {
       forwarded = { messageId, bytes: fetchMessageAttachments(api(), messageId) }
@@ -466,7 +468,12 @@ export function createGoogleData({
     saveDraft(input) {
       const { draftId, threadId } = input
       return write(
-        async () => saveGmailDraft(api(), await resolved(input), { draftId, threadId }),
+        async () =>
+          saveGmailDraft(api(), await resolved(input), {
+            draftId,
+            threadId,
+            replaceAttachments: input.attachments !== undefined,
+          }),
         () => draftDelta(threadId, true),
       )
     },

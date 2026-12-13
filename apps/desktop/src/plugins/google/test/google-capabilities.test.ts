@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyVaultSnapshot } from '@holi/shared'
 import type { MailMarkerPreferences } from '../shared/mail-markers'
@@ -48,6 +49,9 @@ interface RigOptions {
   }
   dataForSession?: (session: { accountSub: string | null }) => GoogleData
   permissionReceipts?: ReturnType<typeof createPermissionReceipts>
+  chooseLocalMailFiles?: (window: Electron.BrowserWindow | null) => Promise<string[] | null>
+  getWindow?: () => Electron.BrowserWindow | null
+  presentationLease?: () => () => boolean
 }
 
 function rig({
@@ -55,6 +59,9 @@ function rig({
   accounts = {},
   dataForSession,
   permissionReceipts,
+  chooseLocalMailFiles,
+  getWindow,
+  presentationLease,
   settings = {
     read: async () => ({ calendars: {}, imageSenders: [], imagesFromAllSenders: false }),
     write: async () => {},
@@ -107,6 +114,9 @@ function rig({
     dataFor: async () => googleData,
     dataForSession: (session) => (dataForSession?.(session) ?? googleData) as GoogleData,
     permissionReceipts,
+    chooseLocalMailFiles,
+    getWindow,
+    presentationLease,
     settings,
   })
   registry.register(GOOGLE_NAMESPACES, capabilities)
@@ -136,6 +146,109 @@ function rig({
     dispose: () => disposeGoogleCapabilities(capabilities),
   }
 }
+
+it('does not open the chooser after presentation ownership retires during account lookup', async () => {
+  let active = true
+  const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+  const window = Object.assign(new EventEmitter(), {
+    webContents: contents,
+    isDestroyed: () => false,
+  }) as unknown as Electron.BrowserWindow
+  const choose = vi.fn(async () => null)
+  const subject = rig({
+    accounts: {
+      sessionFor: async () => {
+        active = false
+        return null
+      },
+    },
+    chooseLocalMailFiles: choose,
+    getWindow: () => window,
+    presentationLease: () => () => active,
+  })
+
+  await expect(
+    subject.call('chooseMailAttachments', { expectedAccountSub: 'sub-1' }),
+  ).rejects.toThrow('Google account changed; reload the composer')
+  expect(choose).not.toHaveBeenCalled()
+  subject.dispose()
+})
+
+it('retires a selected file when the renderer navigates before it is read', async () => {
+  const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+  const window = Object.assign(new EventEmitter(), {
+    webContents: contents,
+    isDestroyed: () => false,
+  }) as unknown as Electron.BrowserWindow
+  let resolveSelection!: (paths: string[]) => void
+  const choose = vi.fn(() => new Promise<string[]>((resolve) => (resolveSelection = resolve)))
+  const subject = rig({ chooseLocalMailFiles: choose, getWindow: () => window })
+  const selection = subject.call('chooseMailAttachments', { expectedAccountSub: 'sub-1' })
+  await vi.waitFor(() => expect(choose).toHaveBeenCalledOnce())
+  resolveSelection(['/not-read.txt'])
+  contents.emit('did-start-navigation', {}, 'https://holi.test', false, true)
+
+  await expect(selection).rejects.toThrow('composer is no longer active')
+  expect(contents.listenerCount('did-start-navigation')).toBe(0)
+  expect(contents.listenerCount('destroyed')).toBe(0)
+  subject.dispose()
+})
+
+it('accepts and persists an attachment at the selectable file-size limit', async () => {
+  const subject = rig()
+  const data = Buffer.alloc(18 * 1024 * 1024, 97).toString('base64')
+  await expect(
+    subject.call('send', {
+      expectedAccountSub: 'sub-1',
+      mail: {
+        to: ['bo@example.com'],
+        subject: 'Large file',
+        body: 'Attached',
+        attachments: [{ filename: 'large.txt', mimeType: 'text/plain', data }],
+      },
+    }),
+  ).resolves.toMatchObject({ id: 'm-1' })
+  expect(subject.calls[0]?.name).toBe('sendMail')
+  expect(
+    (subject.calls[0]?.input as { mail: { attachments: { data: string }[] } }).mail.attachments[0]
+      ?.data.length,
+  ).toBe(data.length)
+  subject.dispose()
+})
+
+it('persists padded attachments whose decoded bytes reach the selection limit', async () => {
+  const subject = rig()
+  const attachments = [9 * 1024 * 1024 + 1, 9 * 1024 * 1024 - 1].map((size, index) => ({
+    filename: `part-${index}.txt`,
+    mimeType: 'text/plain',
+    data: Buffer.alloc(size, 97).toString('base64'),
+  }))
+  await expect(
+    subject.call('send', {
+      expectedAccountSub: 'sub-1',
+      mail: { to: ['bo@example.com'], subject: 'Two files', body: 'Attached', attachments },
+    }),
+  ).resolves.toMatchObject({ id: 'm-1' })
+  expect(subject.calls[0]).toMatchObject({ name: 'sendMail', input: { mail: { attachments } } })
+  subject.dispose()
+})
+
+it('rejects attachments whose combined decoded bytes exceed the selection limit', async () => {
+  const subject = rig()
+  const attachments = [9 * 1024 * 1024 + 1, 9 * 1024 * 1024].map((size, index) => ({
+    filename: `part-${index}.txt`,
+    mimeType: 'text/plain',
+    data: Buffer.alloc(size, 97).toString('base64'),
+  }))
+  await expect(
+    subject.call('send', {
+      expectedAccountSub: 'sub-1',
+      mail: { to: ['bo@example.com'], subject: 'Too many bytes', body: 'Attached', attachments },
+    }),
+  ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  expect(subject.calls).toEqual([])
+  subject.dispose()
+})
 
 const ATTACHMENT_TARGET = { expectedAccountSub: 'sub-1', calendarId: 'primary', eventId: 'event1' }
 const CALENDAR_READ = 'https://www.googleapis.com/auth/calendar.readonly'

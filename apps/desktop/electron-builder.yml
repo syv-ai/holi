@@ -6,6 +6,7 @@ directories:
   output: release
 files:
   - out/**/*
+  - src/plugins/browser/main/filters/**/*
   - package.json
   - '!**/node_modules/onnxruntime-web/{docs,lib}/**'
   - '!**/node_modules/onnxruntime-web/dist/*.map'
@@ -27,6 +28,11 @@ publish:
   provider: github
   owner: syv-ai
   repo: holi
+extraResources:
+  - from: src/plugins/browser/main/notices/MPL-2.0.txt
+    to: extraResources/autoconsent-license.txt
+  - from: src/plugins/browser/main/notices/autoconsent-notice.txt
+    to: extraResources/autoconsent-notice.txt
 mac:
   extraResources:
     - from: build/native/holi-posix-lease

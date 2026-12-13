@@ -1043,6 +1043,7 @@ export interface DraftBody {
   html: string | null
   text: string
   foreign: boolean
+  attachments: MailPart[]
 }
 
 const SOURCE_HEADER_NAME = 'X-Holi-Source'
@@ -1079,11 +1080,11 @@ export async function sendInThread(
 export async function saveDraft(
   api: GoogleApi,
   mail: OutgoingMail,
-  opts: { draftId?: string; threadId?: string } = {},
+  opts: { draftId?: string; threadId?: string; replaceAttachments?: boolean } = {},
 ): Promise<{ id: string | null }> {
   const threading = opts.threadId === undefined ? {} : await threadingHeaders(api, opts.threadId)
   const attachments =
-    opts.draftId === undefined
+    opts.draftId === undefined || opts.replaceAttachments
       ? (mail.attachments ?? [])
       : await draftAttachments(api, opts.draftId)
   const message = {
@@ -1162,6 +1163,7 @@ export async function readDraft(api: GoogleApi, draftId: string): Promise<DraftB
     html: bodyHtmlOf(payload),
     text: bodyTextOf(payload, { trim: false }),
     foreign,
+    attachments: await draftAttachments(api, draftId, message, true),
   }
 }
 
@@ -1263,12 +1265,19 @@ function attachmentRefsOf(part: RawPart | undefined): AttachmentRef[] {
   return refs
 }
 
-async function draftAttachments(api: GoogleApi, draftId: string): Promise<MailPart[]> {
-  const draft = await api.get<{ message?: RawMessage }>(
-    `${BASE}/drafts/${encodeURIComponent(draftId)}`,
-    { format: 'full' },
-  )
-  const message = draft.message
+async function draftAttachments(
+  api: GoogleApi,
+  draftId: string,
+  existingMessage?: RawMessage,
+  alreadyRead = false,
+): Promise<MailPart[]> {
+  const message = alreadyRead
+    ? existingMessage
+    : (
+        await api.get<{ message?: RawMessage }>(`${BASE}/drafts/${encodeURIComponent(draftId)}`, {
+          format: 'full',
+        })
+      ).message
   const refs = attachmentRefsOf(message?.payload)
   return await Promise.all(
     refs.map(async (ref) => {

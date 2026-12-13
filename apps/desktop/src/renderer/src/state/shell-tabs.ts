@@ -1,4 +1,4 @@
-import { atom } from 'jotai'
+import { atom, type createStore } from 'jotai'
 import { atomWithLazy } from 'jotai/utils'
 
 import {
@@ -6,20 +6,72 @@ import {
   openInSplit,
   openTab,
   pairDocumentSession,
+  closeTab,
+  entryOf,
+  isSplit,
   tabIsOpen,
   trackRecent,
-  focusedTab,
+  focusedView,
+  presentedEntry,
+  entryId,
+  normalizeDestinations,
   type ShellWorkspace,
 } from './shell-workspace'
 import { openingBeside } from './alt-open'
-import { tabKey, type TabDescriptor } from './tab-descriptor'
+import { parseTabKey, tabKey, type TabDescriptor } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
 import { advanceNavigationEpochAtom, navigationEpochAtom } from './navigation'
 
+import { sidebarAppsAtom } from './plugins'
+
 import { readWorkspaces, writeWorkspace } from './workspace-storage'
 
-const workspacesAtom = atomWithLazy<Record<string, ShellWorkspace>>(readWorkspaces)
+const storedWorkspacesAtom = atomWithLazy<Record<string, ShellWorkspace>>(readWorkspaces)
+const workspacesAtom = atom(
+  (get) => {
+    const apps = get(sidebarAppsAtom)
+    const stored = get(storedWorkspacesAtom)
+    const normalized = Object.fromEntries(
+      Object.entries(stored).map(([remote, ws]) => [
+        remote,
+        normalizeDestinations(ws, (key) => {
+          const tab = parseTabKey(key)
+          return tab?.kind === 'surface' &&
+            tab.id === undefined &&
+            apps.some((app) => app.id === tab.surface)
+            ? tabKey({ kind: 'app', id: tab.surface })
+            : key
+        }),
+      ]),
+    )
+    return Object.entries(normalized).every(([remote, ws]) => ws === stored[remote])
+      ? stored
+      : normalized
+  },
+  (_get, set, all: Record<string, ShellWorkspace>) => set(storedWorkspacesAtom, all),
+)
+
+export function subscribeToWorkspaces(store: ReturnType<typeof createStore>): () => void {
+  const sync = (): void => {
+    const stored = store.get(storedWorkspacesAtom)
+    const normalized = store.get(workspacesAtom)
+    if (normalized === stored) return
+    store.set(storedWorkspacesAtom, normalized)
+    for (const [remote, ws] of Object.entries(normalized)) {
+      if (ws !== stored[remote]) writeWorkspace(remote, ws)
+    }
+  }
+  const off = store.sub(workspacesAtom, sync)
+  sync()
+  return off
+}
+
 const EMPTY = emptyWorkspace()
+
+function entryIdOrNull(ws: ShellWorkspace): string | null {
+  const entry = presentedEntry(ws)
+  return entry === null ? null : entryId(entry)
+}
 
 type WorkspaceUpdate = ShellWorkspace | ((ws: ShellWorkspace) => ShellWorkspace)
 
@@ -35,10 +87,10 @@ export const updateWorkspaceAtom = atom(
     const current = get(workspacesAtom)[remote] ?? EMPTY
     const next = trackRecent(typeof update === 'function' ? update(current) : update)
     if (next === current) return
-    set(workspacesAtom, (all) => ({ ...all, [remote]: next }))
+    set(workspacesAtom, { ...get(workspacesAtom), [remote]: next })
     if (
       remote === get(activeRemoteAtom) &&
-      (current.active !== next.active || focusedTab(current) !== focusedTab(next))
+      (entryIdOrNull(current) !== entryIdOrNull(next) || focusedView(current) !== focusedView(next))
     ) {
       set(advanceNavigationEpochAtom)
     }
@@ -72,6 +124,26 @@ export const captureDocumentSessionAtom = atom(
     },
 )
 
+export const documentSessionViewAtom = atom(
+  (get) =>
+    (path: string): string | null => {
+      const workspace = get(shellWorkspaceAtom)
+      const documentKey = tabKey({ kind: 'doc', path })
+      const entry = entryOf(workspace, documentKey)
+      if (!isSplit(entry)) return null
+      const documentAt = entry.views.indexOf(documentKey)
+      const sessionKey = entry.views[documentAt + 1]
+      if (sessionKey === undefined) return null
+      const session = parseTabKey(sessionKey)
+      return session?.kind === 'session' && session.owner === 'agent' ? sessionKey : null
+    },
+  (get, set, path: string) => {
+    const sessionKey = get(documentSessionViewAtom)(path)
+    if (sessionKey === null) return
+    set(shellWorkspaceAtom, (current) => closeTab(current, sessionKey, true))
+  },
+)
+
 export const openDocumentSessionAtom = atom(
   null,
   (
@@ -100,7 +172,7 @@ export const openTabAtom = atom(
   null,
   (get, set, tab: TabDescriptor, options?: { beside?: boolean }) => {
     const key = tabKey(tab)
-    if (focusedTab(get(shellWorkspaceAtom)) === key) set(advanceNavigationEpochAtom)
+    if (focusedView(get(shellWorkspaceAtom)) === key) set(advanceNavigationEpochAtom)
     const beside = options?.beside === true || openingBeside()
     set(shellWorkspaceAtom, (ws) => (beside ? openInSplit(ws, key) : openTab(ws, key)))
   },

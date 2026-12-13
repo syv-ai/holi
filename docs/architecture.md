@@ -180,6 +180,15 @@ mount in the app shell for the life of the active vault: a store loaded by which
 view reads it first cannot tell "not loaded" from "empty", and the failure looks like
 data loss.
 
+The desktop shell separates the saved regular workspace from its selected destination.
+Board, the Apps launcher and sidebar apps fill the content area without becoming tab
+entries or changing a hidden split. Both render through `TabView` and the same retained
+portal hosts; domain state is never copied into navigation. Actual presentation drives
+sidebar hosting, focus reports and read badges, while tab inventory drives session
+attachment and file lifetime. Machine-local workspace storage restores the destination
+and regular layout separately. See [tabs and panes](features/tabs-panes.md) and
+[ADR 0022](adr/0022-workspace-destinations.md).
+
 What a vault app or the agent's `holi` CLI may ask main for is one capability registry
 (`src/main/capabilities/`). Each entry is named `<namespace>.<verb>`, says which doors
 reach it (an app's bridge, the CLI) and holds its own refusals, and, for the CLI, how
@@ -499,6 +508,10 @@ See [agent-sessions](features/agent-sessions.md),
   through the closest existing ancestor and re-checks containment. It is the only thing
   between a path and the user's filesystem.
 - **Renderer isolation.** No Node in the renderer, no token in the renderer.
+- **Browser network filtering is session-local.** The Browser plugin installs its bundled
+  EasyList network rules on `persist:holi-browser` before constructing a guest. It does not
+  install a core default-session listener or alter MDX filtering. Filtering and its
+  offline list ownership are defined in [decision 0022](adr/0022-browser-ad-blocking.md).
 - **Native banner acceptance** uses a private authenticated Xvfb inside the Linux
   worker. Before pointer input, XRes must bind the visible window to the live
   notification daemon in that same PID namespace; see

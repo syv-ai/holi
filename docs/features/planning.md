@@ -26,7 +26,8 @@ projects filter that shared board; they do not have separate overviews or boards
   estimate as a caption, the first assignee, and the due date as a chip, coloured as overdue, due
   within two days or done. A private task's lock says what private means on hover. A done card
   leads with a success check, mutes its title without striking it through and drops its
-  priority. Its title opens the task beside the board, in a split, so the board stays in sight.
+  priority. Its title opens the task as an ordinary file tab, returning from the Board
+  destination without reshaping the saved workspace.
   Dragging between columns writes `status` through the same task write
   the rest of Holi uses, so a drop into a `completed` column is completion and a recurring task
   rolls forward. Dragging within a column ranks the card (`order`, [tasks](tasks.md)); under any

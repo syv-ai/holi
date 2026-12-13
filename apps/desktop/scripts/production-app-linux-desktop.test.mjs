@@ -106,15 +106,53 @@ for (const outcome of [
   'cancel-visible',
   'recorder-failure',
   'delayed-window',
+  'silent-burst',
+  'delayed-first-notification',
+  'unexpected-burst',
+  'monitor-exit-visible',
+  'monitor-signal-visible',
+  'monitor-overflow-visible',
+  'unexpected-visible',
+  'suppression-ready',
+  'suppression-unexpected',
+  'suppression-exit',
+  'suppression-signal',
+  'suppression-overflow',
+  'suppression-root-cancel',
+  'suppression-cancel-ready',
+  'suppression-cancel-settling',
+  'late-foreground-notification',
+  'unexpected-after-interaction',
+  'focus-app',
+  'focus-foreign-owner',
+  'focus-ambiguous-app',
   'success',
 ]) {
-  const succeeds = outcome === 'success' || outcome === 'delayed-window'
+  const succeeds = [
+    'success',
+    'delayed-window',
+    'silent-burst',
+    'delayed-first-notification',
+    'unexpected-after-interaction',
+  ].includes(outcome)
   test(
-    outcome === 'delayed-window'
-      ? 'native banner interaction waits for the visible notification window before clicking'
-      : outcome === 'success'
-        ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
-        : 'native banner refuses ' + outcome + ' without a pointer click',
+    outcome.startsWith('focus-')
+      ? 'native foreground ownership: ' + outcome
+      : outcome === 'late-foreground-notification'
+        ? 'native banner rejects a late notification during foreground verification'
+        : outcome === 'unexpected-after-interaction'
+          ? 'post-click repeat refuses a late unrelated native publication'
+          : outcome.startsWith('suppression-')
+            ? 'notification suppression verifies ' + outcome.slice('suppression-'.length)
+            : outcome === 'silent-burst'
+              ? 'native banner keeps one publication for a distinct-notice burst'
+              : outcome === 'delayed-first-notification'
+                ? 'native banner waits for its first publication before checking burst suppression'
+                : outcome === 'delayed-window'
+                  ? 'native banner interaction waits for the visible notification window before clicking'
+                  : outcome === 'success'
+                    ? 'native banner interaction clicks the owned visible notification and finalizes evidence'
+                    : 'native banner refuses ' + outcome + ' without a pointer click',
     {
       skip: process.platform !== 'linux',
       timeout: 5000,
@@ -126,10 +164,13 @@ for (const outcome of [
       await mkdir(runtime)
       await mkdir(evidence)
       const controller = new AbortController()
+      const lifetime = new AbortController()
       const records = new Map()
       const stopped = new Set()
       let nextPid = 100
       let clicks = 0
+      let activations = 0
+      let activeWindow = '77'
       let ownerChanged = false
       let bannerWindowVisible = outcome !== 'delayed-window'
       let bannerMapping
@@ -164,6 +205,16 @@ for (const outcome of [
                     : '',
             truncated: false,
           }
+          if (command === 'dbus-monitor' && outcome === 'suppression-cancel-ready') {
+            record.stdout = ''
+            setImmediate(() => lifetime.abort(reason))
+          }
+          if (command === 'dbus-monitor' && outcome === 'suppression-ready') {
+            record.stdout = ''
+            setImmediate(() => {
+              record.stdout = 'signal time=1 member=NameAcquired\n'
+            })
+          }
           records.set(command, record)
           return record
         },
@@ -171,6 +222,8 @@ for (const outcome of [
           if (command === 'xauth') return { stdout: '' }
           if (command === 'readlink') return { stdout: 'pid:[123]\n' }
           if (command === '/helper') {
+            if (args[0] === '88')
+              return { stdout: (outcome === 'focus-foreign-owner' ? 999 : 200) + '\n' }
             if (outcome === 'missing-owner') throw new Error('XRes client PID unavailable')
             const pid =
               outcome === 'foreign-owner' || (outcome === 'changed-after-visible' && ownerChanged)
@@ -206,6 +259,8 @@ for (const outcome of [
               if (args.includes('--sync')) await bannerMapping
               if (!bannerWindowVisible) throw new Error('Linux desktop xdotool search exited 1: ')
             }
+            if (args[0] === 'search' && args.includes('200'))
+              return { stdout: outcome === 'focus-ambiguous-app' ? '88\n89\n' : '88\n' }
             if (args[0] === 'search')
               return {
                 stdout: args.includes('106')
@@ -214,11 +269,19 @@ for (const outcome of [
                     ? '44\n45\n'
                     : '44\n',
               }
-            if (args[0] === 'getactivewindow') return { stdout: '77\n' }
-            if (args[0] === 'getwindowpid') return { stdout: '200\n' }
+            if (args[0] === 'getactivewindow') return { stdout: activeWindow + '\n' }
+            if (args[0] === 'getwindowpid') {
+              if (outcome === 'late-foreground-notification')
+                records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
+              return { stdout: '200\n' }
+            }
             if (args[0] === 'getwindowgeometry')
               return { stdout: 'X=0\nY=0\nWIDTH=500\nHEIGHT=200\n' }
-            if (args[0] === 'windowactivate') return { stdout: '' }
+            if (args[0] === 'windowactivate') {
+              activations += 1
+              activeWindow = args.at(-1)
+              return { stdout: '' }
+            }
             if (args[0] === 'mousemove') {
               clicks += 1
               return { stdout: '' }
@@ -242,11 +305,60 @@ for (const outcome of [
       try {
         desktop = await startOwnedLinuxDesktop({
           owned,
-          signal: new AbortController().signal,
+          signal: lifetime.signal,
           runtime,
           evidence,
           xresHelper: '/helper',
         })
+        if (outcome.startsWith('focus-')) {
+          const operation = desktop.focusApp(200, controller.signal)
+          if (outcome === 'focus-app') {
+            const focused = await operation
+            assert.equal(focused.window, '88')
+            assert.equal(focused.appPid, 200)
+            assert.equal(focused.nativeForeground, true)
+            assert.equal(activeWindow, '88')
+          } else {
+            await assert.rejects(
+              operation,
+              /XRes owner is not production main|Expected one visible production app window/,
+            )
+            assert.equal(activations, 0)
+          }
+          return
+        }
+        if (outcome.startsWith('suppression-')) {
+          const operation = desktop.verifyNoNotification(async () => {
+            const monitor = records.get('dbus-monitor')
+            assert(
+              monitor.stdout.includes('member=NameAcquired'),
+              'Published before monitor readiness',
+            )
+            if (outcome === 'suppression-unexpected')
+              monitor.stdout += 'method call time=2 member=Notify\n'
+            if (outcome === 'suppression-exit') monitor.child.exitCode = 1
+            if (outcome === 'suppression-signal') monitor.child.signalCode = 'SIGTERM'
+            if (outcome === 'suppression-overflow') monitor.truncated = true
+            if (outcome === 'suppression-root-cancel') lifetime.abort(reason)
+            if (outcome === 'suppression-cancel-settling')
+              setImmediate(() => lifetime.abort(reason))
+            return 'added to the inbox'
+          }, controller.signal)
+          if (outcome === 'suppression-ready') assert.equal(await operation, 'added to the inbox')
+          else
+            await assert.rejects(
+              operation,
+              [
+                'suppression-root-cancel',
+                'suppression-cancel-ready',
+                'suppression-cancel-settling',
+              ].includes(outcome)
+                ? (error) => error === reason
+                : /Suppressed notice raised|monitor exited|monitor was signalled|monitor overflowed/,
+            )
+          assert.equal(clicks, 0)
+          return
+        }
         const operation = desktop.interaction({
           signal: controller.signal,
           title,
@@ -260,16 +372,37 @@ for (const outcome of [
                   resolve()
                 })
               })
-            records.get('dbus-monitor').stdout +=
-              'method call time=2 sender=:1.4 interface=org.freedesktop.Notifications; member=Notify\n' +
-              ' string "' +
-              title +
-              '"\n string "' +
-              body +
-              '"\n string "default"\n'
+            const deliver = () => {
+              records.get('dbus-monitor').stdout +=
+                'method call time=2 sender=:1.4 interface=org.freedesktop.Notifications; member=Notify\n' +
+                ' string "' +
+                title +
+                '"\n string "' +
+                body +
+                '"\n string "default"\n'
+            }
+            if (outcome === 'delayed-first-notification') setImmediate(deliver)
+            else deliver()
             return 'notified'
           },
+          publishBurst: ['silent-burst', 'delayed-first-notification', 'unexpected-burst'].includes(
+            outcome,
+          )
+            ? [
+                async () => {
+                  if (outcome === 'unexpected-burst')
+                    records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
+                  return 'added to the inbox'
+                },
+              ]
+            : [],
           onVisible: () => {
+            if (outcome === 'unexpected-visible')
+              records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
+            if (outcome === 'monitor-exit-visible') records.get('dbus-monitor').child.exitCode = 1
+            if (outcome === 'monitor-signal-visible')
+              records.get('dbus-monitor').child.signalCode = 'SIGTERM'
+            if (outcome === 'monitor-overflow-visible') records.get('dbus-monitor').truncated = true
             if (outcome === 'changed-after-visible') ownerChanged = true
             if (outcome === 'cancel-visible') controller.abort(reason)
           },
@@ -281,6 +414,13 @@ for (const outcome of [
           assert.equal(interaction.nativeForeground, true)
           assert.equal(interaction.windowOwner.method, 'XRes 1.2 kernel client PID')
           assert.equal(clicks, 1)
+          if (outcome === 'unexpected-after-interaction') {
+            records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
+            await assert.rejects(
+              desktop.verifyNoNotification(async () => 'already in the inbox, not repeated'),
+              /Unexpected native notification/,
+            )
+          }
         } else
           await assert.rejects(
             operation,
@@ -298,9 +438,17 @@ for (const outcome of [
                         ? /XRes owner is not Dunst/
                         : outcome === 'recorder-failure'
                           ? /Desktop recorder exited during native interaction/
-                          : (error) => error === reason,
+                          : outcome === 'late-foreground-notification'
+                            ? /Unexpected native notification/
+                            : outcome === 'unexpected-visible'
+                              ? /Unexpected native notification/
+                              : outcome === 'unexpected-burst'
+                                ? /Suppressed notice raised|Distinct burst notice raised/
+                                : outcome.startsWith('monitor-')
+                                  ? /monitor exited|monitor was signalled|monitor overflowed/
+                                  : (error) => error === reason,
           )
-        if (!succeeds) assert.equal(clicks, 0)
+        if (!succeeds) assert.equal(clicks, outcome === 'late-foreground-notification' ? 1 : 0)
         if (records.has('xterm'))
           assert(
             stopped.has(records.get('xterm').child.pid),

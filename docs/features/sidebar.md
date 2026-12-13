@@ -51,8 +51,8 @@ navigation-scoped Files override follow [the sidebar hosting decision](../adr/00
   remain visible, with no zero badges. A count sits on its icon's top-right corner in
   the brand's fill (`SidebarMenuBadge placement="rail"`). The icons are muted at rest
   and, under the pointer, grow a little and brighten, settling back on leave. Board's badge counts due tasks and its tooltip
-  and accessible name include overdue, due-today and open totals. Board remains
-  draggable, and Board and Apps still open tabs rather than plugin app destinations.
+  and accessible name include overdue, due-today and open totals. Board, Apps and sidebar apps open full-width destinations without adding strip
+  entries or closing files. Individual vault apps remain tabs.
   Other plugin destinations follow the standard ones.
 - **Type and alignment.** Every row is `text-nav` (13px on an 18px line, medium, muted
   until hovered or current); section labels (Files, Sessions, a settings group) are the
@@ -83,7 +83,7 @@ Apps, Mail, Calendar and Meetings (Transcribe's), each tooltip with its key; the
 its foot. A person rearranges the destinations by dragging one to a new place, or with ⌥↑ and
 ⌥↓ on the focused one; the arrangement is this machine's, for every vault
 (`railOrderAtom`, `rail-order.ts`), and keeps the place of a destination a vault does not have.
-Board's drag still carries it to the tab strip: one gesture, two places to land. Search stays
+Rail dragging only reorders navigation; Board cannot be dragged into tabs. Search stays
 put, so it stays level with the vault picker.
 There is still one sidebar: it opens and folds beside the rail, folding to nothing rather
 than to a second rail, and the title band's lead spans the rail and the sidebar together.
@@ -92,7 +92,7 @@ destinations go back to the sidebar's foot. Mobile ignores it.
 
 **One sidebar** serves every app (`features/sidebar/sidebar-stack.tsx`). It is a header row
 (`h-14`, the view header's height, one rule under it) over a body, and what fills them follows
-the tab in front (`sidebarFront`): the files (the vault picker over the tree and the sessions)
+the actually displayed view (`sidebarFront`): the files (the vault picker over the tree and the sessions)
 for notes, the board and everything else; Settings' pages with Back above them
 (`features/settings/settings-nav.tsx`) for Settings; the vault apps (`features/apps/apps-sidebar.tsx`: All
 apps, each app by name, the archived ones folded under their own row) for the launcher and an open
@@ -106,7 +106,7 @@ the app lays its column out in the view as before. `useSidebarShown(app)` adds w
 for a control an app keeps only in its column (Meetings' Record) to come back into the view while
 it is folded or another sidebar is brought forward. An app may instead ask for the room (`sidebar: 'collapsed'`), and the sidebar folds while
 it is in front. Asking for the files (Show vault, Reveal in Files, a folder link) brings them
-forward over whatever sidebar is in front, until another tab comes forward. Every sidebar stays mounted,
+forward over whatever sidebar is in front, until another view comes forward. Every sidebar stays mounted,
 hidden when not in front, so a list keeps its scroll. The width is one for all of them, so each
 holds at the narrowest drag (208px): Mail's tools wrap under its mailbox rather than run over it,
 and Calendar's month gives up its side padding and then a little of each day

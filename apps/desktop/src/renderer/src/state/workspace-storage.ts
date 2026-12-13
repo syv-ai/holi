@@ -2,6 +2,7 @@ import {
   emptyWorkspace,
   entryId,
   MAX_SPLIT,
+  normalizeDestinations,
   trackRecent,
   type ShellEntry,
   type ShellWorkspace,
@@ -100,19 +101,22 @@ function restore(value: unknown): ShellWorkspace {
           ),
         ]
       : []
-  return trackRecent({
-    ...ws,
-    entries,
-    active:
-      value.active === null || (typeof value.active === 'string' && open.has(value.active))
-        ? value.active
-        : entries.length
-          ? entryId(entries[0]!)
-          : null,
-    seq,
-    recent: uniqueReferences(value.recent, open),
-    sticky: uniqueReferences(value.sticky, views),
-  })
+  return trackRecent(
+    normalizeDestinations({
+      ...ws,
+      entries,
+      destination: viewKey(value.destination) ? value.destination : null,
+      active:
+        value.active === null || (typeof value.active === 'string' && open.has(value.active))
+          ? value.active
+          : entries.length
+            ? entryId(entries[0]!)
+            : null,
+      seq,
+      recent: uniqueReferences(value.recent, open),
+      sticky: uniqueReferences(value.sticky, views),
+    }),
+  )
 }
 
 export function readWorkspaces(): Record<string, ShellWorkspace> {
@@ -134,7 +138,10 @@ export function readWorkspaces(): Record<string, ShellWorkspace> {
 export function writeWorkspace(remote: string, ws: ShellWorkspace): void {
   if (!/^[^/]+\/[^/]+$/.test(remote)) return
   try {
-    const { entries, active, seq, recent, sticky } = ws
-    localStorage.setItem(PREFIX + remote, JSON.stringify({ entries, active, seq, recent, sticky }))
+    const { entries, active, destination, seq, recent, sticky } = ws
+    localStorage.setItem(
+      PREFIX + remote,
+      JSON.stringify({ entries, active, destination, seq, recent, sticky }),
+    )
   } catch {}
 }

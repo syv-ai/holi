@@ -26,7 +26,10 @@ import {
 } from '../shared/page'
 import type { Pages, Rect } from './capabilities'
 import PAGE_SCRIPT from './page-script.js?raw'
+import { COOKIE_BANNER_SCRIPT } from './cookie-banner-source'
 import { createChildFrameVim } from './child-frame-vim'
+import { installBrowserAdBlocking } from './ad-blocking'
+import { createCookieBanners } from './cookie-banners'
 
 const PARTITION = 'persist:holi-browser'
 const WORLD = 1017
@@ -112,6 +115,10 @@ interface Tab {
   vimLastSnapshot: string | null
   vimNavigationPending: boolean
   childVim: ReturnType<typeof createChildFrameVim> | null
+  cookieBanners: ReturnType<typeof createCookieBanners>
+  preflight: Promise<void>
+  preflightDone: boolean
+  navigationRevision: number
   vimEnabled: boolean
   vimFocusedFrame: object | null
   hintRequest: number
@@ -312,6 +319,8 @@ export function createPages(deps: PagesDeps): Pages & {
   }
 
   async function inPage<T>(tab: Tab, call: string): Promise<T> {
+    if (!tab.preflightDone) await tab.preflight
+    if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${tab.id}`)
     try {
       return (await tab.view.webContents.executeJavaScriptInIsolatedWorld(WORLD, [
         { code: `${PAGE_SCRIPT}\n${call}` },
@@ -1195,7 +1204,10 @@ export function createPages(deps: PagesDeps): Pages & {
 
   async function load(tab: Tab, url: string): Promise<PageInfo> {
     current = tab.id
-    await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
+    const revision = ++tab.navigationRevision
+    await tab.preflight
+    if (isLive(tab) && revision === tab.navigationRevision)
+      await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
     return info(tab)
   }
 
@@ -1451,9 +1463,11 @@ export function createPages(deps: PagesDeps): Pages & {
   }): Promise<PageInfo> {
     const known = id === undefined ? undefined : tabs.get(id)
     if (known !== undefined) return url === undefined ? info(known) : load(known, url)
+    const ses = browserSession()
+    installBrowserAdBlocking(ses)
     const view = new WebContentsView({
       webPreferences: {
-        session: browserSession(),
+        session: ses,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -1484,6 +1498,10 @@ export function createPages(deps: PagesDeps): Pages & {
       vimLastSnapshot: null,
       vimNavigationPending: false,
       childVim: null,
+      cookieBanners: createCookieBanners(view.webContents, COOKIE_BANNER_SCRIPT),
+      preflight: Promise.resolve(),
+      preflightDone: false,
+      navigationRevision: 0,
       vimEnabled: false,
       vimFocusedFrame: null,
       hintRequest: 0,
@@ -1514,13 +1532,21 @@ export function createPages(deps: PagesDeps): Pages & {
         if (win && !win.isDestroyed()) win.webContents.focus()
       },
     )
+    tab.preflight = Promise.race([tab.cookieBanners.ready, delay(1_000)])
+      .catch((error: unknown) => {
+        if (isLive(tab)) console.warn('[browser] cookie banner handling unavailable', error)
+      })
+      .then(() => {
+        tab.preflightDone = true
+      })
     tabs.set(tab.id, tab)
     current = tab.id
     watch(tab)
     changed()
     if (reveal && deps.window() !== null)
       deps.reveal(tab.id, () => isLive(tab) && (attachment === undefined || attachment()))
-    return url === undefined ? info(tab) : load(tab, url)
+    if (url !== undefined) return load(tab, url)
+    return info(tab)
   }
 
   function hide(tab: Tab): void {
@@ -1574,6 +1600,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async back(id) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       if (tab.view.webContents.navigationHistory.canGoBack()) {
         tab.view.webContents.navigationHistory.goBack()
@@ -1584,6 +1612,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async forward(id) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       if (tab.view.webContents.navigationHistory.canGoForward()) {
         tab.view.webContents.navigationHistory.goForward()
@@ -1594,6 +1624,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async reload(id) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       tab.view.webContents.reload()
       await settle(tab)
@@ -1602,6 +1634,7 @@ export function createPages(deps: PagesDeps): Pages & {
 
     stop(id) {
       const tab = tabOf(id)
+      tab.navigationRevision++
       tab.view.webContents.stop()
       return info(tab)
     },
@@ -1611,6 +1644,7 @@ export function createPages(deps: PagesDeps): Pages & {
       if (tab === undefined) return
       hide(tab)
       tab.childVim?.dispose()
+      void tab.cookieBanners.dispose()
       tabs.delete(id)
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
       if (current === id) current = [...tabs.keys()].at(-1) ?? null
@@ -1620,6 +1654,8 @@ export function createPages(deps: PagesDeps): Pages & {
     async read(id) {
       const tab = tabOf(id)
       current = id
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       await stopped(tab.view.webContents, LOAD_MS)
       const page = info(tab)
       if (page.url === '') return { id, url: '', title: '', text: '', truncated: false }
@@ -1678,6 +1714,8 @@ export function createPages(deps: PagesDeps): Pages & {
 
     async press(id, key) {
       const tab = tabOf(id)
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       current = id
       await press(tab, key)
       await settle(tab)
@@ -1695,6 +1733,8 @@ export function createPages(deps: PagesDeps): Pages & {
     async screenshot(id) {
       const tab = tabOf(id)
       current = id
+      await tab.preflight
+      if (!isLive(tab)) throw new CapabilityError('NOT_FOUND', `no browser tab ${id}`)
       await stopped(tab.view.webContents, LOAD_MS)
       const image = await tab.view.webContents.capturePage(undefined, { stayHidden: true })
       if (image.isEmpty()) {
@@ -1785,6 +1825,7 @@ export function createPages(deps: PagesDeps): Pages & {
         const tab = tabs.get(id)!
         hide(tab)
         tab.childVim?.dispose()
+        void tab.cookieBanners.dispose()
         if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
       }
       tabs.clear()

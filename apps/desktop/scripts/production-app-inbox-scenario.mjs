@@ -605,11 +605,21 @@ export async function runProductionInboxScenario({
       })
       return { selector: `li[data-inbox-entry=${JSON.stringify(entry.id)}] > button`, title: name }
     }
-    const first = await notify(title, 'Synthetic notice from the owned alpha vault', sessionId)
-    assert.match(first, /^(notified|added to the inbox)$/)
-    const repeat = await notify(title, 'Synthetic notice from the owned alpha vault', sessionId)
+    const focusedWindow = desktop ? await desktop.focusApp(inspect.pid, signal) : null
+    const publishFirst = () =>
+      notify(title, 'Synthetic notice from the owned alpha vault', sessionId)
+    const first = desktop
+      ? await desktop.verifyNoNotification(publishFirst, signal)
+      : await publishFirst()
+    if (desktop) assert.equal(first, 'added to the inbox')
+    else assert.match(first, /^(notified|added to the inbox)$/)
+    const repeat = desktop
+      ? await desktop.verifyNoNotification(publishFirst, signal)
+      : await publishFirst()
     assert.equal(repeat, 'already in the inbox, not repeated')
     const row = await notice(title, sessionId)
+    if (desktop)
+      result.focusedNotice = { title, result: first, repeated: repeat, nativeFocus: focusedWindow }
     await openInbox()
     await wait('one exact rendered notice row', () =>
       evaluate(`(() => {
@@ -653,6 +663,7 @@ export async function runProductionInboxScenario({
       )
       const bannerTitle = `Banner ${randomUUID()}`
       const bannerBody = 'Synthetic owned native notification'
+      const burstTitles = [1, 2, 3].map(() => `Burst ${randomUUID()}`)
       result.banner = await desktop.interaction({
         title: bannerTitle,
         body: bannerBody,
@@ -667,6 +678,11 @@ export async function runProductionInboxScenario({
           assert.equal(sent, 'notified')
           return sent
         },
+        publishBurst: burstTitles.map((burstTitle) => async () => {
+          const sent = await notify(burstTitle, 'Distinct burst notice', sessionId)
+          assert.match(sent, /^(notified|added to the inbox)$/)
+          return sent
+        }),
         verifyOpened: async () => {
           await canonical('native banner foregrounds and reopens the same terminal')
           await ensureSameNative()
@@ -683,10 +699,12 @@ export async function runProductionInboxScenario({
       result.banner.foreground = true
       result.banner.canonicalTabs = await countTabs()
       assert.equal(
-        await notify(bannerTitle, bannerBody, sessionId),
+        await desktop.verifyNoNotification(
+          () => notify(bannerTitle, bannerBody, sessionId),
+          signal,
+        ),
         'already in the inbox, not repeated',
       )
-      await desktop.verifyNoRepeat()
       const matchingEntries = (await cap('inbox')).entries.filter(
         (entry) => entry.title === bannerTitle,
       )
@@ -700,8 +718,30 @@ export async function runProductionInboxScenario({
         sessionId,
         'Native banner Inbox entry must target the original session',
       )
+      result.banner.inboxRows = matchingEntries
+      const inboxAfterBurst = (await cap('inbox')).entries
+      result.banner.burstRows = burstTitles.map((burstTitle) => {
+        const rows = inboxAfterBurst.filter((entry) => entry.title === burstTitle)
+        assert.equal(rows.length, 1, 'Distinct burst notice must have exactly one Inbox entry')
+        assert.equal(rows[0].session, sessionId)
+        return rows[0]
+      })
       await capture('banner-opened-terminal')
       await desktop.capture('banner-opened-desktop.png')
+      await openInbox()
+      await wait('all distinct burst notices rendered in the Inbox', () =>
+        evaluate(`(() => {
+          const rows = [...document.querySelectorAll('li[data-inbox-entry]')].filter(row => row.checkVisibility());
+          return ${JSON.stringify(burstTitles)}.every(title => rows.filter(row => [...row.querySelectorAll('button span')].some(span => span.children.length === 0 && span.textContent === title)).length === 1);
+        })()`),
+      )
+      await capture('burst-inbox-notices')
+      await click(
+        'return from burst Inbox to the original session',
+        await notice(bannerTitle, sessionId),
+      )
+      await canonical('burst Inbox retains the same canonical terminal and focus')
+      await ensureSameNative()
     }
     const outputBefore = (await observed()).sequence
     assert(await focused(), 'xterm lost input focus before the native key')

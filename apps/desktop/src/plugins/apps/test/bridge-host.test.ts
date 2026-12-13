@@ -11,15 +11,6 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function appTabIds(
-  workspace: { entries: (string | { views: string[] })[] },
-  calendarTab: string,
-): string[] {
-  return workspace.entries
-    .flatMap((entry) => (typeof entry === 'string' ? [entry] : entry.views))
-    .filter((view) => view === calendarTab)
-}
-
 describe('vault app open bridge', () => {
   it('refuses a local open when native document authority was revoked', async () => {
     const store = createStore() as PluginStore
@@ -136,20 +127,26 @@ describe('vault app open bridge', () => {
     expect(replies).toEqual([])
   })
 
-  it('opens the canonical Calendar app for legacy and canonical targets without duplicates', async () => {
+  it('opens canonical Calendar for legacy and canonical targets without changing the saved workspace', async () => {
     const store = createStore() as PluginStore
-    const [{ shellWorkspaceAtom }, { tabKey }] = await Promise.all([
-      import('@/state/shell-tabs'),
-      import('@/state/tab-descriptor'),
-    ])
+    const [{ openTabAtom, shellWorkspaceAtom }, { tabKey }, { openInSplit, setSticky }] =
+      await Promise.all([
+        import('@/state/shell-tabs'),
+        import('@/state/tab-descriptor'),
+        import('@/state/shell-workspace'),
+      ])
+    store.set(openTabAtom, { kind: 'doc', path: 'Plan.md' })
+    store.set(shellWorkspaceAtom, (ws) => setSticky(openInSplit(ws, 'Ideas.md'), 'Plan.md', true))
+    const saved = store.get(shellWorkspaceAtom)
     const calendarTab = tabKey({ kind: 'app', id: 'calendar' })
 
     expect(openTarget(store, { target: 'agenda' })).toEqual({ ok: true })
-    expect(appTabIds(store.get(shellWorkspaceAtom), calendarTab)).toEqual([calendarTab])
+    const visited = store.get(shellWorkspaceAtom)
+    expect(visited).toEqual({ ...saved, destination: calendarTab })
 
     expect(openTarget(store, { target: 'calendar' })).toEqual({ ok: true })
+    expect(store.get(shellWorkspaceAtom)).toEqual(visited)
     expect(openTarget(store, { target: 'agenda' })).toEqual({ ok: true })
-    expect(appTabIds(store.get(shellWorkspaceAtom), calendarTab)).toEqual([calendarTab])
-    expect(store.get(shellWorkspaceAtom).active).toBe(calendarTab)
+    expect(store.get(shellWorkspaceAtom)).toEqual(visited)
   })
 })

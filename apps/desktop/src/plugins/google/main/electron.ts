@@ -13,6 +13,17 @@ import { createVaultAccounts } from './vault-accounts'
 import { listenLoopback } from './loopback-server'
 import { createClientStore } from './credentials'
 
+export async function chooseLocalMailFiles(window: BrowserWindow | null): Promise<string[] | null> {
+  const options: OpenDialogOptions = {
+    title: 'Attach files to this message',
+    properties: ['openFile', 'multiSelections'],
+  }
+  if (!window || window.isDestroyed()) throw new Error('The Google file picker is unavailable.')
+  const result = await dialog.showOpenDialog(window, options)
+  if (window.isDestroyed()) throw new Error('The Google file picker is unavailable.')
+  return result.canceled ? null : result.filePaths
+}
+
 export async function chooseLocalEventFile(window: BrowserWindow | null): Promise<string | null> {
   const options: OpenDialogOptions = {
     title: 'Choose a file for this Calendar event',

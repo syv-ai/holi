@@ -86,7 +86,7 @@ export const googleMain: MainPlugin = {
       notify: (notice) => ctx.notify(notice),
     })
 
-    const { chooseLocalEventFile } = await import('./electron')
+    const { chooseLocalEventFile, chooseLocalMailFiles } = await import('./electron')
     const localEventUploads = createLocalEventUploads(
       ctx.userData,
       createPermissionReceipts(ctx.userData),
@@ -98,6 +98,8 @@ export const googleMain: MainPlugin = {
       permissionReceipts: createPermissionReceipts(ctx.userData),
       localEventUploads,
       chooseLocalEventFile,
+      chooseLocalMailFiles,
+      presentationLease: ctx.presentationLease,
       getWindow: ctx.window,
       dataFor,
       dataForSession,
