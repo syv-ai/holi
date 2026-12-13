@@ -562,14 +562,10 @@ function EventView({
             Task
           </Button>
         )}
-        {editable ? (
+        {editable && (
           <Button type="button" onClick={onEdit} disabled={saving}>
             <PencilIcon className="size-4" aria-hidden="true" />
             Edit
-          </Button>
-        ) : (
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
-            Close
           </Button>
         )}
       </div>
