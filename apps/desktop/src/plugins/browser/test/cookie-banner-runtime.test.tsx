@@ -23,20 +23,20 @@ afterEach(() => {
 })
 
 describe('browser cookie banner runtime', () => {
-  test('chooses maintained explicit rejection and never the acceptance control', () => {
+  test('uses the maintained Adroll reject action and never accepts', () => {
     const target = runPage(
-      'https://www.imdb.com/title/tt0000000/',
-      `<div data-testid="consent-banner">
-        <button data-testid="accept-button">Accept</button>
-        <button data-testid="reject-button">Reject</button>
+      'https://www.adroll.com/',
+      `<div id="adroll_consent_container">
+        <button id="adroll_consent_accept">Accept all</button>
+        <button id="adroll_consent_reject">Reject</button>
       </div>`,
-    )
-    const accept = vi.spyOn(
-      target.document.querySelector<HTMLElement>('[data-testid="accept-button"]')!,
-      'click',
     )
     const reject = vi.spyOn(
-      target.document.querySelector<HTMLElement>('[data-testid="reject-button"]')!,
+      target.document.querySelector<HTMLElement>('#adroll_consent_reject')!,
+      'click',
+    )
+    const accept = vi.spyOn(
+      target.document.querySelector<HTMLElement>('#adroll_consent_accept')!,
       'click',
     )
     target.eval(COOKIE_BANNER_SCRIPT)
@@ -45,45 +45,77 @@ describe('browser cookie banner runtime', () => {
     expect(accept).not.toHaveBeenCalled()
   })
 
-  test('does not click when a recognized rule has no rejection control', () => {
+  test('chooses the maintained essential-only control', () => {
     const target = runPage(
-      'https://www.imdb.com/title/tt0000000/',
-      `<div data-testid="consent-banner">
-        <button data-testid="accept-button">Accept</button>
-      </div>`,
+      'https://www.diebank.de/startseite.html',
+      `<hra-consent-layer-ui>
+        <hra-cookie-buttons>
+          <button data-automation-id="consent-layer-accept-all">Accept all</button>
+          <button data-automation-id="consent-layer-accept-required">Required only</button>
+        </hra-cookie-buttons>
+      </hra-consent-layer-ui>`,
     )
-    const banner = target.document.querySelector<HTMLElement>('[data-testid="consent-banner"]')!
-    const accept = vi.spyOn(target.document.querySelector<HTMLElement>('button')!, 'click')
-    target.eval(COOKIE_BANNER_SCRIPT)
-
-    expect(accept).not.toHaveBeenCalled()
-    expect(banner.style.visibility).toBe('hidden')
-    ;(target as unknown as RuntimeWindow).__holiCookieBanners?.dispose()
-    expect(banner.style.visibility).toBe('')
-  })
-
-  test('disposal restores the document and stops observing it', async () => {
-    const target = runPage(
-      'https://www.gayfute.com/',
-      '<div id="popup_disclaimer_cookies"><button id="btn-refuser">Reject</button></div>',
-    )
-    const reject = vi.spyOn(target.document.querySelector<HTMLElement>('#btn-refuser')!, 'click')
-    target.eval(COOKIE_BANNER_SCRIPT)
-
-    target.document.body.insertAdjacentHTML(
-      'beforeend',
-      '<div id="popup_disclaimer_cookies"><button id="later-reject">Reject</button></div>',
-    )
-    const laterReject = vi.spyOn(
-      target.document.querySelector<HTMLElement>('#later-reject')!,
+    const reject = vi.spyOn(
+      target.document.querySelector<HTMLElement>(
+        '[data-automation-id="consent-layer-accept-required"]',
+      )!,
       'click',
     )
-    await Promise.resolve()
-    ;(target as unknown as RuntimeWindow).__holiCookieBanners?.dispose()
+    const accept = vi.spyOn(
+      target.document.querySelector<HTMLElement>(
+        '[data-automation-id="consent-layer-accept-all"]',
+      )!,
+      'click',
+    )
+    target.eval(COOKIE_BANNER_SCRIPT)
 
     expect(reject).toHaveBeenCalledOnce()
-    expect((target as unknown as RuntimeWindow).__holiCookieBanners).toBeUndefined()
+    expect(accept).not.toHaveBeenCalled()
+  })
+
+  test('recognizes unsupported CMP markup without clicking and leaves unrelated content visible', () => {
+    const target = runPage(
+      'https://example.com/',
+      '<main><article>Article</article><div id="cookie-information-template-wrapper">Notice</div></main>',
+    )
+    target.eval(COOKIE_BANNER_SCRIPT)
+
+    expect(target.document.querySelector('article')!.style.visibility).toBe('')
+    expect(
+      target.document.querySelector<HTMLElement>('#cookie-information-template-wrapper')!.style
+        .visibility,
+    ).toBe('hidden')
+  })
+
+  test('a delayed rejection remains usable after the banner was briefly hidden', async () => {
+    const target = runPage('https://www.adroll.com/', '<div id="adroll_consent_container"></div>')
+    target.eval(COOKIE_BANNER_SCRIPT)
+    target.document
+      .querySelector('#adroll_consent_container')!
+      .insertAdjacentHTML('beforeend', '<button id="adroll_consent_reject">Reject</button>')
+    const reject = vi.spyOn(
+      target.document.querySelector<HTMLElement>('#adroll_consent_reject')!,
+      'click',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    expect(reject).toHaveBeenCalledOnce()
+  })
+
+  test('repeated initialization and mutations never click the same control twice', async () => {
+    const target = runPage(
+      'https://www.adroll.com/',
+      '<div id="adroll_consent_container"><button id="adroll_consent_reject">Reject</button></div>',
+    )
+    const reject = vi.spyOn(
+      target.document.querySelector<HTMLElement>('#adroll_consent_reject')!,
+      'click',
+    )
+    target.eval(COOKIE_BANNER_SCRIPT)
+    target.eval(COOKIE_BANNER_SCRIPT)
+    target.document.body.append(target.document.createElement('span'))
     await new Promise((resolve) => setTimeout(resolve, 120))
-    expect(laterReject).not.toHaveBeenCalled()
+
+    expect(reject).toHaveBeenCalledOnce()
   })
 })

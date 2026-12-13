@@ -1,11 +1,13 @@
 ;(function () {
+  if (globalThis.__holiCookieBanners) return
   const rules = __HOLI_COOKIE_RULES__
   const owned = new Map()
   const timers = new Set()
+  const handled = new WeakSet()
   let disposed = false
-  let running = false
   let observer
   let passes = 0
+  let scheduled = false
 
   function matches(selector) {
     try {
@@ -16,13 +18,9 @@
   }
 
   function visible(element) {
-    return Boolean(
-      element &&
-      element.isConnected &&
-      element.getClientRects().length &&
-      getComputedStyle(element).visibility !== 'hidden' &&
-      getComputedStyle(element).display !== 'none',
-    )
+    if (!element || !element.isConnected || !element.getClientRects().length) return false
+    const style = getComputedStyle(element)
+    return style.visibility !== 'hidden' && style.display !== 'none'
   }
 
   function setHidden(element) {
@@ -30,6 +28,8 @@
       !element ||
       element === document.documentElement ||
       element === document.body ||
+      element.matches('main, article') ||
+      element.querySelector('main, article') ||
       owned.has(element)
     )
       return
@@ -49,74 +49,85 @@
     owned.clear()
   }
 
-  function later(fn, delay) {
-    if (timers.size) return
+  function detected(rule) {
+    return rule.detectCmp.every((step) => {
+      const selector = step.exists || step.visible
+      const element = matches(selector)
+      const result = step.exists ? Boolean(element) : visible(element)
+      return step.negated ? !result : result
+    })
+  }
+
+  function contextMatches(context) {
+    if (!context) return true
+    if (context.main === true && window.top !== window) return false
+    if (context.frame === false && window.top !== window) return false
+    if (context.urlPattern && !new RegExp(context.urlPattern).test(location.href)) return false
+    return true
+  }
+
+  function schedule(delay) {
+    if (disposed || scheduled || passes >= 120) return
+    scheduled = true
     const timer = setTimeout(() => {
       timers.delete(timer)
-      if (!disposed) fn()
+      scheduled = false
+      run()
     }, delay)
     timers.add(timer)
   }
 
-  function safeRule(rule) {
-    return (
-      rule &&
-      Array.isArray(rule.detectCmp) &&
-      rule.detectCmp.length &&
-      Array.isArray(rule.optOut) &&
-      rule.optOut.length === 1 &&
-      Object.keys(rule.optOut[0]).length === 1 &&
-      typeof rule.optOut[0].waitForThenClick === 'string' &&
-      rule.detectCmp.every(
-        (step) =>
-          Object.keys(step).length === 1 &&
-          ['exists', 'visible'].some((key) => typeof step[key] === 'string'),
-      )
-    )
-  }
-
-  function execute(rule) {
-    if (disposed || running || !safeRule(rule)) return false
-    const detected = rule.detectCmp.every((step) => {
-      const selector = step.exists || step.visible
-      const element = matches(selector)
-      return step.exists ? Boolean(element) : visible(element)
-    })
-    if (!detected) return false
-    const button = matches(rule.optOut[0].waitForThenClick)
-    if (!visible(button) || button.matches(':disabled,[aria-disabled="true"]')) return false
-    running = true
-    button.click()
-    running = false
-    return true
-  }
-
   function run() {
-    if (disposed || running || passes++ > 120) return
-    const rule = rules.find(
-      (candidate) =>
-        candidate.hosts.includes(location.hostname) &&
-        candidate.protocols.includes(location.protocol),
-    )
-    if (
-      rule &&
-      (!safeRule(rule.rule) || !execute(rule.rule)) &&
-      Array.isArray(rule.rule.prehideSelectors)
-    ) {
-      for (const selector of rule.rule.prehideSelectors) {
-        if (
-          typeof selector === 'string' &&
-          !/(^|\s)(html|body|main|#app|#root)(\s|$)/i.test(selector)
-        )
-          setHidden(matches(selector))
+    if (disposed || passes >= 120) return
+    restore()
+    passes += 1
+    let relevant = false
+    let acted = false
+    for (const rule of rules) {
+      if (!contextMatches(rule.runContext) || !detected(rule)) continue
+      relevant = true
+      const selector = rule.selector
+      const button = selector && matches(selector)
+      if (
+        button &&
+        visible(button) &&
+        !button.matches(':disabled,[aria-disabled="true"]') &&
+        !handled.has(button)
+      ) {
+        handled.add(button)
+        restore()
+        button.click()
+        acted = true
+        break
+      }
+      if (!acted) {
+        for (const prehide of rule.prehideSelectors) {
+          const target = matches(prehide)
+          if (
+            !target ||
+            target === document.documentElement ||
+            target === document.body ||
+            target.matches('main, article') ||
+            target.querySelector('main, article')
+          )
+            continue
+          const bannerSelector = selector
+          if (bannerSelector && target.contains(matches(bannerSelector))) continue
+          setHidden(target)
+        }
       }
     }
+    if (passes >= 120) {
+      observer.disconnect()
+      for (const timer of timers) clearTimeout(timer)
+      timers.clear()
+      return
+    }
+    if (relevant && !acted) schedule(400)
   }
 
-  observer = new MutationObserver(() => {
-    if (!running && !disposed) later(run, 80)
-  })
-  observer.observe(document, { childList: true, subtree: true, attributes: true })
+  observer = new MutationObserver(() => schedule(100))
+  observer.observe(document, { childList: true, subtree: true })
   run()
 
   Object.defineProperty(globalThis, '__holiCookieBanners', {

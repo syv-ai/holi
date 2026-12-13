@@ -1,67 +1,69 @@
 import rulesText from '@duckduckgo/autoconsent/rules/rules.json?raw'
 import script from './cookie-banner-script.js?raw'
 
-const maintainedHosts: Record<string, { hosts: string[]; protocols: string[] }> = {
-  gayfute: { hosts: ['gayfute.com', 'www.gayfute.com'], protocols: ['http:', 'https:'] },
-  glastonburyfestivals: {
-    hosts: ['glastonburyfestivals.co.uk', 'www.glastonburyfestivals.co.uk'],
-    protocols: ['https:'],
-  },
-  imdb: { hosts: ['imdb.com', 'www.imdb.com', 'm.imdb.com'], protocols: ['https:'] },
-  'nhs-jobs': { hosts: ['jobs.nhs.uk', 'www.jobs.nhs.uk'], protocols: ['http:', 'https:'] },
-  'reddit.com': { hosts: ['www.reddit.com', 'old.reddit.com'], protocols: ['https:'] },
-  ryanair: { hosts: ['ryanair.com', 'www.ryanair.com'], protocols: ['https:'] },
-  'stoneacre.co.uk': {
-    hosts: ['stoneacre.co.uk', 'www.stoneacre.co.uk'],
-    protocols: ['http:', 'https:'],
-  },
-  whatnot: { hosts: ['whatnot.com', 'www.whatnot.com'], protocols: ['http:', 'https:'] },
-}
-
 const maintained = JSON.parse(rulesText) as {
   autoconsent: Array<Record<string, unknown> & { name: string }>
 }
 
-function supported(rule: Record<string, unknown> & { name: string }) {
-  const detection = rule.detectCmp
-  const rejection = rule.optOut
+function isSelectorStep(step: unknown): step is Record<string, unknown> {
   return (
-    Array.isArray(detection) &&
-    detection.length > 0 &&
-    detection.every(
-      (step) =>
-        typeof step === 'object' &&
-        step !== null &&
-        Object.keys(step).length === 1 &&
-        (typeof step.exists === 'string' || typeof step.visible === 'string'),
-    ) &&
-    Array.isArray(rejection) &&
-    rejection.length === 1 &&
-    typeof rejection[0] === 'object' &&
-    rejection[0] !== null &&
-    Object.keys(rejection[0]).length === 1 &&
-    typeof rejection[0].waitForThenClick === 'string'
+    typeof step === 'object' &&
+    step !== null &&
+    Object.keys(step).every((key) => ['exists', 'visible', 'negated'].includes(key)) &&
+    Object.keys(step).some((key) => key === 'exists' || key === 'visible') &&
+    Object.values(step).every((value) => typeof value === 'string' || typeof value === 'boolean')
   )
 }
 
-const rules = Object.entries(maintainedHosts).flatMap(([name, context]) => {
-  const rule = maintained.autoconsent.find((candidate) => candidate.name === name)
-  if (!rule || !supported(rule)) return []
+function rejectSelector(rule: Record<string, unknown>) {
+  if (!Array.isArray(rule.optOut) || rule.optOut.length !== 1) return undefined
+  const action = rule.optOut[0]
+  if (typeof action !== 'object' || action === null || Object.keys(action).length !== 1)
+    return undefined
+  const selector = (action as Record<string, unknown>).waitForThenClick
+  if (typeof selector !== 'string' || selector.includes(',')) return undefined
+  const target = selector.trim().split(/\s+/).at(-1) ?? ''
+  if (
+    !/(reject|decline|refuse|essential|required|necessary)/i.test(target) ||
+    /[()*:]/.test(target)
+  )
+    return undefined
+  return selector
+}
+
+const rules = maintained.autoconsent.flatMap((rule) => {
+  if (
+    !Array.isArray(rule.detectCmp) ||
+    !rule.detectCmp.length ||
+    !rule.detectCmp.every(isSelectorStep)
+  )
+    return []
+  const prehideSelectors = Array.isArray(rule.prehideSelectors)
+    ? rule.prehideSelectors.filter((selector): selector is string => typeof selector === 'string')
+    : []
+  const selector = rejectSelector(rule)
   return [
     {
-      ...context,
-      rule: {
-        detectCmp: rule.detectCmp,
-        optOut: rule.optOut,
-        prehideSelectors: Array.isArray(rule.prehideSelectors)
-          ? rule.prehideSelectors.filter(
-              (selector): selector is string => typeof selector === 'string',
-            )
-          : [],
-      },
+      name: rule.name,
+      runContext: rule.runContext,
+      detectCmp: rule.detectCmp,
+      selector,
+      prehideSelectors,
     },
   ]
 })
+
+rules.push(
+  ...['#cookie-information-template-wrapper', '#coi-banner', '#coiConsentBanner'].map(
+    (selector) => ({
+      name: 'cookie-information-recognition',
+      runContext: undefined,
+      detectCmp: [{ exists: selector }],
+      selector: undefined,
+      prehideSelectors: [selector],
+    }),
+  ),
+)
 
 export const COOKIE_BANNER_SCRIPT = script.replace('__HOLI_COOKIE_RULES__', JSON.stringify(rules))
 
