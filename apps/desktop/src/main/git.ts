@@ -590,6 +590,14 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       throw new BranchRefusedError('Local saves require the cached verified default branch.')
   }
 
+  const bootstrapConfig = 'holi.emptyRemoteBootstrap'
+
+  async function emptyRemoteBootstrap(branch: string): Promise<boolean> {
+    return (
+      (await runGit(root, ['config', '--get', bootstrapConfig], opts).catch(() => '')) === branch
+    )
+  }
+
   async function verifiedDefault({
     refresh,
   }: {
@@ -618,6 +626,13 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         opts,
       )
       return { branch, oid: tip.ok ? tip.stdout.trim() : null, fresh: false }
+    }
+    if (authority !== null && (await validBranchName(root, authority, opts))) {
+      const cached = await cachedDefaultBranch()
+      if (cached !== null && cached !== authority)
+        await runGit(root, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD'], opts).catch(
+          () => '',
+        )
     }
     if (authority === null || !(await validBranchName(root, authority, opts))) {
       await runGit(root, ['symbolic-ref', '--delete', 'refs/remotes/origin/HEAD'], opts).catch(
@@ -700,9 +715,13 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     if (headOid === null && verified.oid !== null)
       throw new BranchRefusedError('The verified default branch has no commit.')
     if (verified.oid === null && headOid !== null) {
-      const parents = await runGit(root, ['rev-list', '--parents', '-n', '1', headOid], opts)
-      if (parents.trim().split(/\s+/).length !== 1)
-        throw new BranchRefusedError('Only an initial commit can initialize an empty default.')
+      const tracked = await tryGit(
+        root,
+        ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${verified.branch}^{commit}`],
+        opts,
+      )
+      if (tracked.ok || !(await emptyRemoteBootstrap(verified.branch)))
+        throw new BranchRefusedError('Local history cannot initialize an empty default.')
     }
     if (headOid === null && branch !== verified.branch)
       throw new BranchRefusedError('The empty default branch is not checked out.')
@@ -1477,7 +1496,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     if (oid === '') return { kind: 'nothing-to-push' }
     const waiting =
       remoteOid === ''
-        ? 1
+        ? Number(await runGit(root, ['rev-list', '--count', oid], opts))
         : Number(await runGit(root, ['rev-list', '--count', `${remoteOid}..${oid}`], opts))
     if (waiting === 0) return { kind: 'nothing-to-push' }
     const upstream = await runGit(
@@ -1514,6 +1533,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         await runGit(root, ['branch', '--set-upstream-to', `origin/${branch}`, branch], opts).catch(
           () => '',
         )
+      await runGit(root, ['config', '--unset-all', bootstrapConfig], opts).catch(() => '')
       return { kind: 'pushed', commits: waiting, branch }
     }
     const reason = classifyPushFailure(res.stdout, res.stderr)
@@ -1819,7 +1839,16 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     )
       return block('The checkout changed during default-branch preparation.')
     before = live
-    if (before.branch === authority.branch) return { kind: 'ready', branch: authority.branch }
+    if (before.branch === authority.branch) {
+      if (
+        authority.oid === null &&
+        before.unborn &&
+        !before.dirty &&
+        before.dirtyPaths.length === 0
+      )
+        await runGit(root, ['config', bootstrapConfig, authority.branch], opts)
+      return { kind: 'ready', branch: authority.branch }
+    }
     before = await status()
     if (before.detached || (await operationBlocked()))
       return block('The checkout changed during default-branch preparation.')
@@ -1851,6 +1880,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       )
         return block('The checkout changed during default-branch preparation.')
       await runGit(root, ['symbolic-ref', 'HEAD', destinationRef], opts)
+      await runGit(root, ['config', bootstrapConfig, authority.branch], opts)
       return { kind: 'ready', branch: authority.branch }
     }
     if (currentHead === null) {

@@ -97,6 +97,48 @@ describe('default branch preparation', () => {
     expect(await plainGit(remote, ['rev-parse', 'refs/heads/main'])).toBe(await repo.head())
   })
 
+  it('keeps an authorized empty remote bootstrap across multiple commits and reopen', async () => {
+    const remote = await makeEmptyRemote()
+    const root = await mkdtemp(join(tmpdir(), 'holi-empty-multiple-'))
+    await mkdir(root, { recursive: true })
+    await plainGit(root, ['init', '-b', 'main'])
+    await plainGit(root, ['remote', 'add', 'origin', remote])
+    const repo = openRepo(root, { resolveDefaultBranch: async () => 'main' })
+    expect(await repo.prepareDefaultBranch()).toEqual({ kind: 'ready', branch: 'main' })
+    await writeFile(join(root, 'first.md'), 'first')
+    await repo.commitAll('First', ['first.md'])
+    await writeFile(join(root, 'second.md'), 'second')
+    await repo.commitAll('Second', ['second.md'])
+    const reopened = openRepo(root, { resolveDefaultBranch: async () => 'main' })
+    expect(await reopened.push()).toEqual({ kind: 'pushed', commits: 2, branch: 'main' })
+    expect(await plainGit(remote, ['rev-parse', 'refs/heads/main'])).toBe(await reopened.head())
+  })
+
+  it('refuses to recreate a deleted default after one local root commit', async () => {
+    const remote = await makeRemote()
+    const root = await makeClone(remote)
+    await plainGit(remote, ['update-ref', '-d', 'refs/heads/main'])
+    const repo = openRepo(root, { resolveDefaultBranch: async () => 'main' })
+    await expect(repo.push()).rejects.toThrow()
+    expect(await plainGit(remote, ['for-each-ref', '--format=%(refname)', 'refs/heads'])).toBe('')
+    expect(await repo.head()).toBe(await plainGit(root, ['rev-parse', 'HEAD']))
+  })
+
+  it('fences cached authority when valid metadata changes but remote confirmation fails', async () => {
+    const remote = await makeRemote()
+    const root = await makeClone(remote)
+    const publisher = await makeClone(remote, 'new-default')
+    await plainGit(publisher, ['switch', '-c', 'next'])
+    await plainGit(publisher, ['push', 'origin', 'next'])
+    await plainGit(remote, ['symbolic-ref', 'HEAD', 'refs/heads/next'])
+    const repo = openRepo(root, { resolveDefaultBranch: async () => 'next' })
+    await plainGit(root, ['remote', 'set-url', 'origin', join(root, 'missing-origin')])
+    await repo.refreshDefaultBranch()
+    await writeFile(join(root, 'managed.md'), 'managed')
+    await expect(repo.commitAll('Managed', ['managed.md'])).rejects.toThrow()
+    expect(await plainGit(root, ['status', '--porcelain'])).toContain('?? managed.md')
+  })
+
   it('changes an empty remote checkout symbolic HEAD to its advertised default', async () => {
     const remote = await makeEmptyRemote()
     const root = await mkdtemp(join(tmpdir(), 'holi-wrong-unborn-'))
@@ -246,6 +288,11 @@ describe('default branch preparation', () => {
 
     expect(await repo.push()).toEqual({ kind: 'pushed', commits: 1, branch: 'main' })
     expect(await plainGit(remote, ['show', 'refs/heads/main:pending.md'])).toBe('pending')
+    await plainGit(remote, ['update-ref', '-d', 'refs/heads/main'])
+    await writeFile(join(root, 'later.md'), 'later')
+    await repo.commitAll('Later', ['later.md'])
+    await expect(repo.push()).rejects.toThrow()
+    expect(await plainGit(remote, ['for-each-ref', '--format=%(refname)', 'refs/heads'])).toBe('')
   })
 
   it('filters local and secret paths and refuses an unsafe staged full-index commit', async () => {
