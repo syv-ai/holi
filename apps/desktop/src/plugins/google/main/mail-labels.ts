@@ -5,13 +5,14 @@ import {
   type MailLabelPreferences,
   type MailLabelState,
 } from '../shared/mail-labels'
-import { createMailLabelStore } from './mail-label-store'
+import { createMailLabelStore, type MailLabelStoredPreferences } from './mail-label-store'
 
-const DEFAULT_PREFERENCES: MailLabelPreferences = {
+const DEFAULT_PREFERENCES: MailLabelStoredPreferences = {
   enabled: [...MAIL_LABELS],
   automatic: false,
   boardSync: true,
   revision: 0,
+  classificationRevision: 0,
 }
 const TASK_LABELS = new Set<MailLabelId>(['reply-needed', 'action-needed', 'decision-needed'])
 type MutationGuard = () => void | Promise<void>
@@ -95,7 +96,7 @@ export function createMailLabels(userData: string) {
           return { data, result: structuredClone(state) }
         }, assertCurrent),
       ),
-    preferences: async (connectionId: string): Promise<MailLabelPreferences> => {
+    preferences: async (connectionId: string): Promise<MailLabelStoredPreferences> => {
       const data = await store.read()
       return structuredClone(data.accounts[connectionId]?.preferences ?? DEFAULT_PREFERENCES)
     },
@@ -114,11 +115,17 @@ export function createMailLabels(userData: string) {
           const enabled = validIds(value.enabled)
           if (typeof value.automatic !== 'boolean' || typeof value.boardSync !== 'boolean')
             throw new Error('Invalid mail label preferences')
+          const classificationChanged =
+            current.automatic !== value.automatic ||
+            enabled.length !== current.enabled.length ||
+            enabled.some((id) => !current.enabled.includes(id))
           owner.preferences = {
             enabled,
             automatic: value.automatic,
             boardSync: value.boardSync,
             revision: current.revision + 1,
+            classificationRevision:
+              current.classificationRevision + (classificationChanged ? 1 : 0),
           }
           return { data, result: structuredClone(owner.preferences) }
         }, assertCurrent),

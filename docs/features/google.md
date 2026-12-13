@@ -351,11 +351,9 @@ classifier state.
 Automatic classification is off by default. Enabling it gives general consent to
 use whichever agent is selected in vault settings (`agentProvider`), including after
 a provider change; switching agents does not pause it or require reapproval. Each active vault
-polls Gmail history once a minute; first enablement, preference changes, and expired
-or overlarge history establish a fresh cursor rather than scanning old mail. Only
-new message additions since enablement qualify; sent, draft, spam and trash are
-excluded. Durable cursor, candidate and attempt records live in
-`userData/google-mail-label-classifier.json`.
+polls Gmail history once a minute; first enablement, automatic-classification or enabled-label changes, and expired or overlarge history establish a fresh cursor rather than scanning old mail. Only new message additions since enablement qualify; sent, draft, spam and trash are excluded. Durable cursor, candidate and attempt records live in `userData/google-mail-label-classifier.json`.
+
+Board-sync changes preserve the cursor, queued arrivals and valid running classifications. A separate classification revision fences only automatic-classification and enabled-label changes; the general revision still protects every preference save. Existing version-1 preferences initialize the classification revision from their saved general revision. The classifier's persisted `preferenceRevision` compares against that classification revision, preserving matching cursors and queued arrivals while still rebaselining mismatches.
 
 A run has at most eight threads, 200-character subjects and 500-character snippets,
 a 12 KB prompt and a strict JSON response capped at 16 KB. Attempts are recorded

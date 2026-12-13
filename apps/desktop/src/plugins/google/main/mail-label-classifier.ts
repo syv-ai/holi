@@ -145,7 +145,7 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
         current() &&
         rebound?.revision === binding.revision &&
         rebound.isCurrent() &&
-        fresh.revision === preferences.revision &&
+        fresh.classificationRevision === preferences.classificationRevision &&
         freshProvider === provider &&
         eligible
       )
@@ -157,7 +157,7 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
           (s) => {
             delete s.historyId
             delete s.enabledAt
-            s.preferenceRevision = preferences.revision
+            s.preferenceRevision = preferences.classificationRevision
             s.candidates = []
           },
           connectionId,
@@ -173,7 +173,7 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
         (s) => {
           s.historyId = profile.historyId
           s.enabledAt = enabledAt
-          s.preferenceRevision = preferences.revision
+          s.preferenceRevision = preferences.classificationRevision
           s.candidates = []
         },
         connectionId,
@@ -183,7 +183,7 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
     if (
       !state.historyId ||
       state.enabledAt === undefined ||
-      state.preferenceRevision !== preferences.revision
+      state.preferenceRevision !== preferences.classificationRevision
     ) {
       await baseline(now())
       return
