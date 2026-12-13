@@ -7,6 +7,8 @@ import {
   MEMORY_INDEX,
   appBundleOf,
   isAppDataPath,
+  isLocalOnlyPath,
+  isSecretPath,
   isSharedMemoryPath,
   shownPathOrNull,
 } from '@holi/shared'
@@ -159,6 +161,7 @@ export interface GitRepo {
   readonly root: string
   status(): Promise<RepoStatus>
   prepareDefaultBranch(): Promise<DefaultBranchPreparation>
+  refreshDefaultBranch(): Promise<void>
   head(): Promise<string | null>
   historicalHead(): Promise<
     { kind: 'commit'; sha: string } | { kind: 'unborn' } | { kind: 'unavailable' }
@@ -531,6 +534,10 @@ async function runGitOnce(cwd: string, args: string[], opts: RunOpts): Promise<G
   })
 }
 
+function isPrivateCommitPath(path: string): boolean {
+  return isLocalOnlyPath(path) || isSecretPath(path)
+}
+
 export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   const opts: RunOpts = { token: deps.token, gitPath: deps.gitPath, env: deps.env }
 
@@ -641,6 +648,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         ? line[0]!
         : null
     if (advertisedText !== '' && oid === null) return null
+    await runGit(
+      root,
+      ['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${authority}`],
+      opts,
+    ).catch(() => '')
     if (refresh && oid !== null) {
       const fetched = await tryGit(
         root,
@@ -656,11 +668,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       const refreshed = await tryGit(root, ['ls-remote', 'origin', `refs/heads/${authority}`], opts)
       if (!refreshed.ok || refreshed.stdout.trim() !== advertisedText) return null
     }
-    await runGit(
-      root,
-      ['symbolic-ref', 'refs/remotes/origin/HEAD', `refs/remotes/origin/${authority}`],
-      opts,
-    ).catch(() => '')
     if (oid === null) return { branch: authority, oid: null, fresh: true }
     const localTip = await tryGit(
       root,
@@ -681,7 +688,6 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const s = await status()
     if (
       verified === null ||
-      verified.oid === null ||
       !verified.fresh ||
       branch !== verified.branch ||
       s.detached ||
@@ -691,8 +697,16 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         'Sync is paused until this vault is on its verified default branch.',
       )
     const headOid = await head()
-    if (headOid === null) throw new BranchRefusedError('The verified default branch has no commit.')
-    return { branch: verified.branch, oid: headOid, remoteOid: verified.oid }
+    if (headOid === null && verified.oid !== null)
+      throw new BranchRefusedError('The verified default branch has no commit.')
+    if (verified.oid === null && headOid !== null) {
+      const parents = await runGit(root, ['rev-list', '--parents', '-n', '1', headOid], opts)
+      if (parents.trim().split(/\s+/).length !== 1)
+        throw new BranchRefusedError('Only an initial commit can initialize an empty default.')
+    }
+    if (headOid === null && branch !== verified.branch)
+      throw new BranchRefusedError('The empty default branch is not checked out.')
+    return { branch: verified.branch, oid: headOid ?? '', remoteOid: verified.oid ?? '' }
   }
 
   async function mergeRemote({
@@ -1460,9 +1474,11 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function push(): Promise<PushResult> {
     const verified = await requireDefaultBranch()
     const { branch, oid, remoteOid } = verified
-    const waiting = Number(
-      await runGit(root, ['rev-list', '--count', `${remoteOid}..${oid}`], opts),
-    )
+    if (oid === '') return { kind: 'nothing-to-push' }
+    const waiting =
+      remoteOid === ''
+        ? 1
+        : Number(await runGit(root, ['rev-list', '--count', `${remoteOid}..${oid}`], opts))
     if (waiting === 0) return { kind: 'nothing-to-push' }
     const upstream = await runGit(
       root,
@@ -1472,7 +1488,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     const liveBranch = await currentBranch()
     const liveHead = await head()
     const latestDefault = await tryGit(root, ['ls-remote', 'origin', `refs/heads/${branch}`], opts)
-    const latestOid = latestDefault.stdout.trim().split('\\t')[0]
+    const latestLine = latestDefault.stdout.trim()
+    const latestOid = latestLine === '' ? '' : latestLine.split('\t')[0]
     if (
       liveBranch !== branch ||
       liveHead !== oid ||
@@ -1609,18 +1626,25 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   async function commitAll(message: string, paths: string[]): Promise<string | null> {
     if (paths.length === 0) return null
     await requireLocalDefaultBranch()
+    const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'], opts))
+      .split('\0')
+      .filter(Boolean)
+    if (staged.some(isPrivateCommitPath))
+      throw new BranchRefusedError('Local or secret files are already staged; commit was refused.')
+    const safePaths = paths.filter((path) => !isPrivateCommitPath(path))
+    if (safePaths.length === 0) return null
     const indexed = new Set(
-      (await runGit(root, ['ls-files', '-z', '--', ...paths], opts)).split('\0'),
+      (await runGit(root, ['ls-files', '-z', '--', ...safePaths], opts)).split('\0'),
     )
     const present = await Promise.all(
-      paths.map((p) =>
+      safePaths.map((p) =>
         lstat(join(root, p)).then(
           () => true,
           () => false,
         ),
       ),
     )
-    const toAdd = paths.filter((p, i) => present[i] || indexed.has(p))
+    const toAdd = safePaths.filter((p, i) => present[i] || indexed.has(p))
     if (toAdd.length > 0) await runGit(root, ['add', '-A', '--', ...toAdd], opts)
     if ((await tryGit(root, ['diff', '--cached', '--quiet'], opts)).ok) return null
     return commitWithProvenance([...(await identityArgs()), 'commit', '-m', message])
@@ -1628,6 +1652,13 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function commitFileNoVerify(path: string): Promise<string | null> {
     await requireLocalDefaultBranch()
+    if (isPrivateCommitPath(path))
+      throw new BranchRefusedError('Local or secret files cannot be committed by Holi.')
+    const staged = (await runGit(root, ['diff', '--cached', '--name-only', '-z'], opts))
+      .split('\0')
+      .filter(Boolean)
+    if (staged.some(isPrivateCommitPath))
+      throw new BranchRefusedError('Local or secret files are already staged; commit was refused.')
     if (!(await status()).dirtyPaths.includes(path)) return null
     await runGit(root, ['--literal-pathspecs', 'add', '-A', '--', path], opts)
     return commitWithProvenance([
@@ -1777,6 +1808,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return match[1]!
   }
 
+  async function refreshDefaultBranch(): Promise<void> {
+    await verifiedDefault({ refresh: true })
+  }
+
   async function prepareDefaultBranch(): Promise<DefaultBranchPreparation> {
     const block = (reason: string): DefaultBranchPreparation => ({ kind: 'blocked', reason })
     let before = await status()
@@ -1881,7 +1916,33 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
       (await currentBranch()) !== current
     )
       return block('The checkout changed during default-branch preparation.')
-    if (!(await tryGit(root, ['switch', '--no-overwrite-ignore', authority.branch], opts)).ok)
+    if (destination.ok) {
+      if (
+        !(
+          await tryGit(
+            root,
+            ['switch', '--no-guess', '--no-overwrite-ignore', authority.branch],
+            opts,
+          )
+        ).ok
+      )
+        return block('The default branch could not be checked out without overwriting local files.')
+    } else if (
+      !(
+        await tryGit(
+          root,
+          [
+            'switch',
+            '--no-guess',
+            '--no-overwrite-ignore',
+            '-c',
+            authority.branch,
+            `refs/remotes/origin/${authority.branch}`,
+          ],
+          opts,
+        )
+      ).ok
+    )
       return block('The default branch could not be checked out without overwriting local files.')
     return { kind: 'ready', branch: authority.branch }
   }
@@ -1897,6 +1958,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     root,
     status,
     prepareDefaultBranch,
+    refreshDefaultBranch,
     log,
     show,
     receiptMatchesBytes,
