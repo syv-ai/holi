@@ -30,25 +30,9 @@ tooltip, its words and, where it says something, a Lucide icon at `size-3.5`. On
   their tab. Output carries a red dot while an error has been logged since the Output was last on
   screen.
 
-Branch, counts and the last sync come from one query, `sync.info` (a `git status` and the vault's
-`syncInfo()`), read again when the sync state, history or the activity log moves, and every 30
-seconds. The sync state is the existing push (`vault:sync`).
-
-**The branch picker** is VS Code's, built as shadcn's combobox: a Popover holding a Command. From
-the top: a search, **Create branch…**, the local branches (most recently committed first, the
-current one checked, `not published` on one with no upstream yet), then the branches on `origin`
-that have no local branch. It reads the list at once from the clone (`sync.branches`,
-`for-each-ref`) and fetches as it opens (`sync.fetchBranches`; main skips it when it fetched in the
-last 15 seconds or a pull is already fetching), then reads again. Choosing a local branch switches
-to it; choosing a remote one makes a local branch tracking it (`switch --track`). **Create
-branch…** swaps the list for a name field, prefilled with the search, checked as you type against
-git's own rule in main (`sync.branchNameValid`, `check-ref-format --branch`, the answer equal to the
-name) and against the local names; Enter or **Create branch** makes it at HEAD (`switch -c`), with
-no upstream until its first push. Loading shows skeleton rows, a list that fails shows an inline
-error with Retry, and a switch main refuses shows its words at the top of the picker, which stays
-open. A switch writes the open buffers to disk, then `sync.switchBranch` settles the tree and
-switches (see [vaults and sync](vaults-sync.md), Branches); the snapshot is read again and the
-open editors reload from the new tree as after a pull.
+Sync counts and the last sync come from one query, `sync.info`, read again when the sync state,
+history or the activity log moves, and every 30 seconds. The sync state is the existing push
+(`vault:sync`). The bar does not expose branch controls.
 
 **The plugin slot.** `RendererPlugin.statusItems` lists `{id, side, order, Component}`; a plugin
 draws its item with `StatusBarItem` from `@/plugin-api` and renders nothing when it has nothing to
