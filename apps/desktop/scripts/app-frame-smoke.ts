@@ -7,6 +7,7 @@ import { cap } from '../src/main/plugin-api'
 import { createCapabilityHost } from '../src/main/capabilities/dispatch'
 import { createCapabilityRegistry } from '../src/main/capabilities/registry'
 import { noCoreServices } from '../src/main/capabilities/services'
+import { createPageScheme } from '../src/main/vault/page-protocol'
 import { createAppFrameLeases } from '../src/main/plugin-host/app-frame-leases'
 import { trackAppFrameDocuments } from '../src/main/plugin-host/app-frame-navigation'
 import { createNativeRequestWindows } from '../src/main/plugin-host/native-request-windows'
@@ -26,7 +27,10 @@ const rootForRemote = (remote: string): string | null =>
     : remote === 'ada/b'
       ? join(process.env.HOLI_473_ROOT!, 'vault-b')
       : null
-protocol.registerSchemesAsPrivileged([{ scheme: 'holi-app', privileges: appScheme.privileges }])
+const pageScheme = createPageScheme(() => {})
+protocol.registerSchemesAsPrivileged(
+  [appScheme, pageScheme].map(({ scheme, privileges }) => ({ scheme, privileges })),
+)
 
 export async function runAppFrameSmoke(root: string, evidence: string): Promise<string[]> {
   const fixtureMarker: RendererFixtureMarker | undefined = undefined

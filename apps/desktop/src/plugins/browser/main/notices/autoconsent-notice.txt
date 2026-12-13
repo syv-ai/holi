@@ -1,0 +1,7 @@
+DuckDuckGo AutoConsent maintained rules
+
+This application uses declarative cookie-consent rules from
+@duckduckgo/autoconsent 18.23.0, sourced from
+https://github.com/duckduckgo/autoconsent/tree/a45a7361f7796db2a4d2434a85d177ecf46a1a55.
+The rules are distributed under the Mozilla Public License 2.0. See
+MPL-2.0.txt for the license text.
