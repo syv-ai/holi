@@ -67,9 +67,10 @@ The mail-state and send-consent decisions are recorded in
   split remains available. The list column is resizable on the app sidebar's
   divider: a drag sets its width, which this machine remembers
   (`holi.mail.list-width`), and a still click folds it away. The
-  list's header carries Catch me up, Search, Refresh, the Gmail tab filter and
-  Compose as icons; Search opens a field under it that wraps to show the whole
-  query and sends Gmail's grammar on Enter. Every card has the same height: Gmail's
+  list's header carries Catch me up, Search, Refresh and the Gmail tab filter as
+  icons, with a labelled Compose button; Search opens a field under it that
+  wraps to show the whole query and sends Gmail's grammar on Enter. Every card
+  has the same height: Gmail's
   tab (a solid badge per tab) and the person's labels (each in a colour that follows
   from its name, as a task label's does) sit at the end of the preview line, and a
   meeting invite has its own coloured icon. Right-clicking a card opens

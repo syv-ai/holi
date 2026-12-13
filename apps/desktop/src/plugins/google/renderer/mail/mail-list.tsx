@@ -722,7 +722,7 @@ export function MailList({
         </div>
 
         {}
-        <div className="ms-auto flex shrink-0 items-center gap-0.5">
+        <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-0.5">
           {inbox && <CatchUpButton control={catchUp} visible={visible} />}
           {}
           <Tooltip>
@@ -841,19 +841,10 @@ export function MailList({
             </Tooltip>
           )}
           {}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Compose new email"
-                onClick={onCompose}
-              >
-                <SquarePenIcon aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            {visible && <TooltipContent>Compose</TooltipContent>}
-          </Tooltip>
+          <Button size="sm" aria-label="Compose new email" onClick={onCompose}>
+            <SquarePenIcon aria-hidden="true" />
+            Compose
+          </Button>
         </div>
       </div>
 

@@ -442,6 +442,19 @@ test('removed selection cannot read the surviving default account through Drafts
   }
 })
 
+test('shows a labelled Compose action in the populated inbox and opens a new composer', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+
+  const list = await screen.findByRole('list', { name: 'Inbox' })
+  expect(within(list).getByText('Jane Doe')).toBeInTheDocument()
+  const compose = screen.getByRole('button', { name: 'Compose new email' })
+  expect(compose).toHaveTextContent('Compose')
+
+  await user.click(compose)
+  expect(await screen.findByRole('textbox', { name: 'Subject' })).toBeInTheDocument()
+})
+
 test('lists the inbox from Gmail with its sender, subject, tab and labels', async () => {
   render(<MailShell />)
 
