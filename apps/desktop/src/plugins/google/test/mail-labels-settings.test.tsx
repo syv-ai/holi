@@ -22,7 +22,9 @@ beforeEach(() => {
     ...initial,
     ...input.preferences,
     revision: input.expectedRevision + 1,
-    approvedProvider: input.preferences.automatic ? input.expectedProvider : null,
+    approvedProvider: input.preferences.automatic
+      ? (input.expectedProvider ?? initial.approvedProvider)
+      : null,
   }))
 })
 
@@ -71,4 +73,27 @@ test('refused approval leaves automatic classification off and lets the person t
   expect(automatic).not.toBeChecked()
   await act(async () => fireEvent.click(automatic))
   await waitFor(() => expect(automatic).toBeChecked())
+})
+
+test('label edits keep a drifted provider paused until its named approval action', async () => {
+  const drifted = { ...initial, automatic: true, approvedProvider: 'pi', currentProvider: 'codex' }
+  read.mockResolvedValue(drifted)
+  write.mockImplementation(async (_vault, input) => ({
+    ...drifted,
+    ...input.preferences,
+    approvedProvider: input.expectedProvider ?? drifted.approvedProvider,
+    revision: input.expectedRevision + 1,
+  }))
+  render(<MailLabelsSettings vault="owner/vault" accountSub="account-a" />)
+  const reply = await screen.findByRole('switch', { name: 'Enable Reply needed' })
+  expect(screen.getByText('Automatic classification paused')).toBeInTheDocument()
+  await act(async () => fireEvent.click(reply))
+  await waitFor(() => expect(reply).not.toBeChecked())
+  expect(write.mock.calls.at(-1)?.[1]).toMatchObject({ expectedProvider: undefined })
+  expect(screen.getByText('Automatic classification paused')).toBeInTheDocument()
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Approve codex' })))
+  await waitFor(() =>
+    expect(screen.queryByText('Automatic classification paused')).not.toBeInTheDocument(),
+  )
+  expect(write.mock.calls.at(-1)?.[1]).toMatchObject({ expectedProvider: 'codex' })
 })

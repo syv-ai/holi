@@ -81,6 +81,8 @@ export function useMailList({
         token: string
         loadedIds: string[]
       } | null,
+      labelPages: 0,
+      labelLimit: undefined as number | undefined,
       more: false,
       promoting: false,
       recovery: false,
@@ -332,22 +334,35 @@ export function useMailList({
       let published = false
       const reportNotFound = watchNotFound()
       try {
+        let labelPage: Page | undefined
+        let labelPages = 0
+        if (label !== null) {
+          owner.labelLimit ??= visibleRowCount ?? 50
+          let pageToken = append && previous.kind === 'ready' ? previous.nextPageToken! : undefined
+          const range = append ? 1 : Math.max(1, owner.labelPages)
+          const threads: Summary[] = []
+          for (let index = 0; index < range; index++) {
+            labelPage = await googleCap.mailLabelThreads(remote, {
+              expectedAccountSub: account,
+              label,
+              mailbox: params.mailbox ?? 'inbox',
+              unread: params.unread,
+              starred: params.starred,
+              limit: owner.labelLimit,
+              ...(pageToken === undefined ? {} : { pageToken }),
+            })
+            if (!valid()) return
+            labelPages++
+            threads.push(...labelPage.threads)
+            if (labelPage.nextPageToken === null) break
+            pageToken = labelPage.nextPageToken
+          }
+          labelPage = { ...labelPage!, threads }
+        }
         const page: Page = useBuffer
           ? buffered!.page
-          : label !== null
-            ? await googleCap.mailLabelThreads(remote, {
-                expectedAccountSub: account,
-                label,
-                mailbox: params.mailbox ?? 'inbox',
-                unread: params.unread,
-                starred: params.starred,
-                ...(visibleRowCount !== undefined && visibleRowCount !== null
-                  ? { limit: visibleRowCount }
-                  : {}),
-                ...(append && previous.kind === 'ready'
-                  ? { pageToken: previous.nextPageToken! }
-                  : {}),
-              })
+          : labelPage !== undefined
+            ? labelPage
             : await googleCap.search(remote, {
                 ...params,
                 query: params.starred
@@ -375,6 +390,7 @@ export function useMailList({
               })
         published = label !== null || !page.historyRecoveryRequired
         if (!valid()) return
+        if (label !== null) owner.labelPages = append ? owner.labelPages + labelPages : labelPages
         if (page.notFoundThreadIds) reportNotFound(page.notFoundThreadIds)
         if (label === null && page.historyRecoveryRequired) {
           owner.buffer = null

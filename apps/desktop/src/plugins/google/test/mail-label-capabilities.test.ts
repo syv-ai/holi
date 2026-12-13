@@ -226,7 +226,7 @@ it('refuses approval if the connection retires while resolving the provider', as
   })
 })
 
-it('keeps bounded empty candidate pages traversable and filters actual Gmail labels across all annotated ids', async () => {
+it('sorts all candidates before pagination and includes archived starred mail', async () => {
   const r = await rig()
   for (let n = 0; n < 105; n++)
     await r.coordinator.change(
@@ -236,37 +236,49 @@ it('keeps bounded empty candidate pages traversable and filters actual Gmail lab
       true,
       0,
     )
-  const requested: string[] = []
+  let newest = 104
+  let activeReads = 0
+  let maxReads = 0
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string | URL | Request) => {
+      activeReads++
+      maxReads = Math.max(maxReads, activeReads)
+      await Promise.resolve()
+      activeReads--
       const id = new URL(String(url)).pathname.split('/').at(-1)!
-      requested.push(id)
-      const labels = id === 'thread-104' ? ['INBOX', 'UNREAD', 'STARRED'] : ['SENT']
-      return new Response(JSON.stringify(thread(id, labels)), { status: 200 })
+      const row = thread(id, ['STARRED'])
+      const number = Number(id.slice(-3))
+      row.messages[0]!.internalDate = String(
+        1700000000000 + (number === newest ? 1000 : number) * 1000,
+      )
+      return new Response(JSON.stringify(row), { status: 200 })
     }),
   )
-  const params = {
-    ...account,
-    label: 'fyi',
-    mailbox: 'inbox',
-    unread: true,
-    starred: true,
-    limit: 100,
-  }
+  const params = { ...account, label: 'fyi', mailbox: 'all', starred: true, limit: 1 }
   const first = (await r.call('mailLabelThreads', params)) as {
     threads: { id: string }[]
     nextPageToken: string
   }
-  expect(first.threads).toEqual([])
+  expect(first.threads.map(({ id }) => id)).toEqual(['thread-104'])
   expect(first.nextPageToken).toBeTruthy()
-  expect(requested).toHaveLength(100)
+  expect(maxReads).toBeLessThanOrEqual(5)
   const second = await r.call('mailLabelThreads', { ...params, pageToken: first.nextPageToken })
-  expect(second).toMatchObject({ threads: [{ id: 'thread-104' }], nextPageToken: null })
-  expect(requested).toHaveLength(105)
+  expect(second).toMatchObject({ threads: [{ id: 'thread-103' }] })
+  await expect(r.call('mailLabelThreads', { ...params, mailbox: 'inbox' })).resolves.toMatchObject({
+    threads: [],
+    nextPageToken: null,
+  })
   await expect(
     r.call('mailLabelThreads', { ...params, mailbox: 'sent', pageToken: first.nextPageToken }),
   ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  newest = 0
+  await expect(
+    r.call('mailLabelThreads', { ...params, pageToken: first.nextPageToken }),
+  ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  await expect(r.call('mailLabelThreads', params)).resolves.toMatchObject({
+    threads: [{ id: 'thread-000' }],
+  })
   await r.coordinator.change('connection-1', 'thread-104', 'fyi', false, 1)
   await expect(
     r.call('mailLabelThreads', { ...params, pageToken: first.nextPageToken }),
@@ -283,4 +295,54 @@ it('does not turn unreadable candidate metadata into an exhausted page', async (
   await expect(
     r.call('mailLabelThreads', { ...account, label: 'fyi', mailbox: 'all' }),
   ).rejects.toBeDefined()
+})
+
+it('preserves approval on label edits after provider drift and requires explicit reapproval', async () => {
+  const r = await rig()
+  await expect(
+    r.call('setMailLabelPreferences', {
+      ...account,
+      preferences: { enabled: ['fyi'], automatic: true },
+      expectedRevision: 0,
+    }),
+  ).rejects.toMatchObject({ code: 'CONFLICT' })
+  await r.call('setMailLabelPreferences', {
+    ...account,
+    preferences: { enabled: ['fyi'], automatic: true },
+    expectedRevision: 0,
+    expectedProvider: 'pi',
+  })
+  r.provider('codex')
+  await expect(
+    r.call('setMailLabelPreferences', {
+      ...account,
+      preferences: { enabled: [], automatic: true },
+      expectedRevision: 1,
+    }),
+  ).resolves.toMatchObject({
+    enabled: [],
+    automatic: true,
+    approvedProvider: 'pi',
+    currentProvider: 'codex',
+  })
+  await expect(
+    r.call('setMailLabelPreferences', {
+      ...account,
+      preferences: { enabled: [], automatic: true },
+      expectedRevision: 2,
+      expectedProvider: null,
+    }),
+  ).rejects.toMatchObject({ code: 'CONFLICT' })
+  expect(await r.coordinator.preferences('connection-1')).toMatchObject({
+    approvedProvider: 'pi',
+    revision: 2,
+  })
+  await expect(
+    r.call('setMailLabelPreferences', {
+      ...account,
+      preferences: { enabled: [], automatic: true },
+      expectedRevision: 2,
+      expectedProvider: 'codex',
+    }),
+  ).resolves.toMatchObject({ approvedProvider: 'codex', revision: 3 })
 })

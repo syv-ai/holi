@@ -59,6 +59,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   holi.restore()
 })
 
@@ -176,4 +177,40 @@ test('plugin label events refresh the bound account and ignore unrelated events'
   await waitFor(() => {
     expect(result.current.list.kind === 'ready' && result.current.list.threads).toEqual([])
   })
+})
+
+test('polling revalidates the loaded range, removes stale matches, and retains pagination progress', async () => {
+  let poll!: () => void
+  vi.spyOn(window, 'setInterval').mockImplementation((callback) => {
+    poll = callback as () => void
+    return 1
+  })
+  labelled.mockResolvedValueOnce(page(['stale'], 'page-2'))
+  const { result } = renderHook(() => useFilteredList())
+  await waitFor(() => expect(result.current.list.kind).toBe('ready'))
+  labelled.mockResolvedValueOnce(page(['retained'], 'page-3'))
+  act(() => result.current.loadMore())
+  await waitFor(() => {
+    expect(result.current.list.kind === 'ready' && result.current.list.threads).toHaveLength(2)
+  })
+  labelled.mockResolvedValueOnce(page(['new'], 'updated-page-2'))
+  labelled.mockResolvedValueOnce(page(['retained'], 'updated-page-3'))
+  act(() => poll())
+  await waitFor(() => {
+    expect(
+      result.current.list.kind === 'ready' && result.current.list.threads.map(({ id }) => id),
+    ).toEqual(['new', 'retained'])
+    expect(result.current.list.kind === 'ready' && result.current.list.nextPageToken).toBe(
+      'updated-page-3',
+    )
+  })
+  labelled.mockResolvedValueOnce(page(['tail']))
+  act(() => result.current.loadMore())
+  await waitFor(() => {
+    expect(
+      result.current.list.kind === 'ready' && result.current.list.threads.map(({ id }) => id),
+    ).toEqual(['new', 'retained', 'tail'])
+    expect(result.current.list.kind === 'ready' && result.current.list.nextPageToken).toBeNull()
+  })
+  expect(labelled.mock.calls.at(-1)?.[1]).toMatchObject({ pageToken: 'updated-page-3' })
 })

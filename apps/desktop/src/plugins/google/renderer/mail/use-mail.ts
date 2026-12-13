@@ -74,7 +74,12 @@ export function useMail(account: string | null, visible = true) {
   const params = useMemo(
     () => ({
       ...(searching ? { query: submitted } : {}),
-      mailbox: folder === 'sent' ? ('sent' as const) : ('inbox' as const),
+      mailbox:
+        folder === 'sent'
+          ? ('sent' as const)
+          : folder === 'starred'
+            ? ('all' as const)
+            : ('inbox' as const),
       unread: unreadOnly && folder !== 'sent' ? true : undefined,
       starred: folder === 'starred' ? true : undefined,
     }),
