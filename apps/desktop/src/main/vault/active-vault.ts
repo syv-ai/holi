@@ -456,6 +456,11 @@ export async function openActiveVault(args: {
         setState(computeState(status))
         return null
       }
+      const latest = await args.repo.status()
+      if (blockedReason(latest) !== null || manualPause !== null) {
+        setState(computeState(latest))
+        return null
+      }
       const message = commitMessage(partitioned.commit)
       sha = await args.repo.commitAll(message, partitioned.commit)
       if (sha !== null) {
@@ -509,6 +514,11 @@ export async function openActiveVault(args: {
         if (status === null || status.dirtyPaths.some((p) => !held.has(p))) return null
       }
 
+      status = await args.repo.status().catch(() => null)
+      if (status === null || blockedReason(status) !== null || manualPause !== null) {
+        if (status !== null) setState(computeState(status))
+        return null
+      }
       syncing = 'pulling'
       await refreshState()
       const result = await args.repo.pull()
@@ -621,6 +631,11 @@ export async function openActiveVault(args: {
 
   async function runPush(): Promise<boolean> {
     try {
+      const status = await args.repo.status().catch(() => null)
+      if (status === null || blockedReason(status) !== null || manualPause !== null) {
+        if (status !== null) setState(computeState(status))
+        return false
+      }
       let result = await args.repo.push()
       if (result.kind === 'rejected' && result.reason === 'non-fast-forward') {
         log('git', 'info', 'Push rejected: the remote moved, pulling first')
@@ -735,6 +750,9 @@ export async function openActiveVault(args: {
         commitRun = new Promise((resolve) => (landed = resolve))
         let sha: string | null = null
         try {
+          const beforeCommit = await args.repo.status()
+          if (blockedReason(beforeCommit) !== null || manualPause !== null)
+            throw new Error('Vault sync is paused; held-back files cannot be committed')
           sha = await args.repo.commitFileNoVerify(path)
           const status = await args.repo.status()
           const sizes = new Map<string, number>()
@@ -1123,6 +1141,7 @@ export function createVaultHost(args: {
   registry: VaultRegistry
   beforeOpen?: (remote: string) => Promise<void>
   prepareClone?: (remote: string) => Promise<void>
+  resolveDefaultBranch?: (remote: string) => Promise<string | null>
   gitDeps?: GitDeps
   commitProvenance?: (remote: string, root: string) => NonNullable<GitDeps['commitProvenance']>
   claims: (root: string) => Promise<readonly ScanClaim[]>
@@ -1273,12 +1292,22 @@ export function createVaultHost(args: {
     const pending = starts.get(remote)
     if (pending !== undefined) return pending
     const opening = (async () => {
-      if (!preparedStarts.delete(remote)) {
-        await args.beforeOpen?.(remote)
-        await args.prepareClone?.(remote)
-      }
+      if (!preparedStarts.has(remote)) await args.beforeOpen?.(remote)
       const entry = (await args.registry.list()).find((e) => e.remote === remote)
       if (!entry) throw new Error(`no such vault: ${remote}`)
+      const repo = openRepo(entry.path, {
+        ...args.gitDeps,
+        ...(args.resolveDefaultBranch === undefined
+          ? {}
+          : { resolveDefaultBranch: () => args.resolveDefaultBranch!(remote) }),
+        ...(args.commitProvenance === undefined
+          ? {}
+          : { commitProvenance: args.commitProvenance(remote, entry.path) }),
+      })
+      const preparation = await repo.prepareDefaultBranch()
+      if (preparation.kind === 'ready' && !preparedStarts.has(remote))
+        await args.prepareClone?.(remote)
+      preparedStarts.delete(remote)
       let callbacksEnabled = true
       const safely = (callback: () => void) => {
         try {
@@ -1289,12 +1318,7 @@ export function createVaultHost(args: {
       }
       const vault = await openActiveVault({
         remote,
-        repo: openRepo(entry.path, {
-          ...args.gitDeps,
-          ...(args.commitProvenance === undefined
-            ? {}
-            : { commitProvenance: args.commitProvenance(remote, entry.path) }),
-        }),
+        repo,
         claims: () => args.claims(entry.path),
         onSnapshot: (snapshot, force) => {
           if (callbacksEnabled) safely(() => args.onSnapshot(remote, snapshot, force))
@@ -1349,8 +1373,22 @@ export function createVaultHost(args: {
     }
     if (preparedStarts.has(remote)) return
     await args.beforeOpen?.(remote)
-    if (preparation) await preparation(true)
-    else await args.prepareClone?.(remote)
+    const entry = (await args.registry.list()).find((e) => e.remote === remote)
+    if (!entry) throw new Error(`no such vault: ${remote}`)
+    const repo = openRepo(entry.path, {
+      ...args.gitDeps,
+      ...(args.resolveDefaultBranch === undefined
+        ? {}
+        : { resolveDefaultBranch: () => args.resolveDefaultBranch!(remote) }),
+      ...(args.commitProvenance === undefined
+        ? {}
+        : { commitProvenance: args.commitProvenance(remote, entry.path) }),
+    })
+    const result = await repo.prepareDefaultBranch()
+    if (result.kind === 'ready') {
+      if (preparation) await preparation(true)
+      else await args.prepareClone?.(remote)
+    }
     preparedStarts.add(remote)
   }
 
