@@ -170,10 +170,8 @@ export function MailLabelsSettings({
             <ItemContent>
               <ItemTitle>Sync actionable mail to board</ItemTitle>
               <ItemDescription id="mail-board-sync-description">
-                Reply needed, Action needed and Decision needed sync to private tasks in this vault
-                while Tasks is enabled. Completing a task clears these labels. Turning this off
-                pauses both directions, keeping existing tasks and labels. Turning it back on
-                reconciles them. This is independent of automatic classification and Link to task.
+                Off keeps existing tasks and labels, pausing both directions. On syncs actionable
+                labels with private tasks; completing a task clears those labels.
               </ItemDescription>
             </ItemContent>
             <ItemActions>
