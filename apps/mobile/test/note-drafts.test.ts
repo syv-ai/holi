@@ -86,6 +86,33 @@ describe('mobile note drafts', () => {
     expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('failure')
   })
 
+  it('does not autosave queued newer typing after a slow save fails', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    const original = f.storage.save.bind(f.storage)
+    let release!: () => void
+    let entered!: () => void
+    const waiting = new Promise<void>((resolve) => (release = resolve))
+    const saving = new Promise<void>((resolve) => (entered = resolve))
+    f.storage.save = async () => {
+      entered()
+      await waiting
+      throw new Error('injected')
+    }
+    draft.change('first')
+    const flushing = draft.flush()
+    await saving
+    draft.change('newer')
+    release()
+    await expect(flushing).rejects.toThrow('injected')
+    await new Promise((resolve) => setTimeout(resolve, 650))
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+    expect(draft.getState()).toMatchObject({ currentLFBody: 'newer', dirty: true })
+    f.storage.save = original
+    await draft.retry()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('newer')
+  })
+
   it('does not publish an edit reverted before the autosave delay', async () => {
     const f = await fixture()
     const before = await stat(join(f.root, 'note.md'))

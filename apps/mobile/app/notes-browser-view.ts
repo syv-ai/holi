@@ -191,18 +191,17 @@ export function createNotesBrowserView(navigation: Navigation) {
         try {
           const note = await props.browser.note(path, request.signal)
           if (controller !== request) return
-          if (initial) {
-            draftOpenError.value = note.draftError ?? null
+          if (initial) text.value = note.text
+          if (note.draft) {
+            unsubscribeDraft?.()
             draft = note.draft
-            if (draft) {
-              unsubscribeDraft = draft.subscribe((state) => {
-                draftState.value = state
-                text.value =
-                  state.currentLFBody === '' && state.durability === 'memory-only'
-                    ? note.text
-                    : state.currentLFBody
-              })
-            } else text.value = note.text
+            draftOpenError.value = note.draftError ?? null
+            unsubscribeDraft = draft.subscribe((state) => {
+              draftState.value = state
+              text.value = state.currentLFBody
+            })
+          } else if (initial) {
+            draftOpenError.value = note.draftError ?? null
           }
           favourite.value = note.favourite
           metadataLoadError.value = note.metadataError === 'load'
@@ -221,8 +220,6 @@ export function createNotesBrowserView(navigation: Navigation) {
         active = false
         controller?.abort()
         controller = undefined
-        unsubscribeDraft?.()
-        unsubscribeDraft = undefined
         metadataLoading.value = false
       }
       onUnmounted(leave)
@@ -371,9 +368,11 @@ export function createNotesBrowserView(navigation: Navigation) {
                             }
                           },
                           onTextChange: (event: { value?: string; object?: { text?: string } }) => {
-                            const value = event.value ?? event.object?.text ?? ''
-                            if (!draft || !draftState.value?.editable || value.includes('\\r'))
-                              return
+                            const value = (event.value ?? event.object?.text ?? '').replace(
+                              /\r\n?/g,
+                              '\n',
+                            )
+                            if (!draft || !draftState.value?.editable) return
                             draft.change(value)
                             text.value = value
                           },

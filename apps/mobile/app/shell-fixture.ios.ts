@@ -141,7 +141,7 @@ export function createFixtureMobileShell() {
   let notePublishFault = mode === 'notes-save-error-once'
   const fixtureFiles = createNativeFiles({
     onFault: (relative) => {
-      if (notePublishFault && relative === 'Note 01.md') {
+      if (notePublishFault && relative === 'Editing.md') {
         notePublishFault = false
         return 'stage-write'
       }
@@ -447,7 +447,7 @@ export function createFixtureMobileShell() {
           return entries
         },
         async read(path: VaultRelPath) {
-          if (readFault) {
+          if (readFault && selection.remote === 'fixture/shell' && path === 'Editing.md') {
             readFault = false
             throw new Error('Disposable note read failure')
           }

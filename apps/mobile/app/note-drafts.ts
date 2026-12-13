@@ -239,6 +239,7 @@ export function createNoteDrafts(options: {
         let saving = false
         let durability: NoteDraftState['durability'] = dirty ? 'durable-draft' : 'saved-file'
         let writeFailed = false
+        let automaticBlocked = false
         let stale = false
         let generation = 0
         let serial: Promise<void> = Promise.resolve()
@@ -247,7 +248,7 @@ export function createNoteDrafts(options: {
           if (timer) clearTimeout(timer)
           timer = setTimeout(() => {
             timer = undefined
-            void handle.flush().catch(() => {})
+            if (!automaticBlocked) void flush(true).catch(() => {})
           }, delay)
         }
         const state = (): NoteDraftState => ({
@@ -321,90 +322,99 @@ export function createNoteDrafts(options: {
             }
           },
           retry() {
+            automaticBlocked = false
             error = undefined
             notify(handle)
             return handle.flush()
           },
           flush() {
-            const currentHandle = handles.get(key)
-            if (currentHandle && currentHandle !== handle) return currentHandle.flush()
-            if (timer) {
-              clearTimeout(timer)
-              timer = undefined
-            }
-            const task = serial.then(async () => {
-              if (writeFailed && !persist()) {
-                notify(handle)
-                throw new Error('Draft persistence failed')
-              }
-              if (!dirty && !candidate) return
-              saving = true
-              error = undefined
+            return flush()
+          },
+        }
+        const flush = (automatic = false): Promise<void> => {
+          const currentHandle = handles.get(key)
+          if (currentHandle && currentHandle !== handle) return currentHandle.flush()
+          if (timer) {
+            clearTimeout(timer)
+            timer = undefined
+          }
+          const task = serial.then(async () => {
+            if (automatic && automaticBlocked) return
+            if (writeFailed && !persist()) {
               notify(handle)
-              try {
-                let current = await options.storage.read(path)
-                let currentSource = utf8Decode(current.bytes)
-                if (candidate) {
-                  if (currentSource === candidate.source) {
-                    savedSource = candidate.source
-                    revision = current.revision
-                    savedBody = candidate.body
-                    candidate = undefined
-                    dirty = currentBody !== savedBody
-                    persist()
-                  } else if (currentSource !== savedSource || current.revision !== revision) {
-                    throw new Error('Saved note changed')
-                  }
+              throw new Error('Draft persistence failed')
+            }
+            if (!dirty && !candidate) return
+            saving = true
+            error = undefined
+            notify(handle)
+            try {
+              let current = await options.storage.read(path)
+              let currentSource = utf8Decode(current.bytes)
+              if (candidate) {
+                if (currentSource === candidate.source) {
+                  savedSource = candidate.source
+                  revision = current.revision
+                  savedBody = candidate.body
+                  candidate = undefined
+                  dirty = currentBody !== savedBody
+                  persist()
                 } else if (currentSource !== savedSource || current.revision !== revision) {
                   throw new Error('Saved note changed')
                 }
-                if (!dirty) return
-                const body = currentBody
-                const captured = generation
-                const target = markdownBody(basis).replace(body)
-                candidate = { source: target, body, revision }
-                if (!persist()) {
-                  candidate = undefined
-                  throw new Error('Draft persistence failed')
-                }
-                current = await options.storage.read(path)
-                currentSource = utf8Decode(current.bytes)
-                if (candidate && currentSource !== savedSource)
-                  throw new Error('Saved note changed')
-                const published = await options.storage.save(path, utf8Encode(target), revision)
-                const publishedSource = utf8Decode(published.bytes)
-                savedSource = publishedSource
-                revision = published.revision
-                savedBody = body
+              } else if (currentSource !== savedSource || current.revision !== revision) {
+                throw new Error('Saved note changed')
+              }
+              if (!dirty) return
+              const body = currentBody
+              const captured = generation
+              const target = markdownBody(basis).replace(body)
+              candidate = { source: target, body, revision }
+              if (!persist()) {
                 candidate = undefined
-                dirty = currentBody !== savedBody
-                persist()
-                if (generation === captured && currentBody === savedBody) dirty = false
-                notify(handle)
-                if (dirty) schedule(0)
-              } catch (cause) {
-                error = cause instanceof Error ? cause.message : 'Note save failed'
-                if (error === 'Saved note changed') stale = true
-                else if (candidate) {
-                  const latest = await options.storage.read(path).catch(() => undefined)
-                  if (latest) {
-                    const latestSource = utf8Decode(latest.bytes)
-                    if (latestSource !== savedSource && latestSource !== candidate.source) {
-                      stale = true
-                      error = 'Saved note changed'
-                    }
+                throw new Error('Draft persistence failed')
+              }
+              current = await options.storage.read(path)
+              currentSource = utf8Decode(current.bytes)
+              if (candidate && currentSource !== savedSource) throw new Error('Saved note changed')
+              const published = await options.storage.save(path, utf8Encode(target), revision)
+              const publishedSource = utf8Decode(published.bytes)
+              savedSource = publishedSource
+              revision = published.revision
+              savedBody = body
+              candidate = undefined
+              dirty = currentBody !== savedBody
+              persist()
+              if (generation === captured && currentBody === savedBody) dirty = false
+              notify(handle)
+              if (dirty) schedule(0)
+            } catch (cause) {
+              automaticBlocked = true
+              if (timer) {
+                clearTimeout(timer)
+                timer = undefined
+              }
+              error = cause instanceof Error ? cause.message : 'Note save failed'
+              if (error === 'Saved note changed') stale = true
+              else if (candidate) {
+                const latest = await options.storage.read(path).catch(() => undefined)
+                if (latest) {
+                  const latestSource = utf8Decode(latest.bytes)
+                  if (latestSource !== savedSource && latestSource !== candidate.source) {
+                    stale = true
+                    error = 'Saved note changed'
                   }
                 }
-                notify(handle)
-                throw cause
-              } finally {
-                saving = false
-                notify(handle)
               }
-            })
-            serial = task.catch(() => {})
-            return task
-          },
+              notify(handle)
+              throw cause
+            } finally {
+              saving = false
+              notify(handle)
+            }
+          })
+          serial = task.catch(() => {})
+          return task
         }
         handles.set(key, handle)
         return handle
