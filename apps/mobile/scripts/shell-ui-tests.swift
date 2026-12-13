@@ -557,7 +557,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertEqual(app.keyboards.count, 0)
         XCTAssertEqual(app.staticTexts["note-save-status"].label, "Saved on this device")
         source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
-        source.typeText("Edited native body \\r")
+        app.typeText("Edited native body \\r")
         let retry = app.buttons["note-save-retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 20))
         XCTAssertEqual(source.value as? String, editedBody)
@@ -611,7 +611,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertEqual(suspendedSource.value as? String, "")
         XCTAssertEqual(app.keyboards.count, 0)
         suspendedSource.tap()
-        suspendedSource.typeText("Suspended native body")
+        app.typeText("Suspended native body")
         XCUIDevice.shared.press(.home)
         app.activate()
         expectSource("Suspension.md", "Suspended native body")
