@@ -16,6 +16,8 @@ import {
   entriesByRecency,
   entryIds,
   focusedTab,
+  focusedView,
+  presentedEntry,
   focusMember,
   insertIntoActive,
   isSplit,
@@ -201,8 +203,8 @@ describe('making a split', () => {
     expect(strip(ws)).toEqual([[A, B, C]])
   })
 
-  test('opening tasks repeatedly beside a board preserves it in a full split', () => {
-    const board = tabKey({ kind: 'board' })
+  test('opening documents repeatedly beside graph preserves it in a full split', () => {
+    const board = tabKey({ kind: 'graph' })
     const first = openInSplit(selectEntry(withTabs(board, A, B, C), board), A)
     let ws = openInSplit(openInSplit(first, B), C)
     expect(split(ws).views).toContain(board)
@@ -727,4 +729,45 @@ describe('pairDocumentSession', () => {
     const original = withTabs(B)
     expect(pairDocumentSession(original, A, session)).toBe(original)
   })
+})
+
+test('sidebar destinations suspend a split without becoming tabs and selecting its member resumes it', () => {
+  const original = setShares(pair(), pair().active!, [0.25, 0.75])
+  for (const destination of ['holi:board', 'holi:apps', 'holi:app:mail']) {
+    const visited = openInSplit(original, destination)
+    expect(visited.entries).toEqual(original.entries)
+    expect(visited.active).toBe(original.active)
+    expect(visited.closed).toEqual(original.closed)
+    expect(allTabs(visited)).toEqual(allTabs(original))
+    expect(visited).toMatchObject({ destination })
+    expect(focusedView(visited)).toBe(destination)
+    expect(presentedEntry(visited)).toBe(destination)
+    expect(focusedTab(visited)).toBe(focusedTab(original))
+    expect(openTab(visited, focusedTab(original)!)).toEqual(original)
+    expect(selectEntry(visited, original.active!)).toEqual(original)
+  }
+})
+
+test('maintenance changes a suspended workspace without leaving its destination', () => {
+  const ws = openTab(openInSplit(withTabs(A), S), 'holi:app:mail')
+  const resized = setShares(ws, ws.active!, [0.2, 0.8])
+  const moved = retargetTabs(resized, [{ from: A, to: B }])
+  const closed = closeTab(moved, S, true)
+  expect(focusedView(closed)).toBe('holi:app:mail')
+  expect(allTabs(closed)).toEqual([B])
+  expect(focusedView(openTab(closed, B))).toBe(B)
+})
+
+test('destination drops cannot join, replace, combine or reorder workspace tabs', () => {
+  const ws = pair()
+  const destination = 'holi:board'
+  for (const result of [
+    dropTab(ws, destination, A, 'center'),
+    dropTab(ws, destination, A, 'left'),
+    insertIntoActive(ws, destination, 0),
+    dropOnStrip(ws, destination, 0),
+    combineOnStrip(ws, destination, ws.active!),
+  ]) {
+    expect(result).toEqual({ ...ws, destination })
+  }
 })
