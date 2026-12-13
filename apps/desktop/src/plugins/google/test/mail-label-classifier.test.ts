@@ -1,0 +1,360 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  createMailLabelClassifier,
+  type MailLabelClassifierDeps,
+} from '../main/mail-label-classifier'
+import { createMailLabelClassifierState } from '../main/mail-label-classifier-state'
+import { createMailLabels } from '../main/mail-labels'
+import { MailLabelAgentCleanupError } from '../main/mail-label-agent'
+import { GoogleApiError } from '../main/api'
+
+const directories: string[] = []
+afterEach(async () => {
+  await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
+})
+
+async function fixture() {
+  const dir = await mkdtemp(join(tmpdir(), 'mail-classifier-'))
+  directories.push(dir)
+  const labels = createMailLabels(dir)
+  await labels.setPreferences(
+    'connection',
+    { enabled: ['reply-needed', 'fyi'], automatic: true, approvedProvider: 'claude' },
+    0,
+    'claude',
+  )
+  let at = 1_000_000
+  let history = 10
+  let current = true
+  const messages = new Map<
+    string,
+    { id: string; threadId: string; internalDate: string; labelIds: string[]; snippet: string }
+  >()
+  const events: {
+    at: number
+    messagesAdded?: { message: { id: string; threadId: string } }[]
+    labelsAdded?: unknown[]
+  }[] = []
+  const reads: string[] = []
+  const calls: string[] = []
+  let answer = (prompt: string) => {
+    const emails = JSON.parse(prompt.split('```json\n')[1]!.split('\n```')[0]!) as {
+      threadId: string
+    }[]
+    return JSON.stringify({
+      results: emails.map(({ threadId }) => ({ threadId, labels: ['reply-needed'] })),
+    })
+  }
+  const api = {
+    async get<T>(path: string, params?: Record<string, string | string[] | undefined>): Promise<T> {
+      reads.push(path)
+      if (path.endsWith('/profile')) return { historyId: String(history) } as T
+      if (path.endsWith('/history'))
+        return {
+          historyId: String(history),
+          history: events.filter((event) => event.at > Number(params?.startHistoryId)),
+        } as T
+      const message = messages.get(path.split('/').at(-1)!)
+      if (!message) throw new Error('Missing fixture message')
+      return structuredClone(message) as T
+    },
+  }
+  const signal = new AbortController()
+  const deps: MailLabelClassifierDeps = {
+    connectionIds: () => ['connection'],
+    bind: async () => ({ revision: 'binding', isCurrent: () => current, api }),
+    provider: async () => 'claude',
+    labels,
+    state: createMailLabelClassifierState(dir),
+    run: async ({ prompt }) => {
+      calls.push(prompt)
+      return answer(prompt)
+    },
+    signal: signal.signal,
+    vault: 'owner/repo',
+    now: () => at,
+  }
+  return {
+    deps,
+    labels,
+    calls,
+    reads,
+    signal,
+    classifier: () =>
+      createMailLabelClassifier({ ...deps, state: createMailLabelClassifierState(dir) }),
+    advance: (amount = 300_000) => {
+      at += amount
+    },
+    disconnect: () => {
+      current = false
+    },
+    answer: (fn: typeof answer) => {
+      answer = fn
+    },
+    add(id: string, options: { labels?: string[]; date?: number; thread?: string } = {}) {
+      const message = {
+        id,
+        threadId: options.thread ?? id,
+        internalDate: String(options.date ?? at),
+        labelIds: options.labels ?? ['INBOX'],
+        snippet: 'Please reply to this request.',
+      }
+      messages.set(id, message)
+      events.push({
+        at: ++history,
+        messagesAdded: [{ message: { id, threadId: message.threadId } }],
+      })
+    },
+    readEvent() {
+      events.push({
+        at: ++history,
+        labelsAdded: [{ message: { id: 'a', threadId: 'a' }, labelIds: ['UNREAD'] }],
+      })
+    },
+  }
+}
+
+describe('future-only personal mail classification', () => {
+  it('silently baselines without scanning old mail, rejects historical imports, and classifies a new message once across restart', async () => {
+    const f = await fixture()
+    f.add('a', { date: 1 })
+    const first = f.classifier()
+    await first.poll()
+    expect(f.reads.every((path) => path.endsWith('/profile'))).toBe(true)
+    expect(f.calls).toHaveLength(0)
+    f.add('b', { date: 1 })
+    f.add('c')
+    await first.poll()
+    expect((await f.labels.read('connection', 'c')).labels).toEqual(['reply-needed'])
+    expect((await f.labels.read('connection', 'b')).labels).toEqual([])
+    await first.stop()
+    f.advance()
+    const restarted = f.classifier()
+    await restarted.poll()
+    expect(f.calls).toHaveLength(1)
+    await restarted.stop()
+  })
+
+  it('does not spend on read/unread changes, outgoing messages, or disabled classification', async () => {
+    const f = await fixture()
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.readEvent()
+    f.add('a', { labels: ['SENT'] })
+    f.add('b', { labels: ['DRAFT'] })
+    f.add('c', { labels: ['SPAM'] })
+    f.add('d', { labels: ['TRASH'] })
+    await classifier.poll()
+    expect(f.calls).toHaveLength(0)
+    await f.labels.setPreferences(
+      'connection',
+      { automatic: false, approvedProvider: null, enabled: ['reply-needed'] },
+      1,
+      'claude',
+    )
+    f.add('e')
+    await classifier.poll()
+    expect(f.calls).toHaveLength(0)
+    await classifier.stop()
+  })
+
+  it('accepts empty labels and does not retry the message', async () => {
+    const f = await fixture()
+    f.answer(() => JSON.stringify({ results: [{ threadId: 'a', labels: [] }] }))
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a', { labels: ['INBOX'] })
+    await classifier.poll()
+    f.advance()
+    await classifier.poll()
+    expect((await f.labels.read('connection', 'a')).labels).toEqual([])
+    expect(f.calls).toHaveLength(1)
+    await classifier.stop()
+  })
+
+  it('coalesces threads, caps batches at eight and rate limits across restart', async () => {
+    const f = await fixture()
+    const classifier = f.classifier()
+    await classifier.poll()
+    for (let i = 1; i <= 10; i++) f.add(i.toString(16))
+    f.add('ff', { thread: '1' })
+    await classifier.poll()
+    expect(
+      JSON.parse(f.calls[0]!.split('```json\n')[1]!.split('\n```')[0]!) as unknown[],
+    ).toHaveLength(8)
+    await classifier.stop()
+    const restarted = f.classifier()
+    await restarted.poll()
+    expect(f.calls).toHaveLength(1)
+    f.advance()
+    await restarted.poll()
+    expect(f.calls).toHaveLength(2)
+    expect((await f.labels.read('connection', '1')).revision).toBe(1)
+    expect((await f.labels.read('connection', 'a')).labels).toEqual(['reply-needed'])
+    await restarted.stop()
+  })
+
+  it('lets manual changes and completion win over late responses', async () => {
+    const f = await fixture()
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a')
+    f.add('b')
+    f.deps.run = async () => {
+      await f.labels.change('connection', 'a', 'fyi', true, 0)
+      await f.labels.complete('connection', 'b', 0)
+      return JSON.stringify({
+        results: [
+          { threadId: 'a', labels: ['reply-needed'] },
+          { threadId: 'b', labels: ['reply-needed'] },
+        ],
+      })
+    }
+    await classifier.stop()
+    const late = f.classifier()
+    await late.poll()
+    expect((await f.labels.read('connection', 'a')).labels).toEqual(['fyi'])
+    expect((await f.labels.read('connection', 'b')).labels).toEqual([])
+    await late.stop()
+  })
+
+  it.each([
+    'not json',
+    '{"results":[]}',
+    '{"results":[{"threadId":"a","labels":["unknown"]}]}',
+    '{"results":[{"threadId":"b","labels":["reply-needed"]}]}',
+    '{"results":[{"threadId":"a","labels":["reply-needed","reply-needed"]}]}',
+    '{"results":[{"threadId":"a","labels":["reply-needed","fyi"]}]}',
+    'x'.repeat(16_385),
+  ])('discards invalid output without writes or automatic retries (%#)', async (output) => {
+    const f = await fixture()
+    f.answer(() => output)
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a')
+    await expect(classifier.poll()).rejects.toThrow()
+    expect((await f.labels.read('connection', 'a')).revision).toBe(0)
+    f.advance()
+    await classifier.poll()
+    expect(f.calls).toHaveLength(1)
+    await classifier.stop()
+  })
+
+  it('fences account invalidation and activation cancellation before applying results', async () => {
+    const f = await fixture()
+    f.deps.run = async () => {
+      f.disconnect()
+      f.signal.abort()
+      return '{"results":[{"threadId":"a","labels":["reply-needed"]}]}'
+    }
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a')
+    await classifier.poll()
+    expect((await f.labels.read('connection', 'a')).revision).toBe(0)
+    await classifier.stop()
+  })
+
+  it('silently rebaselines expired history and overflowing queues instead of scanning backlog', async () => {
+    const f = await fixture()
+    const bind = f.deps.bind
+    let expired = true
+    f.deps.bind = async (id) => {
+      const binding = (await bind(id))!
+      return {
+        ...binding,
+        api: {
+          get: async <T>(
+            path: string,
+            params?: Record<string, string | string[] | undefined>,
+          ): Promise<T> => {
+            if (expired && path.endsWith('/history'))
+              throw new GoogleApiError('not-found', 404, 'Expired history')
+            return binding.api.get<T>(path, params)
+          },
+        },
+      }
+    }
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a')
+    await classifier.poll()
+    expect(f.calls).toHaveLength(0)
+    expired = false
+    for (let i = 20; i < 121; i++) f.add(i.toString(16))
+    await classifier.poll()
+    expect(f.calls).toHaveLength(0)
+    f.add('ffff')
+    await classifier.poll()
+    expect((await f.labels.read('connection', 'ffff')).labels).toEqual(['reply-needed'])
+    expect((await f.labels.read('connection', 'a')).labels).toEqual([])
+    await classifier.stop()
+  })
+
+  it('does not launch without enabled labels or approval for the default provider', async () => {
+    const f = await fixture()
+    f.deps.provider = async () => 'pi'
+    const classifier = f.classifier()
+    f.add('a')
+    await classifier.poll()
+    await f.labels.setPreferences(
+      'connection',
+      { enabled: [], automatic: true, approvedProvider: 'pi' },
+      1,
+      'pi',
+    )
+    f.add('b')
+    await classifier.poll()
+    expect(f.calls).toHaveLength(0)
+    expect(f.reads).toHaveLength(0)
+    await classifier.stop()
+  })
+
+  it('cancels and joins an in-flight run on stop without applying its late answer', async () => {
+    const f = await fixture()
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let cleaned = false
+    f.deps.run = async ({ signal }) => {
+      entered()
+      await new Promise<void>((resolve) =>
+        signal.addEventListener('abort', () => resolve(), { once: true }),
+      )
+      await Promise.resolve()
+      cleaned = true
+      return '{"results":[{"threadId":"a","labels":["reply-needed"]}]}'
+    }
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a')
+    const poll = classifier.poll()
+    await started
+    await classifier.stop()
+    await poll
+    expect(cleaned).toBe(true)
+    expect((await f.labels.read('connection', 'a')).labels).toEqual([])
+  })
+
+  it('pauses future runs when cleanup cannot be confirmed', async () => {
+    const f = await fixture()
+    let starts = 0
+    f.deps.run = async () => {
+      starts++
+      throw new MailLabelAgentCleanupError('Unconfirmed')
+    }
+    const classifier = f.classifier()
+    await classifier.poll()
+    f.add('a')
+    await expect(classifier.poll()).rejects.toThrow(MailLabelAgentCleanupError)
+    f.advance()
+    f.add('b')
+    await classifier.poll()
+    expect(starts).toBe(1)
+    await classifier.stop()
+  })
+})
