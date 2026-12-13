@@ -120,11 +120,24 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
             store.set(unreadLoadingAtom, false)
           }
         } catch (error) {
-          if (!stopped && request === requestToken && store.get(activeRemoteAtom) === remoteAtStart)
-            store.set(
-              unreadErrorAtom,
-              error instanceof Error ? error.message : 'Could not load change history.',
-            )
+          if (
+            !stopped &&
+            request === requestToken &&
+            store.get(activeRemoteAtom) === remoteAtStart
+          ) {
+            if (
+              error instanceof Error &&
+              error.message === 'The unread view changed; retry.' &&
+              (error as Error & { data?: { code?: string } }).data?.code === 'PRECONDITION_FAILED'
+            ) {
+              requested = true
+            } else {
+              store.set(
+                unreadErrorAtom,
+                error instanceof Error ? error.message : 'Could not load change history.',
+              )
+            }
+          }
         }
       }
       if (!stopped) {
