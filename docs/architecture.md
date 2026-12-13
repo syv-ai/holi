@@ -101,15 +101,19 @@ replacing vault identity resets browser navigation. A cancelled iOS edge swipe l
 the current page and its pending note read intact. Committed departure cancels the read,
 and a vault switch disposes the old browser. Collections refresh their metadata on return
 without replacing their lists.
-Existing-note body drafts are owned by an app-lifetime registry keyed by remote and
-branch, not by a browser page. A versioned machine-local settings record stores the original Markdown projection basis,
-latest expected source and revision, and LF body; confirmed settings flush publishes
-through revision-checked vault storage. The original basis is retained across saves so
-body text that resembles frontmatter and the original newline convention remain
-interpretable after restart. A failed write restores the prior value when rollback is
-confirmed; otherwise that key is unavailable for the rest of the process. Draft recovery
-refuses changed source rather than rebasing. Settings are size-limited; confirmed flush
-supports ordinary process restart, not guarantees against power loss.
+Existing-note body drafts are owned by an app-lifetime registry keyed by canonical remote,
+branch and path, not by a browser page. A versioned machine-local settings record retains
+the original Markdown projection basis, expected source and revision, projected saved
+body, newest LF body, and any uncertain publication candidate. The original basis survives
+clean saves so typed frontmatter-like body text and the initial newline convention remain
+interpretable after restart. Before publishing, the candidate and latest body are
+confirmed in settings; edits made while publication is pending update that record without
+replacing the candidate. A later open accepts only the expected source or the exact
+candidate bytes, and never replays over unrelated source changes. Clean records preserve
+projection context but do not block external changes. Failed settings writes retain the
+newest in-memory body and retryable acknowledged state; uncertain rollback blocks that
+key for the process. Settings are size-limited; confirmed flush supports ordinary process
+restart, not guarantees against power loss.
 The browser keeps saved-note previews available when a draft cannot be opened. This
 integration does not add native editing or promise that switching pages cancels save
 work. See the [durable draft decision](adr/0024-durable-mobile-note-drafts.md).

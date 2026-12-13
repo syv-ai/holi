@@ -70,7 +70,15 @@ describe('mobile note drafts', () => {
     expect(reopened.getState().currentLFBody).toBe('---\nliteral\n---\nremaining')
   })
 
-  it('keeps the original newline convention over repeated saves', async () => {
+  it('keeps an unclosed typed leading fence through cold recovery', async () => {
+    const f = await fixture('# Note\noriginal\n')
+    const draft = await f.create().open('note.md')
+    draft.change('---\nliteral')
+    await draft.flush()
+    expect((await f.create().open('note.md')).getState().currentLFBody).toBe('---\nliteral')
+  })
+
+  it('keeps the original newline convention over repeated saves and cold recovery', async () => {
     const f = await fixture('# Note\r\noriginal\r\n')
     const draft = await f.create().open('note.md')
     draft.change('first')
@@ -78,6 +86,7 @@ describe('mobile note drafts', () => {
     draft.change('second\nline')
     await draft.flush()
     expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('second\r\nline')
+    expect((await f.create().open('note.md')).getState().currentLFBody).toBe('second\nline')
   })
 
   it('keeps the previous acknowledged draft when persistence fails', async () => {
@@ -96,6 +105,165 @@ describe('mobile note drafts', () => {
     expect(f.values.get(key)).toBe(prior)
     const recovered = await f.create().open('note.md')
     expect(recovered.getState().currentLFBody).toBe('acknowledged')
+  })
+
+  it('does not claim persistence for a reverted body after persistence failure', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    draft.change('B')
+    const [key, acknowledged] = [...f.values.entries()][0]!
+    let failOnce = true
+    f.settings.set = (k, v) => {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('injected')
+      }
+      f.values.set(k, v)
+    }
+    draft.change('# Note\noriginal\n')
+    expect(draft.getState()).toMatchObject({ durability: 'memory-only', dirty: false })
+    expect(f.values.get(key)).toBe(acknowledged)
+    await draft.flush()
+    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'durable-draft' })
+  })
+
+  it('persists reverts while an older publication is pending and retries to the newest body', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    draft.change('A')
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const original = f.storage.save.bind(f.storage)
+    let first = true
+    f.storage.save = async (...args) => {
+      if (first) {
+        first = false
+        await waiting
+        await original(...args)
+        throw new Error('published then rejected')
+      }
+      return original(...args)
+    }
+    draft.change('B')
+    const flushing = draft.flush()
+    while (!JSON.parse([...f.values.values()][0]!).candidate)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    draft.change('A')
+    const recovered = await f.create().open('note.md')
+    expect(recovered.getState().currentLFBody).toBe('A')
+    release()
+    await expect(flushing).rejects.toThrow('published then rejected')
+    await draft.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('A')
+    expect((await f.create().open('note.md')).getState().currentLFBody).toBe('A')
+  })
+
+  it('recovers the newest body changed during publication', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    draft.change('B')
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const original = f.storage.save.bind(f.storage)
+    f.storage.save = async (...args) => {
+      await waiting
+      return original(...args)
+    }
+    const flushing = draft.flush()
+    while (!JSON.parse([...f.values.values()][0]!).candidate)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    draft.change('C')
+    release()
+    await flushing
+    expect((await f.create().open('note.md')).getState().currentLFBody).toBe('C')
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('B')
+  })
+
+  it('refreshes clean handles on reopen but retains dirty handles', async () => {
+    const f = await fixture()
+    const drafts = f.create()
+    await drafts.open('note.md')
+    const saved = await f.storage.read('note.md')
+    await f.storage.save('note.md', utf8Encode('external B'), saved.revision)
+    expect((await drafts.open('note.md')).getState().currentLFBody).toBe('external B')
+    const dirty = await drafts.open('note.md')
+    dirty.change('local A')
+    expect((await drafts.open('note.md')).getState().currentLFBody).toBe('local A')
+  })
+
+  it('accepts only exact candidate publication during cold recovery', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    draft.change('candidate')
+    const original = f.storage.save.bind(f.storage)
+    f.storage.save = async (...args) => {
+      await original(...args)
+      throw new Error('uncertain publication')
+    }
+    await expect(draft.flush()).rejects.toThrow('uncertain publication')
+    expect((await f.create().open('note.md')).getState().currentLFBody).toBe('candidate')
+    const g = await fixture()
+    const pending = await g.create().open('note.md')
+    pending.change('candidate')
+    const gSave = g.storage.save.bind(g.storage)
+    g.storage.save = async () => {
+      throw new Error('uncertain publication')
+    }
+    await expect(pending.flush()).rejects.toThrow('uncertain publication')
+    g.storage.save = gSave
+    const before = await g.storage.read('note.md')
+    await g.storage.save(
+      'note.md',
+      utf8Encode('---\ntitle: other\n---\ncandidate'),
+      before.revision,
+    )
+    expect((await g.create().open('note.md')).getState()).toMatchObject({
+      currentLFBody: 'candidate',
+      durability: 'durable-draft',
+      dirty: true,
+    })
+    expect((await g.create().open('note.md')).getState().error).toBe(
+      'Saved note changed; draft was not replayed',
+    )
+  })
+
+  it('retains recoverable drafts when the source becomes unreadable', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    draft.change('recoverable')
+    f.storage.read = async () => {
+      throw new Error('unreadable')
+    }
+    const blocked = await f.create().open('note.md')
+    expect(blocked.getState()).toMatchObject({
+      currentLFBody: 'recoverable',
+      durability: 'durable-draft',
+      dirty: true,
+    })
+    await expect(blocked.flush()).rejects.toThrow('Draft recovery is blocked')
+  })
+
+  it('recovers case-canonical remote identities', async () => {
+    const f = await fixture()
+    const upper = createNoteDrafts({
+      remote: 'Team/Notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+    })
+    const draft = await upper.open('note.md')
+    draft.change('case scoped')
+    const lower = createNoteDrafts({
+      remote: 'team/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+    })
+    expect((await lower.open('note.md')).getState().currentLFBody).toBe('case scoped')
   })
 
   it('preserves corrupt records and blocks editing', async () => {
