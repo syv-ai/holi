@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import {
+  isClosedStatus,
   isPrivateTask,
   parseTaskFile,
   resolvePlugins,
@@ -104,6 +105,7 @@ export function createMailLabelTaskProjection(input: {
   let snapshot: VaultSnapshot | null = null
   let queued = Promise.resolve()
   const tracked = new Map<string, { connectionId: string; threadId: string }>()
+  const seen = new Set<string>()
   const knownConnections = new Set(accounts.list(ctx.remote).map(({ sub }) => sub))
   const connections = () => new Set(accounts.list(ctx.remote).map(({ sub }) => sub))
   const cancelled = new Error('Mail task projection superseded')
@@ -115,35 +117,62 @@ export function createMailLabelTaskProjection(input: {
     if (!live(generation) || !(await input.enabled())) return
     const active = connections()
     for (const id of active) knownConnections.add(id)
-    const records = new Map(tracked)
+    const pending = new Map<string, { connectionId: string; threadId: string }>()
+    const candidates = new Set(tracked.keys())
+    for (const owner of tracked.values()) {
+      pending.set(mailLabelTaskPath(owner.connectionId, owner.threadId), owner)
+    }
     for (const connectionId of active) {
       for (const { threadId } of await labels.entries(connectionId)) {
-        records.set(mailLabelTaskPath(connectionId, threadId), { connectionId, threadId })
+        const path = mailLabelTaskPath(connectionId, threadId)
+        pending.set(path, { connectionId, threadId })
+        candidates.add(path)
       }
     }
+    for (const file of snapshot?.claimed.tasks?.items ?? []) candidates.add(file.path)
     const blocked = new Set<string>()
-    for (const file of snapshot?.claimed.tasks?.items ?? []) {
-      const safe = await exactPath(ctx.root, file.path)
+    const owned = new Map<string, string[]>()
+    const records = new Map<string, { connectionId: string; threadId: string }>()
+    for (const path of [...candidates].sort()) {
+      const safe = await exactPath(ctx.root, path)
       if (!safe) continue
       await withFileLock(safe, async () => {
-        if ((await exactPath(ctx.root, file.path)) !== safe) return
-        const task = await readTask(safe, file.path)
+        if ((await exactPath(ctx.root, path)) !== safe) return
+        const task = await readTask(safe, path)
         const owner = task && identity(task, ctx.remote)
         if (!owner) return
-        const path = mailLabelTaskPath(owner.connectionId, owner.threadId)
-        if (!isPrivateTask(file.path)) blocked.add(path)
+        const key = mailLabelTaskPath(owner.connectionId, owner.threadId)
+        if (!isPrivateTask(path)) blocked.add(key)
         else if (
-          file.path === path &&
-          (task.extra?.holiMailVault === ctx.remote || knownConnections.has(owner.connectionId))
-        )
+          task.extra?.holiMailVault === ctx.remote ||
+          knownConnections.has(owner.connectionId)
+        ) {
+          seen.add(key)
           records.set(path, owner)
+          tracked.set(path, owner)
+          owned.set(key, [...(owned.get(key) ?? []), path])
+        }
       })
     }
-    for (const [path, owner] of records) tracked.set(path, owner)
+    const preferred = new Map<string, string>()
+    for (const [key, paths] of owned) {
+      preferred.set(key, paths.find((path) => path !== key) ?? key)
+    }
+    for (const [path, owner] of pending) {
+      if (!preferred.has(path)) records.set(path, owner)
+    }
     const statuses = await readVaultStatuses(ctx.root)
-    for (const [path, { connectionId, threadId }] of records) {
+    const ordered = [...records].sort(([left, leftOwner], [right, rightOwner]) => {
+      const duplicate = (path: string, owner: { connectionId: string; threadId: string }) => {
+        const winner = preferred.get(mailLabelTaskPath(owner.connectionId, owner.threadId))
+        return winner !== undefined && winner !== path
+      }
+      return Number(duplicate(right, rightOwner)) - Number(duplicate(left, leftOwner))
+    })
+    for (const [path, { connectionId, threadId }] of ordered) {
       if (!live(generation)) return
-      if (blocked.has(path)) continue
+      const key = mailLabelTaskPath(connectionId, threadId)
+      if (blocked.has(key)) continue
       const safePath = vaultRelPath(path)
       const absolute = await exactPath(ctx.root, path)
       if (!absolute) continue
@@ -167,6 +196,22 @@ export function createMailLabelTaskProjection(input: {
           (!owner || owner.connectionId !== connectionId || owner.threadId !== threadId)
         )
           return
+        const winner = preferred.get(key)
+        if (task && winner && winner !== path) {
+          const winnerAbsolute = await exactPath(ctx.root, winner)
+          const winnerTask = winnerAbsolute && (await readTask(winnerAbsolute, winner))
+          const winnerOwner = winnerTask && identity(winnerTask, ctx.remote)
+          if (
+            winnerOwner &&
+            winnerOwner.connectionId === connectionId &&
+            winnerOwner.threadId === threadId
+          ) {
+            await assertCurrent()
+            await removeDocFile(ctx.root, safePath)
+            tracked.delete(path)
+          }
+          return
+        }
         if (!connections().has(connectionId)) {
           if (task) {
             await assertCurrent()
@@ -178,7 +223,7 @@ export function createMailLabelTaskProjection(input: {
         let state = await labels.read(connectionId, threadId)
         await assertCurrent()
         if (!connections().has(connectionId)) return
-        if (task && statuses.find((item) => item.id === task.status)?.category === 'completed') {
+        if (task && isClosedStatus(statuses, task.status)) {
           if (actionable(state).length)
             state = await labels.complete(connectionId, threadId, state.revision, async () => {
               await assertCurrent()
@@ -201,9 +246,12 @@ export function createMailLabelTaskProjection(input: {
               return
             await removeDocFile(ctx.root, safePath)
           }
+          seen.delete(key)
+          tracked.delete(path)
           return
         }
         if (task === null) {
+          if (seen.has(key) || snapshot === null) return
           const sharedPath = path.replace(/\.local\.md$/, '.md')
           const shared = await exactPath(ctx.root, sharedPath)
           if (!shared || (await readText(shared)) !== null) return
@@ -237,6 +285,8 @@ export function createMailLabelTaskProjection(input: {
           )
             throw cancelled
         })
+        seen.add(key)
+        tracked.set(path, { connectionId, threadId })
       })
     }
   }
@@ -256,6 +306,7 @@ export function createMailLabelTaskProjection(input: {
   }
   const unsubscribeSnapshot = ctx.onSnapshot((value) => {
     snapshot = value
+    epoch++
     schedule()
   })
   const unsubscribeLabels = labels.subscribe(schedule)
