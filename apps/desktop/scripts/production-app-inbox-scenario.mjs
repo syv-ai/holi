@@ -125,7 +125,9 @@ export async function runProductionInboxScenario({
 }) {
   const ui = createMdxSmokeUi(signal)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
+  const beta = profile.vaults.find(({ remote }) => remote.endsWith('/beta'))
   assert(alpha, 'Native scenario requires the alpha vault')
+  assert(beta, 'Native scenario requires the beta vault')
   const evaluate = (expression) => page.evaluate(expression)
   const read = (expression, label) =>
     ui.untilDeadline(() => evaluate(expression), performance.now() + waitMs, label)
@@ -154,13 +156,13 @@ export async function runProductionInboxScenario({
       }
     }
   }
-  const cap = async (verb, params) => {
+  const cap = async (verb, params, remote = alpha.remote) => {
     const response = await evaluate(
       `window.holi.trpc(${JSON.stringify({
         path: 'cap.run',
         type: 'mutation',
         input: {
-          remote: alpha.remote,
+          remote,
           name: `agent.${verb}`,
           paramsJson: params && JSON.stringify(params),
         },
@@ -663,6 +665,25 @@ export async function runProductionInboxScenario({
       )
       const bannerTitle = `Banner ${randomUUID()}`
       const bannerBody = 'Synthetic owned native notification'
+      const switchVault = async (from, to) => {
+        await click(`${from} vault switcher`, {
+          selector: 'button[aria-label="Switch vault"]',
+          text: from,
+        })
+        await click(`${to} vault menu item`, {
+          selector: '[role="menuitem"]',
+          descendant: 'span',
+          text: to,
+        })
+        await wait(`${to} vault selected`, () =>
+          evaluate(
+            `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === ${JSON.stringify(to)})`,
+          ),
+        )
+      }
+      await switchVault('alpha', 'beta')
+      const bannerStages = [{ stage: 'beta-selected-before-publication', vault: beta.remote }]
+      await capture('banner-beta-selected')
       const burstTitles = [1, 2, 3].map(() => `Burst ${randomUUID()}`)
       result.banner = await desktop.interaction({
         title: bannerTitle,
@@ -674,8 +695,34 @@ export async function runProductionInboxScenario({
             false,
             'Production app remains focused',
           )
-          const sent = await notify(bannerTitle, bannerBody, sessionId)
+          const output = await run(
+            policyExecutable,
+            [
+              String(bridgePort),
+              launcher.entry,
+              'agent',
+              'notify',
+              bannerTitle,
+              bannerBody,
+              '--session',
+              sessionId,
+            ],
+            {
+              cwd: alpha.clone,
+              env: profile.env,
+              signal,
+              timeoutMs: 10000,
+              label: 'owned alpha-scoped cross-vault CLI notice',
+            },
+          )
+          const sent = output.stdout.trim()
           assert.equal(sent, 'notified')
+          assert.equal(await cap('sessions', undefined, beta.remote).then((rows) => rows.length), 0)
+          assert.equal(
+            await cap('terminals', undefined, beta.remote).then((rows) => rows.length),
+            0,
+          )
+          assert.deepEqual((await cap('inbox', undefined, beta.remote)).entries, [])
           return sent
         },
         publishBurst: burstTitles.map((burstTitle) => async () => {
@@ -684,18 +731,49 @@ export async function runProductionInboxScenario({
           return sent
         }),
         verifyOpened: async () => {
+          assert.equal(
+            await evaluate(
+              ` [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
+            ),
+            true,
+            'Physical banner click did not select alpha',
+          )
           await canonical('native banner foregrounds and reopens the same terminal')
           await ensureSameNative()
         },
         onVisible: async (visible) => {
-          result.banner = { ...visible, title: bannerTitle, body: bannerBody, clicked: false }
+          result.banner = {
+            ...result.banner,
+            ...visible,
+            title: bannerTitle,
+            body: bannerBody,
+            clicked: false,
+          }
+          bannerStages.push({
+            stage: 'banner-visible-beta-still-selected',
+            vault: beta.remote,
+          })
           await onBannerVisible?.(result.banner)
           signal.throwIfAborted()
         },
         signal,
       })
+      result.banner.stages = bannerStages
+      assert.equal(
+        await evaluate(
+          ` [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'beta')`,
+        ),
+        true,
+        'Banner publication selected alpha before the physical banner click',
+      )
+      result.banner.stages.push({ stage: 'publication-did-not-select-alpha', vault: beta.remote })
+      await capture('banner-publication-still-beta')
       await canonical('native banner foregrounds and reopens the same terminal')
       await ensureSameNative()
+      result.banner.stages.push({
+        stage: 'physical-click-restored-alpha-terminal',
+        vault: alpha.remote,
+      })
       result.banner.foreground = true
       result.banner.canonicalTabs = await countTabs()
       assert.equal(
