@@ -59,6 +59,7 @@ export function entryViews(entry: ShellEntry): string[] {
   return isSplit(entry) ? entry.views : [entry]
 }
 
+/** @public */
 export function activeEntry(ws: ShellWorkspace): ShellEntry | null {
   if (ws.active === null) return null
   return ws.entries.find((e) => entryId(e) === ws.active) ?? null
@@ -69,6 +70,7 @@ export function activeSplit(ws: ShellWorkspace): ShellSplit | null {
   return isSplit(entry) ? entry : null
 }
 
+/** @public */
 export function focusedTab(ws: ShellWorkspace): string | null {
   const entry = activeEntry(ws)
   if (entry === null) return null
