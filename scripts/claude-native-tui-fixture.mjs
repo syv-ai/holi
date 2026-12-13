@@ -3,12 +3,12 @@ import xterm from '@xterm/headless'
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { resolveNativeBinary } from './claude-compatibility.mjs'
+import { startModelServer } from './claude-native-model.mjs'
 import { publishFixtureArtifacts } from './pi-native-tui-fixture.mjs'
 import { startOwnedPty } from './pi-native-tui-process.mjs'
 
@@ -280,11 +280,13 @@ export async function runClaudeNativeTuiFixture({
   publishFixtureArtifacts({ artifactDirectory, result: { outcome: 'unverified', source } })
   const processes = [],
     processReceipts = [],
-    inputs = [],
-    requests = []
+    inputs = []
   const deadline = Date.now() + timeout
   let root,
     server,
+    model,
+    terminal,
+    postConsent,
     tui,
     detail,
     provenance,
@@ -292,8 +294,8 @@ export async function runClaudeNativeTuiFixture({
     workspaceConsent,
     decisionNeeded,
     cleanupError
-  let phase = 'containment',
-    nativeRequests = 0
+  let containmentRequests = 0
+  const nativeRequestCount = () => (model?.requestCount ?? 0) - containmentRequests
   const sendInput = async (action, bytes, text) => {
     const outputOffset = tui.output.length
     try {
@@ -347,20 +349,9 @@ export async function runClaudeNativeTuiFixture({
       }),
       { mode: 0o600, flag: 'wx' },
     )
-    server = createServer((request, response) => {
-      request.resume()
-      if (phase !== 'containment') nativeRequests++
-      if (requests.length < 16)
-        requests.push({ phase, method: request.method, url: request.url?.slice(0, 256) })
-      response.writeHead(404, { 'content-type': 'application/json' })
-      response.end('{}')
-      if (nativeRequests > 16) server.closeAllConnections()
-    })
-    await new Promise((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(0, '127.0.0.1', resolve)
-    })
-    const port = server.address().port
+    model = await startModelServer({ holdFirstResponse: true })
+    server = model.server
+    const port = model.port
     await writeFile(
       join(root, 'policy.sb'),
       `(version 1)
@@ -396,14 +387,13 @@ console.log(JSON.stringify({local,denied}));`,
       !['EPERM', 'EACCES'].includes(containment.denied)
     )
       throw new Error('Network containment not positively established')
-    phase = 'version'
+    containmentRequests = model.requestCount
     const versionProbe = await launch(binary, ['--version'], env, 'version')
     const versionExit = await versionProbe.waitForExit()
     await versionProbe.close()
     provenance.observedVersion = stripVTControlCharacters(versionProbe.output.toString()).trim()
     if (versionExit.code !== 0 || provenance.observedVersion !== `${version} (Claude Code)`)
       throw new Error('Native version does not match the fixture contract')
-    phase = 'tui'
     tui = await launch(
       binary,
       [],
@@ -417,7 +407,7 @@ console.log(JSON.stringify({local,denied}));`,
     workspaceConsent = await consentToSyntheticWorkspace({
       tui,
       deadline,
-      requestCount: () => nativeRequests,
+      requestCount: nativeRequestCount,
       sendInput,
       fakeApiKey: 'synthetic-local-fixture-not-a-credential',
       onDecision: (decision) => {
@@ -425,11 +415,139 @@ console.log(JSON.stringify({local,denied}));`,
       },
     })
     decisionNeeded = { kind: 'native-api-key-consent', approved: true }
-    detail =
-      'Native workspace and synthetic API-key consent progressed beyond the confirmation screen.'
+    postConsent = { outcome: 'unverified', stage: 'editor' }
+    terminal = new Terminal({
+      cols: terminalSize.columns,
+      rows: terminalSize.rows,
+      allowProposedApi: true,
+      scrollback: 0,
+    })
+    let terminalOffset = 0
+    const screen = async () => {
+      if (tui.failure) throw tui.failure
+      if (tui.nativeExit) throw new Error('Native process exited during post-consent interaction')
+      if (model.handlerError) throw model.handlerError
+      if (Date.now() >= deadline) throw new Error('Native post-consent deadline exceeded')
+      const output = tui.output
+      if (terminalOffset < output.length) {
+        const bytes = output.subarray(terminalOffset)
+        terminalOffset = output.length
+        await new Promise((resolve) => terminal.write(bytes, resolve))
+      }
+      const buffer = terminal.buffer.active
+      const lines = Array.from(
+        { length: terminalSize.rows },
+        (_, row) => buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? '',
+      )
+      const text = lines.join('\n')
+      if (
+        /(?:do you want|allow .+\?|permission|enter to confirm|yes,? i trust|no,? exit)/i.test(
+          text,
+        ) ||
+        lines.some((line) => /^\s*❯\s*(?:(?:\d+[.)]\s*)?(?:yes|no)\b|\d+[.)]\s)/i.test(line))
+      ) {
+        decisionNeeded = { kind: 'unrelated-native-selector', approved: false }
+        throw new Error('Unrelated native permission selector; no post-consent input authorized')
+      }
+      return lines
+    }
+    const editor = (lines, expected) => {
+      const row = lines.findLastIndex((line) => /^\s*❯/.test(line))
+      return (
+        row > 0 &&
+        /^[─━-]{10,}\s*$/.test(lines[row - 1].trim()) &&
+        lines.slice(row + 1).some((line) => /^[─━-]{10,}\s*$/.test(line.trim())) &&
+        /(?:\? for shortcuts|esc to interrupt|ctrl\+c to interrupt)/i.test(lines.join('\n')) &&
+        (expected === undefined || lines[row].replace(/^\s*❯\s?/, '').trimEnd() === expected)
+      )
+    }
+    const wait = async (label, predicate) => {
+      postConsent.stage = label
+      for (;;) {
+        const lines = await screen()
+        if (await predicate(lines)) return
+        await delay(20)
+      }
+    }
+    const input = async (action, text, expected, requireEditor = true) => {
+      const lines = await screen()
+      if (requireEditor && !editor(lines, expected))
+        throw new Error('Native editor changed before ' + action)
+      await sendInput(action, [...Buffer.from(text)], text)
+    }
+    const newestUser = (request) => {
+      const message = request?.body?.messages?.at(-1)
+      if (message?.role !== 'user') return null
+      if (typeof message.content === 'string') return message.content
+      if (
+        Array.isArray(message.content) &&
+        message.content.every((part) => part.type === 'text' && typeof part.text === 'string')
+      )
+        return message.content.map((part) => part.text).join('')
+      return null
+    }
+    const messageRequests = () => model.requests.filter((request) => request.body?.messages)
+    await wait('editor', (lines) => editor(lines, ''))
+    if (nativeRequestCount()) throw new Error('Unexpected request before ordinary submission')
+    await input('type-held-open-prompt', 'f held-open cancellation', '')
+    await wait('first-prompt-visible', (lines) => editor(lines, 'f held-open cancellation'))
+    if (nativeRequestCount()) throw new Error('Unexpected request before ordinary submission')
+    await input('submit-held-open-prompt', '\r', 'f held-open cancellation')
+    await wait(
+      'held-open-response',
+      (lines) =>
+        model.streams[0]?.started && lines.join('\n').includes('Synthetic response underway.'),
+    )
+    if (
+      messageRequests().length !== 1 ||
+      newestUser(messageRequests()[0]) !== 'f held-open cancellation' ||
+      model.streams[0].closed ||
+      model.streams[0].completed
+    )
+      throw new Error('First ordinary prompt did not produce the expected unfinished response')
+    postConsent.firstPrompt = {
+      text: newestUser(messageRequests()[0]),
+      outputOffset: terminalOffset,
+      unfinished: true,
+    }
+    await input('cancel-held-open-response', '\x1b', undefined, false)
+    await wait(
+      'cancellation-closed-and-editor',
+      (lines) => model.streams[0].closed && !model.streams[0].completed && editor(lines, ''),
+    )
+    postConsent.cancellation = { closed: true, outputOffset: terminalOffset }
+    await input('type-disposable-draft', 'DISPOSABLE_DRAFT_MUST_BE_CLEARED', '')
+    await wait('draft-visible', (lines) => editor(lines, 'DISPOSABLE_DRAFT_MUST_BE_CLEARED'))
+    await input('clear-disposable-draft', '\x03', 'DISPOSABLE_DRAFT_MUST_BE_CLEARED')
+    await wait('draft-cleared', (lines) => editor(lines, ''))
+    await input('type-recovery-prompt', 'native recovery', '')
+    await wait('recovery-visible', (lines) => editor(lines, 'native recovery'))
+    await input('move-to-recovery-start', '\x01', 'native recovery')
+    await input('prefix-recovery-prompt', 'f ', 'native recovery')
+    await wait('prefixed-recovery-visible', (lines) => editor(lines, 'f native recovery'))
+    if (messageRequests().length !== 1 || nativeRequestCount() !== 1)
+      throw new Error('Unexpected request before recovery submission')
+    await input('submit-recovery-prompt', '\r', 'f native recovery')
+    await wait('recovery-completed', (lines) => model.streams[1]?.completed && editor(lines, ''))
+    if (
+      messageRequests().length !== 2 ||
+      nativeRequestCount() !== 2 ||
+      newestUser(messageRequests()[1]) !== 'f native recovery' ||
+      !model.streams[0].closed ||
+      model.streams[0].completed
+    )
+      throw new Error('Recovery request did not preserve the edited newest user prompt')
+    postConsent.recovery = {
+      text: newestUser(messageRequests()[1]),
+      completed: true,
+      outputOffset: terminalOffset,
+    }
+    postConsent.stage = 'cleanup'
+    detail = 'Native post-consent interruption and editor recovery observed; cleanup pending.'
   } catch (error) {
     detail = error.message.slice(0, 1000)
   } finally {
+    terminal?.dispose()
     for (const handle of processes.reverse()) {
       try {
         processReceipts.push(await handle.close())
@@ -455,6 +573,20 @@ console.log(JSON.stringify({local,denied}));`,
       }
     }
   }
+  if (
+    postConsent?.stage === 'cleanup' &&
+    !cleanupError &&
+    processReceipts.length === processes.length &&
+    processReceipts.every((receipt) => receipt.drained && !receipt.failure) &&
+    !existsSync(root) &&
+    !server?.listening &&
+    !model.handlerError &&
+    nativeRequestCount() === 2
+  ) {
+    postConsent.outcome = 'verified'
+    postConsent.stage = 'complete'
+    detail = 'Native post-consent interruption and editor recovery verified with owned cleanup.'
+  }
   const output = tui?.output ?? Buffer.alloc(0)
   const result = {
     outcome: 'unverified',
@@ -464,13 +596,16 @@ console.log(JSON.stringify({local,denied}));`,
     containment,
     workspaceConsent,
     decisionNeeded,
+    postConsent,
     nativeLaunched: Boolean(tui),
     inputs,
-    requests,
-    nativeRequests,
+    requests: model?.requests ?? [],
+    nativeRequests: nativeRequestCount(),
     ownership: { currentSession: null, targets: [] },
     remaining: [
-      'post-trust typing, cancellation and shortcuts',
+      ...(postConsent?.outcome === 'verified'
+        ? []
+        : ['post-trust typing, cancellation and shortcuts']),
       'native session identity through navigation/resume',
       'native link/control provenance and consumed integration',
     ],
