@@ -11,6 +11,7 @@ type Entry = {
   subscribers: Set<Subscriber>
   sessions: Map<string, { method: string; params: any; sessionId?: string }>
   contexts: Map<string, { method: string; params: any; sessionId?: string }>
+  pausedSessions: Set<string>
 }
 type Subscriber = {
   onProtocolEvent: ProtocolEvent
@@ -37,6 +38,7 @@ export function createFrameContextSessionOwner(
       subscribers: new Set(),
       sessions: new Map(),
       contexts: new Map(),
+      pausedSessions: new Set(),
     }
     created.backend = createFrameContextSessionBackend(
       contents,
@@ -44,6 +46,7 @@ export function createFrameContextSessionOwner(
         if (method === 'Target.attachedToTarget' && typeof params?.sessionId === 'string') {
           created.sessions.set(params.sessionId, { method, params, sessionId })
         } else if (method === 'Target.detachedFromTarget') {
+          created.pausedSessions.delete(params?.sessionId ?? '')
           created.sessions.delete(params?.sessionId)
           for (const [key, event] of created.contexts)
             if (event.sessionId === params?.sessionId) created.contexts.delete(key)
@@ -56,6 +59,10 @@ export function createFrameContextSessionOwner(
         } else if (method === 'Runtime.executionContextsCleared') {
           for (const [key, event] of created.contexts)
             if (event.sessionId === sessionId) created.contexts.delete(key)
+        } else if (method === 'Debugger.paused') {
+          created.pausedSessions.add(sessionId ?? '')
+        } else if (method === 'Debugger.resumed') {
+          created.pausedSessions.delete(sessionId ?? '')
         } else if (method === 'Page.frameDetached') {
           for (const [key, event] of created.contexts) {
             const descriptor = (event.params as ContextDescriptor | undefined)?.context
@@ -79,17 +86,12 @@ export function createFrameContextSessionOwner(
               if (key.startsWith(`context:${sessionId ?? ''}:`)) subscriber.observed.delete(key)
           subscriber.onProtocolEvent(method, params, sessionId)
         }
-        if (
-          method === 'Debugger.paused' &&
-          ![...created.subscribers].some(
-            (subscriber) => !subscriber.disposed && subscriber.claimsPauses,
-          )
-        )
-          void created.backend.send('Debugger.resume', {}, sessionId).catch(() => {})
+        if (method === 'Debugger.paused') resumeUnclaimedPauses()
       },
       (reason) => {
         created.sessions.clear()
         created.contexts.clear()
+        created.pausedSessions.clear()
         for (const subscriber of created.subscribers) {
           if (subscriber.disposed) continue
           subscriber.epoch = created.backend.epoch
@@ -104,6 +106,16 @@ export function createFrameContextSessionOwner(
     entries.set(contents, entry)
   }
   const shared = entry
+  const resumeUnclaimedPauses = () => {
+    if (
+      [...shared.subscribers].some((subscriber) => !subscriber.disposed && subscriber.claimsPauses)
+    )
+      return
+    for (const sessionId of shared.pausedSessions) {
+      shared.pausedSessions.delete(sessionId)
+      void shared.backend.send('Debugger.resume', {}, sessionId || undefined, false).catch(() => {})
+    }
+  }
   const subscriber: Subscriber = {
     onProtocolEvent,
     onInvalidate,
@@ -172,6 +184,8 @@ export function createFrameContextSessionOwner(
     if (shared.subscribers.size === 0) {
       shared.backend.dispose()
       entries.delete(contents)
+    } else if (subscriber.claimsPauses) {
+      resumeUnclaimedPauses()
     }
   }
   return Object.freeze({

@@ -54,6 +54,34 @@ describe('frame context session owner leases', () => {
     }
   })
 
+  it('resumes a held pause when its last claimant retires but a background lease remains', async () => {
+    const { contents, events, debuggerClient } = fixture()
+    const background = createFrameContextSessionOwner(contents, () => {}, vi.fn(), false)
+    const probe = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    const secondProbe = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    await Promise.all([background.ensureReady(), probe.ensureReady(), secondProbe.ensureReady()])
+    events.emit('message', {}, 'Target.attachedToTarget', {
+      sessionId: 'child-session',
+      targetInfo: { type: 'iframe' },
+    })
+    events.emit('message', {}, 'Debugger.paused', {}, 'child-session')
+    events.emit('message', {}, 'Debugger.paused', {})
+    expect(debuggerClient.sendCommand).not.toHaveBeenCalledWith('Debugger.resume', {})
+    probe.dispose()
+    expect(debuggerClient.sendCommand).not.toHaveBeenCalledWith('Debugger.resume', {})
+    secondProbe.dispose()
+    await vi.waitFor(() => {
+      expect(debuggerClient.sendCommand).toHaveBeenCalledWith('Debugger.resume', {})
+      expect(debuggerClient.sendCommand).toHaveBeenCalledWith(
+        'Debugger.resume',
+        {},
+        'child-session',
+      )
+    })
+    expect(debuggerClient.isAttached()).toBe(true)
+    background.dispose()
+  })
+
   it('shares native state and detaches only after the final lease', async () => {
     const { contents, events, debuggerClient } = fixture()
     const firstEvents: string[] = []
