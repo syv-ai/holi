@@ -470,7 +470,10 @@ for (const scenario of [
                     content:
                       scenario === 'wrong newest user'
                         ? 'wrong recovery'
-                        : [{ type: 'text', text: prompt }],
+                        : [
+                            { type: 'text', text: '[Request interrupted by user]\n' },
+                            { type: 'text', text: prompt },
+                          ],
                   },
                 ]
           messages.push({ role: 'system', content: 'Synthetic native environment' })

@@ -484,7 +484,11 @@ console.log(JSON.stringify({local,denied}));`,
         message.content.every((part) => part.type === 'text' && typeof part.text === 'string')
       )
         return message.content
-          .filter((part) => !/^<system-reminder>[\s\S]*<\/system-reminder>\s*$/.test(part.text))
+          .filter(
+            (part) =>
+              !/^<system-reminder>[\s\S]*<\/system-reminder>\s*$/.test(part.text) &&
+              !/^\[Request interrupted by user\]\n?$/.test(part.text),
+          )
           .map((part) => part.text)
           .join('')
       return null
