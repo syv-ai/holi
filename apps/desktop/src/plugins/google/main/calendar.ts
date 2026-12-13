@@ -29,6 +29,7 @@ export interface CalendarEvent {
   attendeeCount: number
   organizer: string | null
   organizerEmail: string | null
+  canRespond?: boolean
   conferenceUrl: string | null
   recurring: boolean
   calendarTimeZone?: string
@@ -265,6 +266,9 @@ function toCalendarEvent(
     attendeeCount: attendees.filter((a) => a.resource !== true).length,
     organizer,
     organizerEmail: event.organizer?.email ?? null,
+    ...(calendar.mine && event.organizer?.self !== true && attendees.some((a) => a.self === true)
+      ? { canRespond: true }
+      : {}),
     conferenceUrl: conferenceUrlOf(event),
     recurring: event.recurringEventId !== undefined,
     ...(calendar.timeZone !== undefined ? { calendarTimeZone: calendar.timeZone } : {}),
