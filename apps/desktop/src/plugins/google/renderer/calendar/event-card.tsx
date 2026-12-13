@@ -107,6 +107,7 @@ interface EventCardProps {
   onSave: (draft: EventDraft) => Promise<boolean>
   onDraftChange: (draft: EventDraft) => void
   onDelete: () => Promise<void>
+  onRespond?: (answer: 'accepted' | 'tentative' | 'declined') => Promise<void>
   onCreateTask: () => Promise<void>
   onOpenExternal: (url: string) => void
 }
@@ -219,6 +220,7 @@ export function EventCard({
   onSave,
   onDraftChange,
   onDelete,
+  onRespond,
   onCreateTask,
   onOpenExternal,
 }: EventCardProps) {
@@ -335,6 +337,7 @@ export function EventCard({
               saving={saving}
               onEdit={onEdit}
               onDelete={onDelete}
+              onRespond={onRespond ?? (async () => {})}
               onCreateTask={onCreateTask}
               onOpenExternal={onOpenExternal}
               onClose={() => {
@@ -384,6 +387,7 @@ function EventView({
   saving,
   onEdit,
   onDelete,
+  onRespond,
   onCreateTask,
   onOpenExternal,
   onClose,
@@ -394,6 +398,7 @@ function EventView({
   saving: boolean
   onEdit: () => void
   onDelete: () => Promise<void>
+  onRespond: (answer: 'accepted' | 'tentative' | 'declined') => Promise<void>
   onCreateTask: () => Promise<void>
   onOpenExternal: (url: string) => void
   onClose: () => void
