@@ -27,11 +27,16 @@ export type NoteDraftState = {
   saving: boolean
   durability: 'saved-file' | 'durable-draft' | 'memory-only'
   error?: string
+  editable: boolean
+  recoveredLFBodies?: string[]
 }
 export type NoteDraftHandle = {
   getState(): NoteDraftState
+  subscribe(listener: (state: NoteDraftState) => void): () => void
   change(body: string): void
   flush(): Promise<void>
+  retry(): Promise<void>
+  reloadSaved?(): Promise<void>
 }
 type Candidate = { source: string; body: string; revision: string }
 type DraftRecord = {
@@ -45,6 +50,7 @@ type DraftRecord = {
   savedBody: string
   body: string
   candidate?: Candidate
+  recovered?: string[]
 }
 const prefix = 'holi.mobile.note-draft.v2:'
 const keyFor = (remote: string, branch: string, path: VaultRelPath) =>
@@ -71,15 +77,11 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     'savedBody',
     'body',
     'candidate',
+    'recovered',
   ]
   if (
-    Object.keys(value).length !== fields.length - 1 &&
-    Object.keys(value).length !== fields.length
-  )
-    throw new Error('Invalid draft record')
-  if (
     Object.keys(value).some((field) => !fields.includes(field)) ||
-    fields.some((field) => field !== 'candidate' && !(field in value))
+    fields.some((field) => !['candidate', 'recovered'].includes(field) && !(field in value))
   )
     throw new Error('Invalid draft record')
   if (
@@ -94,6 +96,12 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     typeof record.savedBody !== 'string' ||
     typeof record.body !== 'string' ||
     record.body.includes('\r')
+  )
+    throw new Error('Invalid draft record')
+  if (
+    record.recovered !== undefined &&
+    (!Array.isArray(record.recovered) ||
+      record.recovered.some((body) => typeof body !== 'string' || body.includes('\r')))
   )
     throw new Error('Invalid draft record')
   const projection = markdownBody(record.basis)
@@ -127,6 +135,11 @@ export function createNoteDrafts(options: {
   const remote = options.remote.toLowerCase()
   const handles = new Map<string, NoteDraftHandle>()
   const openings = new Map<string, Promise<NoteDraftHandle>>()
+  const listeners = new Map<NoteDraftHandle, Set<(state: NoteDraftState) => void>>()
+  const notify = (handle: NoteDraftHandle) => {
+    const state = handle.getState()
+    for (const listener of listeners.get(handle) ?? []) listener(state)
+  }
   return {
     async open(pathInput: string): Promise<NoteDraftHandle> {
       const path = vaultRelPath(pathInput)
@@ -192,6 +205,8 @@ export function createNoteDrafts(options: {
             'memory-only',
           )
         }
+        let staleSource = false
+        let recovered = record?.recovered ?? []
         if (record) {
           const intent = record.body !== record.savedBody || !!record.candidate
           if (!intent) {
@@ -205,12 +220,7 @@ export function createNoteDrafts(options: {
               candidate: undefined,
             }
           } else if (source !== record.source || saved.revision !== record.revision) {
-            return blockedHandle(
-              record.body,
-              source,
-              'Saved note changed; draft was not replayed',
-              'durable-draft',
-            )
+            staleSource = true
           }
         }
         if (!record) {
@@ -220,19 +230,31 @@ export function createNoteDrafts(options: {
             return blockedHandle('', source, 'Note content is unavailable', 'memory-only')
           }
         }
-        const basis = record?.basis ?? source
+        let basis = record?.basis ?? source
         let revision = record?.revision ?? saved.revision
         let savedSource = record?.source ?? source
         let savedBody = record?.savedBody ?? projection.text
         let currentBody = record?.body ?? projection.text
         let candidate = record?.candidate
-        let error: string | undefined
+        let error: string | undefined = staleSource
+          ? 'Saved note changed; draft was not replayed'
+          : undefined
         let dirty = currentBody !== savedBody || !!candidate
         let saving = false
         let durability: NoteDraftState['durability'] = dirty ? 'durable-draft' : 'saved-file'
         let writeFailed = false
+        let automaticBlocked = false
+        let stale = staleSource
         let generation = 0
         let serial: Promise<void> = Promise.resolve()
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const schedule = (delay = 500) => {
+          if (timer) clearTimeout(timer)
+          timer = setTimeout(() => {
+            timer = undefined
+            if (!automaticBlocked) void flush(true).catch(() => {})
+          }, delay)
+        }
         const state = (): NoteDraftState => ({
           currentLFBody: currentBody,
           savedSource,
@@ -240,6 +262,8 @@ export function createNoteDrafts(options: {
           saving,
           durability,
           error,
+          editable: !stale,
+          recoveredLFBodies: [...recovered],
         })
         const serialize = () =>
           JSON.stringify({
@@ -253,6 +277,7 @@ export function createNoteDrafts(options: {
             savedBody,
             body: currentBody,
             ...(candidate ? { candidate } : {}),
+            ...(recovered.length ? { recovered } : {}),
           } satisfies DraftRecord)
         const persist = () => {
           const next = serialize()
@@ -260,7 +285,7 @@ export function createNoteDrafts(options: {
             options.settings.set(key, next)
             writeFailed = false
             durability = dirty || candidate ? 'durable-draft' : 'saved-file'
-            error = undefined
+            if (!automaticBlocked) error = undefined
             return true
           } catch {
             writeFailed = true
@@ -270,6 +295,16 @@ export function createNoteDrafts(options: {
           }
         }
         const handle: NoteDraftHandle = {
+          subscribe(listener) {
+            let subscriptions = listeners.get(handle)
+            if (!subscriptions) listeners.set(handle, (subscriptions = new Set()))
+            subscriptions.add(listener)
+            listener(state())
+            return () => {
+              subscriptions?.delete(listener)
+              if (!subscriptions?.size) listeners.delete(handle)
+            }
+          },
           getState: () => {
             const current = handles.get(key)
             return current && current !== handle ? current.getState() : state()
@@ -277,6 +312,7 @@ export function createNoteDrafts(options: {
           change(body) {
             const current = handles.get(key)
             if (current && current !== handle) return current.change(body)
+            if (stale) throw new Error('Saved note changed')
             if (body === currentBody && !writeFailed) return
             if (body.includes('\r'))
               throw new Error('Native Markdown body must use LF line endings')
@@ -284,65 +320,158 @@ export function createNoteDrafts(options: {
             currentBody = body
             dirty = currentBody !== savedBody || !!candidate
             persist()
+            notify(handle)
+            if (dirty && !error) schedule()
+            else if (!dirty && timer) {
+              clearTimeout(timer)
+              timer = undefined
+            }
           },
-          flush() {
-            const currentHandle = handles.get(key)
-            if (currentHandle && currentHandle !== handle) return currentHandle.flush()
+          reloadSaved() {
+            const current = handles.get(key)
+            if (current && current !== handle)
+              return (
+                current.reloadSaved?.() ?? Promise.reject(new Error('Draft recovery is blocked'))
+              )
             const task = serial.then(async () => {
-              if (writeFailed && !persist()) throw new Error('Draft persistence failed')
-              if (!dirty && !candidate) return
-              saving = true
+              if (!stale) throw new Error('Saved note reload requires a stale draft')
               try {
-                let current = await options.storage.read(path)
-                let currentSource = utf8Decode(current.bytes)
-                if (candidate) {
-                  if (currentSource === candidate.source) {
-                    savedSource = candidate.source
-                    revision = current.revision
-                    savedBody = candidate.body
-                    candidate = undefined
-                    dirty = currentBody !== savedBody
-                    persist()
-                  } else if (currentSource !== savedSource || current.revision !== revision) {
-                    throw new Error('Saved note changed')
-                  }
-                } else if (currentSource !== savedSource || current.revision !== revision) {
-                  throw new Error('Saved note changed')
-                }
-                if (!dirty) return
-                const body = currentBody
-                const captured = generation
-                const target = markdownBody(basis).replace(body)
-                candidate = { source: target, body, revision }
-                if (!persist()) {
-                  candidate = undefined
-                  throw new Error('Draft persistence failed')
-                }
-                current = await options.storage.read(path)
-                currentSource = utf8Decode(current.bytes)
-                if (candidate && currentSource !== savedSource)
-                  throw new Error('Saved note changed')
-                const published = await options.storage.save(path, utf8Encode(target), revision)
-                const publishedSource = utf8Decode(published.bytes)
-                savedSource = publishedSource
-                revision = published.revision
-                savedBody = body
+                const latest = await options.storage.read(path)
+                const source = utf8Decode(latest.bytes)
+                const body = markdownBody(source).text
+                const retained = [...recovered, currentBody]
+                options.settings.set(
+                  key,
+                  JSON.stringify({
+                    version: 3,
+                    remote,
+                    branch: options.branch,
+                    path,
+                    basis: source,
+                    source,
+                    revision: latest.revision,
+                    savedBody: body,
+                    body,
+                    recovered: retained,
+                  } satisfies DraftRecord),
+                )
+                basis = savedSource = source
+                revision = latest.revision
+                savedBody = currentBody = body
+                recovered = retained
                 candidate = undefined
-                dirty = currentBody !== savedBody
-                persist()
-                if (generation === captured && currentBody === savedBody) dirty = false
+                dirty = saving = stale = writeFailed = automaticBlocked = false
+                durability = 'saved-file'
+                error = undefined
+                generation++
               } catch (cause) {
-                error = cause instanceof Error ? cause.message : 'Note save failed'
+                error = cause instanceof Error ? cause.message : 'Draft recovery could not be saved'
                 throw cause
               } finally {
-                saving = false
+                notify(handle)
               }
             })
             serial = task.catch(() => {})
             return task
           },
+          retry() {
+            automaticBlocked = false
+            error = undefined
+            notify(handle)
+            return handle.flush()
+          },
+          flush() {
+            return flush()
+          },
+        }
+        const flush = (automatic = false): Promise<void> => {
+          const currentHandle = handles.get(key)
+          if (currentHandle && currentHandle !== handle) return currentHandle.flush()
+          if (timer) {
+            clearTimeout(timer)
+            timer = undefined
+          }
+          const task = serial.then(async () => {
+            if (automatic && automaticBlocked) return
+            if (writeFailed && !persist()) {
+              notify(handle)
+              throw new Error('Draft persistence failed')
+            }
+            if (!dirty && !candidate) return
+            saving = true
+            error = undefined
+            notify(handle)
+            try {
+              let current = await options.storage.read(path)
+              let currentSource = utf8Decode(current.bytes)
+              if (candidate) {
+                if (currentSource === candidate.source) {
+                  savedSource = candidate.source
+                  revision = current.revision
+                  savedBody = candidate.body
+                  candidate = undefined
+                  dirty = currentBody !== savedBody
+                  persist()
+                } else if (currentSource !== savedSource || current.revision !== revision) {
+                  throw new Error('Saved note changed')
+                }
+              } else if (currentSource !== savedSource || current.revision !== revision) {
+                throw new Error('Saved note changed')
+              }
+              if (!dirty) return
+              const body = currentBody
+              const captured = generation
+              const target = markdownBody(basis).replace(body)
+              candidate = { source: target, body, revision }
+              if (!persist()) {
+                candidate = undefined
+                throw new Error('Draft persistence failed')
+              }
+              current = await options.storage.read(path)
+              currentSource = utf8Decode(current.bytes)
+              if (candidate && currentSource !== savedSource) throw new Error('Saved note changed')
+              const published = await options.storage.save(path, utf8Encode(target), revision)
+              const publishedSource = utf8Decode(published.bytes)
+              savedSource = publishedSource
+              revision = published.revision
+              savedBody = body
+              candidate = undefined
+              dirty = currentBody !== savedBody
+              persist()
+              if (generation === captured && currentBody === savedBody) dirty = false
+              automaticBlocked = false
+              notify(handle)
+              if (dirty) schedule(0)
+            } catch (cause) {
+              automaticBlocked = true
+              if (timer) {
+                clearTimeout(timer)
+                timer = undefined
+              }
+              error = cause instanceof Error ? cause.message : 'Note save failed'
+              if (error === 'Saved note changed') stale = true
+              else if (candidate) {
+                const latest = await options.storage.read(path).catch(() => undefined)
+                if (latest) {
+                  const latestSource = utf8Decode(latest.bytes)
+                  if (latestSource !== savedSource && latestSource !== candidate.source) {
+                    stale = true
+                    error = 'Saved note changed'
+                  }
+                }
+              }
+              notify(handle)
+              throw cause
+            } finally {
+              saving = false
+              notify(handle)
+            }
+          })
+          serial = task.catch(() => {})
+          return task
         }
         handles.set(key, handle)
+        if (dirty && !error) schedule()
         return handle
       })()
       openings.set(key, openingTask)
@@ -351,6 +480,13 @@ export function createNoteDrafts(options: {
       } finally {
         openings.delete(key)
       }
+    },
+    async flushAll() {
+      await Promise.all(
+        [...handles.values()]
+          .filter((handle) => !handle.getState().error && handle.getState().editable)
+          .map((handle) => handle.flush().catch(() => {})),
+      )
     },
   }
 }
@@ -362,6 +498,18 @@ function blockedHandle(
   durability: NoteDraftState['durability'],
 ): NoteDraftHandle {
   return {
+    subscribe(listener) {
+      listener({
+        currentLFBody: body,
+        savedSource: source,
+        dirty: true,
+        saving: false,
+        durability,
+        error,
+        editable: false,
+      })
+      return () => {}
+    },
     getState: () => ({
       currentLFBody: body,
       savedSource: source,
@@ -369,11 +517,15 @@ function blockedHandle(
       saving: false,
       durability,
       error,
+      editable: false,
     }),
     change: () => {
       throw new Error('Draft recovery is blocked')
     },
     flush: async () => {
+      throw new Error('Draft recovery is blocked')
+    },
+    retry: async () => {
       throw new Error('Draft recovery is blocked')
     },
   }

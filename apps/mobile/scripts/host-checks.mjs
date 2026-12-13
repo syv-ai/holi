@@ -359,6 +359,8 @@ export function validateSharedGraph(graph) {
     'entities/decode-codepoint',
     'entities/decode-data-html',
     'entities/decode-data-xml',
+    'fast-diff',
+    'markdown-body.ts',
     'markdown-move-links.ts',
     'mobile-git-path-policy.ts',
     'mobile-path-safety.ts',
@@ -369,6 +371,7 @@ export function validateSharedGraph(graph) {
     'wiki-links.ts',
   ]
   const allowed = new Set([
+    'markdown-body.ts|fast-diff|fast-diff',
     'vault-format.ts|./path-safety|path-safety.ts',
     'vault-format.ts|./vault-format.v1.json|vault-format.v1.json',
     'mobile-path-safety.ts|./path-safety|path-safety.ts',

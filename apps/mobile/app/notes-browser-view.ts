@@ -6,6 +6,7 @@ import {
   type ItemEventData,
   type Page,
 } from '@nativescript/core'
+import { copyToClipboard } from '@nativescript/core/utils'
 import {
   $navigateTo,
   ActionBar,
@@ -20,6 +21,7 @@ import {
 } from 'nativescript-vue'
 import { vaultRelPath, type VaultRelPath } from '@holi/shared/mobile-path-safety'
 import { createCancellation } from './device-auth'
+import type { NoteDraftHandle, NoteDraftState } from './note-drafts'
 import type { NotesBrowser } from './notes-browser'
 import { createNotesSearch, type NotesSearchState } from './notes-search'
 
@@ -164,6 +166,10 @@ export function createNotesBrowserView(navigation: Navigation) {
       const nav = pageNavigation()
       const path = vaultRelPath(props.path)
       const text = ref<string | null>(null)
+      const draftState = ref<NoteDraftState | null>(null)
+      const draftOpenError = ref<string | null>(null)
+      let draft: NoteDraftHandle | undefined
+      let unsubscribeDraft: (() => void) | undefined
       const loading = ref(true)
       const contentError = ref(false)
       const metadataLoading = ref(false)
@@ -186,6 +192,20 @@ export function createNotesBrowserView(navigation: Navigation) {
           const note = await props.browser.note(path, request.signal)
           if (controller !== request) return
           if (initial) text.value = note.text
+          if (note.draft) {
+            unsubscribeDraft?.()
+            draft = note.draft
+            draftOpenError.value = null
+            unsubscribeDraft = draft.subscribe((state) => {
+              draftState.value = state
+              text.value =
+                !state.editable && state.durability === 'memory-only' && !state.currentLFBody
+                  ? note.text
+                  : state.currentLFBody
+            })
+          } else if (initial) {
+            draftOpenError.value = note.draftError ?? null
+          }
           favourite.value = note.favourite
           metadataLoadError.value = note.metadataError === 'load'
           if (!metadataLoadError.value) recentError.value = note.metadataError === 'recent'
@@ -205,7 +225,11 @@ export function createNotesBrowserView(navigation: Navigation) {
         controller = undefined
         metadataLoading.value = false
       }
-      onUnmounted(leave)
+      onUnmounted(() => {
+        leave()
+        unsubscribeDraft?.()
+        unsubscribeDraft = undefined
+      })
 
       const setFavourite = (desired: boolean) => {
         if (!active || metadataLoading.value) return
@@ -226,6 +250,18 @@ export function createNotesBrowserView(navigation: Navigation) {
           recentError.value ? 'This note could not be added to Recents.' : '',
           failedFavourite.value !== null ? 'The favourite could not be saved.' : '',
         ].filter(Boolean)
+        const draftError = draft ? draftState.value?.error : draftOpenError.value
+        const saveStatus =
+          draftError ??
+          (draftState.value?.saving
+            ? 'Saving to this device…'
+            : draftState.value?.durability === 'saved-file'
+              ? 'Saved on this device'
+              : draftState.value?.durability === 'durable-draft'
+                ? 'Draft kept on this device'
+                : draftState.value
+                  ? 'Text only in memory'
+                  : 'Draft editing unavailable')
         return h(
           'Page',
           {
@@ -296,15 +332,73 @@ export function createNotesBrowserView(navigation: Navigation) {
                         label('This note could not be read.', 'notes-error'),
                         button('Retry', 'notes-retry', () => void read()),
                       ])
-                    : h('TextView', {
-                        text: text.value ?? '',
-                        editable: false,
-                        automationText: 'note-source',
-                        accessible: true,
-                        accessibilityLabel: props.path,
-                        style: dynamicType,
-                        padding: 20,
-                      }),
+                    : h('GridLayout', { rows: 'auto,*' }, [
+                        draftState.value || draftOpenError.value
+                          ? h('StackLayout', { row: 0 }, [
+                              label(saveStatus, 'note-save-status'),
+                              (draftOpenError.value ?? draftState.value?.error) &&
+                              (!draft || draftState.value?.editable)
+                                ? button(
+                                    'Retry save',
+                                    'note-save-retry',
+                                    () =>
+                                      draft ? void draft.retry().catch(() => {}) : void read(),
+                                    !draftState.value?.saving,
+                                  )
+                                : null,
+                              draftState.value && !draftState.value.editable && draft?.reloadSaved
+                                ? button(
+                                    'Keep draft and reload saved note',
+                                    'note-reload-saved',
+                                    () => void draft?.reloadSaved?.().catch(() => {}),
+                                  )
+                                : null,
+                              ...(draftState.value?.recoveredLFBodies ?? []).map((body, index) =>
+                                button(
+                                  `Copy recovered draft ${index + 1}`,
+                                  `note-copy-recovered-${index}`,
+                                  () => void copyToClipboard(body),
+                                ),
+                              ),
+                              (draftOpenError.value ?? draftState.value?.error) &&
+                              draftState.value?.dirty &&
+                              draftState.value.currentLFBody.length > 0
+                                ? button('Copy retained text', 'note-copy-retained', () =>
+                                    copyToClipboard(draftState.value?.currentLFBody ?? ''),
+                                  )
+                                : null,
+                            ])
+                          : null,
+                        h('TextView', {
+                          row: 1,
+                          text: text.value ?? '',
+                          editable: Boolean(draft && draftState.value?.editable),
+                          autocorrect: false,
+                          autocapitalizationType: 'none',
+                          automationText: 'note-source',
+                          accessible: true,
+                          accessibilityLabel: props.path,
+                          style: dynamicType,
+                          padding: 20,
+                          onLoaded: (event: { object: { ios?: UITextView } }) => {
+                            const view = event.object.ios
+                            if (view) {
+                              view.smartQuotesType = 1
+                              view.smartDashesType = 1
+                              view.smartInsertDeleteType = 1
+                            }
+                          },
+                          onTextChange: (event: { value?: string; object?: { text?: string } }) => {
+                            const value = (event.value ?? event.object?.text ?? '').replace(
+                              /\r\n?/g,
+                              '\n',
+                            )
+                            if (!draft || !draftState.value?.editable) return
+                            draft.change(value)
+                            text.value = value
+                          },
+                        }),
+                      ]),
               ]),
             ]),
           ],

@@ -90,8 +90,9 @@ durable publication and cleanup. See the
 The mobile production shell is the default iOS root. Successful restore, open and
 acquisition publish a notes browser and vault identity together and select Notes;
 a failed or cancelled switch preserves the prior usable browser. The native shell
-provides a read-only notes library with recent and favourite collections, folder and
-note navigation, note metadata actions and distinct content and metadata recovery.
+provides a notes library with recent and favourite collections, folder and note
+navigation, existing-note body editing, note metadata actions and distinct content and
+metadata recovery.
 Its native search field matches note paths and bodies across the selected vault; results
 retain full relative paths and unreadable notes are reported without hiding matches.
 Browsing and search lists remain separate so clearing a query restores browsing and
@@ -114,9 +115,20 @@ projection context but do not block external changes. Failed settings writes ret
 newest in-memory body and retryable acknowledged state; uncertain rollback blocks that
 key for the process. Settings are size-limited; confirmed flush supports ordinary process
 restart, not guarantees against power loss.
-The browser keeps saved-note previews available when a draft cannot be opened. This
-integration does not add native editing or promise that switching pages cancels save
-work. See the [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
+The native note page edits only the Markdown body through its app-owned draft handle;
+opening a note neither focuses the keyboard nor writes the source. It reports whether
+text is saved to the local file, retained as a durable draft, or only held in memory,
+and exposes retained text and explicit retry after recoverable failures. A stale source
+or corrupt recovery remains read-only. An explicit stale-note reload retains the draft
+body in the confirmed record before adopting the current saved revision; recovered
+bodies remain available to copy after restart. See the
+[stale-draft recovery decision](adr/0025-mobile-stale-draft-recovery.md).
+Autosave is serialized by the draft coordinator,
+which follows newer typing after an older publication and stops automatic retries after
+failure. Page and browser disposal do not own save work. App suspension attempts a
+best-effort flush; confirmed draft persistence remains the recovery guarantee. These
+local file writes do not imply a Git commit, push or sync. See the
+[durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated

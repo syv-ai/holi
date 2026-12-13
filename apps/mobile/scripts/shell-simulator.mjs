@@ -231,6 +231,11 @@ async function runShellSimulator() {
         await mkdir(join(shellFixture, 'Assets'), { recursive: true })
         await writeFile(join(shellFixture, 'Projects', 'nested.md'), 'Nested source fixture.\n')
         await writeFile(
+          join(shellFixture, 'Editing.md'),
+          '\uFEFF---\r\ntitle: Kept\r\n---\r\nOriginal [link](Note%2002.md)\r\nliteral \\r stays\n',
+        )
+        await writeFile(join(shellFixture, 'Suspension.md'), '')
+        await writeFile(
           join(shellFixture, 'Searchable.md'),
           'needle body fixture for literal search.\n',
         )
@@ -263,6 +268,8 @@ async function runShellSimulator() {
             (_, index) => `Note ${String(index + 1).padStart(2, '0')}.md`,
           ),
           'Projects/nested.md',
+          'Editing.md',
+          'Suspension.md',
           'Searchable.md',
           'PathOnly.md',
           ...Array.from(
@@ -726,6 +733,57 @@ async function runShellSimulator() {
             },
           },
           {
+            name: 'phase-12-native-notes-editing',
+            tests: ['testNativeNotesEditingFaultRetrySwitchAndRestart'],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
+            after: async () => {
+              const actual = await readFile(join(shellFixture, 'Editing.md'))
+              assert.deepEqual(
+                actual,
+                Buffer.from(
+                  '\uFEFF---\r\ntitle: Kept\r\n---\r\nOriginal [link](Note%2002.md)\r\nliteral \\r stays\nEdited native body \\r',
+                ),
+              )
+              offlineSnapshot.shell.notes['Editing.md'] = createHash('sha256')
+                .update(actual)
+                .digest('hex')
+              const suspended = await readFile(join(shellFixture, 'Suspension.md'))
+              assert.deepEqual(suspended, Buffer.from('Suspended native body'))
+              offlineSnapshot.shell.notes['Suspension.md'] = createHash('sha256')
+                .update(suspended)
+                .digest('hex')
+              await offlineAssertion()
+              assert.deepEqual(
+                await readFile(join(shellFixture, 'Note 01.md')),
+                Buffer.from('Public root fixture.\n'),
+              )
+              await receipt('native-notes-editing.json', {
+                sourceHead: provenance.sourceHead,
+                binaryHash: provenance.binaryHash,
+                bundleHash: provenance.bundleHash,
+                source: {
+                  path: 'Editing.md',
+                  preservedFrontmatterAndLineEndings: true,
+                  bytesAfter: actual.length,
+                },
+                savedBytes: actual.toString('utf8'),
+                suspension: {
+                  path: 'Suspension.md',
+                  bytesBefore: 0,
+                  savedBytes: suspended.toString('utf8'),
+                },
+                retryAndRestartVerified: true,
+                unsavedRestartVerified: true,
+                switchRetained: true,
+                networkRequests: 0,
+              })
+            },
+          },
+          {
             name: 'phase-10-native-notes-metadata',
             tests: [
               'testNativeNotesCollectionsPersistOfflineAndSeparateSamePathAcrossVaults',
@@ -772,7 +830,8 @@ async function runShellSimulator() {
               name.startsWith('phase-8') ||
               name.startsWith('phase-9') ||
               name.startsWith('phase-10') ||
-              name.startsWith('phase-11'),
+              name.startsWith('phase-11') ||
+              name.startsWith('phase-12'),
           )
         )
           assert.ok(

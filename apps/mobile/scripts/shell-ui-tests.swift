@@ -113,6 +113,28 @@ final class HoliShellAcceptance: XCTestCase {
         notesHome(remote)
     }
 
+    private func typeNativeKeyboardText(_ text: String) {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+        for character in text {
+            switch character {
+            case " ":
+                keyboard.keys["space"].tap()
+            case "\\":
+                keyboard.keys["more"].tap()
+                keyboard.buttons["shift"].tap()
+                keyboard.keys["\\"].tap()
+                keyboard.keys["more"].tap()
+            default:
+                let key = String(character).lowercased()
+                if String(character) != key {
+                    keyboard.buttons["shift"].tap()
+                }
+                keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", key)).firstMatch.tap()
+            }
+        }
+    }
+
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
@@ -543,6 +565,93 @@ final class HoliShellAcceptance: XCTestCase {
         returnFromNotes()
     }
 
+    func testNativeNotesEditingFaultRetrySwitchAndRestart() throws {
+        launchOffline("notes-save-error-once")
+        openShellBrowser()
+        let note = app.buttons["note-Editing.md"]
+        XCTAssertTrue(note.waitForExistence(timeout: 20))
+        note.tap()
+        let source = app.textViews["note-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        let initialBody = "Original [link](Note%2002.md)\nliteral \\r stays\n"
+        let editedBody = initialBody + "Edited native body \\r"
+        XCTAssertEqual(source.value as? String, initialBody)
+        XCTAssertEqual(app.keyboards.count, 0)
+        XCTAssertEqual(app.staticTexts["note-save-status"].label, "Saved on this device")
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
+        typeNativeKeyboardText("Edited native body \\r")
+        let retry = app.buttons["note-save-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 20))
+        XCTAssertEqual(source.value as? String, editedBody)
+        XCTAssertTrue(app.buttons["note-copy-retained"].exists)
+        capture("native-notes-edit-failure-retained")
+        showSettings()
+        overlayBack()
+        XCTAssertEqual(source.value as? String, editedBody)
+        let edgeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let edgeShort = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5))
+        edgeStart.press(
+            forDuration: 0.05,
+            thenDragTo: edgeShort,
+            withVelocity: .slow,
+            thenHoldForDuration: 0.3
+        )
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        XCTAssertEqual(source.value as? String, editedBody)
+        returnFromNotes()
+        try notesRow("note-Note 02.md").tap()
+        expectSource("Note 02.md", "Public note 02.\n")
+        returnFromNotes()
+        XCTAssertTrue(app.buttons["note-Editing.md"].waitForExistence(timeout: 20))
+        app.buttons["note-Editing.md"].tap()
+        expectSource("Editing.md", editedBody)
+        XCTAssertTrue(app.buttons["note-save-retry"].waitForExistence(timeout: 20))
+        capture("native-notes-edit-after-switch")
+        openRememberedVault("fixture/vault")
+        XCTAssertFalse(app.textViews["note-source"].exists)
+        openRememberedVault("fixture/shell")
+        try notesRow("note-Editing.md").tap()
+        expectSource("Editing.md", editedBody)
+        XCTAssertTrue(app.buttons["note-save-retry"].waitForExistence(timeout: 20))
+        capture("native-notes-edit-after-vault-switch")
+        app.terminate()
+        app.launch()
+        openShellBrowser()
+        try notesRow("note-Editing.md").tap()
+        expectSource("Editing.md", editedBody)
+        XCTAssertTrue(app.buttons["note-save-retry"].waitForExistence(timeout: 20))
+        capture("native-notes-unsaved-restart")
+        app.buttons["note-save-retry"].tap()
+        let saved = app.staticTexts["note-save-status"]
+        let savedPredicate = NSPredicate(format: "label == %@", "Saved on this device")
+        expectation(for: savedPredicate, evaluatedWith: saved)
+        waitForExpectations(timeout: 20)
+        returnFromNotes()
+        try notesRow("note-Suspension.md", swipingUp: true).tap()
+        let suspendedSource = app.textViews["note-source"]
+        XCTAssertTrue(suspendedSource.waitForExistence(timeout: 20))
+        XCTAssertEqual(suspendedSource.value as? String, "")
+        XCTAssertEqual(app.keyboards.count, 0)
+        suspendedSource.tap()
+        typeNativeKeyboardText("Suspended native body")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        expectSource("Suspension.md", "Suspended native body", keyboardVisible: true)
+        let suspensionSaved = app.staticTexts["note-save-status"]
+        let suspensionSavedPredicate = NSPredicate(
+            format: "label == %@",
+            "Saved on this device"
+        )
+        expectation(for: suspensionSavedPredicate, evaluatedWith: suspensionSaved)
+        waitForExpectations(timeout: 20)
+        app.terminate()
+        app.launch()
+        openShellBrowser()
+        try notesRow("note-Suspension.md", swipingUp: true).tap()
+        expectSource("Suspension.md", "Suspended native body")
+        capture("native-notes-edit-after-restart")
+    }
+
     func testNativeNotesEmptyFolderAndRecoverableReadFailure() {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "notes-error-once"
         app.launch()
@@ -570,12 +679,14 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     @discardableResult
-    private func expectSource(_ path: String, _ bytes: String) -> XCUIElement {
+    private func expectSource(
+        _ path: String, _ bytes: String, keyboardVisible: Bool = false
+    ) -> XCUIElement {
         let source = app.textViews["note-source"]
         XCTAssertTrue(source.waitForExistence(timeout: 20))
         XCTAssertEqual(source.label, path)
         XCTAssertEqual(source.value as? String, bytes)
-        XCTAssertEqual(app.keyboards.count, 0)
+        XCTAssertEqual(app.keyboards.count, keyboardVisible ? 1 : 0)
         return source
     }
 
