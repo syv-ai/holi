@@ -135,6 +135,7 @@ export interface GoogleCapabilityDeps {
   localEventUploads?: ReturnType<typeof createLocalEventUploads>
   chooseLocalEventFile?: (window: Electron.BrowserWindow | null) => Promise<string | null>
   chooseLocalMailFiles?: (window: Electron.BrowserWindow | null) => Promise<string[] | null>
+  presentationLease?: () => () => boolean
   getWindow?: () => Electron.BrowserWindow | null
   dataFor(remote: string): Promise<GoogleData | null>
   dataForSession?(session: GoogleSession): GoogleData
@@ -484,21 +485,46 @@ function composeParams(raw: unknown): ComposeWrite & { expectedAccountSub?: stri
   }
 }
 
+function canonicalBase64(value: string): boolean {
+  if (value.length % 4 !== 0) return false
+  let padding = 0
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    const alphabet =
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      (code >= 48 && code <= 57) ||
+      code === 43 ||
+      code === 47
+    if (alphabet) {
+      if (padding !== 0) return false
+      continue
+    }
+    if (code !== 61 || index < value.length - 2) return false
+    padding += 1
+    if (padding > 2) return false
+  }
+  return true
+}
+
 function mailAttachments(value: unknown): MailPart[] {
   if (!Array.isArray(value))
     throw new CapabilityError('BAD_REQUEST', 'mail.attachments must be a list')
   let total = 0
+  let encodedTotal = 0
   return value.map((entry) => {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry))
       throw new CapabilityError('BAD_REQUEST', 'Invalid mail attachment')
     const part = entry as Record<string, unknown>
+    const encoded = part.data
     if (
       typeof part.filename !== 'string' ||
       /[\r\n\0]/.test(part.filename) ||
       typeof part.mimeType !== 'string' ||
       !/^[\w!#$&^_.+-]+\/[\w!#$&^_.+-]+$/.test(part.mimeType) ||
-      typeof part.data !== 'string' ||
-      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(part.data) ||
+      typeof encoded !== 'string' ||
+      encoded.length > 4 * Math.ceil((18 * 1024 * 1024) / 3) ||
+      !canonicalBase64(encoded) ||
       (part.disposition !== undefined &&
         part.disposition !== 'attachment' &&
         part.disposition !== 'inline') ||
@@ -506,8 +532,11 @@ function mailAttachments(value: unknown): MailPart[] {
         (typeof part.contentId !== 'string' || /[\r\n\0]/.test(part.contentId)))
     )
       throw new CapabilityError('BAD_REQUEST', 'Invalid mail attachment')
-    const decoded = Buffer.from(part.data, 'base64')
-    if (decoded.toString('base64') !== part.data)
+    encodedTotal += encoded.length
+    if (encodedTotal > 4 * Math.ceil((18 * 1024 * 1024) / 3))
+      throw new CapabilityError('BAD_REQUEST', 'Attachments exceed 18 MiB')
+    const decoded = Buffer.from(encoded, 'base64')
+    if (decoded.toString('base64') !== encoded)
       throw new CapabilityError('BAD_REQUEST', 'Invalid mail attachment encoding')
     total += decoded.length
     if (total > 18 * 1024 * 1024)
@@ -1685,26 +1714,52 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       run: async (ctx, { expectedAccountSub }) => {
         if (expectedAccountSub === undefined)
           throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
+        const presentation = deps.presentationLease?.() ?? (() => true)
         const choose = deps.chooseLocalMailFiles
         const window = deps.getWindow?.() ?? null
         if (!choose || !window || window.isDestroyed())
           throw new CapabilityError('UNAVAILABLE', 'The file picker is unavailable.')
-        const binding = await deps.accounts.bindingFor(ctx.remote, expectedAccountSub)
-        const current = () =>
+        const contents = window.webContents
+        let documentCurrent = true
+        const onNavigation = (
+          _event: Electron.Event,
+          _url: string,
+          _inPlace: boolean,
+          mainFrame: boolean,
+        ) => {
+          if (mainFrame) documentCurrent = false
+        }
+        const onDestroyed = () => {
+          documentCurrent = false
+        }
+        contents.on('did-start-navigation', onNavigation)
+        contents.once('destroyed', onDestroyed)
+        const current = (binding?: { isCurrent(): boolean }) =>
           !disposed &&
+          presentation() &&
+          documentCurrent &&
           !window.isDestroyed() &&
+          !contents.isDestroyed() &&
           deps.getWindow?.() === window &&
-          binding?.isCurrent()
-        if (!binding || !current())
-          throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
-        const paths = await choose(window)
-        if (!current())
-          throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
-        if (paths === null) return null
-        const attachments = await readMailFiles(paths)
-        if (!current())
-          throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
-        return attachments
+          (binding === undefined || binding.isCurrent())
+        try {
+          if (!current())
+            throw new CapabilityError('FORBIDDEN', 'The composer is no longer active.')
+          const binding = await deps.accounts.bindingFor(ctx.remote, expectedAccountSub)
+          if (!binding || !current(binding))
+            throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
+          const paths = await choose(window)
+          if (!current(binding))
+            throw new CapabilityError('FORBIDDEN', 'The composer is no longer active.')
+          if (paths === null) return null
+          const attachments = await readMailFiles(paths)
+          if (!current(binding))
+            throw new CapabilityError('FORBIDDEN', 'The composer is no longer active.')
+          return attachments
+        } finally {
+          contents.removeListener('did-start-navigation', onNavigation)
+          contents.removeListener('destroyed', onDestroyed)
+        }
       },
     }),
 
