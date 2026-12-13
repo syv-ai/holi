@@ -180,6 +180,15 @@ mount in the app shell for the life of the active vault: a store loaded by which
 view reads it first cannot tell "not loaded" from "empty", and the failure looks like
 data loss.
 
+The desktop shell separates the saved regular workspace from its selected destination.
+Board, the Apps launcher and sidebar apps fill the content area without becoming tab
+entries or changing a hidden split. Both render through `TabView` and the same retained
+portal hosts; domain state is never copied into navigation. Actual presentation drives
+sidebar hosting, focus reports and read badges, while tab inventory drives session
+attachment and file lifetime. Machine-local workspace storage restores the destination
+and regular layout separately. See [tabs and panes](features/tabs-panes.md) and
+[ADR 0022](adr/0022-workspace-destinations.md).
+
 What a vault app or the agent's `holi` CLI may ask main for is one capability registry
 (`src/main/capabilities/`). Each entry is named `<namespace>.<verb>`, says which doors
 reach it (an app's bridge, the CLI) and holds its own refusals, and, for the CLI, how
