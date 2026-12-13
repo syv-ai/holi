@@ -307,7 +307,7 @@ export interface GoogleAccountState {
   refreshAndWait: () => Promise<void>
 }
 
-export const selectGoogleAccountAtom = atom(null, (get, set, sub: string) => {
+const selectGoogleAccountAtom = atom(null, (get, set, sub: string) => {
   const connection = get(currentConnectionReadAtom)?.connection
   if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return false
   const remote = connection.remote ?? ''
