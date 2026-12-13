@@ -124,6 +124,7 @@ const SYNC = googleEvent({
   organizer: 'ada@example.com',
   conferenceUrl: 'https://meet.google.com/abc',
   myResponse: 'needsAction',
+  canRespond: true,
 })
 
 function deferred<T>() {
@@ -149,6 +150,7 @@ const agendaCachedMock = vi.fn()
 const scheduleMock = vi.fn()
 const rescheduleMock = vi.fn()
 const unscheduleMock = vi.fn()
+const respondMock = vi.fn()
 const setCalendarMock = vi.fn()
 const namesMock = vi.fn()
 const taskMock = vi.fn()
@@ -195,6 +197,7 @@ const google: Record<string, (params: Record<string, unknown>, remote: string) =
   'google.mailMarkerPreferences': () => ({ enabledOrder: ['yellow-star'] }),
   'google.reschedule': (p) => rescheduleMock(p),
   'google.unschedule': (p) => unscheduleMock(p),
+  'google.respond': (p, remote) => respondMock(p, remote),
   'google.imageSenders': () => ({ senders: [], allSenders: false }),
   'tasks.create': (p) => taskMock(p),
 }
@@ -271,6 +274,7 @@ beforeEach(async () => {
     }))
   rescheduleMock.mockReset().mockResolvedValue({ ok: true })
   unscheduleMock.mockReset().mockResolvedValue({ ok: true })
+  respondMock.mockReset().mockResolvedValue({ ok: true })
   setCalendarMock.mockReset().mockResolvedValue({ ok: true })
   namesMock.mockReset().mockResolvedValue([])
   taskMock.mockReset().mockResolvedValue({ path: 'Tasks/focus.md' })
@@ -330,6 +334,83 @@ describe('mapping Google onto the calendar', () => {
 })
 
 describe('the calendar view', () => {
+  test('RSVP answers an invitation and lets the attendee change the confirmed response', async () => {
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    const card = within(await screen.findByRole('dialog', { name: 'Team sync' }))
+    for (const [label, answer] of [
+      ['Accept', 'accepted'],
+      ['Maybe', 'tentative'],
+      ['Decline', 'declined'],
+    ] as const) {
+      await user.click(card.getByRole('button', { name: label }))
+      await waitFor(() =>
+        expect(card.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true'),
+      )
+      expect(respondMock).toHaveBeenLastCalledWith(
+        { id: 'sync-1', calendarId: ME, answer, expectedAccountSub: '1' },
+        NOTES,
+      )
+    }
+  })
+
+  test('RSVP waits for confirmation, refuses duplicate clicks, and permits retry after failure', async () => {
+    const user = userEvent.setup()
+    let reject!: (error: Error) => void
+    respondMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = fail
+        }),
+    )
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    const card = within(await screen.findByRole('dialog', { name: 'Team sync' }))
+    const accept = card.getByRole('button', { name: 'Accept' })
+    await user.click(accept)
+    expect(accept).toBeDisabled()
+    expect(accept).toHaveAttribute('aria-pressed', 'false')
+    await user.click(card.getByRole('button', { name: 'Maybe' }))
+    expect(respondMock).toHaveBeenCalledTimes(1)
+    await act(async () => reject(new Error('Response was refused')))
+    await raised(/Response was refused/)
+    expect(accept).toBeEnabled()
+    expect(accept).toHaveAttribute('aria-pressed', 'false')
+    await user.click(accept)
+    await waitFor(() => expect(accept).toHaveAttribute('aria-pressed', 'true'))
+    expect(respondMock).toHaveBeenCalledTimes(2)
+  })
+
+  test('RSVP completion cannot change an event in a vault entered while it was pending', async () => {
+    const user = userEvent.setup()
+    const write = deferred<{ ok: boolean }>()
+    respondMock.mockReturnValueOnce(write.promise)
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    await user.click(screen.getByRole('button', { name: 'Accept' }))
+    await act(async () => vaultWorkflow(store).open('git@github.com:syv-ai/other.git'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click((await screen.findAllByText('Team sync'))[0]!)
+    const card = within(await screen.findByRole('dialog', { name: 'Team sync' }))
+    await act(async () => write.resolve({ ok: true }))
+    expect(card.getByRole('button', { name: 'Accept' })).toHaveAttribute('aria-pressed', 'false')
+    expect(card.getByRole('button', { name: 'Accept' })).toBeEnabled()
+  })
+
+  test.each([
+    ['organizer', { ...SYNC, canRespond: false, myResponse: 'accepted' as const }],
+    ['solo', FOCUS],
+    ['subscribed', { ...SYNC, canRespond: false, mine: false, calendarId: 'team' }],
+  ])('RSVP is not offered for an ineligible %s event', async (_kind, event) => {
+    agendaMock.mockResolvedValue([event])
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    await user.click((await screen.findAllByText(event.title))[0]!)
+    const card = within(await screen.findByRole('dialog', { name: event.title }))
+    expect(card.queryByRole('group', { name: 'Your response' })).not.toBeInTheDocument()
+  })
+
   test('opens a connected notification account when the selected account is disconnected', async () => {
     statusMock.mockResolvedValue({
       ...statusResult(ME, 'disconnected'),

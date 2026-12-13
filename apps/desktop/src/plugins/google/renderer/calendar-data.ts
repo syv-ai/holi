@@ -126,7 +126,11 @@ export interface GoogleCalendarData {
   ) => Promise<void>
   update: (googleId: string, times: EventTimes) => Promise<void>
   remove: (googleId: string) => Promise<void>
-  respond: (calendarId: string, googleId: string, answer: 'accepted' | 'tentative' | 'declined') => Promise<void>
+  respond: (
+    calendarId: string,
+    googleId: string,
+    answer: 'accepted' | 'tentative' | 'declined',
+  ) => Promise<void>
 }
 
 const NO_EVENTS: GoogleEvent[] = []
@@ -368,7 +372,13 @@ export function useGoogleCalendar(
       if (remote === null || expectedAccountSub === null || !ownsContext())
         throw new Error('Google account changed.')
       const generation = context.current.generation
-      await googleCap.respond(remote, { id: googleId, calendarId, answer, expectedAccountSub })
+      await googleCap.respond(remote, {
+        id: googleId,
+        calendarId,
+        answer,
+        comment: undefined,
+        expectedAccountSub,
+      })
       if (context.current.generation === generation && context.current.remote === remote)
         latestLoad.current()
     },

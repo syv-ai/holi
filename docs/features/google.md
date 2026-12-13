@@ -234,7 +234,13 @@ The mail-state and send-consent decisions are recorded in
   so its transparency says nothing and it keeps its full colour; the drag paints first
   and Google's refusal puts it back with a toast. Moves and edits are
   `google.reschedule`, deletes `google.unschedule` (both refused by main when anyone is
-  invited), and the CLI's `google.schedule` remains silent solo creation. The anchored
+  invited), and the CLI's `google.schedule` remains silent solo creation. An invited
+  attendee can Accept, Maybe or Decline in the event card and change an existing
+  response. The selected answer is shown only after Google confirms the write; a
+  failed answer leaves the prior response and can be retried. Responses target the
+  selected account and exact calendar/event, change only its self attendee and notify
+  the organizer. Organizer, solo and read-only subscribed events have no RSVP controls.
+  The anchored
   card opens beside the slot or event it is about, so the window's full height is its
   own and the form fits without scrolling. In it, the UI can create an event on the
   primary calendar with guests, picked from saved contacts and bounded, metadata-only

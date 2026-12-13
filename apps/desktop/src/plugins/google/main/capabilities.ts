@@ -645,6 +645,11 @@ function inviteAnswer(p: Record<string, unknown>): InviteAnswer {
       ['maybe', 'tentative'],
     ] as const
   ).filter(([flag]) => flagParam(p, flag))
+  if (p.answer !== undefined) {
+    if (answers.length !== 0 || !['accepted', 'tentative', 'declined'].includes(String(p.answer)))
+      throw new CapabilityError('BAD_REQUEST', 'choose one invitation response')
+    return p.answer as InviteAnswer
+  }
   if (answers.length !== 1) {
     throw new CapabilityError('BAD_REQUEST', 'answer with exactly one of --yes, --no, --maybe')
   }
@@ -2229,10 +2234,24 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           answer: inviteAnswer(p),
           comment: optionalStringParam(p, 'comment'),
           calendarId: optionalStringParam(p, 'calendarId') ?? 'primary',
+          expectedAccountSub: expectedAccountParam(p),
         }
       },
       run: async (ctx, { id, answer, comment, calendarId, expectedAccountSub }) => {
-        await google(() => respondToEvent(apiOf(ctx, expectedAccountSub), id, answer, comment, calendarId))
+        if (ctx.door === 'ui' && expectedAccountSub === undefined)
+          throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
+        const bound =
+          ctx.door === 'ui' && expectedAccountSub !== undefined
+            ? await invitationBinding(ctx.remote, expectedAccountSub)
+            : null
+        const api = bound
+          ? new GoogleApi({
+              accessToken: () => bound.session.getAccessToken(),
+              assertRequest: bound.assertBinding,
+            })
+          : apiOf(ctx, expectedAccountSub)
+        await google(() => respondToEvent(api, id, answer, comment, calendarId))
+        bound?.assertBinding()
         return { ok: true as const, response: answer }
       },
     }),
