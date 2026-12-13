@@ -228,6 +228,22 @@ the [planning](planning.md) view shows every task in the vault by them.
   fields ([planning](planning.md)); `lib/board-order.ts`.
 - `apps/desktop/src/renderer/src/components/ui/kanban.tsx`: ReUI's kanban, on dnd-kit.
 
-Google personal mail annotations can project selected thread labels into local
-tasks. The projection is local and does not modify Gmail; its lifecycle and
-future-only bounded automation are described in [ADR 0024](../adr/0024-personal-mail-labels.md).
+## Mail follow-ups
+
+Google's personal Reply needed, Action needed and Decision needed labels project
+into one private task per account/thread while Tasks is running. The stable
+`task.mail-<hash>.local.md` path is independent of the subject. Its body links to
+Gmail; its tags track actionable labels without replacing other tags or edits to
+the task's text. Existing unowned files are not overwritten.
+
+The projection watches labels, account changes and task snapshots, and reconciles
+periodically. Completing an owned task clears all three actionable annotations
+with durable manual negative overrides, so later automatic suggestions cannot
+reopen it; informational labels remain. Removing the last actionable label removes
+the owned private task. Disconnecting an account removes its projected private
+tasks, not its stored annotations. A task made shared is not modified or recreated
+by the private projection. Disabling Tasks pauses projection; enabling it resumes
+from the annotations. Nothing here changes Gmail.
+
+See [Google](google.md#personal-mail-labels) and
+[ADR 0024](../adr/0024-personal-mail-labels.md).

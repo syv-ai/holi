@@ -17,7 +17,7 @@ its per-vault directory, what it seeds. **Its core is enough to run it in a tab*
 | `background` | sessions its own supervisor runs, which outlive a terminal and can run unwatched | `claude --bg`              | no                       | no                   |
 | `turns`      | hook routes that report a turn's start and end                                   | `UserPromptSubmit`, `Stop` | turn ends, from `notify` | no                   |
 | `status`     | how full the context is, and the model                                           | the status line            | no                       | no                   |
-| `jobs`       | a prompt run unwatched, sandboxed: in a scratch folder, or the vault's folders   | no (`background` serves)   | `codex exec --json`      | no                   |
+| `jobs`       | a prompt run unwatched, sandboxed: in a scratch folder, or the vault's folders   | tools-disabled print jobs  | `codex exec --json`      | no                   |
 | `fenced`     | a session in its terminal fenced to a scratch folder, its writes copied back     | no (`background` serves)   | its TUI, sandboxed       | its TUI, unsandboxed |
 
 **Two kinds of session, one list.** A background provider's sessions are its supervisor's, keyed
@@ -109,6 +109,21 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
   folders are its bound. Its turns go through the vault's turn bracket, so sync pauses and each
   turn is recorded under the job's id. A Holi's `model` is Claude Code's and is not passed to
   another agent.
+
+**Bounded replies for plugin callers.** `agent.job` also accepts Claude Code with
+`tools: 'none'` and an empty read/write scope. This is a separate `claude --print`
+job, not a background conversation or a terminal, with tools disabled and no
+permission bypass. Other scoped Claude work still uses its background sessions.
+Pi's `agent.launch` supports `tools: 'none'` for an RPC run. Google uses these
+paths, or Codex's empty-scope job, for [mail classification](google.md#personal-mail-labels).
+
+`agent.reply` is a UI-door read of `{ output: string | null }` for a known job or
+Pi run in the current vault. Output is the final successful assistant reply, at
+most 64 KB, not terminal text or a transcript. It is unavailable while running or
+after failure/abort; a new turn clears the previous reply. Empty or oversized job
+replies return null. An unknown run is refused. Callers must bound their own
+waiting, validate the reply and stop runs they own; this capability neither grants
+permission nor guarantees an application's response schema.
 
 **Unattended Codex jobs can read the whole computer.** Their sandbox bounds what they write,
 not what they read: a job can read any file on this computer that the person can and write what

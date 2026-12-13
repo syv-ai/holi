@@ -25,15 +25,31 @@ Personal labels live in an atomic user-data store keyed by the Google connection
 id, outside the disposable Gmail cache. The six stable labels default to enabled
 for manual use; automatic classification is off until explicitly enabled for a
 named provider. Changes use revisions. Manual positive and negative overrides
-survive suggestions and restarts. Disabling a label prevents new suggestions but
-does not erase existing annotations. Completing a thread clears only reply,
-action and decision labels.
+survive suggestions and restarts. Disabling a label prevents new manual additions
+and suggestions but does not erase existing annotations; zero enabled labels is
+valid. Suggestions replace nonmanual labels, avoiding stale informational guesses.
+Completing a thread clears only reply, action and decision labels and records
+negative overrides for all three, so an automatic suggestion cannot reopen it.
 
-Future automatic classification is bounded to Gmail candidate pages, checks all
-annotated thread ids across those pages, and is fenced by connection id and the
-captured annotation revision. It is not a continuous history backfill. Thread
-annotations can project into local tasks; this is a local projection, not a Gmail
-mutation. See [Google](../features/google.md) and [Tasks](../features/tasks.md).
+Automatic classification follows new Gmail history additions after an enablement
+baseline, not a continuous history backfill. Persistent attempts are claimed before
+launch; batches, prompt size, output size and run frequency are bounded. The selected
+provider must match explicit approval. It runs through the generic agent capabilities:
+Claude's tools-disabled print job, Pi's tools-disabled RPC run, or Codex's empty-scope
+job. Codex's sandbox restricts writes, not disk reads. Native permissions stay intact;
+unconfirmed cleanup pauses further runs for that activation.
+
+Account binding, preferences, provider and captured annotation revisions fence
+results. Store guards run within the serialized mutation, after asynchronous reads
+and immediately before atomic rename; a pre-RPC check alone cannot protect queued
+writes. Subscriber failures do not turn an already committed save into a failed
+mutation. Maps treat prototype-named keys as ordinary data.
+
+Actionable annotations project into one owned private task per thread, preserving
+user edits and leaving shared or unowned files alone. Completion records durable
+negative choices. Unlinking retains annotations, while permanent removal purges
+annotations and classifier state. See [Google](../features/google.md) and
+[Tasks](../features/tasks.md).
 
 ## Consequences
 

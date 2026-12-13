@@ -14,6 +14,7 @@ const DEFAULT_PREFERENCES: MailLabelPreferences = {
   revision: 0,
 }
 const TASK_LABELS = new Set<MailLabelId>(['reply-needed', 'action-needed', 'decision-needed'])
+type MutationGuard = () => void | Promise<void>
 type Metadata = Pick<MailLabelState, 'subject' | 'webUrl' | 'task'>
 
 export function createMailLabels(userData: string) {
@@ -21,7 +22,7 @@ export function createMailLabels(userData: string) {
   const account = (data: Awaited<ReturnType<typeof store.read>>, id: string) => {
     if (!id) throw new Error('Mail connection is required')
     return (data.accounts[id] ??= {
-      threads: {},
+      threads: Object.create(null),
       preferences: structuredClone(DEFAULT_PREFERENCES),
     })
   }
@@ -31,7 +32,15 @@ export function createMailLabels(userData: string) {
     return [...new Set(ids)]
   }
   const base = (): MailLabelState => ({ labels: [], revision: 0 })
-  const publish = () => { for (const listener of listeners) listener() }
+  const publish = () => {
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.warn('[google] mail label subscriber failed', error)
+      }
+    }
+  }
   const listeners = new Set<() => void>()
   const mutate = async <T>(run: () => Promise<T>): Promise<T> => {
     const result = await run()
@@ -44,63 +53,135 @@ export function createMailLabels(userData: string) {
       const data = await store.read()
       return structuredClone(data.accounts[connectionId]?.threads[threadId] ?? base())
     },
-    change: (connectionId: string, threadId: string, label: MailLabelId, present: boolean,
-      expectedRevision: number, metadata: Metadata = {}) => mutate(() => store.update((data) => {
-      if (!isMailLabelId(label) || !threadId || typeof present !== 'boolean')
-        throw new Error('Invalid mail label change')
-      const owner = account(data, connectionId)
-      const previous = owner.threads[threadId] ?? base()
-      if (previous.revision !== expectedRevision) throw new Error('Mail labels changed; refresh and retry')
-      const labels = new Set(previous.labels)
-      const overrides = new Set(previous.manualOverrides ?? [])
-      present ? labels.add(label) : labels.delete(label)
-      overrides.add(label)
-      const state = { ...previous, ...metadata, labels: MAIL_LABELS.filter((id) => labels.has(id)),
-        manualOverrides: [...overrides], revision: previous.revision + 1 }
-      owner.threads[threadId] = state
-      return { data, result: structuredClone(state) }
-    })),
+    change: (
+      connectionId: string,
+      threadId: string,
+      label: MailLabelId,
+      present: boolean,
+      expectedRevision: number,
+      metadata: Metadata = {},
+      assertCurrent?: MutationGuard,
+    ): Promise<MailLabelState> =>
+      mutate(() =>
+        store.update((data) => {
+          if (!isMailLabelId(label) || !threadId || typeof present !== 'boolean')
+            throw new Error('Invalid mail label change')
+          const owner = account(data, connectionId)
+          if (present && !owner.preferences.enabled.includes(label))
+            throw new Error('Mail label is disabled')
+          const previous = owner.threads[threadId] ?? base()
+          if (previous.revision !== expectedRevision)
+            throw new Error('Mail labels changed; refresh and retry')
+          const labels = new Set(previous.labels)
+          const overrides = new Set(previous.manualOverrides ?? [])
+          present ? labels.add(label) : labels.delete(label)
+          overrides.add(label)
+          if (present) {
+            const incompatible =
+              label === 'fyi' ? [...TASK_LABELS] : TASK_LABELS.has(label) ? ['fyi' as const] : []
+            for (const id of incompatible) {
+              labels.delete(id)
+              overrides.add(id)
+            }
+          }
+          const state = {
+            ...previous,
+            ...metadata,
+            labels: MAIL_LABELS.filter((id) => labels.has(id)),
+            manualOverrides: [...overrides],
+            revision: previous.revision + 1,
+          }
+          owner.threads[threadId] = state
+          return { data, result: structuredClone(state) }
+        }, assertCurrent),
+      ),
     preferences: async (connectionId: string): Promise<MailLabelPreferences> => {
       const data = await store.read()
       return structuredClone(data.accounts[connectionId]?.preferences ?? DEFAULT_PREFERENCES)
     },
-    setPreferences: (connectionId: string, value: Omit<MailLabelPreferences, 'revision'>,
-      expectedRevision: number, expectedProvider: string) => mutate(() => store.update((data) => {
-      const owner = account(data, connectionId)
-      const current = owner.preferences
-      if (current.revision !== expectedRevision) throw new Error('Mail label preferences changed; refresh and retry')
-      const enabled = validIds(value.enabled)
-      if (typeof value.automatic !== 'boolean' || (value.automatic && !expectedProvider))
-        throw new Error('Invalid mail label preferences')
-      owner.preferences = { enabled, automatic: value.automatic,
-        approvedProvider: value.automatic ? expectedProvider : null, revision: current.revision + 1 }
-      return { data, result: structuredClone(owner.preferences) }
-    })),
-    suggest: (connectionId: string, threadId: string, labels: MailLabelId[], capturedRevision: number,
-      metadata: Metadata = {}) => mutate(() => store.update((data) => {
-      if (!threadId) throw new Error('Mail thread is required')
-      const owner = account(data, connectionId)
-      const current = owner.threads[threadId] ?? base()
-      if (!owner.preferences.automatic || current.revision !== capturedRevision)
-        return { data, result: structuredClone(current) }
-      const enabled = new Set(owner.preferences.enabled)
-      const next = new Set(current.labels)
-      const overrides = new Set(current.manualOverrides ?? [])
-      for (const id of validIds(labels)) if (enabled.has(id) && !overrides.has(id)) next.add(id)
-      const state = { ...current, ...metadata, labels: MAIL_LABELS.filter((id) => next.has(id)),
-        revision: current.revision + 1 }
-      owner.threads[threadId] = state
-      return { data, result: structuredClone(state) }
-    })),
-    complete: (connectionId: string, threadId: string, expectedRevision: number) => mutate(() => store.update((data) => {
-      const owner = account(data, connectionId)
-      const current = owner.threads[threadId] ?? base()
-      if (current.revision !== expectedRevision) throw new Error('Mail labels changed; refresh and retry')
-      const labels = current.labels.filter((label) => !TASK_LABELS.has(label))
-      const state = { ...current, labels, revision: current.revision + 1 }
-      owner.threads[threadId] = state
-      return { data, result: structuredClone(state) }
-    })),
+    setPreferences: (
+      connectionId: string,
+      value: Omit<MailLabelPreferences, 'revision'>,
+      expectedRevision: number,
+      expectedProvider: string,
+      assertCurrent?: MutationGuard,
+    ) =>
+      mutate(() =>
+        store.update((data) => {
+          const owner = account(data, connectionId)
+          const current = owner.preferences
+          if (current.revision !== expectedRevision)
+            throw new Error('Mail label preferences changed; refresh and retry')
+          const enabled = validIds(value.enabled)
+          if (typeof value.automatic !== 'boolean' || (value.automatic && !expectedProvider))
+            throw new Error('Invalid mail label preferences')
+          owner.preferences = {
+            enabled,
+            automatic: value.automatic,
+            approvedProvider: value.automatic ? expectedProvider : null,
+            revision: current.revision + 1,
+          }
+          return { data, result: structuredClone(owner.preferences) }
+        }, assertCurrent),
+      ),
+    suggest: (
+      connectionId: string,
+      threadId: string,
+      labels: MailLabelId[],
+      capturedRevision: number,
+      metadata: Metadata = {},
+      assertCurrent?: MutationGuard,
+    ): Promise<MailLabelState> =>
+      mutate(() =>
+        store.update((data) => {
+          if (!threadId) throw new Error('Mail thread is required')
+          const owner = account(data, connectionId)
+          const current = owner.threads[threadId] ?? base()
+          if (!owner.preferences.automatic || current.revision !== capturedRevision)
+            return { data, result: structuredClone(current) }
+          const enabled = new Set(owner.preferences.enabled)
+          const overrides = new Set(current.manualOverrides ?? [])
+          const next = new Set(current.labels.filter((id) => overrides.has(id)))
+          for (const id of validIds(labels)) if (enabled.has(id) && !overrides.has(id)) next.add(id)
+          if ([...TASK_LABELS].some((id) => next.has(id))) {
+            if (overrides.has('fyi') && next.has('fyi')) {
+              for (const id of TASK_LABELS) if (!overrides.has(id)) next.delete(id)
+            } else next.delete('fyi')
+          }
+          const state = {
+            ...current,
+            ...metadata,
+            labels: MAIL_LABELS.filter((id) => next.has(id)),
+            revision: current.revision + 1,
+          }
+          owner.threads[threadId] = state
+          return { data, result: structuredClone(state) }
+        }, assertCurrent),
+      ),
+    complete: (
+      connectionId: string,
+      threadId: string,
+      expectedRevision: number,
+      assertCurrent?: MutationGuard,
+    ): Promise<MailLabelState> =>
+      mutate(() =>
+        store.update((data) => {
+          if (!threadId) throw new Error('Mail thread is required')
+          const owner = account(data, connectionId)
+          const current = owner.threads[threadId] ?? base()
+          if (current.revision !== expectedRevision)
+            throw new Error('Mail labels changed; refresh and retry')
+          const labels = current.labels.filter((label) => !TASK_LABELS.has(label))
+          const state = {
+            ...current,
+            labels,
+            manualOverrides: [...new Set([...(current.manualOverrides ?? []), ...TASK_LABELS])],
+            revision: current.revision + 1,
+          }
+          owner.threads[threadId] = state
+          return { data, result: structuredClone(state) }
+        }, assertCurrent),
+      ),
     list: async (connectionId: string, label: MailLabelId) => {
       if (!isMailLabelId(label)) throw new Error('Invalid mail label')
       const data = await store.read()
@@ -110,13 +191,20 @@ export function createMailLabels(userData: string) {
     },
     entries: async (connectionId: string) => {
       const data = await store.read()
-      return Object.entries(data.accounts[connectionId]?.threads ?? {})
-        .map(([threadId, state]) => ({ threadId, ...structuredClone(state) }))
+      return Object.entries(data.accounts[connectionId]?.threads ?? {}).map(
+        ([threadId, state]) => ({ threadId, ...structuredClone(state) }),
+      )
     },
-    purge: (connectionId: string) => mutate(() => store.update((data) => {
-      delete data.accounts[connectionId]
-      return { data, result: undefined }
-    })),
-    subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener) },
+    purge: (connectionId: string) =>
+      mutate(() =>
+        store.update((data) => {
+          delete data.accounts[connectionId]
+          return { data, result: undefined }
+        }),
+      ),
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
   }
 }
