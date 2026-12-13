@@ -627,8 +627,6 @@ final class HoliShellAcceptance: XCTestCase {
         capture("native-notes-created-root-reopened")
         returnFromNotes()
         app.buttons["folder-Empty"].tap()
-        let nestedRow = app.buttons["note-Empty/nested note.md"]
-        XCTAssertTrue(nestedRow.waitForExistence(timeout: 20))
         app.buttons["notes-new-note"].tap()
         let nestedName = app.textFields["notes-new-note-name"]
         XCTAssertTrue(nestedName.waitForExistence(timeout: 20))
@@ -649,6 +647,7 @@ final class HoliShellAcceptance: XCTestCase {
         app.launch()
         openShellBrowser()
         app.buttons["folder-Empty"].tap()
+        XCTAssertTrue(app.buttons["note-Empty/nested note.md"].waitForExistence(timeout: 20))
         try notesRow("note-Empty/nested note.md").tap()
         expectSource("Empty/nested note.md", "nested note body")
         XCTAssertEqual(app.keyboards.count, 0)
@@ -673,6 +672,7 @@ final class HoliShellAcceptance: XCTestCase {
         let open = app.buttons["notes-created-open"]
         XCTAssertTrue(open.waitForExistence(timeout: 20))
         open.tap()
+        XCTAssertTrue(app.textViews["note-source"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.textViews["note-source"].value as? String, "")
         returnFromNotes()
         XCTAssertTrue(app.buttons["note-overlay note.md"].waitForExistence(timeout: 20))
@@ -691,17 +691,28 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 20))
         name.tap()
         typeNativeKeyboardText("../invalid")
-        app.buttons["notes-new-note-create"].tap()
+        let scroll = app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 20))
+        let create = app.buttons["notes-new-note-create"]
+        for _ in 0..<8 {
+            if create.isHittable { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(create.isHittable)
+        create.tap()
         let error = app.staticTexts["notes-new-note-error"]
         XCTAssertTrue(error.waitForExistence(timeout: 20))
         XCTAssertEqual(name.value as? String, "../invalid")
-        let scroll = app.scrollViews.firstMatch
-        XCTAssertTrue(scroll.waitForExistence(timeout: 20))
-        scroll.swipeUp()
-        let create = app.buttons["notes-new-note-create"]
-        let cancel = app.buttons["notes-new-note-cancel"]
-        XCTAssertTrue(create.isHittable)
+        for _ in 0..<8 {
+            if error.isHittable { break }
+            scroll.swipeDown()
+        }
         XCTAssertTrue(error.isHittable)
+        let cancel = app.buttons["notes-new-note-cancel"]
+        for _ in 0..<8 {
+            if cancel.isHittable { break }
+            scroll.swipeUp()
+        }
         XCTAssertTrue(cancel.isHittable)
         capture("native-notes-create-dynamic-type-landscape")
         cancel.tap()

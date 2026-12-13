@@ -470,13 +470,13 @@ export function createFixtureMobileShell() {
               resolve()
             }
             const watch = () => {
-              if (frame.currentPage?.automationText !== 'settings') return
+              if (frame.currentPage?.automationText !== 'mobile-settings') return
               recordEvidence('create-completion-overlay', 'settings-arrived')
               finish()
             }
             releaseCreateCompletion = finish
             frame.on(Frame.navigatedToEvent, watch)
-            if (frame.currentPage?.automationText === 'settings') watch()
+            if (frame.currentPage?.automationText === 'mobile-settings') watch()
           })
           return created
         },

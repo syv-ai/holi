@@ -437,7 +437,7 @@ export function createNotesBrowserView(navigation: Navigation) {
           props.onCreated(path)
           if (active) openCreated()
         } catch (reason) {
-          if (active && !createdPath.value)
+          if (!createdPath.value)
             error.value = reason instanceof Error ? reason.message : 'Note could not be created.'
         } finally {
           creating.value = false
