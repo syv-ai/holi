@@ -84,18 +84,13 @@ export const documentSessionViewAtom = atom(
       if (!isSplit(entry)) return null
       const documentAt = entry.views.indexOf(documentKey)
       const sessionKey = entry.views[documentAt + 1]
-      const session = sessionKey === undefined ? null : parseTabKey(sessionKey)
+      if (sessionKey === undefined) return null
+      const session = parseTabKey(sessionKey)
       return session?.kind === 'session' && session.owner === 'agent' ? sessionKey : null
     },
   (get, set, path: string) => {
-    const workspace = get(shellWorkspaceAtom)
-    const documentKey = tabKey({ kind: 'doc', path })
-    const entry = entryOf(workspace, documentKey)
-    if (!isSplit(entry)) return
-    const documentAt = entry.views.indexOf(documentKey)
-    const sessionKey = entry.views[documentAt + 1]
-    const session = sessionKey === undefined ? null : parseTabKey(sessionKey)
-    if (session?.kind !== 'session' || session.owner !== 'agent') return
+    const sessionKey = get(documentSessionViewAtom)(path)
+    if (sessionKey === null) return
     set(shellWorkspaceAtom, (current) => closeTab(current, sessionKey, true))
   },
 )
