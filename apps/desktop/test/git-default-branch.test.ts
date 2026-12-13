@@ -1,5 +1,4 @@
-import { appendFile, chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { appendFile, chmod, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import {
@@ -8,6 +7,7 @@ import {
   makeEmptyRemote,
   makeRemote,
   plainGit,
+  tmp,
 } from './helpers/git-fixtures'
 import { openRepo } from '../src/main/git'
 
@@ -84,7 +84,7 @@ describe('default branch preparation', () => {
 
   it('creates and publishes the first commit to an empty verified default', async () => {
     const remote = await makeEmptyRemote()
-    const root = await mkdtemp(join(tmpdir(), 'holi-empty-default-'))
+    const root = await tmp('holi-empty-default-')
     await mkdir(root, { recursive: true })
     await plainGit(root, ['init', '-b', 'machine-default'])
     await plainGit(root, ['remote', 'add', 'origin', remote])
@@ -99,7 +99,7 @@ describe('default branch preparation', () => {
 
   it('keeps an authorized empty remote bootstrap across multiple commits and reopen', async () => {
     const remote = await makeEmptyRemote()
-    const root = await mkdtemp(join(tmpdir(), 'holi-empty-multiple-'))
+    const root = await tmp('holi-empty-multiple-')
     await mkdir(root, { recursive: true })
     await plainGit(root, ['init', '-b', 'main'])
     await plainGit(root, ['remote', 'add', 'origin', remote])
@@ -141,7 +141,7 @@ describe('default branch preparation', () => {
 
   it('changes an empty remote checkout symbolic HEAD to its advertised default', async () => {
     const remote = await makeEmptyRemote()
-    const root = await mkdtemp(join(tmpdir(), 'holi-wrong-unborn-'))
+    const root = await tmp('holi-wrong-unborn-')
     await mkdir(root, { recursive: true })
     await plainGit(root, ['init', '-b', 'machine-default'])
     await plainGit(root, ['remote', 'add', 'origin', remote])
