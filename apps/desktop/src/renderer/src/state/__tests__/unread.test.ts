@@ -81,7 +81,7 @@ test('retries a stale publication without exposing it as an unread error', async
   restore()
 })
 
-test('bounds stale retries and recovers on a later refresh signal', async () => {
+test('bounds stale retries without making cached data ready and recovers on a later refresh', async () => {
   const restore = installWindow()
   const answers: {
     resolve: (value: ReturnType<typeof view>) => void
@@ -98,16 +98,20 @@ test('bounds stale retries and recovers on a later refresh signal', async () => 
   const stale = Object.assign(new Error('The unread view changed; retry.'), {
     data: { code: 'PRECONDITION_FAILED' },
   })
-  answers[0]!.reject(stale)
-  await vi.waitFor(() => expect(answers).toHaveLength(2))
-  answers[1]!.reject(stale)
-  await vi.waitFor(() => expect(unreadQuery).toHaveBeenCalledTimes(2))
-  await Promise.resolve()
-  expect(unreadQuery).toHaveBeenCalledTimes(2)
-  expect(store.get(unreadReadyAtom)).toBe(false)
+  answers[0]!.resolve(view(['cached.md']))
+  await vi.waitFor(() => expect(store.get(unreadReadyAtom)).toBe(true))
   snapshotListeners.forEach((listener) => listener({ remote: 'team/a', snapshot: {} }))
+  answers[1]!.reject(stale)
   await vi.waitFor(() => expect(answers).toHaveLength(3))
-  answers[2]!.resolve(view(['fresh.md']))
+  answers[2]!.reject(stale)
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(unreadQuery).toHaveBeenCalledTimes(3)
+  expect(store.get(unreadReadyAtom)).toBe(false)
+  expect([...store.get(unreadAtom)]).toEqual(['cached.md'])
+  snapshotListeners.forEach((listener) => listener({ remote: 'team/a', snapshot: {} }))
+  await vi.waitFor(() => expect(answers).toHaveLength(4))
+  answers[3]!.resolve(view(['fresh.md']))
   await vi.waitFor(() => expect([...store.get(unreadAtom)]).toEqual(['fresh.md']))
   stop()
   restore()
