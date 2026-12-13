@@ -26,7 +26,9 @@ import {
 } from '../shared/page'
 import type { Pages, Rect } from './capabilities'
 import PAGE_SCRIPT from './page-script.js?raw'
+import COOKIE_BANNER_SCRIPT from './cookie-banner-source'
 import { createChildFrameVim } from './child-frame-vim'
+import { createCookieBanners } from './cookie-banners'
 
 const PARTITION = 'persist:holi-browser'
 const WORLD = 1017
@@ -112,6 +114,7 @@ interface Tab {
   vimLastSnapshot: string | null
   vimNavigationPending: boolean
   childVim: ReturnType<typeof createChildFrameVim> | null
+  cookieBanners: ReturnType<typeof createCookieBanners>
   vimEnabled: boolean
   vimFocusedFrame: object | null
   hintRequest: number
@@ -1195,7 +1198,13 @@ export function createPages(deps: PagesDeps): Pages & {
 
   async function load(tab: Tab, url: string): Promise<PageInfo> {
     current = tab.id
-    await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
+    try {
+      await tab.cookieBanners.ready
+    } catch (error) {
+      if (!tab.view.webContents.isDestroyed()) throw error
+    }
+    if (!tab.view.webContents.isDestroyed())
+      await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])
     return info(tab)
   }
 
@@ -1484,6 +1493,7 @@ export function createPages(deps: PagesDeps): Pages & {
       vimLastSnapshot: null,
       vimNavigationPending: false,
       childVim: null,
+      cookieBanners: createCookieBanners(view.webContents, COOKIE_BANNER_SCRIPT),
       vimEnabled: false,
       vimFocusedFrame: null,
       hintRequest: 0,
@@ -1520,7 +1530,8 @@ export function createPages(deps: PagesDeps): Pages & {
     changed()
     if (reveal && deps.window() !== null)
       deps.reveal(tab.id, () => isLive(tab) && (attachment === undefined || attachment()))
-    return url === undefined ? info(tab) : load(tab, url)
+    if (url !== undefined) return load(tab, url)
+    return info(tab)
   }
 
   function hide(tab: Tab): void {
@@ -1611,6 +1622,7 @@ export function createPages(deps: PagesDeps): Pages & {
       if (tab === undefined) return
       hide(tab)
       tab.childVim?.dispose()
+      void tab.cookieBanners.dispose()
       tabs.delete(id)
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
       if (current === id) current = [...tabs.keys()].at(-1) ?? null
@@ -1785,6 +1797,7 @@ export function createPages(deps: PagesDeps): Pages & {
         const tab = tabs.get(id)!
         hide(tab)
         tab.childVim?.dispose()
+        void tab.cookieBanners.dispose()
         if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
       }
       tabs.clear()

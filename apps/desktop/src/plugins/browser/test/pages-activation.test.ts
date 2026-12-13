@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
@@ -65,6 +66,23 @@ const native = vi.hoisted(() => ({
 vi.mock('electron', () => {
   class WebContentsView {
     webContents = Object.assign(new EventTarget(), {
+      debugger: Object.assign(new EventEmitter(), {
+        attached: false,
+        isAttached() {
+          return this.attached
+        },
+        attach() {
+          this.attached = true
+        },
+        detach() {
+          this.attached = false
+          EventEmitter.prototype.emit.call(this, 'detach')
+        },
+        async sendCommand(method: string) {
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 1 }
+          return {}
+        },
+      }),
       isDestroyed: () => false,
       isFocused: vi.fn(() => true),
       getZoomFactor: () => native.pageZoom,
@@ -101,6 +119,9 @@ vi.mock('electron', () => {
       on: vi.fn(function (this: any, event: string, callback: (...args: any[]) => void) {
         this.listeners ??= new Map()
         this.listeners.set(event, callback)
+      }),
+      off: vi.fn(function (this: any, event: string) {
+        this.listeners?.delete(event)
       }),
       emit: function (this: any, event: string, ...args: any[]) {
         const nativeEvent = {

@@ -103,6 +103,65 @@ describe('frame context session owner leases', () => {
     }
   })
 
+  it('retires detached-frame contexts and keeps surviving leases when one disposed lease fails', async () => {
+    const { contents, events, debuggerClient } = fixture()
+    const first = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    const secondEvents: string[] = []
+    const second = createFrameContextSessionOwner(
+      contents,
+      (method) => secondEvents.push(method),
+      vi.fn(),
+    )
+    await Promise.all([first.ensureReady(), second.ensureReady()])
+    events.emit(
+      'message',
+      {},
+      'Runtime.executionContextCreated',
+      { context: { id: 501, uniqueId: 'live', auxData: { frameId: 'frame-a' } } },
+      'session-a',
+    )
+    events.emit('message', {}, 'Page.frameDetached', { frameId: 'frame-a' }, 'session-a')
+    secondEvents.length = 0
+    const late = createFrameContextSessionOwner(
+      contents,
+      (method) => secondEvents.push(method),
+      vi.fn(),
+    )
+    await late.ensureReady()
+    expect(secondEvents).not.toContain('Runtime.executionContextCreated')
+    first.dispose()
+    first.fail('ignored for disposed lease')
+    expect(debuggerClient.isAttached()).toBe(true)
+    await expect(second.send('Runtime.test', {}, undefined, false)).resolves.toEqual({})
+    second.dispose()
+    late.dispose()
+  })
+
+  it('settles an owner run when the native debugger becomes terminal', async () => {
+    const { contents, debuggerClient } = fixture()
+    const owner = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    await owner.ensureReady()
+    let rejectNative!: (reason: Error) => void
+    const never = new Promise<never>((_resolve, reject) => {
+      rejectNative = reject
+    })
+    const pending = owner.run(never)
+    owner.fail('native debugger failed')
+    await expect(pending).rejects.toThrow('no longer available')
+    rejectNative(new Error('late native rejection'))
+    owner.dispose()
+    expect(debuggerClient.isAttached()).toBe(false)
+  })
+
+  it('consumes and rejects work submitted through a disposed lease', async () => {
+    const { contents } = fixture()
+    const owner = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    owner.dispose()
+    const work = Promise.reject(new Error('late work failure'))
+    await expect(owner.run(work)).rejects.toThrow('frame addressing lease is no longer available')
+    await Promise.resolve()
+  })
+
   it('refuses an unrelated debugger without detaching it', async () => {
     const { contents, debuggerClient } = fixture(true)
     const owner = createFrameContextSessionOwner(
