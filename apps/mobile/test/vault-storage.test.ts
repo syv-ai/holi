@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runVaultStorageCheck } from '../app/vault-storage-check'
@@ -148,6 +148,22 @@ describe('vault storage with real directories', () => {
     expect(new TextDecoder().decode(saved.bytes)).toBe('updated local')
     await expect(store.move('private.local.md', 'public.md', saved.revision)).rejects.toThrow()
     await expect(store.move('public.md', 'private.local.md', saved.revision)).rejects.toThrow()
+  })
+
+  it('preserves file identity for identical saves while rejecting stale revisions', async () => {
+    const base = await root()
+    const store = createVaultStorage(nodeFiles, { remote: 'holi/identity', root: base })
+    const bytes = new TextEncoder().encode('unchanged')
+    const created = await store.create('note.md', bytes)
+    const before = await stat(join(base, 'note.md'))
+    const saved = await store.save('note.md', bytes, created.revision)
+    const after = await stat(join(base, 'note.md'))
+    expect(saved.revision).toBe(created.revision)
+    expect(after.ino).toBe(before.ino)
+    await writeFile(join(base, 'note.md'), 'external change')
+    await expect(store.save('note.md', bytes, created.revision)).rejects.toThrow(
+      'Stale document revision',
+    )
   })
 
   it('does not publish local, secret, ignored or internal artifacts', async () => {

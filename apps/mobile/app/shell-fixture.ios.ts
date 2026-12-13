@@ -10,6 +10,7 @@ import { createNativeVaultRoot } from './native-vault-root.ios'
 import { nativeFiles } from './native-files.ios'
 import { createVaultStorage } from './vault-storage'
 import { createNotesBrowser } from './notes-browser'
+import { createNoteDrafts } from './note-drafts'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
 import { createMobileShell, type ShellDependencies } from './shell-model'
@@ -137,7 +138,7 @@ export function createFixtureMobileShell() {
     }
   }
   let readFault = mode === 'notes-error-once'
-  const metadataSettings: MetadataKeyValue = {
+  const metadataSettings: MetadataKeyValue & { remove(key: string): void } = {
     get(key) {
       if (metadataReadFault) {
         metadataReadFault = false
@@ -159,6 +160,9 @@ export function createFixtureMobileShell() {
         }
       }
       noteMetadataSettings.set(key, value)
+    },
+    remove(key) {
+      noteMetadataSettings.remove(key)
     },
   }
   const credentials = () =>
@@ -370,6 +374,32 @@ export function createFixtureMobileShell() {
     } as Awaited<ReturnType<NativeRequest>>
   }
   const http = createGitHubHttp(request)
+  const roots = createNativeVaultRoot()
+  const fixtureStorage = createVaultStorage(nativeFiles, {
+    remote: 'fixture/shell',
+    root: roots('fixture/shell', false),
+  })
+  const fixtureDrafts = createNoteDrafts({
+    remote: 'fixture/shell',
+    branch: 'main',
+    storage: fixtureStorage,
+    settings: metadataSettings,
+  })
+  const fixtureStorages = new Map<string, ReturnType<typeof createVaultStorage>>([
+    ['fixture/shell', fixtureStorage],
+  ])
+  const fixtureDraftRegistry = new Map([[JSON.stringify(['fixture/shell', 'main']), fixtureDrafts]])
+  const storageFor = (remote: string) => {
+    let storage = fixtureStorages.get(remote)
+    if (!storage) {
+      storage = createVaultStorage(nativeFiles, {
+        remote,
+        root: roots(remote, false),
+      })
+      fixtureStorages.set(remote, storage)
+    }
+    return storage
+  }
   const dependencies: ShellDependencies = {
     credentials,
     authOptions: { clientId: 'fixture-client-id', fetch: http.deviceAuth },
@@ -398,10 +428,7 @@ export function createFixtureMobileShell() {
     },
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
     notesFor: (selection) => {
-      const storage = createVaultStorage(nativeFiles, {
-        remote: selection.remote,
-        root: createNativeVaultRoot()(selection.remote, false),
-      })
+      const storage = storageFor(selection.remote)
       const notesStorage = {
         async entries() {
           if (selection.remote !== 'fixture/shell') releaseSearchRead?.()
@@ -458,8 +485,21 @@ export function createFixtureMobileShell() {
           return document
         },
       }
-      const browser = createNotesBrowser(notesStorage, () =>
-        createNoteMetadata(metadataSettings, selection.remote),
+      const draftKey = JSON.stringify([selection.remote.toLowerCase(), selection.branch])
+      let drafts = fixtureDraftRegistry.get(draftKey)
+      if (!drafts) {
+        drafts = createNoteDrafts({
+          remote: selection.remote,
+          branch: selection.branch,
+          storage,
+          settings: metadataSettings,
+        })
+        fixtureDraftRegistry.set(draftKey, drafts)
+      }
+      const browser = createNotesBrowser(
+        notesStorage,
+        () => createNoteMetadata(metadataSettings, selection.remote),
+        drafts.open,
       )
       let disposed = false
       return {

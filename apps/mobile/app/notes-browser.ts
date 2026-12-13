@@ -25,6 +25,7 @@ const publicMarkdown = (path: string) => path.toLowerCase().endsWith('.md') && p
 export function createNotesBrowser(
   storage: VaultStorage,
   metadataFor?: () => import('./note-metadata').NoteMetadata,
+  openDraft?: (path: VaultRelPath) => Promise<import('./note-drafts').NoteDraftHandle>,
 ) {
   let disposed = false
   let metadata: import('./note-metadata').NoteMetadata | undefined
@@ -129,6 +130,8 @@ export function createNotesBrowser(
       text: string
       favourite: boolean | null
       metadataError?: string
+      draft?: import('./note-drafts').NoteDraftHandle
+      draftError?: string
     }> {
       const safe = vaultRelPath(path)
       if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)
@@ -149,18 +152,31 @@ export function createNotesBrowser(
       } catch {
         metadataError = metadataFault('load')
       }
-      if (!metadataError && store && !disposed && !signal?.aborted) {
+      let draft: import('./note-drafts').NoteDraftHandle | undefined
+      let draftError: string | undefined
+      if (openDraft) {
+        try {
+          draft = await openDraft(safe)
+          draftError = draft.getState().error
+        } catch (error) {
+          if (disposed || signal?.aborted) throw new Error('Note read cancelled')
+          draftError = error instanceof Error ? error.message : 'Draft unavailable'
+        }
+      }
+      if (disposed || signal?.aborted) throw new Error('Note read cancelled')
+      if (!metadataError && store) {
         try {
           store.recent(safe)
         } catch {
           metadataError = metadataFault('recent')
         }
       }
-      if (disposed || signal?.aborted) throw new Error('Note read cancelled')
       return {
         path: document.path,
         text,
         favourite,
+        ...(draft ? { draft } : {}),
+        ...(draftError ? { draftError } : {}),
         ...(metadataError ? { metadataError } : {}),
       }
     },

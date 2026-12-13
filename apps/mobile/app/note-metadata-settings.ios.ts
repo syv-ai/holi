@@ -1,18 +1,9 @@
 import { flush, getString, remove, setString } from '@nativescript/core/application-settings'
-import type { MetadataKeyValue } from './note-metadata'
+import { createConfirmedSettings } from './confirmed-settings'
 
-export const noteMetadataSettings: MetadataKeyValue = {
+export const noteMetadataSettings = createConfirmedSettings({
   get: (key) => getString(key),
-  set(key, value) {
-    const previous = getString(key)
-    try {
-      setString(key, value)
-      if (!flush()) throw new Error('Could not persist note metadata')
-    } catch (error) {
-      if (previous === undefined) remove(key)
-      else setString(key, previous)
-      flush()
-      throw error
-    }
-  },
-}
+  set: (key, value) => setString(key, value),
+  remove: (key) => remove(key),
+  flush,
+})

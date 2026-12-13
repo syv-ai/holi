@@ -12,6 +12,7 @@ import { createNativeVaultRoot } from './native-vault-root.ios'
 import { nativeFiles } from './native-files.ios'
 import { createVaultStorage } from './vault-storage'
 import { createNotesBrowser } from './notes-browser'
+import { createNoteDrafts } from './note-drafts'
 import type { ShellDependencies } from './shell-model'
 
 export function createProductionMobileShell() {
@@ -19,6 +20,31 @@ export function createProductionMobileShell() {
     string | null
   const credentials = () => createGitHubCredentials(createNativeCredentialStore())
   const acquisition = createNativeVaultAcquisition()
+  const roots = createNativeVaultRoot()
+  const storages = new Map<string, ReturnType<typeof createVaultStorage>>()
+  const drafts = new Map<string, ReturnType<typeof createNoteDrafts>>()
+  const storageFor = (remote: string) => {
+    remote = remote.toLowerCase()
+    let storage = storages.get(remote)
+    if (!storage) {
+      storage = createVaultStorage(nativeFiles, { remote, root: roots(remote, false) })
+      storages.set(remote, storage)
+    }
+    return storage
+  }
+  const draftsFor = (selection: { remote: string; branch: string }) => {
+    const key = JSON.stringify([selection.remote.toLowerCase(), selection.branch])
+    let draftsForSelection = drafts.get(key)
+    if (!draftsForSelection) {
+      draftsForSelection = createNoteDrafts({
+        ...selection,
+        storage: storageFor(selection.remote),
+        settings: noteMetadataSettings,
+      })
+      drafts.set(key, draftsForSelection)
+    }
+    return draftsForSelection
+  }
   const deps: ShellDependencies = {
     credentials,
     authOptions: { clientId: clientId ?? '', fetch: nativeGitHubHttp.deviceAuth },
@@ -37,13 +63,7 @@ export function createProductionMobileShell() {
       return listGitHubBranches({ remote, token, fetch: nativeGitHubHttp.branches, signal })
     },
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
-    notesFor: (selection) =>
-      createNotesBrowser(
-        createVaultStorage(nativeFiles, {
-          remote: selection.remote,
-          root: createNativeVaultRoot()(selection.remote, false),
-        }),
-      ),
+    notesFor: (selection) => createNotesBrowser(storageFor(selection.remote)),
   }
   return createShellView((publish) =>
     createMobileShell(
@@ -51,11 +71,9 @@ export function createProductionMobileShell() {
         ...deps,
         notesFor: (selection) =>
           createNotesBrowser(
-            createVaultStorage(nativeFiles, {
-              remote: selection.remote,
-              root: createNativeVaultRoot()(selection.remote, false),
-            }),
+            storageFor(selection.remote),
             () => createNoteMetadata(noteMetadataSettings, selection.remote),
+            draftsFor(selection).open,
           ),
       },
       publish,
