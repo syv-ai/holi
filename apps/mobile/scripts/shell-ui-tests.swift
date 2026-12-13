@@ -113,6 +113,28 @@ final class HoliShellAcceptance: XCTestCase {
         notesHome(remote)
     }
 
+    private func typeNativeKeyboardText(_ text: String) {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+        for character in text {
+            switch character {
+            case " ":
+                keyboard.keys["space"].tap()
+            case "\\":
+                keyboard.keys["more"].tap()
+                keyboard.buttons["shift"].tap()
+                keyboard.keys["\\"].tap()
+                keyboard.keys["more"].tap()
+            default:
+                let key = String(character).lowercased()
+                if String(character) != key {
+                    keyboard.buttons["shift"].tap()
+                }
+                keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", key)).firstMatch.tap()
+            }
+        }
+    }
+
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
@@ -557,7 +579,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertEqual(app.keyboards.count, 0)
         XCTAssertEqual(app.staticTexts["note-save-status"].label, "Saved on this device")
         source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
-        app.typeText("Edited native body \\r")
+        typeNativeKeyboardText("Edited native body \\r")
         let retry = app.buttons["note-save-retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 20))
         XCTAssertEqual(source.value as? String, editedBody)
@@ -611,7 +633,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertEqual(suspendedSource.value as? String, "")
         XCTAssertEqual(app.keyboards.count, 0)
         suspendedSource.tap()
-        app.typeText("Suspended native body")
+        typeNativeKeyboardText("Suspended native body")
         XCUIDevice.shared.press(.home)
         app.activate()
         expectSource("Suspension.md", "Suspended native body")
