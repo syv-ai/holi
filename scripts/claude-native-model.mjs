@@ -4,8 +4,11 @@ function anthropicEvent(response, event, data) {
   response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
 
-export function startModelServer() {
+export function startModelServer({ holdFirstResponse = false } = {}) {
   const requests = []
+  const streams = []
+  let firstResponseHeld = false
+  let releaseHeldResponse
   let requestBytes = 0
   let requestCount = 0
   let handlerError
@@ -26,10 +29,37 @@ export function startModelServer() {
         response.end('{}')
         return
       }
+      let body
       try {
-        requests.push({ method: request.method, url: request.url, body: JSON.parse(raw) })
+        body = JSON.parse(raw)
       } catch {
         requests.push({ method: request.method, url: request.url, malformed: true })
+        response.writeHead(400)
+        response.end()
+        return
+      }
+      if (request.method !== 'POST' || request.url !== '/v1/messages' || !body?.model) {
+        requests.push({ method: request.method, url: request.url, body })
+        response.writeHead(404)
+        response.end()
+        return
+      }
+      requests.push({ method: request.method, url: request.url, body })
+      const stream = { started: true, closed: false, completed: false }
+      streams.push(stream)
+      if (holdFirstResponse && !firstResponseHeld) {
+        firstResponseHeld = true
+        await new Promise((resolve) => {
+          releaseHeldResponse = resolve
+          response.once('close', () => {
+            stream.closed = true
+            resolve()
+          })
+        })
+      }
+      if (response.destroyed) {
+        stream.closed = true
+        return
       }
       response.writeHead(200, {
         'content-type': 'text/event-stream',
@@ -67,6 +97,7 @@ export function startModelServer() {
       })
       anthropicEvent(response, 'message_stop', { type: 'message_stop' })
       response.end()
+      stream.completed = true
     } catch (error) {
       handlerError ??= error
       if (!response.headersSent) response.writeHead(500)
@@ -82,6 +113,11 @@ export function startModelServer() {
         server,
         port: server.address().port,
         requests,
+        streams,
+        get requestCount() {
+          return requestCount
+        },
+        releaseHeldResponse: () => releaseHeldResponse?.(),
         get handlerError() {
           return handlerError
         },
