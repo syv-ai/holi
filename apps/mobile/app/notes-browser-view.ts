@@ -407,6 +407,109 @@ export function createNotesBrowserView(navigation: Navigation) {
     },
   })
 
+  const CreateNoteView = defineComponent({
+    name: 'HoliCreateNote',
+    props: {
+      ...vaultProps,
+      folder: { type: String, default: null },
+      onCreated: { type: Function as PropType<(path: VaultRelPath) => void>, required: true },
+    },
+    setup(props) {
+      const nav = pageNavigation()
+      const vault = { browser: props.browser, remote: props.remote }
+      const noteName = ref('')
+      const error = ref('')
+      const createdPath = ref<VaultRelPath | null>(null)
+      const creating = ref(false)
+      let active = false
+      const submit = async () => {
+        if (!active || creating.value || createdPath.value) return
+        creating.value = true
+        error.value = ''
+        try {
+          const path = await props.browser.createNote(
+            props.folder === null ? null : vaultRelPath(props.folder),
+            noteName.value,
+          )
+          createdPath.value = path
+          noteName.value = ''
+          error.value = ''
+          props.onCreated(path)
+          if (active) openCreated()
+        } catch (reason) {
+          if (active && !createdPath.value)
+            error.value = reason instanceof Error ? reason.message : 'Note could not be created.'
+        } finally {
+          creating.value = false
+        }
+      }
+      const openCreated = () => {
+        const path = createdPath.value
+        if (!active || !path) return
+        nav.run((frame) => $navigateTo(NoteView, { frame, props: { ...vault, path } }))
+      }
+      return () =>
+        h(
+          'Page',
+          {
+            automationText: 'notes-create-note',
+            style: dynamicType,
+            onNavigatedTo: () => {
+              active = true
+            },
+            onNavigatedFrom: () => {
+              active = false
+            },
+            onUnloaded: () => {
+              active = false
+            },
+          },
+          [
+            nav.header('New note', true, props.remote.split('/').at(-1) ?? props.remote),
+            h('ScrollView', [
+              h('StackLayout', { padding: 20 }, [
+                createdPath.value
+                  ? h('StackLayout', [
+                      label(`Created ${createdPath.value} on this device.`, 'notes-created-status'),
+                      button('Open created note', 'notes-created-open', openCreated),
+                    ])
+                  : h('StackLayout', [
+                      label('Note name', 'notes-new-note-label'),
+                      h('TextField', {
+                        text: noteName.value,
+                        hint: 'Note name',
+                        automationText: 'notes-new-note-name',
+                        accessibilityLabel: 'Note name',
+                        autocorrect: false,
+                        autocapitalizationType: 'none',
+                        returnKeyType: 'done',
+                        isEnabled: !creating.value,
+                        style: { ...dynamicType, minHeight: 44 },
+                        onReturnPress: submit,
+                        onTextChange: (event: { value?: string; object?: { text?: string } }) => {
+                          noteName.value = event.value ?? event.object?.text ?? ''
+                        },
+                      }),
+                      error.value ? label(error.value, 'notes-new-note-error') : null,
+                      button('Create', 'notes-new-note-create', submit, !creating.value),
+                      button(
+                        'Cancel',
+                        'notes-new-note-cancel',
+                        () => {
+                          if (creating.value) return
+                          nav.run((frame) => frame.goBack())
+                        },
+                        !creating.value,
+                      ),
+                    ]),
+                nav.recovery(),
+              ]),
+            ]),
+          ],
+        )
+    },
+  })
+
   const NotesView = defineComponent({
     name: 'HoliNotesBrowser',
     props: {
@@ -420,10 +523,6 @@ export function createNotesBrowserView(navigation: Navigation) {
       const loading = ref(true)
       const error = ref(false)
       const ready = ref(false)
-      const createVisible = ref(false)
-      const createName = ref('')
-      const createError = ref('')
-      const creating = ref(false)
       const root = props.folder === null && props.collection === null
       const vault = { browser: props.browser, remote: props.remote }
       let initialized = false
@@ -489,33 +588,10 @@ export function createNotesBrowserView(navigation: Navigation) {
         leave()
         search.dispose()
       })
-      const submitCreate = async () => {
-        if (!active || creating.value || loading.value || props.collection || searchMode()) return
-        creating.value = true
-        createError.value = ''
-        const request = generation
-        try {
-          const path = await props.browser.createNote(
-            props.folder === null ? null : vaultRelPath(props.folder),
-            createName.value,
-          )
-          if (!active || request !== generation) return
-          createVisible.value = false
-          createName.value = ''
-          dismissSearchKeyboard()
-          const refreshed = refresh()
-          const refreshGeneration = generation
-          await refreshed
-          if (!active || refreshGeneration !== generation) return
-          returnFocus = `note-${path}`
-          nav.run((frame) => $navigateTo(NoteView, { frame, props: { ...vault, path } }))
-        } catch (error) {
-          if (active && request === generation)
-            createError.value =
-              error instanceof Error ? error.message : 'Note could not be created.'
-        } finally {
-          creating.value = false
-        }
+      const created = (path: VaultRelPath) => {
+        initialized = false
+        returnFocus = `note-${path}`
+        if (active) void refresh()
       }
       const dismissSearchKeyboard = () => {
         notesPage?.ios?.view?.endEditing(true)
@@ -683,10 +759,16 @@ export function createNotesBrowserView(navigation: Navigation) {
                             'New note',
                             'notes-new-note',
                             () => {
-                              createVisible.value = true
-                              createError.value = ''
+                              dismissSearchKeyboard()
+                              nav.run((frame) =>
+                                $navigateTo(CreateNoteView, {
+                                  frame,
+                                  props: { ...vault, folder: props.folder, onCreated: created },
+                                  backstackVisible: false,
+                                }),
+                              )
                             },
-                            !loading.value && !creating.value,
+                            !loading.value,
                           )
                         : null,
                       root
@@ -694,49 +776,6 @@ export function createNotesBrowserView(navigation: Navigation) {
                             button('Recents', 'notes-recents', () => openCollection('recents')),
                             button('Favourites', 'notes-favourites', () =>
                               openCollection('favourites'),
-                            ),
-                          ])
-                        : null,
-                      createVisible.value
-                        ? h('StackLayout', [
-                            h('TextField', {
-                              text: createName.value,
-                              hint: 'Note name',
-                              automationText: 'notes-new-note-name',
-                              accessibilityLabel: 'Note name',
-                              autocorrect: false,
-                              autocapitalizationType: 'none',
-                              returnKeyType: 'done',
-                              isEnabled: !creating.value,
-                              style: { ...dynamicType, minHeight: 44 },
-                              onReturnPress: () => void submitCreate(),
-                              onTextChange: (event: {
-                                value?: string
-                                object?: { text?: string }
-                              }) => {
-                                createName.value = event.value ?? event.object?.text ?? ''
-                              },
-                            }),
-                            createError.value
-                              ? label(createError.value, 'notes-new-note-error')
-                              : null,
-                            button(
-                              'Create',
-                              'notes-new-note-create',
-                              () => void submitCreate(),
-                              !creating.value,
-                            ),
-                            button(
-                              'Cancel',
-                              'notes-new-note-cancel',
-                              () => {
-                                dismissSearchKeyboard()
-                                createVisible.value = false
-                                createName.value = ''
-                                createError.value = ''
-                                if (notesPage) restorePageFocus(notesPage, 'notes-new-note')
-                              },
-                              !creating.value,
                             ),
                           ])
                         : null,
