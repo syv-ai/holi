@@ -227,3 +227,7 @@ the [planning](planning.md) view shows every task in the vault by them.
 - `apps/desktop/src/renderer/src/features/planning/`: the board, the task dialogs and
   fields ([planning](planning.md)); `lib/board-order.ts`.
 - `apps/desktop/src/renderer/src/components/ui/kanban.tsx`: ReUI's kanban, on dnd-kit.
+
+Google personal mail annotations can project selected thread labels into local
+tasks. The projection is local and does not modify Gmail; its lifecycle and
+future-only bounded automation are described in [ADR 0024](../adr/0024-personal-mail-labels.md).

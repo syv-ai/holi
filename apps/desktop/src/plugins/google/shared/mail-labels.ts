@@ -28,6 +28,7 @@ export type MailLabelState = {
     path?: string
     message?: string
   }
+  manualOverrides?: MailLabelId[]
 }
 
 export type MailLabelPreferences = {

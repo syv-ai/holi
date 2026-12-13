@@ -326,3 +326,13 @@ needed only while those tests invoke that system utility.
   response authorization, and durable RSVP recovery.
   `main/mail-events.ts` reads the same calendar parts for events to add.
 - `renderer/`: the Mail and Calendar sidebar app registrations (a vault app's `holi.open('mail')` and `holi.open('calendar')` open them) and their nav items (shown once an account is connected, `account.ts`, whose atoms follow the open vault and a refresh nonce), the Connections settings section, the compose dialog (opened as the plugin dialog), `mail-html.ts` and `mail-frame.ts`. Making a task from a thread or event types only the `tasks.create` slice it calls (`tasks.ts`) and shows only while `useHasCapability('tasks.create')`; Summarize hands the agent a prompt through the agent service (`useAgentService`), and shows only while there is one.
+
+Personal mail labels are local annotations, separate from Gmail labels. Six
+stable labels are available per connected account and default to enabled for
+manual use. Automatic suggestions are off until approved for a specific provider.
+Manual positive and negative choices override later suggestions; disabling a label
+prevents new suggestions without removing existing annotations. Completing a
+thread clears reply-needed, action-needed and decision-needed only. State is
+stored outside the disposable Gmail cache and scoped to the connection id. The
+revisioned behavior and bounded future-only classifier are recorded in
+[ADR 0024](../adr/0024-personal-mail-labels.md).
