@@ -594,9 +594,11 @@ describe('push', () => {
     const bare = join(base, 'origin.git')
     await exec('git', ['init', '--bare', '-b', 'main', bare])
     const dir = await makeClone(bare)
+    const repo = openRepo(dir, { resolveDefaultBranch: async () => 'main' })
+    expect((await repo.prepareDefaultBranch()).kind).toBe('ready')
     await commitFile(dir, 'seed.md', 'seed\n')
 
-    expect(await openRepo(dir).push()).toEqual({ kind: 'pushed', commits: 1, branch: 'main' })
+    expect(await repo.push()).toEqual({ kind: 'pushed', commits: 1, branch: 'main' })
     const check = await makeClone(bare, 'check')
     expect(await readFile(join(check, 'seed.md'), 'utf8')).toBe('seed\n')
   })
