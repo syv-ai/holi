@@ -636,7 +636,7 @@ describe('agent.job', () => {
   const claude = {
     id: 'claude',
     label: 'Claude Code',
-    capabilities: { background: {} },
+    capabilities: { background: {}, jobs: {} },
   } as unknown as AgentProvider
   const codex = {
     id: 'codex',
@@ -691,6 +691,27 @@ describe('agent.job', () => {
       'Edit(./notes/Plan.app/**)',
       'Write(./notes/Plan.app/**)',
     ])
+  })
+
+  it('runs a tools-disabled Claude classification in an isolated empty job, not a background session', async () => {
+    const { run, launch, start, params } = table([claude, codex])
+    const request = {
+      name: 'Mail labels',
+      prompt: 'Classify private mail.',
+      provider: 'claude',
+      tools: 'none',
+      scope: { read: [], write: [] },
+    }
+    await expect(run(request)).resolves.toEqual({ ok: true, sessionId: 'j0123456789ab' })
+    expect(launch).not.toHaveBeenCalled()
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: claude,
+        noTools: true,
+        scope: { read: [], write: [] },
+      }),
+    )
+    expect(() => params({ ...request, scope: ASK.scope })).toThrow(/empty scope/)
   })
 
   it('runs on Codex as a job, never on Claude Code', async () => {

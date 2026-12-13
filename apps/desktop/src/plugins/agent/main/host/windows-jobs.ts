@@ -27,6 +27,7 @@ import {
 import type { SessionSummary } from '../claude/listing'
 import type { JobRun, JobsProvider } from '../provider'
 import { bounded } from './bounded'
+import { createJobReply } from './job-reply'
 import { createWindowsJobRecovery } from './windows-job-recovery'
 
 /** @public */
@@ -63,6 +64,7 @@ interface Job {
   retiring?: boolean
   copyController?: AbortController
   finalizing?: boolean
+  reply?: string | null
   outcome?: 'completed' | 'failed'
   message?: string
   stopped?: string
@@ -481,6 +483,7 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
   ): Promise<{ ok: true } | { ok: false; message: string }> {
     const { id, provider } = job
     job.busy = true
+    job.reply = null
     delete job.windowsStopOperation
     clearTimeout(job.dropTimer)
     let admit!: (result: { ok: true } | { ok: false; message: string }) => void
@@ -564,6 +567,7 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
               })
       if (bracketBegin !== undefined) job.bracketBegin = bracketBegin
 
+      const reply = createJobReply()
       let completed = false
       let failure: string | null = null
       let error: string | null = null
@@ -573,6 +577,7 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       lines?.on('line', (line) => {
         const event = provider.capabilities.jobs.event(line)
         if (event === null) return
+        reply.accept(event)
         if (event.kind === 'thread') {
           job.thread ??= event.id
           log(`${id}: thread ${event.id}`)
@@ -636,6 +641,7 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       } else if (
         completed &&
         failure === null &&
+        error === null &&
         commandError === null &&
         code === 0 &&
         ownership !== 'not-started'
@@ -702,6 +708,7 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
       if (ownership === 'not-started') job.queue = []
       job.finalizing = false
       job.busy = false
+      if (job.outcome === 'completed') job.reply = reply.output()
       scheduleDrop(job)
       push()
       followUp(job)
@@ -812,7 +819,7 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
   )
 
   async function begin(spec: Parameters<Jobs['start']>[0], onTurn: () => void): Promise<JobResult> {
-    const { provider, name, prompt, system, model } = spec
+    const { provider, name, prompt, system, model, noTools } = spec
     const id = `j${randomBytes(6).toString('hex')}`
     const job: Job = {
       id,
@@ -871,6 +878,8 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
         run = {
           ...base,
           cwd: dir,
+          noTools,
+          readOnly: scope.write.length === 0,
           prompt: system === undefined ? prompt : `${system}\n\n${prompt}`,
         }
         write = scope.write
@@ -964,6 +973,16 @@ export function createWindowsJobs(deps: JobsDeps): Jobs {
   return {
     sessions: summaries,
     has: (id) => jobs.has(id),
+    reply(id) {
+      const job = jobs.get(id)
+      return job !== undefined &&
+        !job.busy &&
+        !job.retiring &&
+        job.finalizationError === undefined &&
+        job.outcome === 'completed'
+        ? (job.reply ?? null)
+        : null
+    },
 
     async start(spec) {
       if (closing) return { ok: false, message: 'The vault is closing.' }
