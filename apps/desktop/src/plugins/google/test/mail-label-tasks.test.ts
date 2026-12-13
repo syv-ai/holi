@@ -42,6 +42,9 @@ async function fixture() {
   }
   let connected = true
   let enabled = true
+  let currentSnapshot: VaultSnapshot | null = {
+    claimed: { tasks: { items: [], broken: [] } },
+  } as unknown as VaultSnapshot
   let snapshotChanged = (_snapshot: VaultSnapshot) => {}
   let labelsChanged = () => {}
   let accountsChanged = () => {}
@@ -93,6 +96,7 @@ async function fixture() {
         remote: 'owner/repo',
         onSnapshot(listener) {
           snapshotChanged = listener
+          if (currentSnapshot) listener(currentSnapshot)
           return () => {
             snapshotChanged = () => {}
           }
@@ -130,10 +134,14 @@ async function fixture() {
     onEntries(listener: () => void) {
       entriesRead = listener
     },
+    deferSnapshot() {
+      currentSnapshot = null
+    },
     snapshot(paths: string[]) {
-      snapshotChanged({
+      currentSnapshot = {
         claimed: { tasks: { items: paths.map((path) => ({ path })), broken: [] } },
-      } as unknown as VaultSnapshot)
+      } as unknown as VaultSnapshot
+      snapshotChanged(currentSnapshot)
     },
     text: () => readFile(join(root, path), 'utf8'),
     async edit(update: (task: ReturnType<typeof parseTaskFile>) => void) {
@@ -168,6 +176,9 @@ describe('mail label task projection', () => {
     await projection.reconcile()
     await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
     expect(f.state.labels).toEqual(['fyi'])
+    f.setState({ labels: ['decision-needed'], revision: 3 })
+    await projection.reconcile()
+    expect(parseTaskFile(await f.text(), f.path).tags).toEqual(['decision-needed'])
   })
 
   it('preserves personal edits and unrelated task properties while updating only actionable tags', async () => {
@@ -213,6 +224,94 @@ describe('mail label task projection', () => {
     await restarted.stop()
     await f.start().reconcile()
     await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('follows renamed private tasks without recreating the root while a snapshot catches up', async () => {
+    const f = await fixture()
+    const projection = f.start()
+    await projection.reconcile()
+    await f.edit((task) => {
+      task.description = '# My follow-up\n\nKeep my notes'
+      task.tags.push('personal')
+    })
+    const moved = 'project/task.follow-up.local.md'
+    await mkdir(join(f.root, 'project'))
+    await rename(join(f.root, f.path), join(f.root, moved))
+    f.setState({ labels: ['decision-needed'], revision: 2 })
+    await projection.reconcile()
+    await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+    f.snapshot([moved])
+    await projection.reconcile()
+    const task = parseTaskFile(await readFile(join(f.root, moved), 'utf8'), moved)
+    expect(task).toMatchObject({
+      description: '# My follow-up\n\nKeep my notes',
+      tags: ['personal', 'decision-needed'],
+    })
+    expect(await readdir(join(f.root, 'project'))).toEqual(['task.follow-up.local.md'])
+    await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+    await projection.stop()
+    await f.start().reconcile()
+    await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(f.root, moved), 'utf8')).toBe(serializeTaskFile(task))
+  })
+
+  it('waits for the initial snapshot before projecting and deduplicates an owned root copy', async () => {
+    const f = await fixture()
+    const first = f.start()
+    await first.reconcile()
+    await first.stop()
+    const moved = 'task.my-follow-up.local.md'
+    await rename(join(f.root, f.path), join(f.root, moved))
+    const before = await readFile(join(f.root, moved), 'utf8')
+    f.deferSnapshot()
+    const restarted = f.start()
+    await restarted.reconcile()
+    await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+    await writeFile(join(f.root, f.path), before)
+    f.snapshot([f.path, moved])
+    await restarted.reconcile()
+    expect(await readdir(f.root)).toEqual([moved])
+    expect(await readFile(join(f.root, moved), 'utf8')).toBe(before)
+    await restarted.reconcile()
+    await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('clears actionable labels when a moved task closes under legacy done with custom statuses', async () => {
+    const f = await fixture()
+    const first = f.start()
+    await first.reconcile()
+    await first.stop()
+    await mkdir(join(f.root, '.holi'), { recursive: true })
+    await writeFile(
+      join(f.root, '.holi/statuses.yaml'),
+      'statuses:\n  - id: next\n    category: unstarted\n  - id: shipped\n    name: Shipped\n    category: completed\n',
+    )
+    await f.edit((task) => {
+      task.status = 'done'
+    })
+    const moved = 'task.finished.local.md'
+    await rename(join(f.root, f.path), join(f.root, moved))
+    f.snapshot([moved])
+    await f.start().reconcile()
+    expect(f.completions).toBe(1)
+    expect(f.state.labels).toEqual(['fyi'])
+    await expect(readFile(join(f.root, moved), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('removes a moved private projection when its final actionable label is removed', async () => {
+    const f = await fixture()
+    const projection = f.start()
+    await projection.reconcile()
+    const moved = 'task.renamed.local.md'
+    await rename(join(f.root, f.path), join(f.root, moved))
+    f.snapshot([moved])
+    f.setState({ labels: ['subscriptions'], revision: 2 })
+    await projection.reconcile()
+    await expect(readFile(join(f.root, moved), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(f.text()).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(f.completions).toBe(0)
+    expect(f.state.labels).toEqual(['subscriptions'])
   })
 
   it('never overwrites an unmanaged collision or follows a symlink', async () => {
