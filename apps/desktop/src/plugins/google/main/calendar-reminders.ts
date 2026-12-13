@@ -5,7 +5,7 @@ import type { GoogleAccountsManager } from './accounts'
 import type { GoogleData } from './data'
 import type { GoogleSession } from './session'
 import type { CalendarReminderReceipts } from './calendar-reminder-receipts'
-import { googleEventUrl } from '../shared/meeting-links'
+import { OPEN_CALENDAR_EVENT } from '../shared/types'
 
 const MINUTE = 60_000
 const WINDOW = 40_320 * MINUTE
@@ -13,7 +13,7 @@ const CATCHUP = 5 * MINUTE
 const POLL = 60_000
 
 export interface CalendarReminderDeps {
-  ctx: Pick<AppCtx, 'vaults' | 'notify'> & { openExternal(url: string): void }
+  ctx: Pick<AppCtx, 'vaults' | 'notify' | 'navigate'>
   accounts: Pick<GoogleAccountsManager, 'list' | 'bindingFor' | 'onChange'>
   readSettings(root: string): Promise<{ calendars: CalendarOverrides }>
   dataForSession(session: GoogleSession): GoogleData
@@ -202,17 +202,12 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
               if (!(await valid())) continue
               const checkedAt = now().getTime()
               if (checkedAt < fireAt || checkedAt - fireAt > CATCHUP) continue
-              const url = googleEventUrl(event.htmlLink)
               deps.ctx.notify({
                 title: event.title || 'Calendar reminder',
                 body: event.calendarName,
-                ...(url
-                  ? {
-                      onClick: () => {
-                        void openEvent(url, valid, deps.ctx.openExternal)
-                      },
-                    }
-                  : {}),
+                onClick: () => {
+                  void openEvent(vault.remote, owned.sub, binding.revision, event, valid)
+                },
               })
             }
           }
@@ -224,12 +219,23 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
   }
 
   async function openEvent(
-    url: string,
+    remote: string,
+    accountSub: string,
+    bindingRevision: number,
+    event: CalendarEvent,
     valid: () => Promise<boolean>,
-    openExternal: (url: string) => void,
   ) {
-    const safe = googleEventUrl(url)
-    if (safe && (await valid()) && !closed) openExternal(safe)
+    if (!(await valid()) || closed) return
+    const allDay = event.allDay
+    const start = allDay ? event.start : new Date(event.start).toISOString()
+    deps.ctx.navigate(remote, OPEN_CALENDAR_EVENT, {
+      expectedAccountSub: accountSub,
+      expectedBindingRevision: bindingRevision,
+      calendarId: event.calendarId,
+      eventId: event.id,
+      start,
+      allDay,
+    })
   }
 
   timer = timerFactory(() => {
