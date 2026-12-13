@@ -1,4 +1,4 @@
-import { parseTabKey, tabForPath, tabKey } from './tab-descriptor'
+import { isDestinationKey, parseTabKey, tabForPath, tabKey } from './tab-descriptor'
 
 export interface FolderSurface {
   surface: string
@@ -28,6 +28,7 @@ type ClosedEntry = string | { views: string[]; shares: number[] }
 export interface ShellWorkspace {
   entries: ShellEntry[]
   active: string | null
+  destination: string | null
   closed: ClosedEntry[]
   seq: number
   sticky: string[]
@@ -35,7 +36,15 @@ export interface ShellWorkspace {
 }
 
 export function emptyWorkspace(): ShellWorkspace {
-  return { entries: [], active: null, closed: [], seq: 0, recent: [], sticky: [] }
+  return {
+    entries: [],
+    active: null,
+    destination: null,
+    closed: [],
+    seq: 0,
+    recent: [],
+    sticky: [],
+  }
 }
 
 export function isSplit(entry: ShellEntry | null | undefined): entry is ShellSplit {
@@ -50,6 +59,7 @@ export function entryViews(entry: ShellEntry): string[] {
   return isSplit(entry) ? entry.views : [entry]
 }
 
+/** @public */
 export function activeEntry(ws: ShellWorkspace): ShellEntry | null {
   if (ws.active === null) return null
   return ws.entries.find((e) => entryId(e) === ws.active) ?? null
@@ -60,10 +70,68 @@ export function activeSplit(ws: ShellWorkspace): ShellSplit | null {
   return isSplit(entry) ? entry : null
 }
 
+/** @public */
 export function focusedTab(ws: ShellWorkspace): string | null {
   const entry = activeEntry(ws)
   if (entry === null) return null
   return isSplit(entry) ? entry.focused : entry
+}
+
+export function presentedEntry(ws: ShellWorkspace): ShellEntry | null {
+  return ws.destination ?? activeEntry(ws)
+}
+
+export function focusedView(ws: ShellWorkspace): string | null {
+  return ws.destination ?? focusedTab(ws)
+}
+
+export function normalizeDestinations(
+  ws: ShellWorkspace,
+  resolve: (key: string) => string = (key) => key,
+): ShellWorkspace {
+  const shown = focusedView(ws)
+  const destination = shown === null ? null : resolve(shown)
+  const aliases = new Map<string, string>()
+  const entries = ws.entries.flatMap((entry): ShellEntry[] => {
+    const views = entryViews(entry).filter((key) => !isDestinationKey(resolve(key)))
+    if (views.length === 0) return []
+    if (views.length === entryViews(entry).length) {
+      aliases.set(entryId(entry), entryId(entry))
+      return [entry]
+    }
+    if (!isSplit(entry)) return []
+    const next =
+      views.length === 1
+        ? views[0]!
+        : {
+            ...entry,
+            views,
+            shares: normalise(views.map((key) => entry.shares[entry.views.indexOf(key)]!)),
+            focused: views.includes(entry.focused) ? entry.focused : views[0]!,
+          }
+    aliases.set(entry.id, entryId(next))
+    return [next]
+  })
+  const recent = [...new Set(ws.recent.flatMap((key) => aliases.get(key) ?? []))]
+  const active =
+    (ws.active === null ? null : aliases.get(ws.active)) ??
+    recent[0] ??
+    (entries[0] === undefined ? null : entryId(entries[0]))
+  const nextDestination = destination !== null && isDestinationKey(destination) ? destination : null
+  if (
+    entries.length === ws.entries.length &&
+    entries.every((entry, i) => entry === ws.entries[i]) &&
+    nextDestination === ws.destination
+  )
+    return ws
+  return {
+    ...ws,
+    entries,
+    active,
+    destination: nextDestination,
+    recent,
+    sticky: ws.sticky.filter((key) => !isDestinationKey(resolve(key))),
+  }
 }
 
 export function entryOf(ws: ShellWorkspace, key: string): ShellEntry | null {
@@ -162,7 +230,12 @@ function insertEntry(
 ): ShellWorkspace {
   const at = Math.max(0, Math.min(index, ws.entries.length))
   const entries = [...ws.entries.slice(0, at), entry, ...ws.entries.slice(at)]
-  const inserted = { ...ws, entries, active: select ? entryId(entry) : ws.active }
+  const inserted = {
+    ...ws,
+    entries,
+    active: select ? entryId(entry) : ws.active,
+    destination: select ? null : ws.destination,
+  }
   return orderSticky(inserted)
 }
 
@@ -242,7 +315,7 @@ function insertMember(ws: ShellWorkspace, key: string, index: number): ShellWork
 }
 
 export function isViewKey(key: string): boolean {
-  return parseTabKey(key) !== null
+  return parseTabKey(key) !== null && !isDestinationKey(key)
 }
 
 export function pairDocumentSession(
@@ -272,6 +345,8 @@ export function openTab(
   key: string,
   replaces: (active: string) => boolean = isNewKey,
 ): ShellWorkspace {
+  if (isDestinationKey(key)) return ws.destination === key ? ws : { ...ws, destination: key }
+  if (ws.destination !== null) return openTab({ ...ws, destination: null }, key, () => false)
   const holder = entryOf(ws, key)
   if (holder !== null) {
     return isSplit(holder) ? focusMember(ws, holder.id, key) : selectEntry(ws, key)
@@ -299,22 +374,24 @@ export function selectEntry(ws: ShellWorkspace, id: string): ShellWorkspace {
     const holder = entryOf(ws, id)
     return isSplit(holder) ? focusMember(ws, holder.id, id) : ws
   }
-  return ws.active === id ? ws : { ...ws, active: id }
+  return ws.active === id && ws.destination === null ? ws : { ...ws, active: id, destination: null }
 }
 
 export function focusMember(ws: ShellWorkspace, splitId: string, key: string): ShellWorkspace {
   const at = indexOfEntry(ws, splitId)
   const split = ws.entries[at]
   if (!isSplit(split) || !split.views.includes(key)) return ws
-  if (ws.active === splitId && split.focused === key) return ws
+  if (ws.active === splitId && split.focused === key && ws.destination === null) return ws
   return {
     ...ws,
     entries: replaceEntryAt(ws, at, { ...split, focused: key }),
     active: splitId,
+    destination: null,
   }
 }
 
 export function stepMember(ws: ShellWorkspace, step: number): ShellWorkspace {
+  if (ws.destination !== null) return ws
   const split = activeSplit(ws)
   if (split === null) return ws
   const n = split.views.length
@@ -462,6 +539,7 @@ export function reopenClosed(ws: ShellWorkspace): ShellWorkspace {
 }
 
 export function splitActive(ws: ShellWorkspace): ShellWorkspace {
+  if (ws.destination !== null) return ws
   const entry = activeEntry(ws)
   if (entry === null) return ws
   if (isSplit(entry) && entry.views.length >= MAX_SPLIT) return ws
@@ -470,6 +548,8 @@ export function splitActive(ws: ShellWorkspace): ShellWorkspace {
 }
 
 export function openInSplit(ws: ShellWorkspace, key: string, preserve?: string): ShellWorkspace {
+  if (isDestinationKey(key)) return openTab(ws, key)
+  if (ws.destination !== null) return openTab(ws, key)
   const entry = activeEntry(ws)
   if (entry === null) return insertEntry(ws, key, ws.entries.length)
   if (entryViews(entry).includes(key)) {
@@ -524,6 +604,7 @@ export function moveEntry(ws: ShellWorkspace, id: string, index: number): ShellW
 }
 
 export function dropOnStrip(ws: ShellWorkspace, dragged: string, index: number): ShellWorkspace {
+  if (isDestinationKey(dragged)) return ws
   if (indexOfEntry(ws, dragged) !== -1) return moveEntry(ws, dragged, index)
   if (entryOf(ws, dragged) === null) {
     return isViewKey(dragged) ? insertEntry(ws, dragged, index) : ws
@@ -536,6 +617,7 @@ export function combineOnStrip(
   dragged: string,
   targetId: string,
 ): ShellWorkspace {
+  if (isDestinationKey(dragged)) return ws
   const targetIndex = indexOfEntry(ws, targetId)
   if (targetIndex === -1) return ws
   const sourceIndex = indexOfEntry(ws, dragged)
@@ -588,6 +670,7 @@ export function dropTab(
   target: string,
   zone: DropZone,
 ): ShellWorkspace {
+  if (ws.destination !== null || isDestinationKey(key)) return ws
   const entry = activeEntry(ws)
   if (entry === null) return ws
   if (key === target) {
@@ -644,6 +727,7 @@ function splitOwn(ws: ShellWorkspace, key: string, side: 'left' | 'right'): Shel
 }
 
 export function insertIntoActive(ws: ShellWorkspace, key: string, index: number): ShellWorkspace {
+  if (ws.destination !== null || isDestinationKey(key)) return ws
   if (!isViewKey(key)) return ws
   const entry = activeEntry(ws)
   if (entry === null) return openTab(ws, key)

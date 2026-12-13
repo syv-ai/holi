@@ -1,4 +1,4 @@
-import { emptyWorkspace } from '@/state/shell-workspace'
+import { emptyWorkspace, openTab } from '@/state/shell-workspace'
 import { createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { shellWorkspaceAtom } from '../shell-tabs'
@@ -115,5 +115,25 @@ test('open notes are counted once, across tabs and splits', async () => {
   show(store, ['notes/plan.md', split(['a.md', 'holi:graph'], 'a.md')], 'notes/plan.md')
   await vi.advanceTimersByTimeAsync(0)
   expect(last().openPaths).toEqual(['notes/plan.md', 'a.md'])
+  off()
+})
+
+test('a destination reports files as open but not displayed or focused', async () => {
+  const { store, off } = setup()
+  show(store, [split(['notes/plan.md', SESSION], SESSION)], 'holi:split:1')
+  await vi.advanceTimersByTimeAsync(0)
+  const saved = store.get(shellWorkspaceAtom)
+  store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'holi:app:mail'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(last()).toMatchObject({
+    openPaths: ['notes/plan.md'],
+    shownPaths: [],
+    focusedPath: null,
+    selection: null,
+  })
+  store.set(shellWorkspaceAtom, (ws) => ({ ...ws, destination: null }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(store.get(shellWorkspaceAtom).entries).toEqual(saved.entries)
+  expect(last()).toMatchObject({ shownPaths: ['notes/plan.md'], focusedPath: 'notes/plan.md' })
   off()
 })

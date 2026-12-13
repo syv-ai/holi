@@ -112,7 +112,8 @@ screen.
   behind a modal.
 - **⌘W is the menu's.** It is the File menu's accelerator (`main/menu.ts`), which fires before the
   page sees the key, so its row is display only (`boundBy: 'menu'`) and main sends `tab.close`.
-  Mail, Calendar and Settings are tabs, so ⌘W closes them like any other.
+  From a sidebar destination, ⌘W returns to the saved workspace without closing its tabs.
+  Settings remains a regular tab.
 - **⌃Tab is a hold.** With ⌃ held, each Tab steps the tab switcher (⇧Tab back) and letting go
   of ⌃ opens the tab selected; Escape cancels ([tabs and split view](tabs-panes.md)). It fires in
   the terminal too (`inTerminal`) and before it (`capture`), so the agent never gets the Tab or the
@@ -121,12 +122,15 @@ screen.
 - **The tab keys act on the one strip** ([tabs and split view](tabs-panes.md)): the switcher
   and ⌘1–9 go over its entries (the switcher most recently used first, ⌘1–9 in strip order), a split counting as one; ⌥⌘W closes them all. **⌘W closes the
   view in front:** the focused member inside a split (a 2-split turns back into a tab), the tab
-  otherwise. ⌘T opens a New tab at the strip's end, or while the sidebar is on Agents starts a
+  otherwise. A sidebar destination returns to the saved workspace instead. ⌘T opens a New tab
+  at the strip's end, or while the sidebar is on Agents starts a
   session in the default agent, as + does.
 - **⌥-click opens beside.** ⌥-click (or ⌥↩) a document, a session, a search result or a link and
   it opens in split view beside what is in front, up to four views; the dialog lists it as a
   gesture under Split view.
-- **Split view keys.** ⌘\ makes a split of the active tab and a New tab (or adds a New tab to a
+- **Split view keys.** Sidebar destinations do not become split members, and split actions do not
+  change the hidden workspace while a destination is in front. ⌘\ makes a split of the active
+  tab and a New tab (or adds a New tab to a
   split with room). ⇧⌘\ separates the active split and ⌃⌥→ / ⌃⌥← step its focused member; the
   three are live, and listed, only while a split is active. Shift turns `\` into `|` on most
   layouts, so the separate row lists both characters, and a key whose spec names the Shift held

@@ -1,10 +1,15 @@
 # Tabs and split view
 
-One tab strip, in the title band, holds every tab, after Arc's. A tab holds any view: a document,
-a vault app, the board, a New tab, the Agents home, an agent session, Mail or Calendar, or
-Settings. A **split view** is one entry of that strip holding two to four views side by side:
-selecting it shows them together, selecting any other tab shows that one alone at full width, the
-split staying in the strip as its own entry.
+The title band's tab strip holds the regular workspace: documents, individual vault
+apps, New tabs, agent sessions and Agents home, Settings, Graph and Catch up. A
+**split view** is one strip entry holding two to four regular views side by side.
+
+Board, the Apps launcher and sidebar apps such as Mail, Calendar and Meetings are
+**destinations**, not strip entries. A destination fills the content area while the
+regular strip stays visible with no selected entry. Visiting it preserves the saved
+workspace, including its active entry, split widths and focus, order, sticky state
+and history. Selecting even the previously active entry returns to that workspace.
+See [ADR 0022](../adr/0022-workspace-destinations.md).
 
 ## How it works
 
@@ -28,7 +33,7 @@ it. A folder document's tab follows its entry file when the folder moves, and on
 directory its claim still matches, and closes when the folder is deleted.
 
 **The workspace** (`state/shell-workspace.ts`) is pure functions over
-`{entries, active, closed, seq, recent, sticky}`. An entry is a single view (its tab
+`{entries, active, destination, closed, seq, recent, sticky}`. An entry is a single view (its tab
 key) or a split `{id, views, shares, focused}`: two to four keys, each member's
 share of the width, and the focused member. A split's id is `holi:split:<n>`, a
 `holi:` key no tab kind parses, so it never meets a tab key; `active` is a tab's
@@ -52,9 +57,14 @@ terminal or closes its page, an exited terminal's or a gone page's tab leaves th
 vault switch does neither. A plugin opens a document through `openDocumentAtom`, which the shell
 answers.
 
-**The view in front** is the active tab, or the active split's focused member. It is what the
-sidebar marks, what Settings' nav and an app's folded sidebar follow, what `useSessionTabs` writes
-back as the Agents selection, and what ⌘W closes.
+**The view in front** is `focusedView(workspace)`: the destination, otherwise the
+active regular tab or focused split member. `presentedEntry` describes the actual
+layout; `activeEntry`, `focusedTab` and `allTabs` describe the saved regular workspace.
+The sidebar, UI focus reports and Updated badges follow actual presentation. Hidden
+files remain open, not shown. Visiting a destination does not clear a hidden session's
+selection or detach its terminal. ⌘W on a destination returns to the saved workspace
+without closing or flushing hidden tabs. Explicit strip closes retain their save and
+split-confirmation guards. Settings Back restores the destination it was opened from.
 
 **What each tab shows** is one switch, `TabView`: the New tab's empty view (also an empty
 strip's), the board, Settings (its nav in the sidebar while it is the view in front and the
@@ -63,10 +73,14 @@ session or the home, the `app` surface for a vault app, and the document editor 
 document. Views mount lazily when first displayed. The shell retains selected views by
 policy—including markdown documents, core text files, graph, board, Settings and launchers—or
 by explicit opt-in from a surface, app, file claim or agent session mode. A retained view
-stays mounted while its tab is open in the same vault. When hidden, it is parked; a split
+stays mounted while its regular tab is open in the same vault. Visited destinations
+use the same hosts without needing a workspace entry: Board and launchers follow
+shell policy, sidebar apps opt in with `keepMounted`. Their domain state stays in
+one view tree, including Mail's selection, scrolling and unsent reply. When hidden, it is parked; a split
 member can be displayed without being focused, so hidden, displayed and focused are distinct
-states. Closing the tab, removing its retaining claim or surface, or leaving the vault
-disposes the view. This preserves the mounted view instance; it is not a file-content cache.
+states. Closing a regular tab, removing its retaining claim, surface or app contribution, or
+leaving the vault disposes the view. Disabling an app disposes its domain view; a
+still-selected destination shows the not-running fallback, and reenabling mounts fresh. This preserves the mounted view instance; it is not a file-content cache.
 Browser tabs and the agent's terminal surfaces opt in. Agent session tabs use the separate
 `session` descriptor and are retained when their agent-mode policy opts in. The terminal
 host/cache and PTY attachment behavior are unchanged. Views not retained by shell policy or
@@ -76,7 +90,7 @@ an opt-in still unmount when left.
 session tab, and the view in front writes the selection back, so inside a split the selection
 follows the focused member. A tab's title, mark and state dot come from the mode's `tabLook`.
 
-**Apps are tabs.** Mail, Calendar and Meetings open as tabs and keep their own behaviour. While one is in front, by the tab strip, the rail or a shortcut, the shell's one sidebar shows that app's column in place of the files ([sidebar](sidebar.md), One sidebar), and any other tab gives the files back. An app may instead ask for the room (`SidebarApp.sidebar: 'collapsed'`): the sidebar folds away while it is in front, to nothing beside the navigation rail and to the sidebar's rail without it, and leaving gives it back as it was.
+**Sidebar apps are destinations.** Mail, Calendar and Meetings keep their own behaviour. While one is in front, by the rail, footer, palette or a shortcut, the shell's one sidebar shows that app's column in place of the files ([sidebar](sidebar.md), One sidebar), and any other tab gives the files back. An app may instead ask for the room (`SidebarApp.sidebar: 'collapsed'`): the sidebar folds away while it is in front, to nothing beside the navigation rail and to the sidebar's rail without it, and leaving gives it back as it was.
 
 ## The strip
 
@@ -117,7 +131,8 @@ The existing primary-modifier+digit shortcuts select entries 1–8 or the last e
 
 **The switcher.** Hold ⌃ and press Tab: a list of the strip's entries hangs under the strip, each
 with its mark and title as the strip draws them (a split's members side by side), most recently
-used first (`entriesByRecency`), with the tab used before this one selected. Each further Tab walks
+used first (`entriesByRecency`), with the tab used before this one selected. From a
+destination the first choice is the most recently used regular workspace entry. Each further Tab walks
 further back, ⇧Tab comes forward, both wrapping; letting go of ⌃ opens the entry selected, so a
 quick ⌃Tab goes back to the tab you were just in. Escape, a click outside or the window losing
 focus cancels. Pressing a row opens it (on pointerdown, as ⌃ is still held and a Mac makes a
@@ -183,7 +198,11 @@ open elsewhere by then. Closing a tab of a running session only detaches: the se
 
 ## Split view
 
-**Making one.** ⌥-click (or ⌥↩) anything that opens a tab, a document in the files tree, a
+**Making one.** Destinations cannot be split, combined, dragged into the strip or
+used as drop targets. Split-only shortcuts do nothing while one is displayed. A
+regular file opened from a destination, including a Board task, returns to its
+existing regular tab or opens an ordinary tab; it does not split the hidden workspace.
+⌥-click (or ⌥↩) anything that opens a tab, a document in the files tree, a
 session in the Agents sidebar, a search result, a link, and it opens beside what is in front
 instead of in its place (`state/alt-open.ts`: a capture listener notes whether ⌥ was held, and
 the open asks within the same moment). ⌘\ on a tab makes a split of that tab and a New tab on its right, focused (on a
@@ -207,8 +226,7 @@ pill's menu) turns every member back into its own tab, in place.
 background and glass tint, exactly as a single tab. Between two members is a 1px `bg-border` line,
 full height, which is the resize handle: it reaches 4px either side for the pointer, shows a
 `col-resize` cursor, and turns `bg-ring` on hover, keyboard focus and while dragging
-(`transition-colors`). **A member has no header of its own**: a document's, a session's or the
-board's own top row is its header, and a second bar above it read as two headers that disagreed.
+(`transition-colors`). **A member has no header of its own**: a document's or a session's own top row is its header, and a second bar above it read as two headers that disagreed.
 The pill in the strip names the members, and its menu moves and closes them. **The focused member**
 (where an open lands) has a 1px `bg-ring` line along its top edge, and its part of the pill is at
 the foreground's full weight, the others' muted. Clicking or focusing anywhere in a member focuses
@@ -270,14 +288,17 @@ remembered ones. Under reduced motion the gap simply appears.
 The tab in front dragged onto its own view opens the gap on that side and shows its strip
 neighbour filling the rest, which is where it splits. A member dragged inside its own split moves:
 a line marks where it would go, its own place dimmed, and its middle third swaps it with another.
-A view dragged from the sidebar (a document, a vault app or the Board from the files sidebar, a
+A view dragged from the sidebar (a document or a vault app from the files sidebar, a
 session or a Holi from the Agents sidebar) opens in that place, or moves there when it is open
 already; dropped on the strip it opens as a tab at that place. A file row keeps its own drag into
 folders: the tab's type joins the tree's data in the same dragstart. A drop that would change
 nothing is refused. The menus and ⌥-click are the keyboard's way to the same places.
 
 **Persistence.** Each vault's open tabs, strip order, sticky state, active entry,
-split membership, focused member and proportions restore after restart. Workspace
+split membership, focused member, proportions and selected destination restore after
+restart. Legacy destination tabs and destination split members migrate out of the
+strip without discarding the remaining regular members. Sidebar surface aliases
+resolve to app destinations when their contributions are available. Workspace
 metadata lives in this machine's app profile (`localStorage`), keyed by the vault's
 GitHub remote, never in the synced vault. Editor buffers and closed-tab history
 are not stored there. Restored proportions are not overwritten by the remembered
