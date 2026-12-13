@@ -481,6 +481,23 @@ export async function openActiveVault(args: {
     }
   }
 
+  async function refreshDefaultBranch(status: RepoStatus): Promise<RepoStatus | null> {
+    if (
+      status.syncBlockedReason ||
+      status.detached ||
+      status.merging ||
+      (status.defaultBranch !== null && status.branch === status.defaultBranch)
+    )
+      return status
+    try {
+      await args.repo.refreshDefaultBranch()
+    } catch (error) {
+      console.error('[vault] default branch refresh failed:', error)
+      return status
+    }
+    return args.repo.status().catch(() => null)
+  }
+
   async function maybePull(): Promise<PullResult | null> {
     if (
       closed ||
@@ -497,8 +514,15 @@ export async function openActiveVault(args: {
       let status = await args.repo.status().catch(() => null)
       if (status === null) return null
       if (blockedReason(status) !== null) {
-        setState(computeState(status))
-        return null
+        if (manualPause !== null || conflictPaths !== null) {
+          setState(computeState(status))
+          return null
+        }
+        status = (await refreshDefaultBranch(status)) ?? null
+        if (status === null || blockedReason(status) !== null) {
+          if (status !== null) setState(computeState(status))
+          return null
+        }
       }
 
       if (status.dirty) {
@@ -625,10 +649,17 @@ export async function openActiveVault(args: {
 
   async function runPush(): Promise<boolean> {
     try {
-      const status = await args.repo.status().catch(() => null)
-      if (status === null || blockedReason(status) !== null || manualPause !== null) {
+      let status = await args.repo.status().catch(() => null)
+      if (status === null || manualPause !== null || conflictPaths !== null) {
         if (status !== null) setState(computeState(status))
         return false
+      }
+      if (blockedReason(status) !== null) {
+        status = await refreshDefaultBranch(status)
+        if (status === null || blockedReason(status) !== null || manualPause !== null) {
+          if (status !== null) setState(computeState(status))
+          return false
+        }
       }
       let result = await args.repo.push()
       if (result.kind === 'rejected' && result.reason === 'non-fast-forward') {

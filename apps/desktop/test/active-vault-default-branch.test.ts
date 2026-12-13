@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { createVaultHost } from '../src/main/vault/active-vault'
@@ -75,6 +75,55 @@ it('keeps an off-default checkout and its files untouched through admission', as
   })
   expect(await plainGit(clone, ['rev-parse', 'HEAD'])).toBe(head)
   expect(await plainGit(clone, ['show-ref', '--heads'])).toBe(refs)
+})
+
+it('keeps machine-local bytes out of seedless autosaves while committing notes', async () => {
+  const { clone, registry, host } = await setup()
+  await mkdir(join(clone, '.holi', 'state'), { recursive: true })
+  await writeFile(join(clone, '.env'), 'TOKEN=private-env\n')
+  await writeFile(join(clone, 'USER.local.md'), 'private local note\n')
+  await writeFile(join(clone, '.holi', 'state', 'bridge.local.env'), 'BRIDGE_TOKEN=private\n')
+  await writeFile(join(clone, 'ordinary.md'), 'ordinary note\n')
+  await registry.add({ remote: 'owner/repo', path: clone, name: 'repo', lastOpenedAt: '' })
+  const vault = await host.open('owner/repo')
+  await vault.commitNow()
+  const committed = await plainGit(clone, ['show', '--format=', 'HEAD'])
+  expect(committed).toContain('ordinary note')
+  expect(committed).not.toContain('private-env')
+  expect(committed).not.toContain('private local note')
+  expect(committed).not.toContain('BRIDGE_TOKEN')
+  expect(await readFile(join(clone, '.env'), 'utf8')).toBe('TOKEN=private-env\n')
+  expect(await readFile(join(clone, 'USER.local.md'), 'utf8')).toBe('private local note\n')
+})
+
+it('reverifies an unknown default in a live runtime before resuming sync', async () => {
+  const base = await tmp('holi-host-retry-')
+  const remotePath = await makeRemote()
+  const clone = await makeClone(remotePath)
+  const registry = new VaultRegistry(join(base, 'vaults.json'))
+  await registry.add({ remote: 'owner/repo', path: clone, name: 'repo', lastOpenedAt: '' })
+  let defaultBranch: string | null = null
+  const host = createVaultHost({
+    registry,
+    claims: async () => [],
+    onSnapshot: () => {},
+    onSyncState: () => {},
+    resolveDefaultBranch: async () => defaultBranch,
+    timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
+  })
+  hosts.push(host)
+  const vault = await host.open('owner/repo')
+  expect(vault.syncState()).toMatchObject({ kind: 'paused' })
+  await writeFile(join(clone, 'work.md'), 'retained local work\n')
+  defaultBranch = 'main'
+  await vault.retry()
+  expect(vault.syncState()).not.toMatchObject({ kind: 'paused' })
+  await vault.retry()
+  expect((await plainGit(clone, ['log', '-1', '--format=%s'])).startsWith('Update ')).toBe(true)
+  defaultBranch = 'release'
+  await vault.retry()
+  expect(vault.syncState()).toMatchObject({ kind: 'paused' })
+  expect(await plainGit(clone, ['branch', '--show-current'])).toBe('main')
 })
 
 it('shares admission across withRuntime and rejects a branch changed after preparation', async () => {
