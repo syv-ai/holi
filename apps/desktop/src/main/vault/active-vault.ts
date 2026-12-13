@@ -286,6 +286,7 @@ export async function openActiveVault(args: {
   }
 
   function noteGotThrough(): void {
+    if (conflictPaths !== null) return
     if (failingTimer !== null) clearTimeout(failingTimer)
     failingTimer = null
     if (alerted) log('sync', 'info', 'Sync is getting through again')
