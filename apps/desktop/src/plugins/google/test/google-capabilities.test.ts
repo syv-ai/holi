@@ -216,6 +216,40 @@ it('accepts and persists an attachment at the selectable file-size limit', async
   subject.dispose()
 })
 
+it('persists padded attachments whose decoded bytes reach the selection limit', async () => {
+  const subject = rig()
+  const attachments = [9 * 1024 * 1024 + 1, 9 * 1024 * 1024 - 1].map((size, index) => ({
+    filename: `part-${index}.txt`,
+    mimeType: 'text/plain',
+    data: Buffer.alloc(size, 97).toString('base64'),
+  }))
+  await expect(
+    subject.call('send', {
+      expectedAccountSub: 'sub-1',
+      mail: { to: ['bo@example.com'], subject: 'Two files', body: 'Attached', attachments },
+    }),
+  ).resolves.toMatchObject({ id: 'm-1' })
+  expect(subject.calls[0]).toMatchObject({ name: 'sendMail', input: { mail: { attachments } } })
+  subject.dispose()
+})
+
+it('rejects attachments whose combined decoded bytes exceed the selection limit', async () => {
+  const subject = rig()
+  const attachments = [9 * 1024 * 1024 + 1, 9 * 1024 * 1024].map((size, index) => ({
+    filename: `part-${index}.txt`,
+    mimeType: 'text/plain',
+    data: Buffer.alloc(size, 97).toString('base64'),
+  }))
+  await expect(
+    subject.call('send', {
+      expectedAccountSub: 'sub-1',
+      mail: { to: ['bo@example.com'], subject: 'Too many bytes', body: 'Attached', attachments },
+    }),
+  ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  expect(subject.calls).toEqual([])
+  subject.dispose()
+})
+
 const ATTACHMENT_TARGET = { expectedAccountSub: 'sub-1', calendarId: 'primary', eventId: 'event1' }
 const CALENDAR_READ = 'https://www.googleapis.com/auth/calendar.readonly'
 const CALENDAR_WRITE = 'https://www.googleapis.com/auth/calendar.events'

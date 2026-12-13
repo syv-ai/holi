@@ -511,7 +511,6 @@ function mailAttachments(value: unknown): MailPart[] {
   if (!Array.isArray(value))
     throw new CapabilityError('BAD_REQUEST', 'mail.attachments must be a list')
   let total = 0
-  let encodedTotal = 0
   return value.map((entry) => {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry))
       throw new CapabilityError('BAD_REQUEST', 'Invalid mail attachment')
@@ -532,15 +531,13 @@ function mailAttachments(value: unknown): MailPart[] {
         (typeof part.contentId !== 'string' || /[\r\n\0]/.test(part.contentId)))
     )
       throw new CapabilityError('BAD_REQUEST', 'Invalid mail attachment')
-    encodedTotal += encoded.length
-    if (encodedTotal > 4 * Math.ceil((18 * 1024 * 1024) / 3))
+    const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
+    total += (encoded.length / 4) * 3 - padding
+    if (total > 18 * 1024 * 1024)
       throw new CapabilityError('BAD_REQUEST', 'Attachments exceed 18 MiB')
     const decoded = Buffer.from(encoded, 'base64')
     if (decoded.toString('base64') !== encoded)
       throw new CapabilityError('BAD_REQUEST', 'Invalid mail attachment encoding')
-    total += decoded.length
-    if (total > 18 * 1024 * 1024)
-      throw new CapabilityError('BAD_REQUEST', 'Attachments exceed 18 MiB')
     return part as unknown as MailPart
   })
 }
