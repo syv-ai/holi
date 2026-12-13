@@ -147,6 +147,7 @@ export function createMailLabelCapabilities(dependencies: {
           p.present,
           p.expectedRevision,
           { subject: summary.subject, webUrl: summary.webUrl },
+          b.assertCurrent,
         )
         b.assertCurrent()
         return result
@@ -203,6 +204,7 @@ export function createMailLabelCapabilities(dependencies: {
           { ...p.preferences, approvedProvider: currentProvider ?? null },
           p.expectedRevision,
           currentProvider ?? '',
+          b.assertCurrent,
         )
         b.assertCurrent()
         return { ...result, ...(currentProvider ? { currentProvider } : {}) }
