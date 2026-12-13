@@ -11,6 +11,7 @@ import { resolveNativeBinary } from './claude-compatibility.mjs'
 import { startModelServer } from './claude-native-model.mjs'
 import { publishFixtureArtifacts } from './pi-native-tui-fixture.mjs'
 import { startOwnedPty } from './pi-native-tui-process.mjs'
+import { createNativeSessionOwnership } from './claude-native-session-ownership.mjs'
 
 const repository = fileURLToPath(new URL('..', import.meta.url))
 const { Terminal } = xterm
@@ -281,6 +282,7 @@ export async function runClaudeNativeTuiFixture({
   const processes = [],
     processReceipts = [],
     inputs = []
+  const sessionOwnership = createNativeSessionOwnership()
   const deadline = Date.now() + timeout
   let root,
     server,
@@ -614,7 +616,10 @@ console.log(JSON.stringify({local,denied}));`,
     inputs,
     requests: model?.requests ?? [],
     nativeRequests: nativeRequestCount(),
-    ownership: { currentSession: null, targets: [] },
+    ownership: {
+      ...sessionOwnership.teardown(),
+      targets: [],
+    },
     remaining: [
       ...(postConsent?.outcome === 'verified'
         ? []

@@ -586,7 +586,11 @@ for (const scenario of [
       assert.equal(result.outcome, 'unverified', why)
       assert.equal(result.nativeLaunched, true, why)
       assert.equal(result.workspaceConsent?.apiKeyApproved, true, why)
-      assert.deepEqual(result.ownership, { currentSession: null, targets: [] })
+      assert.deepEqual(result.ownership, {
+        currentSession: null,
+        checkpoints: [],
+        targets: [],
+      })
       assert.equal(result.cleanup.runtimeRemoved, true, why)
       assert.equal(result.cleanup.serverClosed, true, why)
       assert.ok(result.cleanup.processes.length > 0, why)
