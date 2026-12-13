@@ -167,6 +167,7 @@ vi.mock('sonner', async (original) => {
         return sonner.toast.dismiss(id)
       },
       error: sonner.toast.error,
+      info: sonner.toast.info,
       warning: sonner.toast.warning,
     }),
   }
@@ -523,8 +524,15 @@ test('a failed composer save blocks an account notification without losing the d
     needsReconnect: false,
   })
   saveDraftMock.mockRejectedValue(new Error('offline'))
-  const store = getDefaultStore()
-  render(<MailShell />)
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
+  render(
+    <Provider store={store}>
+      <MailShell />
+    </Provider>,
+  )
   await screen.findByRole('list', { name: 'Inbox' })
   await user.click(screen.getByRole('button', { name: 'Compose new email' }))
   const subject = await screen.findByRole('textbox', { name: 'Subject' })
@@ -567,12 +575,16 @@ test('a calendar notification preserves a retained Mail composer when its draft 
   google.agendaCached = () => null
   google.calendars = () => []
   saveDraftMock.mockRejectedValue(new Error('offline'))
+  const store = createStore()
+  store.set(sessionAtom, { login: 'ada' } as never)
+  store.set(activeRemoteAtom, 'syv-ai/vault')
+  await vaultWorkflow(store).open('syv-ai/vault')
   try {
     render(
-      <>
+      <Provider store={store}>
         <MailShell />
         <CalendarView />
-      </>,
+      </Provider>,
     )
     await screen.findByRole('list', { name: 'Inbox' })
     await user.click(screen.getByRole('button', { name: 'Compose new email' }))
@@ -590,7 +602,7 @@ test('a calendar notification preserves a retained Mail composer when its draft 
             allDay: false,
           },
         },
-        getDefaultStore(),
+        store,
       )
     })
     await screen.findByText('offline')
