@@ -435,7 +435,12 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     cardIdentity.current += 1
     cardDraft.current = draft
     setCard({ mode: 'view', identity: cardIdentity.current, draft })
-    setCardAnchor(null)
+    const trigger = newEventTrigger.current
+    setCardAnchor({
+      rect: trigger?.getBoundingClientRect() ?? new DOMRect(),
+      element: trigger,
+      fallback: trigger,
+    })
     consumeCalendarNavigation(calendarNavigation.id)
   }, [
     calendarNavigation,

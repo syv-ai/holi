@@ -8,6 +8,8 @@ import { atom, createStore, getDefaultStore, Provider } from 'jotai'
 import { activeRemoteAtom, saveBeforeClosing, sessionAtom } from '@/plugin-api'
 import { refreshGoogleAtom } from '../renderer/account'
 import { MailShell } from '../renderer/mail/mail-shell'
+import { googleRenderer } from '../renderer'
+import { OPEN_MAIL_EVENT } from '../shared/types'
 import type { googleCap } from '../renderer/google-cap'
 import { mailCatchUpByVaultAtom } from '../renderer/mail/mail-catch-up'
 import { ConnectionsSection } from '../renderer/connections-section'
@@ -440,6 +442,45 @@ test('removed selection cannot read the surviving default account through Drafts
     contacts.mockRestore()
     sendAs.mockRestore()
   }
+})
+
+test('an open-mail notification loads the originating account inbox from another selected account', async () => {
+  accountSub = 'b'
+  statusMock.mockImplementation(() => ({
+    account: { email: 'ada@home.test' },
+    currentSub: 'b',
+    defaultSub: 'b',
+    accounts: [
+      { sub: 'a', email: 'ada@syv.ai', missingScopes: [] },
+      { sub: 'b', email: 'ada@home.test', missingScopes: [] },
+    ],
+    missingScopes: [],
+    needsReconnect: false,
+  }))
+  searchMock.mockImplementation(async (params: SearchParams) => {
+    const owner = (params as SearchParams & { expectedAccountSub?: string }).expectedAccountSub
+    return page([
+      summary({ subject: owner === 'a' ? 'Origin account message' : 'Selected account message' }),
+    ])
+  })
+  const store = getDefaultStore()
+  render(<MailShell />)
+  await screen.findByRole('list', { name: 'Inbox' })
+  expect(screen.getByRole('button', { name: 'Google account ada@home.test' })).toBeVisible()
+
+  await act(async () => {
+    googleRenderer.events![OPEN_MAIL_EVENT]!(
+      {
+        remote: 'syv-ai/vault',
+        payload: { mailbox: 'inbox', expectedAccountSub: 'a' },
+      },
+      store,
+    )
+  })
+
+  expect(await screen.findByText('Origin account message')).toBeVisible()
+  expect(screen.queryByText('Selected account message')).not.toBeInTheDocument()
+  expect(screen.queryByText('Gmail')).not.toBeInTheDocument()
 })
 
 test('lists the inbox from Gmail with its sender, subject, tab and labels', async () => {
