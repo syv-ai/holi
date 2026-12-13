@@ -195,7 +195,7 @@ export function createNotesBrowserView(navigation: Navigation) {
           if (note.draft) {
             unsubscribeDraft?.()
             draft = note.draft
-            draftOpenError.value = note.draftError ?? null
+            draftOpenError.value = null
             unsubscribeDraft = draft.subscribe((state) => {
               draftState.value = state
               text.value = state.currentLFBody
@@ -222,7 +222,11 @@ export function createNotesBrowserView(navigation: Navigation) {
         controller = undefined
         metadataLoading.value = false
       }
-      onUnmounted(leave)
+      onUnmounted(() => {
+        leave()
+        unsubscribeDraft?.()
+        unsubscribeDraft = undefined
+      })
 
       const setFavourite = (desired: boolean) => {
         if (!active || metadataLoading.value) return
@@ -243,7 +247,7 @@ export function createNotesBrowserView(navigation: Navigation) {
           recentError.value ? 'This note could not be added to Recents.' : '',
           failedFavourite.value !== null ? 'The favourite could not be saved.' : '',
         ].filter(Boolean)
-        const draftError = draftOpenError.value ?? draftState.value?.error
+        const draftError = draft ? draftState.value?.error : draftOpenError.value
         const saveStatus =
           draftError ??
           (draftState.value?.saving
