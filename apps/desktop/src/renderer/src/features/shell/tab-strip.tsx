@@ -228,7 +228,7 @@ export function TabStrip({
   const requestClose = (request: EntryCloseRequest) => {
     if (current()) onCloseRequest(request)
   }
-  const split = activeSplit(ws)
+  const split = ws.destination === null ? activeSplit(ws) : null
   const count = ws.entries.length
   const listRef = useRef<HTMLDivElement>(null)
   const [overflowing, setOverflowing] = useState(false)
@@ -361,7 +361,7 @@ export function TabStrip({
   return (
     <TabSwitcher
       order={entriesByRecency(ws)}
-      active={ws.active}
+      active={ws.destination === null ? ws.active : null}
       onSelect={(id) => act((w) => selectEntry(w, id))}
       row={switcherRow}
     >
@@ -371,7 +371,7 @@ export function TabStrip({
         className="group/strip flex h-full min-w-0 flex-1 items-center gap-2 px-2"
       >
         <Tabs
-          value={ws.active ?? ''}
+          value={ws.destination === null ? (ws.active ?? '') : ''}
           onValueChange={(id) => {
             if (keyboardNavigation.current) act((w) => selectEntry(w, id))
           }}
@@ -497,6 +497,12 @@ export function TabStrip({
                                 const wholeGroup = ws.entries.some(
                                   (candidate) => isSplit(candidate) && candidate.id === id,
                                 )
+                                if (ws.destination !== null) {
+                                  act((w) =>
+                                    member ? focusMember(w, id, member) : selectEntry(w, id),
+                                  )
+                                  return
+                                }
                                 if (event.altKey) openingBeside()
                                 if (
                                   !event.shiftKey &&
@@ -515,7 +521,8 @@ export function TabStrip({
                                   return
                                 }
                                 if (member) act((w) => focusMember(w, id, member))
-                                else if (ws.active !== id) act((w) => selectEntry(w, id))
+                                else if (ws.destination !== null || ws.active !== id)
+                                  act((w) => selectEntry(w, id))
                               }}
                               variant={sticky ? 'sticky' : 'tab'}
                             >
@@ -706,7 +713,11 @@ export function TabStrip({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
             <DropdownMenuItem
-              disabled={ws.active === null || (split !== null && split.views.length >= MAX_SPLIT)}
+              disabled={
+                ws.destination !== null ||
+                ws.active === null ||
+                (split !== null && split.views.length >= MAX_SPLIT)
+              }
               onSelect={() => menuAct(splitActive)}
             >
               Split view

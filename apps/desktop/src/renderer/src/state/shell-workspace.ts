@@ -344,7 +344,7 @@ export function openTab(
   replaces: (active: string) => boolean = isNewKey,
 ): ShellWorkspace {
   if (isDestinationKey(key)) return ws.destination === key ? ws : { ...ws, destination: key }
-  if (ws.destination !== null) ws = { ...ws, destination: null }
+  if (ws.destination !== null) return openTab({ ...ws, destination: null }, key, () => false)
   const holder = entryOf(ws, key)
   if (holder !== null) {
     return isSplit(holder) ? focusMember(ws, holder.id, key) : selectEntry(ws, key)
@@ -389,6 +389,7 @@ export function focusMember(ws: ShellWorkspace, splitId: string, key: string): S
 }
 
 export function stepMember(ws: ShellWorkspace, step: number): ShellWorkspace {
+  if (ws.destination !== null) return ws
   const split = activeSplit(ws)
   if (split === null) return ws
   const n = split.views.length
@@ -536,6 +537,7 @@ export function reopenClosed(ws: ShellWorkspace): ShellWorkspace {
 }
 
 export function splitActive(ws: ShellWorkspace): ShellWorkspace {
+  if (ws.destination !== null) return ws
   const entry = activeEntry(ws)
   if (entry === null) return ws
   if (isSplit(entry) && entry.views.length >= MAX_SPLIT) return ws
@@ -545,10 +547,7 @@ export function splitActive(ws: ShellWorkspace): ShellWorkspace {
 
 export function openInSplit(ws: ShellWorkspace, key: string, preserve?: string): ShellWorkspace {
   if (isDestinationKey(key)) return openTab(ws, key)
-  if (ws.destination !== null) {
-    if (tabIsOpen(ws, key)) return openTab(ws, key)
-    ws = { ...ws, destination: null }
-  }
+  if (ws.destination !== null) return openTab(ws, key)
   const entry = activeEntry(ws)
   if (entry === null) return insertEntry(ws, key, ws.entries.length)
   if (entryViews(entry).includes(key)) {
@@ -603,7 +602,7 @@ export function moveEntry(ws: ShellWorkspace, id: string, index: number): ShellW
 }
 
 export function dropOnStrip(ws: ShellWorkspace, dragged: string, index: number): ShellWorkspace {
-  if (isDestinationKey(dragged)) return openTab(ws, dragged)
+  if (isDestinationKey(dragged)) return ws
   if (indexOfEntry(ws, dragged) !== -1) return moveEntry(ws, dragged, index)
   if (entryOf(ws, dragged) === null) {
     return isViewKey(dragged) ? insertEntry(ws, dragged, index) : ws
@@ -616,7 +615,7 @@ export function combineOnStrip(
   dragged: string,
   targetId: string,
 ): ShellWorkspace {
-  if (isDestinationKey(dragged)) return openTab(ws, dragged)
+  if (isDestinationKey(dragged)) return ws
   const targetIndex = indexOfEntry(ws, targetId)
   if (targetIndex === -1) return ws
   const sourceIndex = indexOfEntry(ws, dragged)
@@ -669,7 +668,7 @@ export function dropTab(
   target: string,
   zone: DropZone,
 ): ShellWorkspace {
-  if (isDestinationKey(key)) return openTab(ws, key)
+  if (ws.destination !== null || isDestinationKey(key)) return ws
   const entry = activeEntry(ws)
   if (entry === null) return ws
   if (key === target) {
@@ -726,7 +725,7 @@ function splitOwn(ws: ShellWorkspace, key: string, side: 'left' | 'right'): Shel
 }
 
 export function insertIntoActive(ws: ShellWorkspace, key: string, index: number): ShellWorkspace {
-  if (isDestinationKey(key)) return openTab(ws, key)
+  if (ws.destination !== null || isDestinationKey(key)) return ws
   if (!isViewKey(key)) return ws
   const entry = activeEntry(ws)
   if (entry === null) return openTab(ws, key)

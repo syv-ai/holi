@@ -768,6 +768,15 @@ test('destination drops cannot join, replace, combine or reorder workspace tabs'
     dropOnStrip(ws, destination, 0),
     combineOnStrip(ws, destination, ws.active!),
   ]) {
-    expect(result).toEqual({ ...ws, destination })
+    expect(result).toEqual(ws)
   }
+})
+
+test('opening a regular file from a destination does not fill a hidden split launcher', () => {
+  const saved = splitActive(withTabs(A))
+  const visited = openTab(saved, 'holi:board')
+  const next = openInSplit(visited, B)
+  expect(next.destination).toBeNull()
+  expect(next.entries).toEqual([...saved.entries, B])
+  expect(focusedView(next)).toBe(B)
 })
