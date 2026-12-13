@@ -214,7 +214,7 @@ export function DocumentHeader({
                   ? 'Close document agent'
                   : sessionPending
                     ? 'Starting document session…'
-                    : 'Open document agent'
+                    : 'Start document session'
               }
               body={
                 sessionView
