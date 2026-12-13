@@ -6,6 +6,9 @@ import {
   openInSplit,
   openTab,
   pairDocumentSession,
+  closeTab,
+  entryOf,
+  isSplit,
   tabIsOpen,
   trackRecent,
   focusedView,
@@ -119,6 +122,26 @@ export const captureDocumentSessionAtom = atom(
       }
       return { remote, path, navigationEpoch: get(navigationEpochAtom) }
     },
+)
+
+export const documentSessionViewAtom = atom(
+  (get) =>
+    (path: string): string | null => {
+      const workspace = get(shellWorkspaceAtom)
+      const documentKey = tabKey({ kind: 'doc', path })
+      const entry = entryOf(workspace, documentKey)
+      if (!isSplit(entry)) return null
+      const documentAt = entry.views.indexOf(documentKey)
+      const sessionKey = entry.views[documentAt + 1]
+      if (sessionKey === undefined) return null
+      const session = parseTabKey(sessionKey)
+      return session?.kind === 'session' && session.owner === 'agent' ? sessionKey : null
+    },
+  (get, set, path: string) => {
+    const sessionKey = get(documentSessionViewAtom)(path)
+    if (sessionKey === null) return
+    set(shellWorkspaceAtom, (current) => closeTab(current, sessionKey, true))
+  },
 )
 
 export const openDocumentSessionAtom = atom(
