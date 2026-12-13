@@ -510,20 +510,6 @@ export const retrySyncAtom = atom(null, async () => {
   await trpc.sync.retry.mutate()
 })
 
-export const switchBranchAtom = atom(
-  null,
-  async (_get, set, { name, create = false }: { name: string; create?: boolean }) => {
-    const release = freezeBuffers()
-    try {
-      await flushAllBuffers()
-      await trpc.sync.switchBranch.mutate({ name, create })
-      await set(loadSnapshotAtom)
-    } finally {
-      release()
-    }
-  },
-)
-
 async function restorePoint(): Promise<void> {
   await flushAllBuffers()
   await trpc.sync.commitNow.mutate()

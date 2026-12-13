@@ -53,14 +53,7 @@ import { importFiles } from './vault/import-files'
 import { exportFiles } from './vault/export-files'
 import { moveNotes } from './vault/move'
 import { getOrCreateDaily, sweepDaily } from './vault/daily'
-import {
-  BranchRefusedError,
-  openRepo,
-  remoteUrl,
-  validBranchName,
-  type BranchList,
-  type Commit,
-} from './git'
+import { openRepo, remoteUrl, type Commit } from './git'
 import { GitHubApiError, type Contributor, type Repo } from './github/api'
 import type { DeviceFlow } from './github/device-flow'
 import { createMembersCache, type MembersCache } from './github/members-cache'
@@ -79,7 +72,6 @@ import type { ActivityEntry, ActivityLog } from './activity/log'
 import type { AppLog, AppLogEntry } from './logs/app-log'
 import type { TerminalInfo, TerminalOpened, Terminals } from './terminal/terminals'
 import { ensureClone } from './vault/clone'
-import { prepareManagedClone } from './vault/prepare-clone'
 import {
   absPathFor,
   carryFolder,
@@ -421,15 +413,6 @@ export function createRouter(deps: RouterDeps) {
               `${remote} is not a Holi vault. Create a new vault instead of adopting this repo.`,
             )
           }
-          await (deps.prepareClone ?? prepareManagedClone)(repo.root)
-          await deps.seed(repo.root)
-          if (opts.readme !== undefined) {
-            await writeFile(join(repo.root, 'README.md'), opts.readme, { flag: 'wx' }).catch(
-              (err: NodeJS.ErrnoException) => {
-                if (err.code !== 'EEXIST') throw err
-              },
-            )
-          }
           await deps.registry.add({
             remote,
             path: repo.root,
@@ -443,6 +426,22 @@ export function createRouter(deps: RouterDeps) {
           deps.opened?.(remote)
         },
       )
+      if (opts.readme !== undefined) {
+        const status = await active.repo.status()
+        if (
+          status.syncBlockedReason === undefined &&
+          !status.detached &&
+          !status.merging &&
+          status.defaultBranch !== null &&
+          status.branch === status.defaultBranch
+        ) {
+          await writeFile(join(active.root, 'README.md'), opts.readme, { flag: 'wx' }).catch(
+            (err: NodeJS.ErrnoException) => {
+              if (err.code !== 'EEXIST') throw err
+            },
+          )
+        }
+      }
       return await active.snapshot()
     } finally {
       finishTransition()
@@ -520,36 +519,61 @@ export function createRouter(deps: RouterDeps) {
     return login
   }
 
-  async function settleVault(remote: string): Promise<{ ahead: number; dirty: boolean }> {
+  function settlementBlockReason(
+    status: Awaited<ReturnType<ActiveVault['repo']['status']>>,
+    syncState: ReturnType<ActiveVault['syncState']>,
+  ): string | null {
+    if (status.syncBlockedReason !== undefined) return status.syncBlockedReason
+    if (status.detached) return 'HEAD is detached; sync is paused'
+    if (status.merging) return 'a Git merge is unfinished; sync is paused'
+    if (status.defaultBranch === null)
+      return 'the repository default branch is unknown; sync is paused'
+    if (status.branch !== status.defaultBranch)
+      return `the checkout is on ${status.branch}, not the default branch ${status.defaultBranch}`
+    if (syncState.kind === 'paused') return syncState.reason
+    if (syncState.kind === 'conflict') return 'a merge conflict is waiting to be resolved'
+    if (syncState.kind === 'reconciling') return 'a merge conflict is being reconciled'
+    return null
+  }
+
+  async function settleVault(
+    remote: string,
+  ): Promise<{ ahead: number; dirty: boolean; blocked: string | null }> {
     const active = deps.host.get(remote)
     if (active !== null) {
       await active.commitNow()
       await active.pushNow()
-      const { ahead, dirty } = await active.repo.status()
-      return { ahead, dirty }
-    }
-    const repo = openRepo(await rootFor(remote), { token: () => deps.session.token() })
-    let status = await repo.status()
-    if (status.ahead > 0 && !status.dirty) {
-      try {
-        let pushed = await repo.push()
-        if (pushed.kind === 'rejected' && pushed.reason === 'non-fast-forward') {
-          if ((await repo.pull()).kind !== 'conflict') pushed = await repo.push()
-        }
-      } catch (err) {
-        console.error(`[vaults] could not push ${remote}:`, err)
+      const status = await active.repo.status()
+      const syncState = active.syncState()
+      return {
+        ahead: status.ahead,
+        dirty: status.dirty,
+        blocked: settlementBlockReason(status, syncState),
       }
-      status = await repo.status()
     }
-    return { ahead: status.ahead, dirty: status.dirty }
+    return deps.host.withRuntime(
+      remote,
+      async () => {},
+      async (vault) => {
+        await vault.commitNow()
+        await vault.pushNow()
+        const status = await vault.repo.status()
+        const syncState = vault.syncState()
+        return {
+          ahead: status.ahead,
+          dirty: status.dirty,
+          blocked: settlementBlockReason(status, syncState),
+        }
+      },
+    )
   }
 
   async function refuseIfStuck(remote: string): Promise<void> {
-    const { ahead, dirty } = await settleVault(remote)
-    if (ahead > 0 || dirty) {
+    const { ahead, dirty, blocked } = await settleVault(remote)
+    if (blocked !== null || ahead > 0 || dirty) {
       throw new TRPCError({
         code: 'PRECONDITION_FAILED',
-        message: 'this vault has work that has not reached GitHub',
+        message: blocked ?? 'this vault has work that has not reached GitHub',
       })
     }
   }
@@ -670,11 +694,7 @@ export function createRouter(deps: RouterDeps) {
         mdxDiagnostics.invalidate()
         deps.mdxCompiler?.invalidate()
         try {
-          const root = await rootFor(input.remote)
-          await deps.host.prepare(input.remote, async (coldStart) => {
-            if (coldStart) await (deps.prepareClone ?? prepareManagedClone)(root)
-            await deps.seed(root)
-          })
+          await deps.host.prepare(input.remote)
           await deps.registry.touch(input.remote, now())
           if (revision !== vaultOpenRevision) return snapshotFor(input.remote)
           const active = await deps.host.open(input.remote, undefined, async (runtime) => {
@@ -1657,33 +1677,6 @@ export function createRouter(deps: RouterDeps) {
       await activeOrThrow().syncNow()
       return { ok: true as const }
     }),
-
-    branches: t.procedure.query((): Promise<BranchList> => activeOrThrow().branches()),
-
-    fetchBranches: t.procedure.mutation(async () => {
-      await activeOrThrow().fetchBranches()
-      return { ok: true as const }
-    }),
-
-    branchNameValid: t.procedure
-      .input(fields({ name: 'string' }))
-      .query(async ({ input }): Promise<boolean> =>
-        validBranchName(activeOrThrow().root, input.name),
-      ),
-
-    switchBranch: t.procedure
-      .input(fields({ name: 'string', create: 'boolean?' }))
-      .mutation(async ({ input }) => {
-        try {
-          await activeOrThrow().switchBranch(input.name, { create: input.create === true })
-        } catch (err) {
-          if (err instanceof BranchRefusedError) {
-            throw new TRPCError({ code: 'PRECONDITION_FAILED', message: err.message })
-          }
-          throw err
-        }
-        return { ok: true as const }
-      }),
 
     commitNow: t.procedure.mutation(() => activeOrThrow().commitNow()),
 
