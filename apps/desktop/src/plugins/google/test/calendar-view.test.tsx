@@ -1104,11 +1104,19 @@ describe('the calendar view', () => {
     render(<CalendarView />)
     await user.click((await screen.findAllByText('Focus block'))[0]!)
     const card = await screen.findByRole('dialog')
+    expect(
+      within(card).queryByRole('button', { name: 'Open in Google Calendar' }),
+    ).not.toBeInTheDocument()
     await user.click(await within(card).findByRole('button', { name: 'Task' }))
     await raised(/Task refused/)
     await user.click(within(card).getByRole('button', { name: 'Task' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(taskMock).toHaveBeenCalledTimes(2)
+    expect(taskMock).toHaveBeenLastCalledWith({
+      title: 'Focus block',
+      folder: '',
+      description: '',
+    })
   })
 
   test('deleting your own event unschedules it', async () => {

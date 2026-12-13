@@ -566,13 +566,13 @@ function MailAccountShell({
               .catch(() => toast.error('Could not start a session.')),
   }
 
-  function linkThreadToTask(row: { subject: string; webUrl: string }) {
+  function linkThreadToTask(row: { subject: string }) {
     if (remote === null) return
     void tasksCreateCap
       .create(remote, {
         title: row.subject,
         folder: '',
-        description: `[${row.subject}](${row.webUrl})\n`,
+        description: '',
       })
       .then(({ path }) => openNote(path))
       .catch(() => mail.reportError('Could not make a task from this thread.'))
