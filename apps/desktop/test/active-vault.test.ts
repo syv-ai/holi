@@ -18,7 +18,14 @@ import {
 import { VaultRegistry } from '../src/main/vault/registry'
 import { createSubscriptions } from '../src/main/vault/subscriptions'
 import { createManagedCommitProvenance } from '../src/main/managed-commit-provenance'
-import { cleanupFixtures, makeClone, makeRemote, plainGit, tmp } from './helpers/git-fixtures'
+import {
+  cleanupFixtures,
+  makeClone,
+  makeEmptyRemote,
+  makeRemote,
+  plainGit,
+  tmp,
+} from './helpers/git-fixtures'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -79,6 +86,12 @@ const CLAIMS = async () => [{ ...taskClaim, plugin: 'tasks' }]
 
 const paths = (s: VaultSnapshotLike) => s.docs.map((d) => d.path).sort()
 
+async function preparedRepo(dir: string) {
+  const repo = openRepo(dir)
+  expect(await repo.prepareDefaultBranch()).toMatchObject({ kind: 'ready' })
+  return repo
+}
+
 async function vault(timings?: Parameters<typeof openActiveVault>[0]['timings']) {
   const origin = await makeRemote()
   const dir = await makeClone(origin)
@@ -88,7 +101,7 @@ async function vault(timings?: Parameters<typeof openActiveVault>[0]['timings'])
   const active = await openActiveVault({
     claims: CLAIMS,
     remote: 'syv-ai/notes',
-    repo: openRepo(dir),
+    repo: await preparedRepo(dir),
     onSnapshot: snaps.push,
     onSyncState: () => {},
     onCommitted: (paths) => committed.push(paths),
@@ -104,6 +117,8 @@ describe('ActiveVault — snapshot', () => {
     const dir = await makeClone(origin)
     await plainGit(dir, ['remote', 'set-url', 'origin', 'https://github.com/syv-ai/notes.git'])
     await sleep(QUIESCE)
+    const prepared = openRepo(dir)
+    expect(await prepared.prepareDefaultBranch()).toMatchObject({ kind: 'ready' })
     const state = join(await tmp('holi-active-provenance-'), 'records.json')
     const subscriptions = createSubscriptions(
       join(await tmp('holi-active-subscriptions-'), 'subscriptions.json'),
@@ -124,6 +139,7 @@ describe('ActiveVault — snapshot', () => {
           begin: (root) => provenance.begin(root),
           record: (ticket, root, oid) => provenance.record(ticket, root, oid),
         },
+        resolveDefaultBranch: async () => 'main',
       }),
       onSnapshot: () => {},
       onSyncState: () => {},
@@ -242,7 +258,7 @@ describe('ActiveVault — snapshot', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo: await preparedRepo(dir),
       onSnapshot: snaps.push,
       onSyncState: () => {},
       timings: {
@@ -296,7 +312,7 @@ describe('ActiveVault — snapshot', () => {
     const activePromise = openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo: await preparedRepo(dir),
       onSnapshot: snaps.push,
       onSyncState: () => {},
       timings: {
@@ -418,6 +434,7 @@ describe('ActiveVault — commit', () => {
   it('commits a tree that was ALREADY dirty when the vault opened', async () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
+    const repo = await preparedRepo(dir)
     await writeFile(join(dir, 'left-behind.md'), 'from before we were watching\n', 'utf8')
     await sleep(QUIESCE)
     const before = await count(dir)
@@ -425,7 +442,7 @@ describe('ActiveVault — commit', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo,
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: { commitQuietMs: 60_000, healIntervalMs: 60_000, pullIntervalMs: 60_000 },
@@ -439,6 +456,7 @@ describe('ActiveVault — commit', () => {
   it('holds an oversized file out of the commit, keeping the tree clean', async () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
+    const repo = await preparedRepo(dir)
     await mkdir(join(dir, '.holi/settings'), { recursive: true })
     await writeFile(join(dir, SETTINGS_FILE), '{"maxCommittedFileBytes": 1024}', 'utf8')
     await writeFile(join(dir, '.gitignore'), '*.local.*\n', 'utf8')
@@ -450,7 +468,7 @@ describe('ActiveVault — commit', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo,
       onSnapshot: () => {},
       onSyncState: () => {},
       onHeldBack: (f) => held.push(f),
@@ -477,7 +495,7 @@ describe('ActiveVault — commit', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo: await preparedRepo(dir),
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: { commitQuietMs: 60_000, healIntervalMs: 60_000, pullIntervalMs: 60_000 },
@@ -498,6 +516,7 @@ describe('ActiveVault — commit', () => {
   it('does not spin an empty commit when only held-back files remain', async () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
+    const repo = await preparedRepo(dir)
     await mkdir(join(dir, '.holi/settings'), { recursive: true })
     await writeFile(join(dir, SETTINGS_FILE), '{"maxCommittedFileBytes": 1024}', 'utf8')
     await writeFile(join(dir, '.gitignore'), '*.local.*\n', 'utf8')
@@ -507,7 +526,7 @@ describe('ActiveVault — commit', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo,
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: { commitQuietMs: 60_000, healIntervalMs: 60_000, pullIntervalMs: 60_000 },
@@ -545,7 +564,7 @@ describe('ActiveVault — commit', () => {
       active = await openActiveVault({
         claims: CLAIMS,
         remote: 'syv-ai/notes',
-        repo: openRepo(dir),
+        repo: await preparedRepo(dir),
         onSnapshot: () => {},
         onSyncState: () => {},
         onCommitted: (paths) => {
@@ -707,7 +726,7 @@ describe('ActiveVault — commit', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo: await preparedRepo(dir),
       onSnapshot: () => {},
       onSyncState: () => {},
       onCommitted: (paths) => committed.push(paths),
@@ -784,7 +803,7 @@ describe('ActiveVault — commit', () => {
     const reopened = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo: await preparedRepo(dir),
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: {
@@ -853,7 +872,7 @@ describe('ActiveVault — commit', () => {
     const reopened = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo: await preparedRepo(dir),
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: {
@@ -936,21 +955,27 @@ describe('ActiveVault — commit', () => {
     expect((await active.repo.status()).dirty).toBe(false)
   })
 
-  it('commits on a branch that is not the default one: sync follows the branch', async () => {
+  it('preserves local edits and branch history without managed commits off default', async () => {
     const { active, dir } = await vault(quick)
     await plainGit(dir, ['checkout', '-b', 'spike/idea'])
     const before = await count(dir)
 
     await writeFile(join(dir, 'on-a-branch.md'), 'x\n', 'utf8')
-    await waitFor('the autosave on the branch', async () => (await count(dir)) === before + 1)
-    expect(await plainGit(dir, ['rev-parse', '--abbrev-ref', 'HEAD'])).toBe('spike/idea')
-    expect(active.syncState().kind).not.toBe('paused')
+    await sleep(SETTLE)
+
+    expect(await count(dir)).toBe(before)
+    expect(await readFile(join(dir, 'on-a-branch.md'), 'utf8')).toBe('x\n')
+    expect(await plainGit(dir, ['show-ref', '--verify', 'refs/heads/spike/idea'])).toContain(
+      'refs/heads/spike/idea',
+    )
+    expect(active.syncState().kind).toBe('paused')
   })
 
   it('refuses to commit mid-merge', async () => {
     const origin = await makeRemote()
     const ours = await makeClone(origin)
     const theirs = await makeClone(origin, 'teammate')
+    const repo = await preparedRepo(ours)
     await writeFile(join(theirs, 'README.md'), '# Theirs\n', 'utf8')
     await plainGit(theirs, ['add', '-A'])
     await plainGit(theirs, ['commit', '-m', 'theirs'])
@@ -965,7 +990,7 @@ describe('ActiveVault — commit', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(ours),
+      repo,
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: quick,
@@ -984,12 +1009,16 @@ describe('ActiveVault — commit', () => {
     await plainGit(base, ['init', '-b', 'main', dir])
     await plainGit(dir, ['config', 'user.name', 'Holi Test'])
     await plainGit(dir, ['config', 'user.email', 'test@holi.invalid'])
+    const origin = await makeEmptyRemote()
+    await plainGit(dir, ['remote', 'add', 'origin', origin])
+    const repo = openRepo(dir, { resolveDefaultBranch: async () => 'main' })
+    expect(await repo.prepareDefaultBranch()).toEqual({ kind: 'ready', branch: 'main' })
     await sleep(QUIESCE)
 
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/fresh',
-      repo: openRepo(dir),
+      repo,
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: quick,
@@ -1021,7 +1050,7 @@ describe('ActiveVault — sync', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo: await preparedRepo(dir),
       onSnapshot: snaps.push,
       onSyncState: () => {},
       onCommitted,
@@ -1053,11 +1082,10 @@ describe('ActiveVault — sync', () => {
   async function topicBehind(upstream: 'none' | 'main') {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
-    const teammate = await makeClone(origin, 'teammate')
-    await plainGit(dir, ['switch', '-c', 'topic'])
+    await plainGit(dir, ['branch', '-m', 'topic'])
     await plainGit(dir, ['push', '-u', 'origin', 'topic'])
-    await plainGit(teammate, ['fetch', 'origin'])
-    await plainGit(teammate, ['switch', '--track', 'origin/topic'])
+    await plainGit(origin, ['symbolic-ref', 'HEAD', 'refs/heads/topic'])
+    const teammate = await makeClone(origin, 'teammate')
     await writeFile(join(teammate, 'remote.md'), 'remote change\n', 'utf8')
     await plainGit(teammate, ['add', '-A'])
     await plainGit(teammate, ['commit', '-m', 'remote topic change'])
@@ -1069,10 +1097,12 @@ describe('ActiveVault — sync', () => {
       await plainGit(dir, ['branch', '--set-upstream-to=origin/main'])
     }
     await sleep(QUIESCE)
+    const repo = openRepo(dir)
+    expect(await repo.prepareDefaultBranch()).toEqual({ kind: 'ready', branch: 'topic' })
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo,
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
@@ -1081,13 +1111,13 @@ describe('ActiveVault — sync', () => {
     return active
   }
 
-  it('counts commits behind origin/<branch> without a configured upstream', async () => {
+  it('counts commits behind the verified nonstandard default without an upstream', async () => {
     const active = await topicBehind('none')
 
     expect(active.syncState()).toEqual({ kind: 'unsynced', ahead: 0, behind: 1 })
   })
 
-  it('counts commits behind origin/<branch> when upstream points elsewhere', async () => {
+  it('counts commits behind the verified nonstandard default when upstream differs', async () => {
     const active = await topicBehind('main')
 
     expect(active.syncState()).toEqual({ kind: 'unsynced', ahead: 0, behind: 1 })
@@ -1140,7 +1170,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     let pushes = 0
     let running = 0
     let overlapped = false
@@ -1199,7 +1229,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
@@ -1236,7 +1266,7 @@ describe('ActiveVault — sync', () => {
     await plainGit(dir, ['commit', '-m', 'mine'])
     await plainGit(dir, ['fetch', 'origin'])
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
@@ -1257,7 +1287,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     let allowed = false
     let pushes = 0
     const alerts: string[] = []
@@ -1314,7 +1344,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     const alerts: string[] = []
     const active = await openActiveVault({
       claims: CLAIMS,
@@ -1396,7 +1426,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     const failingAlertMs = 12_345
     let alertTimeout: (() => void) | undefined
     const realSetTimeout = globalThis.setTimeout.bind(globalThis)
@@ -1447,7 +1477,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     const alerts: string[] = []
     const active = await openActiveVault({
       claims: CLAIMS,
@@ -1471,7 +1501,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
@@ -1812,7 +1842,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     let pulls = 0
     const active = await openActiveVault({
       claims: CLAIMS,
@@ -1845,7 +1875,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     let pulls = 0
     let release = () => {}
     const firstPullHangs = new Promise<void>((r) => (release = r))
@@ -1888,7 +1918,7 @@ describe('ActiveVault — sync', () => {
     const dir = await makeClone(origin)
     const teammate = await makeClone(origin, 'teammate')
     await sleep(QUIESCE)
-    const real = openRepo(dir)
+    const real = await preparedRepo(dir)
     let pulls = 0
     const active = await openActiveVault({
       claims: CLAIMS,
@@ -1922,6 +1952,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     const teammate = await makeClone(origin, 'teammate')
+    const repo = await preparedRepo(dir)
     await mkdir(join(dir, '.holi/settings'), { recursive: true })
     await writeFile(join(dir, SETTINGS_FILE), 'maxCommittedFileBytes: 1024\n', 'utf8')
     await writeFile(join(dir, 'big.bin'), 'x'.repeat(2000), 'utf8')
@@ -1930,7 +1961,7 @@ describe('ActiveVault — sync', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo,
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
@@ -1948,6 +1979,7 @@ describe('ActiveVault — sync', () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)
     const teammate = await makeClone(origin, 'teammate')
+    const repo = await preparedRepo(dir)
     await mkdir(join(dir, '.holi/settings'), { recursive: true })
     await writeFile(join(dir, SETTINGS_FILE), 'maxCommittedFileBytes: 1024\n', 'utf8')
     await writeFile(join(dir, 'big.bin'), 'x'.repeat(2000), 'utf8')
@@ -1956,7 +1988,7 @@ describe('ActiveVault — sync', () => {
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo,
       onSnapshot: () => {},
       onSyncState: () => {},
       timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
@@ -2011,37 +2043,37 @@ describe('ActiveVault — sync', () => {
     expect(await readFile(join(dir, 'late.md'), 'utf8').catch(() => null)).toBeNull()
   })
 
-  it('pulls the checked-out branch, not the default one', async () => {
+  it('does not pull or publish a feature branch and preserves its ref and work', async () => {
     const origin = await makeRemote()
-    const teammate = await makeClone(origin, 'teammate')
-    await plainGit(teammate, ['checkout', '-b', 'spike/idea'])
-    await plainGit(teammate, ['push', '-u', 'origin', 'spike/idea'])
     const dir = await makeClone(origin)
-    await plainGit(dir, ['switch', '--track', 'origin/spike/idea'])
-    await sleep(QUIESCE)
-
+    const repo = await preparedRepo(dir)
+    await plainGit(dir, ['switch', '-c', 'spike/idea'])
+    await commitFile(dir, 'feature.md', 'feature history\n')
+    const featureHead = await plainGit(dir, ['rev-parse', 'HEAD'])
     const active = await openActiveVault({
       claims: CLAIMS,
       remote: 'syv-ai/notes',
-      repo: openRepo(dir),
+      repo,
       onSnapshot: () => {},
       onSyncState: () => {},
-      timings: { pullIntervalMs: 80, healIntervalMs: 60_000 },
+      timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
     })
     open.push(active)
-    await plainGit(teammate, ['checkout', 'main'])
-    await theyPublish(teammate, 'on-main.md', 'main\n')
-    await plainGit(teammate, ['checkout', 'spike/idea'])
-    await writeFile(join(teammate, 'on-spike.md'), 'spike\n', 'utf8')
-    await plainGit(teammate, ['add', '-A'])
-    await plainGit(teammate, ['commit', '-m', 'spike'])
-    await plainGit(teammate, ['push', 'origin', 'spike/idea'])
+    await writeFile(join(dir, 'local-feature.md'), 'kept locally\n', 'utf8')
 
-    await waitFor(
-      'the branch’s note to arrive',
-      async () => (await readFile(join(dir, 'on-spike.md'), 'utf8').catch(() => null)) !== null,
+    await active.commitNow()
+    await active.pullNow()
+    await active.pushNow()
+
+    expect(await plainGit(dir, ['rev-parse', 'HEAD'])).toBe(featureHead)
+    expect(await plainGit(dir, ['show-ref', '--verify', 'refs/heads/spike/idea'])).toContain(
+      featureHead,
     )
-    expect(await readFile(join(dir, 'on-main.md'), 'utf8').catch(() => null)).toBeNull()
+    expect(await readFile(join(dir, 'local-feature.md'), 'utf8')).toBe('kept locally\n')
+    expect(
+      await plainGit(origin, ['show-ref', '--verify', 'refs/heads/spike/idea']).catch(() => ''),
+    ).toBe('')
+    expect(active.syncState().kind).toBe('paused')
   })
 
   it('detaches the bridge and closes a watcher when startup callback throws, then retries', async () => {
@@ -2073,7 +2105,7 @@ describe('ActiveVault — sync', () => {
         openActiveVault({
           claims: CLAIMS,
           remote: 'syv-ai/retry',
-          repo: openRepo(dir),
+          repo: await preparedRepo(dir),
           onSnapshot: () => {},
           onSyncState: () => {
             throw new Error('startup callback')
@@ -2089,7 +2121,7 @@ describe('ActiveVault — sync', () => {
       const active = await openActiveVault({
         claims: CLAIMS,
         remote: 'syv-ai/retry',
-        repo: openRepo(dir),
+        repo: await preparedRepo(dir),
         onSnapshot: () => {},
         onSyncState: () => {},
         bridgeEnv,
@@ -2114,7 +2146,7 @@ describe('ActiveVault — sync', () => {
         openActiveVault({
           claims: CLAIMS,
           remote: 'syv-ai/watch-failure',
-          repo: openRepo(dir),
+          repo: await preparedRepo(dir),
           onSnapshot: () => {},
           onSyncState: () => {},
           bridgeEnv: {
@@ -2131,12 +2163,12 @@ describe('ActiveVault — sync', () => {
     }
   })
 
-  it('does not pause when the branch changes under an open vault', async () => {
+  it('pauses managed sync when the branch changes under an open vault', async () => {
     const { active, dir } = await withTeammate({ pullIntervalMs: 60_000, healIntervalMs: 80 })
 
     await userGit(dir, ['checkout', '-b', 'spike/idea'])
     await sleep(SETTLE)
-    expect(active.syncState().kind).not.toBe('paused')
+    expect(active.syncState().kind).toBe('paused')
   })
 
   it('survives overlapping pull ticks', async () => {
