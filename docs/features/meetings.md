@@ -1,6 +1,6 @@
 # Meetings
 
-A meeting in Holi ends with its work already started. While people talk, the Meetings tab shows
+A meeting in Holi ends with its work already started. While people talk, the Meetings destination shows
 live captions and the meeting cut into **groups** (topics): contiguous stretches about one
 subject, each with a title, a short summary, keywords, its decisions and open questions, and
 **suggestions** (features and to-dos that came up in it). A background agent session, the
@@ -9,7 +9,7 @@ groups by code. A person presses **Send** on a group or a suggestion, says what 
 ticks what else in the meeting belongs with it, and Holi starts an agent run (the vault's chosen
 agent, or one of the vault's [Holis](holis.md)) with every one of those lines as its brief, while
 the meeting is still going. Everything on screen is the person's to correct: a caption's words, where a group
-starts, every field of a group. The tab calls the scribe **the assistant**, whichever agent runs it, and the work sent **Tasks**;
+starts, every field of a group. The view calls the scribe **the assistant**, whichever agent runs it, and the work sent **Tasks**;
 this page keeps the code's words (a task is a `Card`).
 
 Meetings are the plugin `transcribe` (`src/plugins/transcribe/`), off until a vault turns it on.

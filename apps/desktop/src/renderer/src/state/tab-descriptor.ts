@@ -142,3 +142,8 @@ export const CATCH_UP_KEY = tabKey({ kind: 'catch-up' })
 export function sessionKey(selection: { owner: string; id: string }): string {
   return tabKey({ kind: 'session', owner: selection.owner, id: selection.id })
 }
+
+export function isDestinationKey(key: string): boolean {
+  const tab = parseTabKey(key)
+  return tab?.kind === 'board' || tab?.kind === 'apps' || tab?.kind === 'app'
+}

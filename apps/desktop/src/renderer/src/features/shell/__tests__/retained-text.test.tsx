@@ -17,7 +17,7 @@ import {
   vaultsAtom,
 } from '@/state/vaults'
 import { installFakeHoli } from '@/test/fake-holi'
-import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { openTabAtom, shellWorkspaceAtom } from '@/state/shell-tabs'
 import { AGENTS_HOME_KEY, tabKey } from '@/state/tab-descriptor'
 import {
   activeSplit,
@@ -180,8 +180,9 @@ test('mobile split launchers are parked unless their member is focused', async (
 })
 
 test('visited Apps retains its archive selection across shell tabs', async () => {
-  const store = fixture(['src/one.ts', 'holi:apps'])
-  focusTab(store, 'holi:apps')
+  const store = fixture(['src/one.ts'])
+  const saved = store.get(shellWorkspaceAtom)
+  act(() => store.set(openTabAtom, { kind: 'apps' }))
   act(() =>
     store.set(coreContributionAtom, {
       surfaces: [
@@ -202,7 +203,9 @@ test('visited Apps retains its archive selection across shell tabs', async () =>
   expect(screen.getByRole('heading', { name: 'Archived apps' })).toBeInTheDocument()
 
   focusTab(store, 'src/one.ts')
-  focusTab(store, 'holi:apps')
+  expect(store.get(shellWorkspaceAtom)).toEqual(saved)
+  expect(screen.queryByRole('heading', { name: 'Archived apps' })).not.toBeInTheDocument()
+  act(() => store.set(openTabAtom, { kind: 'apps' }))
   expect(screen.getByRole('heading', { name: 'Archived apps' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Show the apps' })).toHaveAttribute('data-state', 'on')
 })

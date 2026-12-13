@@ -23,12 +23,11 @@ export const googleMain: MainPlugin = {
     why: 'Google Calendar reminders',
     async start(ctx) {
       const owner = await getGoogleOwner(ctx.userData)
-      const { openGoogleExternal } = await import('./electron')
       const reminders = startCalendarReminders({
         ctx: {
           vaults: ctx.vaults,
           notify: (notice) => ctx.notify(notice),
-          openExternal: openGoogleExternal,
+          navigate: ctx.navigate,
         },
         accounts: owner.accounts,
         readSettings: async (root) => {

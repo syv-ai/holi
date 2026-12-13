@@ -159,7 +159,7 @@ describe('vaults', () => {
     expect(host.active()?.remote).toBe(REMOTE)
     order.length = 0
     await caller.vaults.open({ remote: REMOTE })
-    expect(order).toEqual(['seed'])
+    expect(order).toEqual([])
     await host.close(REMOTE)
     order.length = 0
     await caller.vaults.open({ remote: REMOTE })
@@ -184,7 +184,15 @@ describe('vaults', () => {
   it('open leaves a hook script the vault deleted deleted', async () => {
     const { caller, root } = await rig({ 'a.md': '# A\n' })
     const gate = join(root, '.claude/hooks/google-send-gate.mjs')
+    await mkdir(join(root, '.claude/hooks'), { recursive: true })
+    await writeFile(gate, 'fixture hook\n', 'utf8')
+    await plainGit(root, ['add', '-f', '--', '.claude/hooks/google-send-gate.mjs'])
+    await plainGit(root, ['commit', '--no-verify', '-m', 'install hook'])
     await rm(gate, { force: true })
+    await plainGit(root, ['add', '-A'])
+    await plainGit(root, ['commit', '--no-verify', '-m', 'vault content'])
+    await plainGit(root, ['push', 'origin', 'main'])
+    await plainGit(root, ['fetch', 'origin'])
 
     await caller.vaults.open({ remote: REMOTE })
 
@@ -194,6 +202,8 @@ describe('vaults', () => {
   it('open wires the send gate into a settings.json that predates it', async () => {
     const { caller, root } = await rig({ 'a.md': '# A\n' })
     const settings = join(root, '.claude/settings.json')
+    await mkdir(join(root, '.claude/hooks'), { recursive: true })
+    await writeFile(join(root, '.claude/hooks/google-send-gate.mjs'), 'fixture hook\n', 'utf8')
     await writeFile(
       settings,
       JSON.stringify({
@@ -202,6 +212,17 @@ describe('vaults', () => {
       }),
       'utf8',
     )
+    await plainGit(root, ['add', '-A'])
+    await plainGit(root, [
+      'add',
+      '-f',
+      '--',
+      '.claude/settings.json',
+      '.claude/hooks/google-send-gate.mjs',
+    ])
+    await plainGit(root, ['commit', '--no-verify', '-m', 'vault content'])
+    await plainGit(root, ['push', 'origin', 'main'])
+    await plainGit(root, ['fetch', 'origin'])
 
     await caller.vaults.open({ remote: REMOTE })
 
@@ -215,7 +236,7 @@ describe('vaults', () => {
     const seedGate = new Promise<void>((resolve) => (releaseSeed = resolve))
     const setDisplayed = vi.fn()
     const opened = vi.fn()
-    const { caller, registry, host, base } = await rig({ 'alpha.md': '# Alpha\n' }, undefined, {
+    const { caller, registry, host } = await rig({ 'alpha.md': '# Alpha\n' }, undefined, {
       seed: async (root) => {
         if (root.endsWith('beta')) await seedGate
         else await seedVault(root)
@@ -223,10 +244,11 @@ describe('vaults', () => {
       setDisplayed,
       opened,
     })
-    const betaRoot = join(base, 'beta')
-    await mkdir(betaRoot, { recursive: true })
+    const betaRoot = await makeClone(await makeRemote(), 'beta')
     await writeFile(join(betaRoot, 'beta-only.md'), '# Beta\n')
     await seedVault(betaRoot)
+    await plainGit(betaRoot, ['add', '-A'])
+    await plainGit(betaRoot, ['commit', '-m', 'fixture vault'])
     await registry.add({
       remote: 'syv-ai/beta',
       path: betaRoot,
@@ -250,9 +272,10 @@ describe('vaults', () => {
 
   it('supersedes a vault open waiting on registry touch', async () => {
     const { caller, registry, host, base } = await rig()
-    const betaRoot = join(base, 'touch-beta')
-    await mkdir(betaRoot, { recursive: true })
+    const betaRoot = await makeClone(await makeRemote(), 'touch-beta')
     await seedVault(betaRoot)
+    await plainGit(betaRoot, ['add', '-A'])
+    await plainGit(betaRoot, ['commit', '-m', 'fixture vault'])
     await registry.add({
       remote: 'syv-ai/touch-beta',
       path: betaRoot,
@@ -350,7 +373,8 @@ describe('vaults', () => {
   })
 
   it('unpushed is advisory: a clone whose git status cannot be read is omitted, not fatal', async () => {
-    const { caller } = await rig({ 'a.md': '# A\n' })
+    const { caller, root } = await rig({ 'a.md': '# A\n' })
+    await rm(join(root, '.git'), { recursive: true, force: true })
     await expect(caller.vaults.unpushed()).resolves.toEqual([])
   })
 
@@ -362,17 +386,11 @@ describe('vaults', () => {
   })
 
   it('deleteClones closes every runtime before trashing any clone', async () => {
-    const { caller, host, registry, base, root } = await rig({ 'a.md': '# A\n' })
-    const secondRoot = join(base, 'second-clone')
-    await mkdir(secondRoot, { recursive: true })
+    const { caller, host, registry, root } = await rig({ 'a.md': '# A\n' })
+    const secondRoot = await makeClone(await makeRemote(), 'second-clone')
     await seedVault(secondRoot)
-    for (const cloneRoot of [root, secondRoot]) {
-      await plainGit(cloneRoot, ['init', '-b', 'main'])
-      await plainGit(cloneRoot, ['config', 'user.name', 'Test'])
-      await plainGit(cloneRoot, ['config', 'user.email', 'test@example.com'])
-      await plainGit(cloneRoot, ['add', '-A'])
-      await plainGit(cloneRoot, ['commit', '-m', 'seed'])
-    }
+    await plainGit(secondRoot, ['add', '-A'])
+    await plainGit(secondRoot, ['commit', '-m', 'fixture vault'])
     await registry.add({
       remote: 'syv-ai/second',
       path: secondRoot,
@@ -1981,14 +1999,17 @@ describe('sync', () => {
 
 describe('history', () => {
   async function withHistory() {
-    const rigged = await rig({ 'note.md': 'v1\n' })
+    const rigged = await rig({ 'note.md': 'base\n' })
     const { root, caller } = rigged
     await plainGit(root, ['init', '-b', 'main'])
+    await writeFile(join(root, 'note.md'), 'v1\n', 'utf8')
     await plainGit(root, ['add', '-A'])
-    await plainGit(root, ['commit', '-m', 'write note.md'])
+    await plainGit(root, ['commit', '--no-verify', '-m', 'write note.md'])
     await writeFile(join(root, 'note.md'), 'v2\n', 'utf8')
     await plainGit(root, ['add', '-A'])
-    await plainGit(root, ['commit', '-m', 'Update note.md'])
+    await plainGit(root, ['commit', '--no-verify', '-m', 'Update note.md'])
+    await plainGit(root, ['push', '--force', 'origin', 'main'])
+    await plainGit(root, ['fetch', 'origin'])
     await caller.vaults.open({ remote: REMOTE })
     return rigged
   }
@@ -2015,7 +2036,9 @@ describe('history', () => {
     await writeFile(join(root, 'Æble.app', 'index.html'), '<main />\n', 'utf8')
     await plainGit(root, ['init', '-b', 'main'])
     await plainGit(root, ['add', '-A'])
-    await plainGit(root, ['commit', '-m', 'create unicode apps'])
+    await plainGit(root, ['commit', '--no-verify', '-m', 'create unicode apps'])
+    await plainGit(root, ['push', '--force', 'origin', 'main'])
+    await plainGit(root, ['fetch', 'origin'])
     await caller.vaults.open({ remote: REMOTE })
     const [commit] = await caller.history.log()
     const changed = await caller.history.changed({ sha: commit!.sha })
@@ -2029,9 +2052,11 @@ describe('history', () => {
     await writeFile(join(root, 'Demo.app', 'index.html'), 'app\n', 'utf8')
     await plainGit(root, ['init', '-b', 'main'])
     await plainGit(root, ['add', '-A'])
-    await plainGit(root, ['commit', '-m', 'create demo app'])
+    await plainGit(root, ['commit', '--no-verify', '-m', 'create demo app'])
     const target = (await plainGit(root, ['rev-parse', 'HEAD'])).trim()
     await commitChanges(root, 'Demo.app/data/records.json', 201)
+    await plainGit(root, ['push', '--force', 'origin', 'main'])
+    await plainGit(root, ['fetch', 'origin'])
     await caller.vaults.open({ remote: REMOTE })
     const recent = await caller.history.list({ path: 'Demo.app' })
     expect(recent).toHaveLength(200)

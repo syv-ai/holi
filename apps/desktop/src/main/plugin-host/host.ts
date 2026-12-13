@@ -77,7 +77,7 @@ export interface PluginHostDeps {
     finalization?: (target: { remote: string; root: string }) => Promise<void>,
   ) => Promise<unknown>
   activity?: ActivityWrite
-  background?: Omit<AppCtx, 'userData' | 'vaults'> & {
+  background?: Omit<AppCtx, 'userData' | 'vaults' | 'navigate'> & {
     registered(): Promise<LiveVault[]>
     onChange(whys: readonly string[]): void
   }
@@ -246,7 +246,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return going.length === 0 ? on : new Set([...on, ...going])
   }
 
-  const inBackground = new Map<string, { why: string; dispose: Disposer }>()
+  const inBackground = new Map<string, { why: string; dispose: Disposer; retire(): void }>()
   let backgroundQueue: Promise<void> = Promise.resolve()
   let activationPrevented = false
 
@@ -276,21 +276,43 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       const running = inBackground.get(id)
       if (!wanted && running !== undefined) {
         inBackground.delete(id)
+        running.retire()
         await Promise.resolve()
           .then(running.dispose)
           .catch((err) => console.error(`[plugins] ${id} background stop failed:`, err))
       } else if (wanted && running === undefined) {
+        let backgroundContext: { why: string; dispose: Disposer; retire(): void } | null = null
+        let active = true
         const ctx: AppCtx = {
           userData: deps.userData,
           vaults: () => vaultsRunning(plugin),
           scan: bg.scan,
           open: bg.open,
+          navigate: (remote, name, payload) => {
+            if (!active || activationPrevented) return
+            if (backgroundContext !== null && inBackground.get(id) !== backgroundContext) return
+            deps.navigate?.(id, remote, name, payload)
+          },
           viewerLogin: bg.viewerLogin,
           notify: bg.notify,
         }
         try {
-          inBackground.set(id, { why: work.why, dispose: await work.start(ctx) })
+          const dispose = await work.start(ctx)
+          backgroundContext = {
+            why: work.why,
+            dispose,
+            retire: () => {
+              active = false
+            },
+          }
+          if (activationPrevented) {
+            active = false
+            await dispose()
+          } else {
+            inBackground.set(id, backgroundContext)
+          }
         } catch (err) {
+          active = false
           console.error(`[plugins] ${id} did not start in the background:`, err)
         }
       }
@@ -1218,6 +1240,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       queuedBackground(async () => {
         for (const [id, b] of [...inBackground].reverse()) {
           inBackground.delete(id)
+          b.retire()
           await Promise.resolve()
             .then(b.dispose)
             .catch((err) => console.error(`[plugins] ${id} background stop failed:`, err))

@@ -8,6 +8,7 @@ import {
   cleanupFixtures,
   commitFile,
   makeClone,
+  makeEmptyRemote,
   makeRemote,
   plainGit,
   tmp,
@@ -317,9 +318,12 @@ describe('commitFileNoVerify (large-file "commit anyway")', () => {
 
   it('commits a selected file on an unborn repository', async () => {
     const root = await tmp('holi-git-unborn-')
-    await exec('git', ['init', root])
+    await exec('git', ['init', '-b', 'main', root])
+    await plainGit(root, ['remote', 'add', 'origin', await makeEmptyRemote()])
+    const repo = openRepo(root, { resolveDefaultBranch: async () => 'main' })
+    expect(await repo.prepareDefaultBranch()).toEqual({ kind: 'ready', branch: 'main' })
     await writeFile(join(root, 'first[1].bin'), 'first')
-    expect(await openRepo(root).commitFileNoVerify('first[1].bin')).toMatch(/^[0-9a-f]{40}$/)
+    expect(await repo.commitFileNoVerify('first[1].bin')).toMatch(/^[0-9a-f]{40}$/)
     expect(await plainGit(root, ['show', '--format=', '--name-only', 'HEAD'])).toBe('first[1].bin')
   })
 
@@ -590,9 +594,11 @@ describe('push', () => {
     const bare = join(base, 'origin.git')
     await exec('git', ['init', '--bare', '-b', 'main', bare])
     const dir = await makeClone(bare)
+    const repo = openRepo(dir, { resolveDefaultBranch: async () => 'main' })
+    expect((await repo.prepareDefaultBranch()).kind).toBe('ready')
     await commitFile(dir, 'seed.md', 'seed\n')
 
-    expect(await openRepo(dir).push()).toEqual({ kind: 'pushed', commits: 1, branch: 'main' })
+    expect(await repo.push()).toEqual({ kind: 'pushed', commits: 1, branch: 'main' })
     const check = await makeClone(bare, 'check')
     expect(await readFile(join(check, 'seed.md'), 'utf8')).toBe('seed\n')
   })

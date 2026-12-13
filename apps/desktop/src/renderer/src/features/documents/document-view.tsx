@@ -71,7 +71,7 @@ import { agentProviderSettingAtom } from '@/state/settings'
 import { claimsAtom } from '@/state/plugins'
 import { activeVaultSettingsAtom, useAppSetting } from '@/state/settings'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
-import { closeTab, entryOf, focusedTab, type ShellWorkspace } from '@/state/shell-workspace'
+import { closeTab, entryOf, focusedView, type ShellWorkspace } from '@/state/shell-workspace'
 import { tabKey, tabPath } from '@/state/tab-descriptor'
 import { activeRemoteAtom, moveNotesAtom, snapshotAtom } from '@/state/vaults'
 
@@ -953,7 +953,7 @@ function DocumentEditor({
     if (!focused || !activity.focused || !run || run.status !== 'done') return
     if (run.kind === 'vault-app') {
       if (run.away || run.opened || run.appPath === undefined || run.message !== undefined) return
-      if (tabPath(focusedTab(store.get(shellWorkspaceAtom))) !== path) return
+      if (tabPath(focusedView(store.get(shellWorkspaceAtom))) !== path) return
       agent.markOpened()
       onOpen(run.appPath)
       return

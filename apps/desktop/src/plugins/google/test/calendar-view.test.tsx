@@ -9,6 +9,8 @@ import { activeRemoteAtom } from '@/plugin-api'
 import { ShellShortcutHost } from '@/test/shell-shortcut-host'
 import { Toaster } from '@/components/ui/sonner'
 import { CalendarView } from '../renderer/calendar/calendar-view'
+import { googleRenderer } from '../renderer'
+import { OPEN_CALENDAR_EVENT } from '../shared/types'
 import { refreshGoogleAtom } from '../renderer/account'
 import { requestNewEventAtom } from '../renderer/new-event-request'
 import { ConnectionsSection } from '../renderer/connections-section'
@@ -328,6 +330,110 @@ describe('mapping Google onto the calendar', () => {
 })
 
 describe('the calendar view', () => {
+  test('opens a connected notification account when the selected account is disconnected', async () => {
+    statusMock.mockResolvedValue({
+      ...statusResult(ME, 'disconnected'),
+      account: null,
+      accounts: [{ sub: 'origin-sub', email: ME, missingScopes: [] }],
+    })
+    agendaMock.mockResolvedValue([FOCUS])
+    render(<CalendarView />)
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: NOTES,
+          payload: {
+            expectedAccountSub: 'origin-sub',
+            expectedBindingRevision: 'opaque-revision',
+            calendarId: FOCUS.calendarId,
+            eventId: FOCUS.id,
+            start: FOCUS.start,
+            allDay: FOCUS.allDay,
+          },
+        },
+        store,
+      )
+    })
+    expect(await screen.findByRole('dialog', { name: FOCUS.title })).toBeVisible()
+  })
+
+  test('returns to ordinary calendar loading after a notification binding is retired', async () => {
+    let retired = false
+    agendaMock.mockImplementation(async (params: { expectedBindingRevision?: string }) => {
+      if (params.expectedBindingRevision !== undefined) {
+        retired = true
+        throw Object.assign(new Error('Google binding changed'), { data: { code: 'FORBIDDEN' } })
+      }
+      return retired ? [{ ...FOCUS, title: 'Ordinary calendar recovered' }] : [FOCUS]
+    })
+    render(<CalendarView />)
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: NOTES,
+          payload: {
+            expectedAccountSub: '1',
+            expectedBindingRevision: 'retired-revision',
+            calendarId: FOCUS.calendarId,
+            eventId: FOCUS.id,
+            start: FOCUS.start,
+            allDay: FOCUS.allDay,
+          },
+        },
+        store,
+      )
+    })
+    expect((await screen.findAllByText('Ordinary calendar recovered')).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('dialog', { name: FOCUS.title })).not.toBeInTheDocument()
+  })
+
+  test('opens a notified event from its originating account and calendar', async () => {
+    const origin = googleEvent({
+      id: 'shared-event',
+      title: 'Origin workshop',
+      start: '2031-04-15T10:00:00.000Z',
+      end: '2031-04-15T11:00:00.000Z',
+      calendarId: 'origin-calendar',
+    })
+    const duplicate = { ...origin, title: 'Wrong account duplicate', calendarId: 'wrong-calendar' }
+    statusMock.mockResolvedValue({
+      ...statusResult('wrong@example.com', 'wrong-sub'),
+      accounts: [
+        { sub: 'wrong-sub', email: 'wrong@example.com', missingScopes: [] },
+        { sub: 'origin-sub', email: 'origin@example.com', missingScopes: [] },
+      ],
+    })
+    agendaMock.mockImplementation(async (params) =>
+      (params as { expectedAccountSub?: string }).expectedAccountSub === 'origin-sub'
+        ? [duplicate, origin]
+        : [duplicate],
+    )
+    render(<CalendarView />)
+    act(() => {
+      googleRenderer.events![OPEN_CALENDAR_EVENT]!(
+        {
+          remote: NOTES,
+          payload: {
+            expectedAccountSub: 'origin-sub',
+            expectedBindingRevision: 'opaque-revision',
+            calendarId: 'origin-calendar',
+            eventId: 'shared-event',
+            start: origin.start,
+            allDay: false,
+          },
+        },
+        store,
+      )
+    })
+    const eventCard = await screen.findByRole('dialog', { name: 'Origin workshop' })
+    expect(within(eventCard).getByText('Origin workshop')).toBeVisible()
+    expect(within(eventCard).queryByText('Wrong account duplicate')).not.toBeInTheDocument()
+    expect(agendaMock).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedAccountSub: 'origin-sub' }),
+      NOTES,
+    )
+  })
+
   test('keeps the calendar rail hidden after a fresh mount', async () => {
     const user = userEvent.setup()
     const first = render(<CalendarView />)

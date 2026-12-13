@@ -28,6 +28,11 @@ export async function getGoogleOwner(userData: string): Promise<GoogleOwner> {
       const mailAttention = createMailAttention({
         sessionFor: (remote) => accounts.sessionFor(remote),
         grantFor: (session) => session.grantIdentity,
+        bindingFor: async (remote, session) => {
+          const binding = await accounts.bindingFor(remote, session.accountSub ?? undefined)
+          if (binding === null || binding.session !== session) return null
+          return { revision: binding.revision, isCurrent: binding.isCurrent }
+        },
         apiFor: (session) => {
           const sub = session.accountSub
           if (sub === null) throw new Error('that Google account is no longer connected')

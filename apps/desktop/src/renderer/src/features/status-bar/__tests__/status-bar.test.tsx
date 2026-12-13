@@ -229,12 +229,9 @@ describe('pure rules', () => {
 })
 
 describe('status bar', () => {
-  test('shows a branch off the default with a star when dirty, the counts, and when it last synced', async () => {
+  test('shows sync counts and when the vault last synced without a branch control', async () => {
     syncInfo = {
       remote: 'o/r',
-      branch: 'draft',
-      defaultBranch: 'main',
-      dirty: true,
       ahead: 0,
       behind: 2,
       lastSyncAt: new Date(Date.now() - 120_000).toISOString(),
@@ -243,12 +240,12 @@ describe('status bar', () => {
     const store = createStore()
     store.set(activeRemoteAtom, 'o/r')
     shell(store)
-    expect(await screen.findByText('draft*')).toBeInTheDocument()
-    expect(screen.getByText('2↓ 0↑')).toBeInTheDocument()
+    expect(await screen.findByText('2↓ 0↑')).toBeInTheDocument()
     expect(screen.getByText('Synced 2m ago')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /branch/i })).toBeNull()
   })
 
-  test('draws no branch or sync with no vault open', () => {
+  test('draws no sync item with no vault open', () => {
     shell()
     expect(screen.queryByText(/↓/)).toBeNull()
     expect(screen.getByRole('button', { name: /terminal/i })).toBeInTheDocument()
@@ -257,8 +254,6 @@ describe('status bar', () => {
   test('clicking the sync item syncs now when it is up to date', async () => {
     syncInfo = {
       remote: 'o/r',
-      branch: 'main',
-      dirty: false,
       ahead: 1,
       behind: 0,
       lastSyncAt: null,
@@ -274,8 +269,6 @@ describe('status bar', () => {
   test('clicking it on a conflict opens the Output instead', async () => {
     syncInfo = {
       remote: 'o/r',
-      branch: 'main',
-      dirty: false,
       ahead: 0,
       behind: 0,
       lastSyncAt: null,

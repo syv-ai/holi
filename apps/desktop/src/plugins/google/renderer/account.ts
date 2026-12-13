@@ -22,6 +22,26 @@ interface LifecycleState {
 }
 
 export const googleAccountRevisionAtom = atom(0)
+export const googleAccountLeaveRevisionAtom = atom(0)
+type GoogleAccountLeaveGuard = {
+  owner: object
+  prepare: (isCurrent: () => boolean) => boolean | Promise<boolean>
+}
+const googleAccountLeaveGuardsAtom = atom<GoogleAccountLeaveGuard[]>([])
+export const registerGoogleAccountLeaveGuardAtom = atom(
+  null,
+  (_get, set, guard: GoogleAccountLeaveGuard) => {
+    set(googleAccountLeaveGuardsAtom, (guards) => [...guards, guard])
+    set(googleAccountLeaveRevisionAtom, (revision) => revision + 1)
+    let registered = true
+    return () => {
+      if (!registered) return
+      registered = false
+      set(googleAccountLeaveGuardsAtom, (guards) => guards.filter((entry) => entry !== guard))
+      set(googleAccountLeaveRevisionAtom, (revision) => revision + 1)
+    }
+  },
+)
 const lifecycleAtom = atom<LifecycleState | null>(null)
 type ReadyVault = NonNullable<ReturnType<typeof readyVaultAtom.read>>
 
@@ -289,12 +309,46 @@ export interface GoogleAccountState {
 
 const selectGoogleAccountAtom = atom(null, (get, set, sub: string) => {
   const connection = get(currentConnectionReadAtom)?.connection
-  if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return
+  if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return false
   const remote = connection.remote ?? ''
-  if (get(selectedAccountsAtom)[remote] === sub) return
-  set(selectedAccountsAtom, (selections) => ({ ...selections, [remote]: sub }))
-  set(googleAccountRevisionAtom, (revision) => revision + 1)
+  if (get(selectedAccountsAtom)[remote] !== sub) {
+    set(selectedAccountsAtom, (selections) => ({ ...selections, [remote]: sub }))
+    set(googleAccountRevisionAtom, (revision) => revision + 1)
+  }
+  return true
 })
+
+export const selectGoogleAccountGuardedAtom = atom(
+  null,
+  async (
+    get,
+    set,
+    request: {
+      sub: string
+      isCurrent: () => boolean
+      validate?: () => Promise<boolean>
+    },
+  ): Promise<boolean> => {
+    const remote = get(activeRemoteAtom)
+    const remoteRevision = get(activeRemoteRevisionValueAtom)
+    const accountRevision = get(googleAccountRevisionAtom)
+    const guards = get(googleAccountLeaveGuardsAtom)
+    const valid = () =>
+      request.isCurrent() &&
+      get(activeRemoteAtom) === remote &&
+      get(activeRemoteRevisionValueAtom) === remoteRevision &&
+      get(googleAccountRevisionAtom) === accountRevision &&
+      get(googleAccountLeaveRevisionAtom) === leaveRevision &&
+      guards.every((guard) => get(googleAccountLeaveGuardsAtom).includes(guard))
+    const leaveRevision = get(googleAccountLeaveRevisionAtom)
+    for (const guard of guards) {
+      if (!valid() || !(await guard.prepare(valid)) || !valid()) return false
+    }
+    if (request.validate && (!(await request.validate()) || !valid())) return false
+    if (!valid()) return false
+    return set(selectGoogleAccountAtom, request.sub)
+  },
+)
 
 export function useGoogleAccount(): GoogleAccountState {
   const result = useAtomValue(currentConnectionReadAtom)
