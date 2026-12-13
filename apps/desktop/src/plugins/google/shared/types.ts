@@ -9,3 +9,14 @@ export interface MailAttentionSnapshot {
 export const MAIL_ATTENTION_EVENT = 'mail-attention-changed'
 
 export const OPEN_MAIL_EVENT = 'open-mail'
+
+export const OPEN_CALENDAR_EVENT = 'open-calendar-event'
+
+export interface OpenCalendarEventRequest {
+  expectedAccountSub: string
+  expectedBindingRevision: number
+  calendarId: string
+  eventId: string
+  start: string
+  allDay: boolean
+}
