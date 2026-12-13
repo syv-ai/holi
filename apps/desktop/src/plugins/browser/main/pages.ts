@@ -1409,6 +1409,7 @@ export function createPages(deps: PagesDeps): Pages & {
       const key = input.key.toLowerCase()
       if (['meta', 'control', 'shift', 'alt'].includes(key)) return
       if (PAGE_KEYS.has(key) && !input.alt) return
+      if (key === 'w' && !input.alt && !input.shift) return
       event.preventDefault()
       if (key === 'l') {
         if (live()) {
