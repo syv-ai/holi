@@ -1,10 +1,10 @@
 import { atom, useAtomValue } from 'jotai'
-import { snapshotAtom, trpc, openExternal } from '@/plugin-api'
+import { snapshotAtom, openExternal } from '@/plugin-api'
 import type { PathClaim } from '@/plugin-api/types'
 import { isLinkFilePath, linkTitle, parseLinkFile, snapshotLinks } from '../shared/link-file'
 import { isWebUrl } from '../shared/preview'
 import { PreviewCard } from './preview-card'
-import { linksCap } from './links-cap'
+import { readLinkFile, linksCap } from './links-cap'
 
 const linksAtom = atom(
   (get) => new Map(snapshotLinks(get(snapshotAtom)).items.map((l) => [l.path, l])),
@@ -37,7 +37,7 @@ export const LINK_PATH_CLAIM: PathClaim = {
       label: 'Open in Browser',
       when: (path, snapshot) => snapshotLinks(snapshot).items.some((l) => l.path === path),
       run: ({ remote, path }) =>
-        void trpc.notes.read.query({ remote, path }).then((text) => {
+        void readLinkFile(remote, path).then((text) => {
           const { url } = parseLinkFile(text, path)
           openExternal(url)
         }),

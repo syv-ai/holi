@@ -1,6 +1,7 @@
 import type { Locale } from 'date-fns'
 import { enUS } from 'date-fns/locale/en-US'
-import { trpc, usePluginSetting } from '@/plugin-api'
+import { usePluginSetting } from '@/plugin-api'
+import { writeGoogleCalendarSettings } from '../google-cap'
 import { GOOGLE_INFO } from '../../info'
 import { WEEK_STARTS_ON, type TimeFormat } from './calendar-format'
 
@@ -16,7 +17,7 @@ export async function writeCalendarSetting(
 ): Promise<string[]> {
   const target = GOOGLE_INFO.settings?.find((s) => s.key === key)?.target ?? 'committed'
   const patch = JSON.stringify({ [GOOGLE_INFO.id]: { [key]: value } })
-  const result = await trpc.settings.write.mutate({
+  const result = await writeGoogleCalendarSettings({
     remote,
     ...(target === 'committed' ? { committedJson: patch } : { localJson: patch }),
   })

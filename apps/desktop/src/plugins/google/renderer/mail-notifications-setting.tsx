@@ -16,8 +16,8 @@ import {
   activeRemoteRevisionValueAtom,
   activeVaultSettingsAtom,
   loadVaultSettingsAtom,
-  trpc,
 } from '@/plugin-api'
+import { writeGoogleSettings } from './google-cap'
 import { GOOGLE_INFO } from '../info'
 
 export function MailNotificationsSetting(): React.JSX.Element {
@@ -68,7 +68,7 @@ export function MailNotificationsSetting(): React.JSX.Element {
     setRetry({ key, enabled })
     try {
       const patch = JSON.stringify({ [GOOGLE_INFO.id]: { [key]: enabled } })
-      const result = await trpc.settings.write.mutate({ remote: origin, localJson: patch })
+      const result = await writeGoogleSettings({ remote: origin, localJson: patch })
       if (result.warnings.length > 0) throw new Error(result.warnings.join(' '))
       if (!current(attempt, origin, revision)) return
       await store.set(loadVaultSettingsAtom, {

@@ -3,10 +3,9 @@ import { useAtomValue, useSetAtom } from 'jotai'
 import {
   activeRemoteAtom,
   activeRemoteRevisionValueAtom,
-  capClient,
   openSettingsSectionAtom,
-  type UiCapability,
 } from '@/plugin-api'
+import { automationGoogleCap } from './google-cap'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -21,7 +20,6 @@ interface Account {
   sub: string
   email: string
 }
-const google = capClient<{ 'google.status': UiCapability<void, { accounts: Account[] }> }>('google')
 type Load = { status: 'loading' } | { status: 'error' } | { status: 'ready'; accounts: Account[] }
 type Props = { value?: string; onChange: (account: string) => void }
 
@@ -41,7 +39,7 @@ function VaultAccount({ remote, value, onChange }: Props & { remote: string }): 
   const [request, setRequest] = useState(0)
   useEffect(() => {
     let live = true
-    void google.status(remote).then(
+    void automationGoogleCap.status(remote).then(
       ({ accounts }) => {
         if (live) setLoad({ status: 'ready', accounts })
       },

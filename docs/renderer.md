@@ -79,6 +79,8 @@ note is the editor's own (`rich-text-suggestion`).
 
 ## Names
 
+Renderer folders do not use barrel `index.ts` or `index.tsx` files. The only exceptions are the core `plugin-api/index.ts` seam and each plugin’s direct `renderer/index.ts(x)` entrypoint; nested folders import their owning modules directly.
+
 - Every file and folder under the renderer and the plugin renderers is kebab-case
   (`delete-confirm.tsx`, `use-file-history.ts`). `App.tsx` is the one exception; `__tests__` and
   `__mocks__` are the double-underscore folders.
@@ -151,18 +153,17 @@ the summary:
 One rule, one tool. A rule that is not in CI does not exist: `.github/workflows/ci.yml` runs every
 tool below.
 
-| Tool                                                                     | Owns                                                                                                                                                            | Command                                                   |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| ESLint (`apps/desktop/eslint.config.mjs`)                                | Layer direction, the plugin seam, native elements and Radix only in `components/ui`, motion, type floor, colour literals, `title=`                              | `pnpm lint`                                               |
-| `@shadcn/lint` (same ESLint run; `apps/desktop/design-system.lint.json`) | Styling: `no-restyle` contracts on stock components, `no-raw-colors`, `no-arbitrary-values`, `no-inline-styles`, `no-unknown-classes`, `require-static-classes` | `pnpm lint`                                               |
-| rulecast (`.rulecast-config.yaml`)                                       | Repository structure: kebab-case names, folder placement, test locations, retired folders staying retired; injects docs when an agent touches an area           | `pnpm rulecast`, `pnpm rulecast:install` (once per clone) |
-| knip (`knip.jsonc`)                                                      | Dead files, unused exports and dependencies (all error level; `/** @public */` exempts an export a test reaches)                                                | `pnpm knip`, `pnpm knip:production`                       |
-| TypeScript                                                               | Types                                                                                                                                                           | `pnpm typecheck`                                          |
-| Vitest                                                                   | Behaviour, plus the gate self-test (`apps/desktop/test/gate.test.ts`: fixtures that must fail or pass)                                                          | `pnpm test`                                               |
-| commit-msg hook (`scripts/check-commit-msg.mjs`)                         | A single subject line `type: subject` with type `feat`, `fix`, `chore`, `doc` or `refac`; no attribution trailers                                               | `pnpm check:commit-msg -- --message "feat: x"`            |
+| Tool                                                                     | Owns                                                                                                                                                                                                                                                                               | Command                                                   |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| ESLint (`apps/desktop/eslint.config.mjs`)                                | Layer direction, plugin capability locality, browser-safe imports for core and plugin renderer code (including main.tsx, capability modules and vendored UI), test-suite imports, native elements and Radix only in `components/ui`, motion, type floor, colour literals, `title=` | `pnpm lint`                                               |
+| `@shadcn/lint` (same ESLint run; `apps/desktop/design-system.lint.json`) | Styling: `no-restyle` contracts on stock components, `no-raw-colors`, `no-arbitrary-values`, `no-inline-styles`, `no-unknown-classes`, `require-static-classes`                                                                                                                    | `pnpm lint`                                               |
+| rulecast (`.rulecast-config.yaml`)                                       | Repository structure: kebab-case names, folder placement, test locations, retired folders staying retired; injects docs when an agent touches an area                                                                                                                              | `pnpm rulecast`, `pnpm rulecast:install` (once per clone) |
+| knip (`knip.jsonc`)                                                      | Dead files, unused exports and dependencies (all error level; `/** @public */` exempts an export a test reaches)                                                                                                                                                                   | `pnpm knip`, `pnpm knip:production`                       |
+| TypeScript                                                               | Types                                                                                                                                                                                                                                                                              | `pnpm typecheck`                                          |
+| Vitest                                                                   | Behaviour, plus the gate self-test (`apps/desktop/test/gate.test.ts`: fixtures that must fail or pass)                                                                                                                                                                             | `pnpm test`                                               |
+| commit-msg hook (`scripts/check-commit-msg.mjs`)                         | A single subject line `type: subject` with type `feat`, `fix`, `chore`, `doc` or `refac`; no attribution trailers                                                                                                                                                                  | `pnpm check:commit-msg -- --message "feat: x"`            |
 
-`pnpm lint` covers `src/renderer/src/**` and `src/plugins/**`; main and preload are covered by
-typecheck, tests and the Electron build. When a check fails, read the rule id in the output and
+`pnpm lint` covers renderer source and plugins, plus only the test-to-test import policy for desktop Node tests under `test/`. Renderer tests receive that policy alongside the renderer rules. Main and preload are covered by typecheck, tests and the Electron build. When a check fails, read the rule id in the output and
 look it up in the [rules registry](../.agents/skills/holi-rules/SKILL.md): it says what the rule
 forbids, the fix, and where its exemptions live. Do not add a suppression; if the finding is wrong,
 change the rule as that page describes (fixture first, then config, then registry row).
@@ -180,9 +181,9 @@ Each pair below was checked against its uses; neither half can go without a beha
   runs and what `typescript-eslint`, `@trpc/server` and `vue` resolve in the lockfile. The
   repository root pins 7, which tools run from the root resolve. Both stay until every tool
   accepts one; `pnpm typecheck` is the authority, an editor may pick either.
-- The lint file list lives in `LINTED` in `eslint.config.mjs`. The `lint` script and lint-staged
-  glob repeat it because `eslint .` would also parse main and test files, which have no rules
-  and intentional gate fixtures; change all three together.
+- Renderer lint coverage lives in `LINTED` in `eslint.config.mjs`. The desktop lint script and
+  lint-staged also include desktop Node tests for only the test-to-test import rule; keep renderer
+  styling and layer rules off those tests.
 
 ## Recipes
 
