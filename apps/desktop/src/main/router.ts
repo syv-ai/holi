@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { lstat, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
+import type { createHtmlPages } from './html-page-lifetime'
 import { join } from 'node:path'
 import { initTRPC, TRPCError } from '@trpc/server'
 import { resolveRelative } from '@holi/shared/path-safety-node'
@@ -174,6 +175,8 @@ export interface RouterDeps {
   onMdxDiagnosticsClose?: (close: () => void) => void
   mdxCompiler?: MdxResources
   mdxExecutionHost?: MdxExecutionHost
+  htmlPages?: ReturnType<typeof createHtmlPages>
+  htmlPageOwner?: () => number | null
   showPath?: (remote: string, path: string, options: { heading?: string }) => void
   host: VaultHost
   seed: (root: string) => Promise<SeedResult>
@@ -2268,7 +2271,47 @@ export function createRouter(deps: RouterDeps) {
     return { ...captured, priorSeen: captured.revision === null ? null : priorSeen }
   }
 
+  function htmlContext(remote: string, path: string) {
+    const active = activeOrThrow()
+    const owner = deps.htmlPageOwner?.()
+    if (!deps.htmlPages || owner == null || active.remote !== remote || !deps.session.viewer)
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'The HTML document context changed.',
+      })
+    return { owner, remote, root: active.root, path: vaultRelPath(path) }
+  }
+
   return t.router({
+    htmlPages: t.router({
+      acquire: t.procedure
+        .input(fields({ remote: 'string', path: 'string' }))
+        .mutation(({ input }) => {
+          const context = htmlContext(input.remote, input.path)
+          const active = deps.host.active()
+          const generation = deps.session.generation
+          const openRevision = vaultOpenRevision
+          return deps.htmlPages!.acquire(
+            context,
+            () =>
+              deps.host.active() === active &&
+              deps.session.generation === generation &&
+              deps.session.viewer !== null &&
+              vaultOpenRevision === openRevision &&
+              completedVaultOpenRevision === openRevision &&
+              deps.htmlPageOwner?.() === context.owner,
+          )
+        }),
+      state: t.procedure
+        .input(fields({ remote: 'string', path: 'string', nonce: 'string' }))
+        .query(({ input }) => ({
+          fingerprint: deps.htmlPages!.status(input.nonce, htmlContext(input.remote, input.path)),
+        })),
+      release: t.procedure.input(fields({ nonce: 'string' })).mutation(({ input }) => {
+        deps.htmlPages?.release(input.nonce)
+        return { ok: true as const }
+      }),
+    }),
     holiLinks: t.router({
       openPasted: t.procedure.input(fields({ url: 'string' })).mutation(({ input }) =>
         deps.openPastedHoliLink === undefined
@@ -2316,11 +2359,47 @@ export function createRouter(deps: RouterDeps) {
           return subscriptions.list(remote, root, paths)
         }),
       readForDisplay: t.procedure
-        .input(fields({ remote: 'string', path: 'string' }))
-        .query(({ input }) => captureDisplay(input, subscriptionReceipts.capture)),
+        .input((raw: unknown): { remote: string; path: string; mdxExecution?: MdxExecutionRef } => {
+          const input = fields({ remote: 'string', path: 'string' })(raw)
+          const reference = (raw as Record<string, unknown>).mdxExecution
+          return reference === undefined
+            ? input
+            : { ...input, mdxExecution: executionRef(reference) }
+        })
+        .query(({ input }) =>
+          captureDisplay(
+            input,
+            input.mdxExecution === undefined
+              ? subscriptionReceipts.capture
+              : async (args) => {
+                  const evidence = mdxDiagnostics.displayedExecution(input.mdxExecution!)
+                  if (
+                    evidence.remote !== args.remote ||
+                    evidence.path !== args.path ||
+                    evidence.root !== realpathSync(args.root)
+                  )
+                    throw new TRPCError({
+                      code: 'PRECONDITION_FAILED',
+                      message: 'The MDX presentation context changed.',
+                    })
+                  const captured = await subscriptionReceipts.capture({
+                    ...args,
+                    valid: () => args.valid() && evidence.current(),
+                  })
+                  return captured.text === evidence.source
+                    ? captured
+                    : { ...captured, receipt: null, revision: null }
+                },
+          ),
+        ),
       fingerprintForDisplay: t.procedure
         .input((raw) => {
-          const parsed = fields({ remote: 'string', path: 'string', ownerToken: 'string?' })(raw)
+          const parsed = fields({
+            remote: 'string',
+            path: 'string',
+            publication: 'string?',
+            ownerToken: 'string?',
+          })(raw)
           if ((raw as Record<string, unknown>).ownerToken === null)
             throw new Error('ownerToken must be a string')
           return parsed
@@ -2328,7 +2407,23 @@ export function createRouter(deps: RouterDeps) {
         .query(async ({ input }) => {
           const { fingerprint, receipt, revision } = await captureDisplay(
             input,
-            subscriptionReceipts.captureFingerprint,
+            input.publication === undefined
+              ? subscriptionReceipts.captureFingerprint
+              : async (args) => {
+                  const context = htmlContext(input.remote, input.path)
+                  const nonce = input.publication!
+                  const fingerprint = deps.htmlPages!.status(nonce, context)
+                  const captured = await subscriptionReceipts.captureFingerprint({
+                    ...args,
+                    valid: () =>
+                      args.valid() &&
+                      fingerprint !== null &&
+                      deps.htmlPages!.status(nonce, context) === fingerprint,
+                  })
+                  return captured.fingerprint === fingerprint
+                    ? captured
+                    : { ...captured, receipt: null, revision: null }
+                },
           )
           return { fingerprint, receipt, revision }
         }),

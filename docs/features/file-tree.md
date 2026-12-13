@@ -79,6 +79,10 @@ without inferring ownership from author strings. Unread file names and their clo
 ancestor folders are bold. File, folder and vault mark-read actions use a captured
 query receipt, so later arrivals remain unread. Ordinary file viewing acknowledges
 only a proved committed revision actually displayed in a visible, unlocked view.
+Rendered HTML matches a native-completed document’s served-byte fingerprint; MDX
+Preview matches the exact compiled source of its ready native presentation. Hidden
+source buffers, iframe load alone and obsolete publications cannot acknowledge
+newer changes ([rendered-source receipts](../adr/0021-rendered-html-source-receipts.md)).
 Subscriptions and retained seen revisions are machine-local main-process state,
 keyed by vault remote; the shell-mounted unread projection follows the active vault.
 Cached subscription controls stay usable during background snapshot refreshes; initial
