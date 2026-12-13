@@ -268,6 +268,8 @@ async function runShellSimulator() {
             (_, index) => `Note ${String(index + 1).padStart(2, '0')}.md`,
           ),
           'Projects/nested.md',
+          'created root.md',
+          'Empty/nested note.md',
           'Editing.md',
           'Suspension.md',
           'Searchable.md',
@@ -286,14 +288,27 @@ async function runShellSimulator() {
         ]
         const ownedNoteHashes = async () =>
           Object.fromEntries(
-            await Promise.all(
-              ownedNotePaths.map(async (path) => [
-                path,
-                createHash('sha256')
-                  .update(await readFile(join(shellFixture, path)))
-                  .digest('hex'),
-              ]),
-            ),
+            (
+              await Promise.all(
+                ownedNotePaths.map(async (path) => {
+                  try {
+                    return [
+                      path,
+                      createHash('sha256')
+                        .update(await readFile(join(shellFixture, path)))
+                        .digest('hex'),
+                    ]
+                  } catch (error) {
+                    if (
+                      error.code === 'ENOENT' &&
+                      ['created root.md', 'Empty/nested note.md'].includes(path)
+                    )
+                      return null
+                    throw error
+                  }
+                }),
+              )
+            ).filter(Boolean),
           )
         const notesBeforeBrowsing = await ownedNoteHashes()
         await command('git', ['init', '--initial-branch=main'], {
@@ -733,6 +748,56 @@ async function runShellSimulator() {
             },
           },
           {
+            name: 'phase-13-native-notes-creation',
+            tests: ['testNativeNotesCreationAndRestart'],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
+            after: async () => {
+              const rootPath = 'created root.md'
+              const nestedPath = 'Empty/nested note.md'
+              const rootBytes = Buffer.from('root note body')
+              const nestedBytes = Buffer.from('nested note body')
+              assert.deepEqual(await readFile(join(shellFixture, rootPath)), rootBytes)
+              assert.deepEqual(await readFile(join(shellFixture, nestedPath)), nestedBytes)
+              assert.deepEqual(
+                await readFile(join(shellFixture, 'Note 01.md')),
+                Buffer.from('Public root fixture.\n'),
+              )
+              const newFiles = await command(
+                'git',
+                ['ls-files', '--others', '--exclude-standard', '-z'],
+                { cwd: shellFixture, drainProcessGroup: true },
+              )
+              assert.deepEqual(newFiles.split('\0').filter(Boolean).sort(), [nestedPath, rootPath])
+              for (const [path, bytes] of [
+                [rootPath, rootBytes],
+                [nestedPath, nestedBytes],
+              ]) {
+                offlineSnapshot.shell.notes[path] = createHash('sha256').update(bytes).digest('hex')
+              }
+              await offlineAssertion()
+              await receipt('native-notes-creation.json', {
+                sourceHead: provenance.sourceHead,
+                binaryHash: provenance.binaryHash,
+                bundleHash: provenance.bundleHash,
+                created: [
+                  { path: rootPath, savedBytes: rootBytes.toString('utf8') },
+                  { path: nestedPath, savedBytes: nestedBytes.toString('utf8') },
+                ],
+                cancellationLeavesNoFile: true,
+                invalidPathRetainedNameAndError: true,
+                collisionRetainedNameAndError: true,
+                collisionTargetUnchanged: true,
+                restartAndResumeVerified: true,
+                reopenedNotesHaveNoKeyboard: true,
+                networkRequests: 0,
+              })
+            },
+          },
+          {
             name: 'phase-12-native-notes-editing',
             tests: ['testNativeNotesEditingFaultRetrySwitchAndRestart'],
             before: async () => {
@@ -831,7 +896,8 @@ async function runShellSimulator() {
               name.startsWith('phase-9') ||
               name.startsWith('phase-10') ||
               name.startsWith('phase-11') ||
-              name.startsWith('phase-12'),
+              name.startsWith('phase-12') ||
+              name.startsWith('phase-13'),
           )
         )
           assert.ok(

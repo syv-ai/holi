@@ -19,6 +19,31 @@ afterEach(async () =>
 )
 
 describe('notes browser', () => {
+  it('creates notes only in the root or an existing public folder and preserves collisions', async () => {
+    const base = await root()
+    await mkdir(join(base, 'nested'))
+    const original = new TextEncoder().encode('keep these bytes')
+    await writeFile(join(base, 'existing.md'), original)
+    const storage = createVaultStorage(nodeFiles, { remote: 'holi/create', root: base })
+    const browser = createNotesBrowser(storage)
+    expect(await browser.createNote(null, 'root note')).toBe('root note.md')
+    expect(await browser.createNote('nested', 'nested.md')).toBe('nested/nested.md')
+    expect((await browser.note('root note.md')).text).toBe('')
+    expect((await browser.note('nested/nested.md')).text).toBe('')
+    await expect(browser.createNote(null, 'existing')).rejects.toThrow()
+    expect(new Uint8Array(await readFile(join(base, 'existing.md')))).toEqual(original)
+    for (const [folder, name] of [
+      [null, '../escape'],
+      [null, '.hidden'],
+      [null, 'secret.local'],
+      ['missing', 'note'],
+      ['.git', 'note'],
+    ] as const)
+      await expect(browser.createNote(folder, name)).rejects.toThrow()
+    browser.dispose()
+    await expect(browser.createNote(null, 'after dispose')).rejects.toThrow()
+  })
+
   it('searches public Markdown paths and bodies without changing note metadata', async () => {
     const base = await root()
     await mkdir(join(base, 'nested'))
@@ -417,6 +442,116 @@ describe('notes browser', () => {
     release()
     await expect(pending).rejects.toThrow('Note read cancelled')
     expect((await browser.library()).recents).toEqual([])
+  })
+
+  it('creates a draft whose flushed LF body survives a cold browser reopen', async () => {
+    const base = await root()
+    const original = new TextEncoder().encode('keep these bytes')
+    await writeFile(join(base, 'unrelated.md'), original)
+    const storage = createVaultStorage(nodeFiles, { remote: 'holi/create-draft', root: base })
+    const values = new Map<string, string>()
+    const settings = {
+      get: (key: string) => values.get(key),
+      set: (key: string, value: string) => values.set(key, value),
+      remove: (key: string) => values.delete(key),
+    }
+    const drafts = createNoteDrafts({
+      remote: 'holi/create-draft',
+      branch: 'main',
+      storage,
+      settings,
+    })
+    const first = createNotesBrowser(storage, undefined, drafts.open)
+    await first.createNote(null, 'note')
+    const draft = (await first.note('note.md')).draft!
+    draft.change('edited\nbody')
+    await draft.flush()
+    first.dispose()
+    const reopenedDrafts = createNoteDrafts({
+      remote: 'holi/create-draft',
+      branch: 'main',
+      storage,
+      settings,
+    })
+    const reopened = createNotesBrowser(storage, undefined, reopenedDrafts.open)
+    expect((await reopened.note('note.md')).draft!.getState().currentLFBody).toBe('edited\nbody')
+    expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('edited\nbody')
+    expect(new Uint8Array(await readFile(join(base, 'unrelated.md')))).toEqual(original)
+  })
+
+  it('refuses creation if an inventoried destination folder disappears', async () => {
+    const base = await root()
+    await mkdir(join(base, 'gone'))
+    const storage = createVaultStorage(
+      nodeFiles,
+      { remote: 'holi/create-gone', root: base },
+      { createParents: false },
+    )
+    const entries = storage.entries.bind(storage)
+    let removed = false
+    const browser = createNotesBrowser({
+      async entries() {
+        const result = await entries()
+        if (!removed) {
+          removed = true
+          await rm(join(base, 'gone'), { recursive: true })
+        }
+        return result
+      },
+      read: storage.read,
+      create: storage.create,
+    })
+    await expect(browser.createNote('gone', 'note')).rejects.toThrow()
+    await expect(readFile(join(base, 'gone', 'note.md'))).rejects.toThrow()
+    await expect(readFile(join(base, 'note.md'))).rejects.toThrow()
+  })
+
+  it('returns a successful in-flight create after browser disposal', async () => {
+    const base = await root()
+    const storage = createVaultStorage(nodeFiles, { remote: 'holi/create-dispose', root: base })
+    const create = storage.create.bind(storage)
+    let release!: () => void
+    let entered!: () => void
+    const started = new Promise<void>((resolve) => (entered = resolve))
+    const browser = createNotesBrowser({
+      entries: storage.entries,
+      read: storage.read,
+      async create(...args) {
+        entered()
+        await new Promise<void>((resolve) => (release = resolve))
+        return create(...args)
+      },
+    })
+    const pending = browser.createNote(null, 'note')
+    await started
+    browser.dispose()
+    release()
+    await expect(pending).resolves.toBe('note.md')
+    expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('')
+  })
+
+  it('preserves a file after failed create and allows an explicit retry', async () => {
+    const base = await root()
+    const original = new TextEncoder().encode('keep')
+    await writeFile(join(base, 'existing.md'), original)
+    const storage = createVaultStorage(nodeFiles, { remote: 'holi/create-retry', root: base })
+    const create = storage.create.bind(storage)
+    let fail = true
+    const browser = createNotesBrowser({
+      entries: storage.entries,
+      read: storage.read,
+      async create(...args) {
+        if (fail) {
+          fail = false
+          throw new Error('temporary filesystem failure')
+        }
+        return create(...args)
+      },
+    })
+    await expect(browser.createNote(null, 'new')).rejects.toThrow('temporary filesystem failure')
+    expect(new Uint8Array(await readFile(join(base, 'existing.md')))).toEqual(original)
+    expect(await browser.createNote(null, 'new')).toBe('new.md')
+    expect(await readFile(join(base, 'new.md'), 'utf8')).toBe('')
   })
 
   it('rejects file-as-folder and missing paths and excludes private entries', async () => {

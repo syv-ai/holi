@@ -385,10 +385,14 @@ export function createFixtureMobileShell() {
   }
   const http = createGitHubHttp(request)
   const roots = createNativeVaultRoot()
-  const fixtureStorage = createVaultStorage(fixtureFiles, {
-    remote: 'fixture/shell',
-    root: roots('fixture/shell', false),
-  })
+  const fixtureStorage = createVaultStorage(
+    fixtureFiles,
+    {
+      remote: 'fixture/shell',
+      root: roots('fixture/shell', false),
+    },
+    { createParents: false },
+  )
   const fixtureDrafts = createNoteDrafts({
     remote: 'fixture/shell',
     branch: 'main',
@@ -402,10 +406,14 @@ export function createFixtureMobileShell() {
   const storageFor = (remote: string) => {
     let storage = fixtureStorages.get(remote)
     if (!storage) {
-      storage = createVaultStorage(fixtureFiles, {
-        remote,
-        root: roots(remote, false),
-      })
+      storage = createVaultStorage(
+        fixtureFiles,
+        {
+          remote,
+          root: roots(remote, false),
+        },
+        { createParents: false },
+      )
       fixtureStorages.set(remote, storage)
     }
     return storage
@@ -440,6 +448,7 @@ export function createFixtureMobileShell() {
     notesFor: (selection) => {
       const storage = storageFor(selection.remote)
       const notesStorage = {
+        create: storage.create,
         async entries() {
           if (selection.remote !== 'fixture/shell') releaseSearchRead?.()
           const entries = await storage.entries()

@@ -420,6 +420,10 @@ export function createNotesBrowserView(navigation: Navigation) {
       const loading = ref(true)
       const error = ref(false)
       const ready = ref(false)
+      const createVisible = ref(false)
+      const createName = ref('')
+      const createError = ref('')
+      const creating = ref(false)
       const root = props.folder === null && props.collection === null
       const vault = { browser: props.browser, remote: props.remote }
       let initialized = false
@@ -485,6 +489,34 @@ export function createNotesBrowserView(navigation: Navigation) {
         leave()
         search.dispose()
       })
+      const submitCreate = async () => {
+        if (!active || creating.value || loading.value || props.collection || searchMode()) return
+        creating.value = true
+        createError.value = ''
+        const request = generation
+        try {
+          const path = await props.browser.createNote(
+            props.folder === null ? null : vaultRelPath(props.folder),
+            createName.value,
+          )
+          if (!active || request !== generation) return
+          createVisible.value = false
+          createName.value = ''
+          dismissSearchKeyboard()
+          const refreshed = refresh()
+          const refreshGeneration = generation
+          await refreshed
+          if (!active || refreshGeneration !== generation) return
+          returnFocus = `note-${path}`
+          nav.run((frame) => $navigateTo(NoteView, { frame, props: { ...vault, path } }))
+        } catch (error) {
+          if (active && request === generation)
+            createError.value =
+              error instanceof Error ? error.message : 'Note could not be created.'
+        } finally {
+          creating.value = false
+        }
+      }
       const dismissSearchKeyboard = () => {
         notesPage?.ios?.view?.endEditing(true)
       }
@@ -646,11 +678,65 @@ export function createNotesBrowserView(navigation: Navigation) {
                   [
                     h('StackLayout', { row: 0 }, [
                       root ? label(props.remote, 'notes-vault-identity') : null,
+                      !props.collection
+                        ? button(
+                            'New note',
+                            'notes-new-note',
+                            () => {
+                              createVisible.value = true
+                              createError.value = ''
+                            },
+                            !loading.value && !creating.value,
+                          )
+                        : null,
                       root
                         ? h('StackLayout', [
                             button('Recents', 'notes-recents', () => openCollection('recents')),
                             button('Favourites', 'notes-favourites', () =>
                               openCollection('favourites'),
+                            ),
+                          ])
+                        : null,
+                      createVisible.value
+                        ? h('StackLayout', [
+                            h('TextField', {
+                              text: createName.value,
+                              hint: 'Note name',
+                              automationText: 'notes-new-note-name',
+                              accessibilityLabel: 'Note name',
+                              autocorrect: false,
+                              autocapitalizationType: 'none',
+                              returnKeyType: 'done',
+                              isEnabled: !creating.value,
+                              style: { ...dynamicType, minHeight: 44 },
+                              onReturnPress: () => void submitCreate(),
+                              onTextChange: (event: {
+                                value?: string
+                                object?: { text?: string }
+                              }) => {
+                                createName.value = event.value ?? event.object?.text ?? ''
+                              },
+                            }),
+                            createError.value
+                              ? label(createError.value, 'notes-new-note-error')
+                              : null,
+                            button(
+                              'Create',
+                              'notes-new-note-create',
+                              () => void submitCreate(),
+                              !creating.value,
+                            ),
+                            button(
+                              'Cancel',
+                              'notes-new-note-cancel',
+                              () => {
+                                dismissSearchKeyboard()
+                                createVisible.value = false
+                                createName.value = ''
+                                createError.value = ''
+                                if (notesPage) restorePageFocus(notesPage, 'notes-new-note')
+                              },
+                              !creating.value,
                             ),
                           ])
                         : null,
