@@ -22,6 +22,38 @@ function fixture(preAttached = false) {
 }
 
 describe('frame context session owner leases', () => {
+  it('resumes page debugger statements when no native probe consumer owns pauses', async () => {
+    const { contents, events, debuggerClient } = fixture()
+    const background = createFrameContextSessionOwner(
+      contents,
+      () => {},
+      () => {},
+      false,
+    )
+    try {
+      await background.ensureReady()
+      events.emit('message', {}, 'Debugger.paused', {})
+      await vi.waitFor(() =>
+        expect(debuggerClient.sendCommand).toHaveBeenCalledWith('Debugger.resume', {}),
+      )
+      debuggerClient.sendCommand.mockClear()
+      const probe = createFrameContextSessionOwner(
+        contents,
+        () => {},
+        () => {},
+      )
+      try {
+        await probe.ensureReady()
+        events.emit('message', {}, 'Debugger.paused', {})
+        expect(debuggerClient.sendCommand).not.toHaveBeenCalledWith('Debugger.resume', {})
+      } finally {
+        probe.dispose()
+      }
+    } finally {
+      background.dispose()
+    }
+  })
+
   it('shares native state and detaches only after the final lease', async () => {
     const { contents, events, debuggerClient } = fixture()
     const firstEvents: string[] = []
@@ -137,6 +169,33 @@ describe('frame context session owner leases', () => {
     late.dispose()
   })
 
+  it('retires a failed probe lease without stopping background document handling', async () => {
+    const { contents, events, debuggerClient } = fixture()
+    const probe = createFrameContextSessionOwner(
+      contents,
+      () => {},
+      () => {},
+    )
+    const background = createFrameContextSessionOwner(
+      contents,
+      () => {},
+      () => {},
+      false,
+    )
+    try {
+      await Promise.all([probe.ensureReady(), background.ensureReady()])
+      probe.fail('native identity could not be established')
+      await expect(background.send('Runtime.test', {}, undefined, false)).resolves.toEqual({})
+      events.emit('message', {}, 'Debugger.paused', {})
+      await vi.waitFor(() =>
+        expect(debuggerClient.sendCommand).toHaveBeenCalledWith('Debugger.resume', {}),
+      )
+    } finally {
+      probe.dispose()
+      background.dispose()
+    }
+  })
+
   it('settles an owner run when the native debugger becomes terminal', async () => {
     const { contents, debuggerClient } = fixture()
     const owner = createFrameContextSessionOwner(contents, () => {}, vi.fn())
@@ -146,7 +205,7 @@ describe('frame context session owner leases', () => {
       rejectNative = reject
     })
     const pending = owner.run(never)
-    owner.fail('native debugger failed')
+    debuggerClient.detach()
     await expect(pending).rejects.toThrow('no longer available')
     rejectNative(new Error('late native rejection'))
     owner.dispose()

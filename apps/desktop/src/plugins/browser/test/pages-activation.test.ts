@@ -62,12 +62,13 @@ const native = vi.hoisted(() => ({
   menus: [] as any[],
   pageZoom: 1,
   shellZoom: 1,
+  externalDebugger: false,
 }))
 vi.mock('electron', () => {
   class WebContentsView {
     webContents = Object.assign(new EventTarget(), {
       debugger: Object.assign(new EventEmitter(), {
-        attached: false,
+        attached: native.externalDebugger,
         isAttached() {
           return this.attached
         },
@@ -79,7 +80,7 @@ vi.mock('electron', () => {
           EventEmitter.prototype.emit.call(this, 'detach')
         },
         async sendCommand(method: string) {
-          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 1 }
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: '1' }
           return {}
         },
       }),
@@ -196,6 +197,31 @@ describe('browser page activation', () => {
     native.menus.length = 0
     native.pageZoom = 1
     native.shellZoom = 1
+    native.externalDebugger = false
+  })
+
+  it('keeps ordinary navigation working without taking over an external debugger', async () => {
+    const { createPages } = await import('../main/pages')
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    native.externalDebugger = true
+    const pages = createPages({
+      window: () => null,
+      presentationLease: () => () => true,
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+      vimMode: () => {},
+      hints: () => {},
+    })
+    try {
+      await pages.open({ url: 'https://example.com/', reveal: false })
+      expect(native.views[0].webContents.loadURL).toHaveBeenCalledWith('https://example.com/')
+      expect(native.views[0].webContents.debugger.isAttached()).toBe(true)
+    } finally {
+      pages.dispose()
+      warning.mockRestore()
+    }
   })
 
   it('requires an exact live native capture before handing focus to a split pane', async () => {

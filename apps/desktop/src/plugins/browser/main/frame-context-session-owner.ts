@@ -19,6 +19,7 @@ type Subscriber = {
   disposed: boolean
   epoch: number
   observed: Set<string>
+  claimsPauses: boolean
 }
 
 const entries = new WeakMap<WebContents, Entry>()
@@ -27,6 +28,7 @@ export function createFrameContextSessionOwner(
   contents: WebContents,
   onProtocolEvent: ProtocolEvent,
   onInvalidate: () => void,
+  claimsPauses = true,
 ) {
   let entry = entries.get(contents)
   if (!entry) {
@@ -77,6 +79,13 @@ export function createFrameContextSessionOwner(
               if (key.startsWith(`context:${sessionId ?? ''}:`)) subscriber.observed.delete(key)
           subscriber.onProtocolEvent(method, params, sessionId)
         }
+        if (
+          method === 'Debugger.paused' &&
+          ![...created.subscribers].some(
+            (subscriber) => !subscriber.disposed && subscriber.claimsPauses,
+          )
+        )
+          void created.backend.send('Debugger.resume', {}, sessionId).catch(() => {})
       },
       () => {
         created.sessions.clear()
@@ -100,6 +109,7 @@ export function createFrameContextSessionOwner(
     disposed: false,
     epoch: shared.backend.epoch,
     observed: new Set(),
+    claimsPauses,
   }
   shared.subscribers.add(subscriber)
   const assertActive = () => {
@@ -136,10 +146,10 @@ export function createFrameContextSessionOwner(
     assertLease()
     return run(shared.backend.sendInput(...args))
   }
-  const dispose = () => {
+  const dispose = (reason = 'frame addressing lease is no longer available') => {
     if (subscriber.disposed) return
     subscriber.disposed = true
-    subscriber.cancellation.cancel(new Error('frame addressing lease is no longer available'))
+    subscriber.cancellation.cancel(new Error(reason))
     shared.subscribers.delete(subscriber)
     subscriber.onInvalidate()
     if (shared.subscribers.size === 0) {
@@ -152,10 +162,8 @@ export function createFrameContextSessionOwner(
     assertAvailable: assertLease,
     send,
     sendInput,
-    fail: (reason: string) => {
-      if (!subscriber.disposed) shared.backend.fail(reason)
-    },
-    dispose,
+    fail: (reason: string) => dispose(reason || 'frame addressing is no longer available'),
+    dispose: () => dispose(),
     get epoch() {
       return Math.max(subscriber.epoch, shared.backend.epoch)
     },

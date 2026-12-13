@@ -23,6 +23,31 @@ afterEach(() => {
 })
 
 describe('browser cookie banner runtime', () => {
+  test('does not activate a rule restricted to an embedded consent frame at the top level', () => {
+    const target = runPage(
+      'https://cookies.truecaller.com/consent/test',
+      '<div id="consent"><div id="consent-dialog"><button id="btn-accept-necessary">Essential only</button></div></div>',
+    )
+    let changed = false
+    target.document.querySelector('button')!.addEventListener('click', () => {
+      changed = true
+    })
+    target.eval(COOKIE_BANNER_SCRIPT)
+    expect(changed).toBe(false)
+  })
+
+  test('does not hide an inactive maintained CMP footprint', () => {
+    const target = runPage(
+      'https://example.com/',
+      '<div id="cookie-information-template-wrapper"><div id="coiConsentBanner" style="display:none">Inactive</div></div>',
+    )
+    target.eval(COOKIE_BANNER_SCRIPT)
+    expect(
+      target.document.querySelector<HTMLElement>('#cookie-information-template-wrapper')!.style
+        .visibility,
+    ).toBe('')
+  })
+
   test('uses the maintained Adroll reject action and never accepts', () => {
     const target = runPage(
       'https://www.adroll.com/',
@@ -76,7 +101,7 @@ describe('browser cookie banner runtime', () => {
   test('recognizes unsupported CMP markup without clicking and leaves unrelated content visible', () => {
     const target = runPage(
       'https://example.com/',
-      '<main><article>Article</article><div id="cookie-information-template-wrapper">Notice</div></main>',
+      '<main><article>Article</article><div id="cookie-information-template-wrapper"><div id="coiConsentBanner">Notice</div></div></main>',
     )
     target.eval(COOKIE_BANNER_SCRIPT)
 
@@ -100,6 +125,24 @@ describe('browser cookie banner runtime', () => {
     await new Promise((resolve) => setTimeout(resolve, 500))
 
     expect(reject).toHaveBeenCalledOnce()
+  })
+
+  test('disposal stops queued rejection and restores cosmetic changes', async () => {
+    const target = runPage('https://example.com/', '<div id="adroll_consent_container"></div>')
+    target.eval(COOKIE_BANNER_SCRIPT)
+    const banner = target.document.querySelector<HTMLElement>('#adroll_consent_container')!
+    expect(banner.style.visibility).toBe('hidden')
+    const button = target.document.createElement('button')
+    button.id = 'adroll_consent_reject'
+    let changed = false
+    button.addEventListener('click', () => {
+      changed = true
+    })
+    banner.append(button)
+    ;(target as unknown as RuntimeWindow).__holiCookieBanners!.dispose()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(changed).toBe(false)
+    expect(banner.style.visibility).toBe('')
   })
 
   test('repeated initialization and mutations never click the same control twice', async () => {

@@ -1199,9 +1199,10 @@ export function createPages(deps: PagesDeps): Pages & {
   async function load(tab: Tab, url: string): Promise<PageInfo> {
     current = tab.id
     try {
-      await tab.cookieBanners.ready
+      await Promise.race([tab.cookieBanners.ready, delay(1_000)])
     } catch (error) {
-      if (!tab.view.webContents.isDestroyed()) throw error
+      if (!tab.view.webContents.isDestroyed())
+        console.warn('[browser] cookie banner handling unavailable', error)
     }
     if (!tab.view.webContents.isDestroyed())
       await Promise.race([tab.view.webContents.loadURL(url).catch(() => {}), delay(LOAD_MS)])

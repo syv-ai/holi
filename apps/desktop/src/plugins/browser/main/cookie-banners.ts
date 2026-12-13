@@ -1,7 +1,7 @@
 import type { WebContents } from 'electron'
 import { createFrameContextSessionOwner } from './frame-context-session-owner'
 
-type Registration = { sessionId?: string; identifier: number }
+type Registration = { sessionId?: string; identifier: string }
 type Context = { uniqueId: string; sessionId?: string }
 
 export function createCookieBanners(contents: WebContents, source: string) {
@@ -15,7 +15,11 @@ export function createCookieBanners(contents: WebContents, source: string) {
   const owner = createFrameContextSessionOwner(
     contents,
     (method, params, sessionId) => {
-      if (method === 'Target.attachedToTarget' && typeof params?.sessionId === 'string') {
+      if (
+        method === 'Target.attachedToTarget' &&
+        typeof params?.sessionId === 'string' &&
+        ['page', 'iframe'].includes(params.targetInfo?.type)
+      ) {
         sessions.add(params.sessionId)
       } else if (method === 'Runtime.executionContextCreated') {
         const context = params?.context
@@ -39,6 +43,7 @@ export function createCookieBanners(contents: WebContents, source: string) {
       contexts.clear()
       sessions.clear()
     },
+    false,
   )
 
   const register = async (sessionId?: string) => {
@@ -48,7 +53,7 @@ export function createCookieBanners(contents: WebContents, source: string) {
       'Page.addScriptToEvaluateOnNewDocument',
       { source, worldName: 'holi-cookie-banners', runImmediately: true },
       sessionId,
-    )) as { identifier: number }
+    )) as { identifier: string }
     if (disposed) {
       void owner
         .send(

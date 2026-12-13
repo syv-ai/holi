@@ -20,7 +20,7 @@ function fixture() {
     sendCommand: vi.fn(async (method: string, params?: object, sessionId?: string) => {
       commands.push({ method, params, sessionId })
       if (method === 'Page.addScriptToEvaluateOnNewDocument')
-        return { identifier: ++nextIdentifier }
+        return { identifier: String(++nextIdentifier) }
       return {}
     }),
   })

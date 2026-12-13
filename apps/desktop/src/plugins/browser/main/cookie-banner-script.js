@@ -9,12 +9,16 @@
   let passes = 0
   let scheduled = false
 
-  function matches(selector) {
+  function elements(selector) {
     try {
-      return document.querySelector(selector)
+      return [...document.querySelectorAll(selector)]
     } catch {
-      return null
+      return []
     }
+  }
+
+  function matches(selector) {
+    return elements(selector)[0] ?? null
   }
 
   function visible(element) {
@@ -42,6 +46,11 @@
 
   function restore() {
     for (const [element, previous] of owned) {
+      if (
+        element.style.getPropertyValue('visibility') !== 'hidden' ||
+        element.style.getPropertyPriority('visibility') !== 'important'
+      )
+        continue
       if (previous.visibility)
         element.style.setProperty('visibility', previous.visibility, previous.priority)
       else element.style.removeProperty('visibility')
@@ -50,20 +59,27 @@
   }
 
   function detected(rule) {
-    return rule.detectCmp.every((step) => {
-      const selector = step.exists || step.visible
-      const element = matches(selector)
-      const result = step.exists ? Boolean(element) : visible(element)
+    return [...rule.detectCmp, ...rule.detectPopup].every((step) => {
+      const found = elements(step.exists || step.visible)
+      const result = step.exists
+        ? found.length > 0
+        : step.check === 'none'
+          ? found.every((element) => !visible(element))
+          : step.check === 'all'
+            ? found.length > 0 && found.every(visible)
+            : found.some(visible)
       return step.negated ? !result : result
     })
   }
 
   function contextMatches(context) {
-    if (!context) return true
-    if (context.main === true && window.top !== window) return false
-    if (context.frame === false && window.top !== window) return false
-    if (context.urlPattern && !new RegExp(context.urlPattern).test(location.href)) return false
-    return true
+    const main = window.top === window
+    if (main ? context?.main === false : context?.frame !== true) return false
+    try {
+      return !context?.urlPattern || new RegExp(context.urlPattern).test(location.href)
+    } catch {
+      return false
+    }
   }
 
   function schedule(delay) {
@@ -102,18 +118,7 @@
       }
       if (!acted) {
         for (const prehide of rule.prehideSelectors) {
-          const target = matches(prehide)
-          if (
-            !target ||
-            target === document.documentElement ||
-            target === document.body ||
-            target.matches('main, article') ||
-            target.querySelector('main, article')
-          )
-            continue
-          const bannerSelector = selector
-          if (bannerSelector && target.contains(matches(bannerSelector))) continue
-          setHidden(target)
+          for (const target of elements(prehide)) setHidden(target)
         }
       }
     }

@@ -9,9 +9,12 @@ function isSelectorStep(step: unknown): step is Record<string, unknown> {
   return (
     typeof step === 'object' &&
     step !== null &&
-    Object.keys(step).every((key) => ['exists', 'visible', 'negated'].includes(key)) &&
-    Object.keys(step).some((key) => key === 'exists' || key === 'visible') &&
-    Object.values(step).every((value) => typeof value === 'string' || typeof value === 'boolean')
+    Object.keys(step).every((key) => ['exists', 'visible', 'negated', 'check'].includes(key)) &&
+    (typeof (step as Record<string, unknown>).exists === 'string' ||
+      typeof (step as Record<string, unknown>).visible === 'string') &&
+    Object.values(step).every((value) => typeof value === 'string' || typeof value === 'boolean') &&
+    (!(step as Record<string, unknown>).check ||
+      ['any', 'all', 'none'].includes(String((step as Record<string, unknown>).check)))
   )
 }
 
@@ -35,7 +38,10 @@ const rules = maintained.autoconsent.flatMap((rule) => {
   if (
     !Array.isArray(rule.detectCmp) ||
     !rule.detectCmp.length ||
-    !rule.detectCmp.every(isSelectorStep)
+    !rule.detectCmp.every(isSelectorStep) ||
+    !Array.isArray(rule.detectPopup) ||
+    !rule.detectPopup.length ||
+    !rule.detectPopup.every(isSelectorStep)
   )
     return []
   const prehideSelectors = Array.isArray(rule.prehideSelectors)
@@ -47,24 +53,15 @@ const rules = maintained.autoconsent.flatMap((rule) => {
       name: rule.name,
       runContext: rule.runContext,
       detectCmp: rule.detectCmp,
+      detectPopup: rule.detectPopup,
       selector,
       prehideSelectors,
     },
   ]
 })
 
-rules.push(
-  ...['#cookie-information-template-wrapper', '#coi-banner', '#coiConsentBanner'].map(
-    (selector) => ({
-      name: 'cookie-information-recognition',
-      runContext: undefined,
-      detectCmp: [{ exists: selector }],
-      selector: undefined,
-      prehideSelectors: [selector],
-    }),
-  ),
+export const COOKIE_BANNER_SCRIPT = script.replace('__HOLI_COOKIE_RULES__', () =>
+  JSON.stringify(rules),
 )
-
-export const COOKIE_BANNER_SCRIPT = script.replace('__HOLI_COOKIE_RULES__', JSON.stringify(rules))
 
 export default COOKIE_BANNER_SCRIPT
