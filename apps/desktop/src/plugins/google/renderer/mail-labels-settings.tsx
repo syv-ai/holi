@@ -103,7 +103,8 @@ export function MailLabelsSettings({
           Personal mail labels
         </h3>
         <p className="type-label">
-          Choose which labels can be newly assigned. Existing labels remain visible and removable.
+          These local Holi labels replace Gmail labels and categories in Holi. Choose which labels
+          can be newly assigned. Existing labels remain visible and removable.
         </p>
       </div>
       {state === 'loading' ? (

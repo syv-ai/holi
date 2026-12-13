@@ -331,6 +331,9 @@ needed only while those tests invoke that system utility.
 
 Personal labels are local annotations, separate from Gmail labels: **Reply needed**,
 **Action needed**, **Decision needed**, **Subscriptions**, **Notification** and **FYI**.
+Mail label controls and filters use only these Holi labels, replacing Gmail user labels
+and inbox categories in Holi. They do not import, display or write Gmail classifications.
+Gmail system flags still drive Inbox, Sent, unread, starred and other mailbox operations.
 All six default to enabled for manual use. Account preferences may disable any or
 all of them: disabled labels cannot be newly added manually or suggested, but
 existing choices remain removable. Manual positive and negative choices survive
