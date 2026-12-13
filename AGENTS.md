@@ -7,6 +7,11 @@ assistant. There is no Holi server or database.
 
 ## Stack and layout
 
+The stack below describes the current implementation, not a required framework for
+all work. Use the existing app or module conventions; no framework or component
+library is mandated repository-wide. Do not migrate unrelated code to satisfy a
+framework preference.
+
 - Node.js `>=20.19` with pnpm workspaces (`apps/*`, `packages/*`). The pnpm version is the
   root `packageManager` field, which a newer pnpm switches to and CI reads.
 - `apps/desktop`: Electron 43, Vite, React 19, Jotai, Tiptap (notes), CodeMirror 6
@@ -133,8 +138,11 @@ commit, so CI checks the PR title by the same rule.
 
 ## Demo videos
 
-Every UI pull request carries a short demo video, recorded with Playwright from the PR's own
-branch (`apps/desktop/scripts/demo/`):
+Every UI pull request carries a short demo video of the actual application from
+the PR's own branch. Use tooling appropriate to the affected platform: native
+simulator/device recordings are valid for mobile UI. Inspect the recording before
+posting it. For the desktop app, the existing Playwright demo runner is available
+(`apps/desktop/scripts/demo/`):
 
 ```sh
 pnpm demo record --dir <specs dir> [--no-build]   # builds, then records every *.demo.ts there
@@ -150,7 +158,10 @@ in `<specs dir>/output/<test>/video.webm`, which every run clears. The app runs 
 (`docs/architecture.md`, State outside the repo): offline to GitHub, on a throwaway profile, never
 yours. Google mail and calendar are not seeded yet. It needs the system `ffmpeg`.
 
-## Renderer
+## Desktop renderer
+
+This section describes the existing desktop renderer only. It does not require
+React, Tailwind, shadcn or ReUI in mobile apps or other UI implementations.
 
 The renderer's layers, names, test locations and styling rules are in
 [`docs/renderer.md`](docs/renderer.md); read it before adding a file under
@@ -169,7 +180,7 @@ are no barrels; check `components/ui` and `composites/` before writing a compone
 - Import the browser-safe root `@holi/shared` from renderer and ordinary pure
   code. `@holi/shared/path-safety-node` is the explicit Node-only subpath and
   imports `node:fs`; never pull it into renderer/browser-safe code.
-- Renderer components follow `components/ui` → `composites/` → `features/`.
+- Existing desktop renderer components follow `components/ui` → `composites/` → `features/`.
   `components/ui` (stock shadcn and ReUI) is the only place for native form/dialog elements or Radix; a lower layer cannot import an
   upper one, and plugin renderers reach core only through `@/plugin-api`. The ESLint
   gate also rejects native `title=` tooltips, arbitrary colour literals, raw
@@ -362,27 +373,23 @@ Gotchas of a fresh checkout or worktree that no file states.
   drive the window with `node apps/desktop/cdp.mjs '<js expression>'`;
   `apps/desktop/scripts/seed-demo.mjs` seeds demo data. The app needs a signed-in GitHub
   session and a vault.
-- The ReUI skill (`.agents/skills/reui/SKILL.md`) and the ReUI MCP tell you to use
-  `transition-colors` and `duration-200 ease-[cubic-bezier(…)]`. In this repository the
+- For the desktop renderer, the ReUI skill (`.agents/skills/reui/SKILL.md`) and the
+  ReUI MCP tell you to use `transition-colors` and `duration-200 ease-[cubic-bezier(…)]`. The
   `motion-*` utilities win, and the lint gate rejects the raw values.
 
-Re-running the ReUI installer rewrites the block below between its markers. The factual
-fixes in it (rule 1's and rule 2's `@/components/ui` paths, rule 5's layering) and the motion rule above (`motion-*` utilities win over the skill's raw values)
-must be re-applied afterwards.
+## UI guidance
 
-<!-- BEGIN:reui-agent-rules -->
+Component installers may add framework-specific agent rules to this file. Keep
+those rules scoped to the affected app; do not restore repository-wide framework
+mandates or replace this framework-neutral guidance.
 
-## ReUI design rules (every UI edit, follow-ups included)
-
-This project uses an existing design system: ReUI on shadcn/ui. Keep its look. Generic frontend advice (vary fonts or themes, gradients, page-load or staggered reveals, "2-3 intentional motions", Framer Motion) does not apply here, and other design skills lose where they disagree.
-
-1. Use installed components first (`@/components/ui` for shadcn and ReUI alike, installed with `pnpm ui:add`): tables `data-grid`, filtering `filters`, boards `kanban`, modals `Dialog` or `AlertDialog`, toasts `sonner`. Never set height, radius, padding, shadow or motion on them; use `size`, `variant`, `spacing`.
-2. Color: semantic tokens. State: readable solid `<Badge>` variants from `@/components/ui/badge` at default size, or Alert variants. Badges have no border and never pair same-hue text and background; neutral badges use `secondary`. Raw palette only for categorical identity, with its `dark:` pair.
-3. Spacing: `gap-*` on the parent: `gap-1` to `gap-2` in a row, `gap-3` to `gap-4` between groups, `gap-6` to `gap-8` between sections. Type: `text-sm` body, `text-xs` meta, nothing smaller; never resize FrameTitle or CardTitle.
-4. Motion: installed parts already animate; never retime them. Yours goes through the house utilities in `index.css` (the lint gate rejects raw durations and curves): hover `motion-respond`; arriving `motion-in-*` / `motion-out-*`; transform and opacity only; never `transition-all`, bounce, or a stagger on table rows or lists of 20+; at most 1 entrance per view; `MotionConfig reducedMotion="user"` plus `motion-reduce:`.
-5. Keep the layering: shadcn and ReUI components live in `components/ui`; composites build on them and features on both, never the other way.
-6. Every data region: empty state with an action, `Skeleton` loading, inline error with Retry.
-7. Before UI code, write the plan from `.agents/skills/reui/SKILL.md` in your reply. Before you finish, run its self-check on the files you changed and fix every hit (2 rounds at most). Full rules: `.agents/skills/reui/SKILL.md`. If that folder is missing, call the `reui` MCP tool `get_agent_skill`.
-
-Managed by the ReUI installer. Edits between the markers are replaced on the next run.
-<!-- END:reui-agent-rules -->
+- Follow the affected app’s existing design system and platform conventions; use
+  its components and native controls where appropriate. No particular framework,
+  component library or framework-specific skill is required for every UI change.
+- Keep UI guidance scoped to the implementation it describes. Desktop renderer
+  layers, CSS utilities and component APIs do not apply to native mobile UI.
+- Preserve accessible labels, keyboard/focus behavior and reduced-motion support.
+- Use consistent spacing, typography and semantic colors from the affected app.
+- Provide appropriate loading, empty and error states, with recovery actions.
+- Verify interactions in the actual affected application and attach inspected
+  platform-appropriate demo evidence to UI pull requests.
