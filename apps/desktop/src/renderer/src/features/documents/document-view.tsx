@@ -60,11 +60,7 @@ import { useSettingsWrite } from '@/features/settings/use-vault-settings'
 import { trpc } from '@/lib/trpc'
 import { sawText } from '@/state/doc-changes'
 import { pendingHeadingAtom } from '@/state/open-document'
-import {
-  canStartConversationAtom,
-  startConversationAtom,
-  startSessionWithFilesAtom,
-} from '@/state/agents-slots'
+import { canStartConversationAtom, startConversationAtom } from '@/state/agents-slots'
 import {
   documentRunsAtom,
   documentUpgradesAtom,
@@ -1118,7 +1114,6 @@ function DocumentEditor({
   if (batchDialogOpen && (!visible || !focused || rewriteQueue.length === 0))
     setBatchDialogOpen(false)
   const startConversation = useSetAtom(startConversationAtom)
-  const startSession = useSetAtom(startSessionWithFilesAtom)
 
   async function startChat(passage: string) {
     const res = await startConversation({
@@ -1240,9 +1235,6 @@ function DocumentEditor({
             onFullWidthChange={setFullWidth}
             onSmallTextChange={setSmallText}
             onCreateVaultApp={canAsk && agent.appable ? () => void createVaultApp() : null}
-            onStartSession={
-              canStartChat ? () => void startSession([{ path, folder: false }]) : null
-            }
             onUpgradeToMdx={
               upgradeMove && !locked && !upgradePending && editor?.isEditable
                 ? () => void upgradeToMdx()

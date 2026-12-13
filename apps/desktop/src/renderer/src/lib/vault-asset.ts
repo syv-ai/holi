@@ -4,7 +4,3 @@ const encodePath = (vaultRelPath: string): string =>
 export function vaultAssetUrl(vaultRelPath: string): string {
   return `holi-vault://vault/${encodePath(vaultRelPath)}`
 }
-
-export function vaultPageUrl(vaultRelPath: string): string {
-  return `holi-page://vault/${encodePath(vaultRelPath)}`
-}

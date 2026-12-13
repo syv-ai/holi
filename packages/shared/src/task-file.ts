@@ -205,10 +205,13 @@ const PATCH_READERS: Record<string, (v: unknown) => unknown> = {
     return v
   },
   tags: (v) => {
-    if (!Array.isArray(v) || v.some((t) => typeof t !== 'string')) {
-      throw new TaskFileError('tags must be a list of strings')
+    if (
+      !Array.isArray(v) ||
+      v.some((t) => typeof t !== 'string' && !(typeof t === 'number' && Number.isFinite(t)))
+    ) {
+      throw new TaskFileError('tags must be a list of strings or finite numbers')
     }
-    return v
+    return v.map(String)
   },
   assignees: (v) => {
     const raw = typeof v === 'string' ? [v] : v

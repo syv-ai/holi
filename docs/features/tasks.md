@@ -10,7 +10,9 @@ the [planning](planning.md) view shows every task in the vault by them.
   path is the identity and the folder is the lane. Frontmatter holds `status` (default `todo`),
   `start` and `due` (stamps), `priority` (`low | medium | high | urgent`), `estimate`, `tags`,
   `assignees`, `reminder`, `recurrence` and `order`, all optional, written in that order. Unknown
-  keys are written back verbatim.
+  keys are written back verbatim. Numeric entries in `tags` (for example,
+  `tags: [example, 2030]`) read as text labels and are saved as strings; booleans, maps,
+  nested lists and non-finite numbers are not tags.
 - **Statuses are the vault's.** `status` is any word; which words are columns is
   `.holi/statuses.yaml`'s to say ([planning](planning.md)), each status with a fixed category
   (`backlog`, `unstarted`, `started`, `review`, `completed`) that is all the app reasons with.

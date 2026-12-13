@@ -511,8 +511,8 @@ session beside the document; clicking it again closes only that pane, leaving th
 and its conversation in History.
 
 **Start a session with files as context.** **Start session with this context** (**Start session
-with these files** for several) is on a file or folder's row menu in the file tree, a document's
-menu and a tab's right-click menu. It starts a session the same way and sends its first message
+with these files** for several) is on a file or folder's row menu in the file tree and a
+tab's right-click menu, not the document header's menu. It starts a session the same way and sends its first message
 at once, with no further click: the vault paths (a whole tree selection when the row is part of
 it; a folder, or a vault app's bundle, marked to look inside), which of them are binary (PDFs,
 images, office documents, by `fileKind`) for the agent to extract with its own tools, and an ask

@@ -1,11 +1,12 @@
-import { EventEmitter } from 'node:events'
-import type { WebContents } from 'electron'
 import { captureRendererDocument } from '../src/main/mdx-document-lifetime'
 import { execFile } from 'node:child_process'
 import type { execFileSync as ExecFileSync } from 'node:child_process'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { EventEmitter } from 'node:events'
+import type { WebContents, WebFrameMain } from 'electron'
+import { createHtmlPages } from '../src/main/html-page-lifetime'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -38,14 +39,20 @@ import { openRepo } from '../src/main/git'
 const exec = promisify(execFile)
 
 describe('subscriptions IPC', () => {
-  async function realRepo(path = '', owners?: ReturnType<typeof createSubscriptionDisplayOwners>) {
-    const fixture = await rig()
+  async function realRepo(
+    path = '',
+    htmlPages?: ReturnType<typeof createHtmlPages>,
+    owners?: ReturnType<typeof createSubscriptionDisplayOwners>,
+  ) {
+    const fixture = await rig({}, undefined, { seed: seedVault, htmlPages, htmlPageOwner: () => 7 })
     const { root, host, session } = fixture
     const caller =
       owners === undefined
         ? fixture.caller
         : createRouter({
             subscriptionDisplayOwners: owners,
+            htmlPages,
+            htmlPageOwner: () => 7,
             registry: fixture.registry,
             session,
             host,
@@ -814,6 +821,94 @@ describe('subscriptions IPC', () => {
     expect(host.active()?.remote).toBe('syv-ai/beta-subscriptions')
   })
 
+  it('keeps later HTML changes unread after acknowledging native-displayed bytes and reload', async () => {
+    let frame: WebFrameMain | null = null
+    const pages = createHtmlPages({ frameFromId: () => frame })
+    const contents = new EventEmitter()
+    pages.track(contents as unknown as WebContents, 7)
+    const { caller, active, session, userData } = await realRepo('', pages)
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const path = 'page.html'
+    const sourceA = '<h1>revision A</h1>'
+    await addFile(active.root, path, sourceA)
+    const revisionA = await gitCommit(active.root, [path], 'revision A')
+    const publication = await caller.htmlPages.acquire({ remote: REMOTE, path })
+    pages.served(
+      { request: { url: publication.url }, nonce: publication.nonce, bytes: Buffer.from(sourceA) },
+      7,
+      99,
+    )
+    frame = {
+      url: publication.url,
+      frameTreeNodeId: 99,
+      detached: false,
+    } as unknown as WebFrameMain
+    contents.emit('did-frame-finish-load', {}, false, 1, 12)
+    const display = await caller.subscriptions.fingerprintForDisplay({
+      remote: REMOTE,
+      path,
+      publication: publication.nonce,
+    })
+    expect(display.receipt).toEqual(expect.any(String))
+    await addFile(active.root, path, '<h1>revision B</h1>')
+    const revisionB = await gitCommit(active.root, [path], 'revision B')
+    const newer = await caller.subscriptions.fingerprintForDisplay({
+      remote: REMOTE,
+      path,
+      publication: publication.nonce,
+    })
+    expect(newer.receipt).toBeNull()
+    await caller.subscriptions.acknowledgeDisplay({
+      remote: REMOTE,
+      path,
+      receipt: display.receipt!,
+    })
+    const reopened = await createSeenRevisions(join(userData, 'subscription-seen.json')).get(
+      REMOTE,
+      path,
+    )
+    expect(reopened?.seen).toBe(revisionA)
+    const changes = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
+    expect(changes.changes.some((change) => change.sha === revisionB && !change.reviewed)).toBe(
+      true,
+    )
+  })
+
+  it('expires an HTML receipt if its native document navigates before acknowledgement', async () => {
+    let frame: WebFrameMain | null = null
+    const pages = createHtmlPages({ frameFromId: () => frame })
+    const contents = new EventEmitter()
+    pages.track(contents as unknown as WebContents, 7)
+    const { caller, active, session } = await realRepo('', pages)
+    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+    const path = 'page.html'
+    const source = '<h1>displayed</h1>'
+    await addFile(active.root, path, source)
+    await gitCommit(active.root, [path], 'displayed')
+    const publication = await caller.htmlPages.acquire({ remote: REMOTE, path })
+    pages.served(
+      { request: { url: publication.url }, nonce: publication.nonce, bytes: Buffer.from(source) },
+      7,
+      99,
+    )
+    frame = {
+      url: publication.url,
+      frameTreeNodeId: 99,
+      detached: false,
+    } as unknown as WebFrameMain
+    contents.emit('did-frame-finish-load', {}, false, 1, 12)
+    const display = await caller.subscriptions.fingerprintForDisplay({
+      remote: REMOTE,
+      path,
+      publication: publication.nonce,
+    })
+    expect(display.receipt).toEqual(expect.any(String))
+    contents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false, frame })
+    await expect(
+      caller.subscriptions.acknowledgeDisplay({ remote: REMOTE, path, receipt: display.receipt! }),
+    ).rejects.toThrow('invalid or expired')
+  })
+
   it('acknowledges only a receipt returned by the active display query', async () => {
     const { caller, host, session } = await realRepo('notes')
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
@@ -850,7 +945,7 @@ describe('subscriptions IPC', () => {
 
   it('refuses supplied invalid display owners instead of issuing ordinary proof', async () => {
     const owners = createSubscriptionDisplayOwners()
-    const { caller, active, session } = await realRepo('assets', owners)
+    const { caller, active, session } = await realRepo('assets', undefined, owners)
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
     const path = 'assets/display.bin'
     await writeFile(join(active.root, path), Buffer.from([0xff, 0x00]))
@@ -887,7 +982,7 @@ describe('subscriptions IPC', () => {
     'destruction during persistence',
   ] as const)('does not publish a seen revision when the owner retires %s', async (when) => {
     const owners = createSubscriptionDisplayOwners()
-    const { caller, active, session, userData } = await realRepo('assets', owners)
+    const { caller, active, session, userData } = await realRepo('assets', undefined, owners)
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
     const path = 'assets/display.bin'
     await writeFile(join(active.root, path), Buffer.from([0xff, 0x00]))
@@ -946,7 +1041,7 @@ describe('subscriptions IPC', () => {
 
   it('persists the captured older commit for a live owned receipt and consumes it once', async () => {
     const owners = createSubscriptionDisplayOwners()
-    const { caller, active, session, userData } = await realRepo('assets', owners)
+    const { caller, active, session, userData } = await realRepo('assets', undefined, owners)
     Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
     const path = 'assets/display.bin'
     await writeFile(join(active.root, path), Buffer.from([0xff, 0x00]))
