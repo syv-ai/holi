@@ -427,11 +427,13 @@ for (const scenario of [
           draft = '',
           cursor = 0,
           count = 0,
-          held
+          held,
+          completedText = ''
         const editor = () =>
           process.stdout.write(
             clear +
               'Claude Code v2.1.319\r\n' +
+              completedText +
               'Auto mode lets Claude handle permission prompts automatically.\r\n' +
               '─'.repeat(60) +
               '\r\n❯ ' +
@@ -491,6 +493,7 @@ for (const scenario of [
               response.on('end', () => {
                 if (count > 1) {
                   if (scenario === 'recovery failure') process.exit(1)
+                  completedText = 'Fixture response.\r\n'
                   editor()
                 }
               })

@@ -535,7 +535,13 @@ console.log(JSON.stringify({local,denied}));`,
     if (messageRequests().length !== 1 || nativeRequestCount() !== 1)
       throw new Error('Unexpected request before recovery submission')
     await input('submit-recovery-prompt', '\r', 'f native recovery')
-    await wait('recovery-completed', (lines) => model.streams[1]?.completed && editor(lines, ''))
+    await wait(
+      'recovery-completed',
+      (lines) =>
+        model.streams[1]?.completed &&
+        lines.join('\n').includes('Fixture response.') &&
+        editor(lines, ''),
+    )
     if (
       messageRequests().length !== 2 ||
       nativeRequestCount() !== 2 ||
