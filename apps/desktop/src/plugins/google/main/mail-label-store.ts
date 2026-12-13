@@ -6,11 +6,13 @@ import {
   type MailLabelPreferences,
 } from '../shared/mail-labels'
 
+export type MailLabelStoredPreferences = MailLabelPreferences & { classificationRevision: number }
+
 type Data = {
   version: 1
   accounts: Record<
     string,
-    { threads: Record<string, MailLabelState>; preferences: MailLabelPreferences }
+    { threads: Record<string, MailLabelState>; preferences: MailLabelStoredPreferences }
   >
 }
 
@@ -32,10 +34,14 @@ function parse(raw: unknown): Data {
       preferences.enabled.some((id) => !isMailLabelId(id)) ||
       typeof preferences.automatic !== 'boolean' ||
       (preferences.boardSync !== undefined && typeof preferences.boardSync !== 'boolean') ||
+      (preferences.classificationRevision !== undefined &&
+        (!Number.isSafeInteger(preferences.classificationRevision) ||
+          (preferences.classificationRevision as number) < 0)) ||
       !Number.isSafeInteger(preferences.revision) ||
       (preferences.revision as number) < 0
     )
       throw new Error('Invalid mail labels store')
+    preferences.classificationRevision ??= preferences.revision
     preferences.boardSync ??= true
     delete preferences.approvedProvider
     for (const state of Object.values(account.threads)) {

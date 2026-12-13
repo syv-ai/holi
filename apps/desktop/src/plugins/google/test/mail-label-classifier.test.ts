@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -77,6 +77,7 @@ async function fixture() {
     now: () => at,
   }
   return {
+    dir,
     deps,
     labels,
     calls,
@@ -197,6 +198,159 @@ describe('future-only personal mail classification', () => {
     expect((await f.labels.read('connection', 'a')).labels).toEqual(['reply-needed'])
     await restarted.stop()
   })
+
+  it('preserves queued and unseen arrivals across a board-sync save and restart', async () => {
+    const f = await fixture()
+    const classifier = f.classifier()
+    await classifier.poll()
+    for (let i = 1; i <= 9; i++) f.add(i.toString(16))
+    await classifier.poll()
+    expect((await f.labels.read('connection', '9')).labels).toEqual([])
+    f.add('a')
+    const preferences = await f.labels.preferences('connection')
+    await f.labels.setPreferences(
+      'connection',
+      { ...preferences, boardSync: false },
+      preferences.revision,
+    )
+    await expect(
+      f.labels.setPreferences('connection', preferences, preferences.revision),
+    ).rejects.toThrow()
+    await classifier.stop()
+    const restarted = f.classifier()
+    await restarted.poll()
+    expect(f.calls).toHaveLength(1)
+    f.advance()
+    await restarted.poll()
+    expect((await f.labels.read('connection', '9')).labels).toEqual(['reply-needed'])
+    expect((await f.labels.read('connection', 'a')).labels).toEqual(['reply-needed'])
+    expect(f.calls).toHaveLength(2)
+    await restarted.stop()
+  })
+
+  it.each([false, true])(
+    'accepts an awaited classification after switching board sync to %s',
+    async (boardSync) => {
+      const f = await fixture()
+      let preferences = await f.labels.preferences('connection')
+      await f.labels.setPreferences(
+        'connection',
+        { ...preferences, boardSync: !boardSync },
+        preferences.revision,
+      )
+      let entered!: () => void
+      const started = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      f.deps.run = async () => {
+        entered()
+        await gate
+        return '{"results":[{"threadId":"a","labels":["reply-needed"]}]}'
+      }
+      const classifier = f.classifier()
+      await classifier.poll()
+      f.add('a')
+      const poll = classifier.poll()
+      await started
+      preferences = await f.labels.preferences('connection')
+      await f.labels.setPreferences(
+        'connection',
+        { ...preferences, boardSync },
+        preferences.revision,
+      )
+      release()
+      await poll
+      expect((await f.labels.read('connection', 'a')).labels).toEqual(['reply-needed'])
+      await classifier.stop()
+    },
+  )
+
+  it.each(['automatic', 'enabled'] as const)(
+    'fences a running result after %s changes even when restored before completion',
+    async (setting) => {
+      const f = await fixture()
+      f.deps.run = async () => {
+        const preferences = await f.labels.preferences('connection')
+        const changed = await f.labels.setPreferences(
+          'connection',
+          setting === 'automatic'
+            ? { ...preferences, automatic: false }
+            : { ...preferences, enabled: ['reply-needed'] },
+          preferences.revision,
+        )
+        await f.labels.setPreferences('connection', preferences, changed.revision)
+        return '{"results":[{"threadId":"a","labels":["reply-needed"]}]}'
+      }
+      const classifier = f.classifier()
+      await classifier.poll()
+      f.add('a')
+      await classifier.poll()
+      expect((await f.labels.read('connection', 'a')).labels).toEqual([])
+      await classifier.stop()
+    },
+  )
+
+  it.each([6, 7])(
+    'migrates legacy preferences without reviving stale classifier currency (%s)',
+    async (preferenceRevision) => {
+      const f = await fixture()
+      f.add('a')
+      await writeFile(
+        join(f.dir, 'google-mail-labels.json'),
+        JSON.stringify({
+          version: 1,
+          accounts: {
+            connection: {
+              preferences: {
+                enabled: ['reply-needed', 'fyi'],
+                automatic: true,
+                approvedProvider: 'pi',
+                revision: 7,
+              },
+              threads: {},
+            },
+          },
+        }),
+      )
+      await writeFile(
+        join(f.dir, 'google-mail-label-classifier.json'),
+        JSON.stringify({
+          version: 1,
+          connections: {
+            connection: {
+              historyId: '11',
+              preferenceRevision,
+              enabledAt: 1_000_000,
+              candidates: [{ messageId: 'a', threadId: 'a', historyId: '11' }],
+              attempted: [],
+              lastRunAt: 0,
+            },
+          },
+        }),
+      )
+      const labels = createMailLabels(f.dir)
+      const preferences = await labels.preferences('connection')
+      await labels.setPreferences(
+        'connection',
+        { ...preferences, boardSync: false },
+        preferences.revision,
+      )
+      const classifier = f.classifier()
+      await classifier.poll()
+      expect((await labels.read('connection', 'a')).labels).toEqual(
+        preferenceRevision === 7 ? ['reply-needed'] : [],
+      )
+      f.advance()
+      f.add('b')
+      await classifier.poll()
+      expect((await labels.read('connection', 'b')).labels).toEqual(['reply-needed'])
+      await classifier.stop()
+    },
+  )
 
   it('shares the vault budget fairly between continuously busy accounts across restarts', async () => {
     const f = await fixture()
