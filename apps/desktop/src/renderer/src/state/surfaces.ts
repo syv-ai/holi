@@ -1,18 +1,19 @@
 import { atom, type Atom } from 'jotai'
 import { folderDocumentAt } from '@/state/folder-documents'
 import { openTabAtom, shellWorkspaceAtom, updateWorkspaceAtom, workspaceOfAtom } from './shell-tabs'
-import { allTabs, closeTab as closeShellTab, closeTabsWhere, focusedTab } from './shell-workspace'
+import { allTabs, closeTab as closeShellTab, closeTabsWhere, focusedView } from './shell-workspace'
 import {
   parseTabKey,
   tabForPath as shellTabForPath,
   tabKey,
   type TabDescriptor,
 } from './tab-descriptor'
-import { folderClaimsAtom } from './plugins'
+import { folderClaimsAtom, sidebarAppsAtom } from './plugins'
 import { activeRemoteAtom, snapshotAtom } from './vaults'
 
-export const openSurfaceAtom = atom(null, (_get, set, surface: string, id?: string): void => {
-  set(openTabAtom, shellSurfaceTab(surface, id))
+export const openSurfaceAtom = atom(null, (get, set, surface: string, id?: string): void => {
+  const app = id === undefined && get(sidebarAppsAtom).some((app) => app.id === surface)
+  set(openTabAtom, app ? { kind: 'app', id: surface } : shellSurfaceTab(surface, id))
 })
 
 function shellSurfaceTab(surface: string, id?: string): TabDescriptor {
@@ -74,7 +75,7 @@ export function activeSurfaceIdAtom(surface: string): Atom<string | null> {
   let made = activeIdAtoms.get(surface)
   if (made === undefined) {
     made = atom((get) => {
-      const key = focusedTab(get(shellWorkspaceAtom))
+      const key = focusedView(get(shellWorkspaceAtom))
       if (key === null) return null
       const id = surfaceIdOf(key, surface)
       if (id !== null) return id

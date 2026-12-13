@@ -1,6 +1,6 @@
 # Google
 
-A vault can connect a Google account to read and triage Gmail, read its calendar, block out the user's own time, compose mail, and turn a thread or event into a task. Mail and Calendar open from the sidebar as tabs (`renderer/mail/`, `renderer/calendar/`), which can share a split with notes or agent sessions; the agent gets the same surface through `holi google <verb>`. Google is a data connector, not identity: without it Holi works fully.
+A vault can connect a Google account to read and triage Gmail, read its calendar, block out the user's own time, compose mail, and turn a thread or event into a task. Mail and Calendar open from the sidebar as full-width destinations (`renderer/mail/`, `renderer/calendar/`), preserving notes, sessions and splits in the regular workspace; the agent gets the same surface through `holi google <verb>`. Google is a data connector, not identity: without it Holi works fully.
 
 ## How it works
 
@@ -57,7 +57,7 @@ The mail-state and send-consent decisions are recorded in
   keyboard focus. Loading uses skeleton rows; disconnected, failed, empty and
   “Pick a thread” use the shared `EmptyState`. Failed writes appear above the list.
 - **Meeting invitations in Mail** use the same cards in both readers. A calendar
-- **Mail** (`renderer/mail/`, the `mail` app tab) is ReUI's app shell: the
+- **Mail** (`renderer/mail/`, the `mail` destination) is ReUI's app shell: the
   account and the thread list, whose title switches mailbox (Inbox, Sent, Drafts;
   Starred is a pill beside All and Unread), beside the open thread by default.
   The list toolbar can switch to a machine-local single-column layout
@@ -202,13 +202,12 @@ The mail-state and send-consent decisions are recorded in
   vault forward and opens the exact event occurrence in Holi's Calendar on its
   date and account. A missing event stays inside Holi; explicit Google Calendar
   links remain available separately.
-- **The calendar view** (`renderer/calendar/`, the `calendar` app tab) is ReUI's
+- **The calendar view** (`renderer/calendar/`, the `calendar` destination) is ReUI's
   `event-calendar-3` block over the same capabilities: a rail with the calendars picker,
   a mini month and the selected day, beside ReUI's event calendar in day, week (the
   default), month and agenda views, Monday first. The view selector's Agenda is the
-  calendar list; there is no separate Agenda launcher. A tab's **Open in split view**
-  puts Calendar beside another view, and opening Calendar again focuses its existing tab
-  or split. Two of the plugin's settings, the vault's (committed in `plugins.yaml`,
+  calendar list; there is no separate Agenda launcher. Opening Calendar selects its destination without changing the saved workspace;
+  it cannot join a split. Two of the plugin's settings, the vault's (committed in `plugins.yaml`,
   overridable in `plugins.local.yaml`) and shown under Settings, Google, Calendar, shape
   how it reads: `timeFormat` (`24h`, or `12h`) is the clock of every time it writes, the
   grid's gutter, the chips (which drop zero minutes: `10 - 11.30`), the rail, the
@@ -261,7 +260,7 @@ The mail-state and send-consent decisions are recorded in
   failed load stays until it is retried or clears, offers **Retry**, and turns the
   Refresh icon destructive meanwhile; options the create form could not read make its
   action **Retry**. Holi does not offer calendar CRUD, booking facts or notes.
-- **Composer:** markdown with a preview through the reader's sanitiser and frame; main sends exactly the previewed HTML as `multipart/alternative`, the markdown as the plain part, marked `X-Holi-Source: markdown`. Drafts live in Gmail and all of them open (unmarked ones via `turndown`). Autosave from the first edit, 2 s idle, single-flight. A failed save keeps the text and blocks closing Mail, quitting or switching vaults; its error identifies the draft and offers Retry. Closing unrelated tabs does not flush the composer. Reply is sender-only unless reply-all. Edit and Preview are a `ToggleGroup`; the editor is named "Message", and the compose dialog's visible title, "New message", is its accessible name.
+- **Composer:** markdown with a preview through the reader's sanitiser and frame; main sends exactly the previewed HTML as `multipart/alternative`, the markdown as the plain part, marked `X-Holi-Source: markdown`. Drafts live in Gmail and all of them open (unmarked ones via `turndown`). Autosave from the first edit, 2 s idle, single-flight. A failed save keeps the text and blocks guarded account changes, quitting or switching vaults; its error identifies the draft and offers Retry. Navigating away retains the composer; closing unrelated tabs does not flush it. Reply is sender-only unless reply-all. Edit and Preview are a `ToggleGroup`; the editor is named "Message", and the compose dialog's visible title, "New message", is its accessible name.
 - **Linking** a thread or event makes a task with the permalink as a plain markdown link in its body ([tasks](tasks.md)).
 - **One set of capabilities, three doors** (`google.*`, [architecture](../architecture.md)): the views call them at the UI door, the agent as `holi google <verb>` through the core bridge, which already authenticates per vault and names the caller's remote, and a vault app reads `google.agenda` and `google.search` at the app door behind its `appGrant`. Every call resolves the account from the caller's remote, never the vault on screen. Reads and writes go through the account's data layer, which is never stale: mail is the cache brought current by a delta, the agenda is always fetched. The agent's `read` is prose only (`textOnly`), a separate entry from the reader's `thread`, so unsanitised HTML reaches only the renderer. At the CLI text seam, `read` conservatively removes confidently recognized quoted reply/forward history, signature delimiters and calendar join boilerplate; ambiguous text and ordinary sign-offs remain. `holi google read <id> --full` returns the complete body as before. CLI search snippets likewise lose invisible preheader controls and decode HTML entities; the UI, reader, Gmail data and HTML are unchanged. `send` takes a composed message with its body on stdin, or `--draft <id>`, which reads no stdin. Google's error kinds cross as refusal codes (`UNAUTHORIZED`, `FORBIDDEN`, `RATE_LIMITED`, `NOT_FOUND`), so the UI picks Reconnect or Retry by code.
 

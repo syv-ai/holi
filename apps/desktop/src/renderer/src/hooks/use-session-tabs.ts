@@ -5,7 +5,7 @@ import { agentsSelectionAtom, type AgentsSelection } from '@/state/agents-slots'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { openingBeside } from '@/state/alt-open'
 import { openInSplit, openTab } from '@/state/shell-workspace'
-import { AGENTS_HOME_KEY, parseTabKey, sessionKey } from '@/state/tab-descriptor'
+import { AGENTS_HOME_KEY, isDestinationKey, parseTabKey, sessionKey } from '@/state/tab-descriptor'
 
 function keyForSelection(selection: AgentsSelection | null): string {
   return selection === null || selection.id === 'new' ? AGENTS_HOME_KEY : sessionKey(selection)
@@ -35,6 +35,7 @@ export function useSessionTabs(focusedKey: string | null): void {
   }, [selection, setWorkspace])
 
   useEffect(() => {
+    if (focusedKey !== null && isDestinationKey(focusedKey)) return
     const next = selectionForKey(focusedKey)
     const current = wrote.current
     const same =

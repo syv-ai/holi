@@ -7,6 +7,7 @@ import { HistoryIcon, InboxIcon } from 'lucide-react'
 import { atomWithStorage } from 'jotai/utils'
 import {
   agentsSelectionAtom,
+  activeSurfaceIdAtom,
   appModeAtom,
   closeSessionTabAtom,
   agentsSlotsAtom,
@@ -15,7 +16,7 @@ import {
   type AgentsSessionsSource,
   type PluginStore,
 } from '@/plugin-api'
-import { agentsViewAtom, agentsViewOf } from './agents-view'
+import { agentsViewOf } from './agents-view'
 import { stopSessionAtom } from './send'
 import { showSessionAtom, startViewSessionAtom } from './session-view'
 import { NEW_SESSION, agentHistoryAtom, agentSessionsAtom, type AgentSession } from './sessions'
@@ -299,8 +300,12 @@ function isCurrent(
 export const sessionRowsAtom = atom((get): SessionRow[] => {
   const seen = get(sessionsSeenAtom)
   const ended = get(sessionEndedAtAtom)
-  const selection = get(agentsSelectionAtom)
-  const view = get(agentsViewAtom)
+  const savedSelection = get(agentsSelectionAtom)
+  const selection =
+    savedSelection !== null && get(activeSurfaceIdAtom(savedSelection.owner)) === savedSelection.id
+      ? savedSelection
+      : null
+  const view = agentsViewOf(selection)
   const sessionView = view.kind === 'session' ? view.id : null
   return get(sessionItemsAtom).map((item) => {
     const current = isCurrent(item, selection, sessionView)

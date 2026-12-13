@@ -4,7 +4,7 @@ import { trpc } from '@/lib/trpc'
 import { surfacesAtom } from './plugins'
 import { recentsAtom } from './recents'
 import { shellWorkspaceAtom } from './shell-tabs'
-import { activeEntry, allTabs, entryViews, focusedTab } from './shell-workspace'
+import { presentedEntry, allTabs, entryViews, focusedView } from './shell-workspace'
 import { parseTabKey } from './tab-descriptor'
 import { activeRemoteAtom } from './vaults'
 
@@ -40,9 +40,9 @@ export function reportUiToMain(store: ReturnType<typeof createStore>): () => voi
     }
     const workspace = store.get(shellWorkspaceAtom)
     const openPaths = [...new Set(allTabs(workspace).flatMap((key) => docOf(key) ?? []))]
-    const entry = activeEntry(workspace)
+    const entry = presentedEntry(workspace)
     const beside = entry === null ? [] : entryViews(entry).flatMap((key) => docOf(key) ?? [])
-    const focused = focusedTab(workspace)
+    const focused = focusedView(workspace)
     const here = focused === null ? null : docOf(focused)
     if (here !== null) focusedNote = here
     else if (focused !== null && keepsNote(focused)) {

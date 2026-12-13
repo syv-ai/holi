@@ -2,10 +2,11 @@ import { emptyVaultSnapshot } from '@holi/shared'
 import { createStore } from 'jotai'
 import { describe, expect, test } from 'vitest'
 import type { PathClaim } from '@/state/plugin-types'
-import { coreContributionAtom } from '@/state/plugins'
+import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import {
   activeSurfaceIdAtom,
   closeSessionTabAtom,
+  openSurfaceAtom,
   closeSurfaceTabsAtom,
   closeSurfaceTabAtom,
   shellTabForPathAtom,
@@ -16,12 +17,13 @@ import {
   activeSplit,
   allTabs,
   focusedTab,
+  focusedView,
   openInSplit,
   openTab,
   emptyWorkspace,
 } from '@/state/shell-workspace'
 import { sessionKey, tabKey } from '@/state/tab-descriptor'
-import { snapshotAtom } from '@/state/vaults'
+import { activeRemoteAtom, snapshotAtom } from '@/state/vaults'
 
 const glyph = () => null
 
@@ -146,4 +148,41 @@ test('closing a session split member preserves the remaining split and focused m
   expect(allTabs(after)).toEqual(['note.md', other])
   expect(activeSplit(after)).not.toBeNull()
   expect(focusedTab(after)).toBe(other)
+})
+
+test('registered idless sidebar surfaces restore and open as destinations, while identified surfaces remain tabs', () => {
+  localStorage.clear()
+  localStorage.setItem(
+    'holi.workspace.demo/alias',
+    JSON.stringify({
+      entries: ['Note.md', 'holi:surface:meetings'],
+      active: 'holi:surface:meetings',
+      recent: ['holi:surface:meetings', 'Note.md'],
+    }),
+  )
+  const store = storeWith([])
+  store.set(activeRemoteAtom, 'demo/alias')
+  expect(focusedView(store.get(shellWorkspaceAtom))).toBe('holi:surface:meetings')
+  store.set(installedPluginsAtom, [
+    {
+      info: { id: 'example', label: 'Example', default: true, description: '', whenOff: '' },
+      sidebarApps: [{ id: 'meetings', label: 'Meetings', icon: glyph, order: 1, render: glyph }],
+    },
+  ])
+  expect(store.get(shellWorkspaceAtom)).toMatchObject({
+    entries: ['Note.md'],
+    active: 'Note.md',
+    destination: 'holi:app:meetings',
+    closed: [],
+  })
+  store.set(openSurfaceAtom, 'meetings', 'recording')
+  expect(focusedView(store.get(shellWorkspaceAtom))).toBe('holi:surface:meetings:recording')
+  store.set(openSurfaceAtom, 'meetings')
+  expect(focusedView(store.get(shellWorkspaceAtom))).toBe('holi:app:meetings')
+  expect(allTabs(store.get(shellWorkspaceAtom))).toEqual([
+    'Note.md',
+    'holi:surface:meetings:recording',
+  ])
+  expect(store.get(activeSurfaceIdAtom('meetings'))).toBeNull()
+  localStorage.clear()
 })
