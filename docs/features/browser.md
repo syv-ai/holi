@@ -29,7 +29,8 @@ to once stays signed in, across vaults and restarts. The user agent leaves out E
 
 **Its keys.** While a page has the keyboard, ⌘L goes to the address bar, ⌘R reloads and ⌘[ and ⌘] go
 back and forward; the editing keys (⌘A, ⌘C, ⌘V, ⌘X, ⌘Z, ⌘Y) are the page's; any other ⌘ key is
-pressed again in Holi's window, so ⌘K, ⌘W and the rest work from a page. Ctrl stands for ⌘ off macOS.
+pressed again in Holi's window, so ⌘K and the rest work from a page. Plain ⌘W stays with the
+native menu's Close Tab accelerator; Alt-⌘W is replayed to Holi. Ctrl stands for ⌘ off macOS.
 A right-click has a small menu of its own: open a link in a new tab or the system browser, copy,
 paste, back, forward, reload.
 

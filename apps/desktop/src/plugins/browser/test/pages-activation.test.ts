@@ -103,7 +103,14 @@ vi.mock('electron', () => {
         this.listeners.set(event, callback)
       }),
       emit: function (this: any, event: string, ...args: any[]) {
-        this.listeners?.get(event)?.({ preventDefault: vi.fn() }, ...args)
+        const nativeEvent = {
+          defaultPrevented: false,
+          preventDefault() {
+            this.defaultPrevented = true
+          },
+        }
+        this.listeners?.get(event)?.(nativeEvent, ...args)
+        return nativeEvent
       },
     })
     setBackgroundColor = vi.fn()
@@ -986,6 +993,30 @@ describe('production browser activation and host event queues', () => {
     },
   )
 
+  it('leaves plain command-W to the native menu and routes modified command-W', async () => {
+    const h = await hostRig()
+    await h.call('A', 'open', { reopen: 'same', shown: true })
+    await h.tick()
+    h.place('A', box)
+    await h.tick()
+    const view = native.views[0]
+
+    const plain = view.webContents.emit('before-input-event', command)
+    await h.tick()
+    expect(plain.defaultPrevented).toBe(false)
+    expect(h.window.webContents.focus).not.toHaveBeenCalled()
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+
+    const closeAll = view.webContents.emit('before-input-event', {
+      ...command,
+      alt: true,
+    })
+    await h.tick()
+    expect(closeAll.defaultPrevented).toBe(true)
+    expect(h.window.webContents.focus).toHaveBeenCalledTimes(1)
+    expect(h.sent.filter((event) => event.name === 'key')).toHaveLength(1)
+  })
+
   it('does not steal focus for a bare command modifier and preserves shortcut routing', async () => {
     const h = await hostRig()
     await h.call('A', 'open', { reopen: 'same', shown: true })
@@ -1006,7 +1037,7 @@ describe('production browser activation and host event queues', () => {
     expect(focus).not.toHaveBeenCalled()
     expect(h.sent.filter((event) => ['key', 'address'].includes(event.name))).toEqual([])
 
-    view.webContents.emit('before-input-event', command)
+    view.webContents.emit('before-input-event', { ...command, key: 'k' })
     await h.tick()
     expect(focus).toHaveBeenCalledTimes(1)
     expect(h.sent.filter((event) => event.name === 'key')).toHaveLength(1)
@@ -1025,7 +1056,7 @@ describe('production browser activation and host event queues', () => {
     await h.tick()
     const view = native.views[0]
     const gate = h.block()
-    view.webContents.emit('before-input-event', command)
+    view.webContents.emit('before-input-event', { ...command, key: 'k' })
     view.webContents.emit('before-input-event', { ...command, key: 'l' })
     await gate.waiting
     h.place('A', null)
@@ -1035,7 +1066,7 @@ describe('production browser activation and host event queues', () => {
     await h.tick()
     expect(h.sent.filter((e) => ['key', 'address'].includes(e.name))).toEqual([])
     expect(h.window.children).toEqual([])
-    view.webContents.emit('before-input-event', command)
+    view.webContents.emit('before-input-event', { ...command, key: 'k' })
     expect(h.window.webContents.focus).toHaveBeenCalledTimes(2)
     h.host.setDisplayed('B')
     await h.call('A', 'open', { reopen: 'hidden', shown: true })
