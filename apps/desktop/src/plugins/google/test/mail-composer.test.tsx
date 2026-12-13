@@ -18,6 +18,7 @@ const saveDraft = vi.fn()
 const send = vi.fn()
 const discardDraft = vi.fn()
 const draftQuery = vi.fn()
+const chooseMailAttachments = vi.fn()
 
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 Range.prototype.getClientRects ??= () =>
@@ -44,6 +45,7 @@ const google: Record<string, (params: unknown) => unknown> = {
   'google.send': (p) => send(p),
   'google.discardDraft': (p) => discardDraft(p),
   'google.draftBody': (p) => draftQuery(p),
+  'google.chooseMailAttachments': (p) => chooseMailAttachments(p),
 }
 
 vi.mock('@/lib/trpc', () => ({
@@ -250,6 +252,36 @@ describe('the pristine guard', () => {
 })
 
 describe('leaving the composer', () => {
+  it('flushes a file selection admitted before departure', async () => {
+    const handle = createRef<MailComposerHandle>()
+    let release!: (parts: { filename: string; mimeType: string; data: string }[]) => void
+    chooseMailAttachments.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve
+        }),
+    )
+    await mount({ ref: handle })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attach files' }))
+    await waitFor(() => expect(chooseMailAttachments).toHaveBeenCalledOnce())
+    const leaving = handle.current!.prepareToLeave()
+    expect(saveDraft).not.toHaveBeenCalled()
+
+    await act(async () => {
+      release([{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }])
+    })
+
+    expect(await leaving).toBe(true)
+    expect(saveDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mail: expect.objectContaining({
+          attachments: [{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }],
+        }),
+      }),
+    )
+  })
+
   it('pristine leave creates no draft; dirty leave waits for the latest content', async () => {
     const user = setup()
     const handle = createRef<MailComposerHandle>()

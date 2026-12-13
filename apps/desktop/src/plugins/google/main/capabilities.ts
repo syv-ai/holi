@@ -14,6 +14,7 @@ import {
 import type { GoogleAccountsManager, GoogleAccountsOverview } from './accounts'
 import type { GoogleSession } from './session'
 import { vaultAttachments } from './attachments'
+import { readMailFiles } from './mail-local-attachments'
 import { saveAttachment } from './attachment-save'
 import { addMailEvent, readMailEvents } from './mail-events'
 import { GoogleApi, GoogleApiError, untilGoogleAbort, type GoogleErrorCode } from './api'
@@ -38,6 +39,7 @@ import {
   listSendAs,
   readAttachment,
   readDraft,
+  fetchMessageAttachments,
   readThread,
   replyToThread,
   textOnly,
@@ -50,7 +52,7 @@ import { CLIENT_ID_SUFFIX } from './credentials'
 import type { createMailInvitationSession } from './mail-invitation-session'
 import type { MailInvitationIdentity } from './mail-invitation'
 import type { LoopbackFlow } from './loopback-flow'
-import type { OutgoingMail } from './mime'
+import type { MailPart, OutgoingMail } from './mime'
 import { assertCalendarAccess, fenceAnswer, planApiCall } from './passthrough'
 import { listContacts } from './people'
 import { GoogleReconnectRequiredError } from './session'
@@ -132,6 +134,7 @@ export interface GoogleCapabilityDeps {
   permissionReceipts?: PermissionReceipts
   localEventUploads?: ReturnType<typeof createLocalEventUploads>
   chooseLocalEventFile?: (window: Electron.BrowserWindow | null) => Promise<string | null>
+  chooseLocalMailFiles?: (window: Electron.BrowserWindow | null) => Promise<string[] | null>
   getWindow?: () => Electron.BrowserWindow | null
   dataFor(remote: string): Promise<GoogleData | null>
   dataForSession?(session: GoogleSession): GoogleData
@@ -462,6 +465,7 @@ function composeParams(raw: unknown): ComposeWrite & { expectedAccountSub?: stri
     }
     forwardOf = { messageId: stringParam(p.forwardOf as Record<string, unknown>, 'messageId') }
   }
+  const attachments = m.attachments === undefined ? undefined : mailAttachments(m.attachments)
   return {
     ...(expectedAccountSub === undefined ? {} : { expectedAccountSub }),
     ...(draftId === undefined ? {} : { draftId }),
@@ -474,8 +478,42 @@ function composeParams(raw: unknown): ComposeWrite & { expectedAccountSub?: stri
       subject: text('subject'),
       body: text('body'),
       ...(typeof html === 'string' ? { html } : {}),
+      ...(attachments === undefined ? {} : { attachments }),
     },
+    ...(attachments === undefined ? {} : { attachments }),
   }
+}
+
+function mailAttachments(value: unknown): MailPart[] {
+  if (!Array.isArray(value))
+    throw new CapabilityError('BAD_REQUEST', 'mail.attachments must be a list')
+  let total = 0
+  return value.map((entry) => {
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry))
+      throw new CapabilityError('BAD_REQUEST', 'Invalid mail attachment')
+    const part = entry as Record<string, unknown>
+    if (
+      typeof part.filename !== 'string' ||
+      /[\r\n\0]/.test(part.filename) ||
+      typeof part.mimeType !== 'string' ||
+      !/^[\w!#$&^_.+-]+\/[\w!#$&^_.+-]+$/.test(part.mimeType) ||
+      typeof part.data !== 'string' ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(part.data) ||
+      (part.disposition !== undefined &&
+        part.disposition !== 'attachment' &&
+        part.disposition !== 'inline') ||
+      (part.contentId !== undefined &&
+        (typeof part.contentId !== 'string' || /[\r\n\0]/.test(part.contentId)))
+    )
+      throw new CapabilityError('BAD_REQUEST', 'Invalid mail attachment')
+    const decoded = Buffer.from(part.data, 'base64')
+    if (decoded.toString('base64') !== part.data)
+      throw new CapabilityError('BAD_REQUEST', 'Invalid mail attachment encoding')
+    total += decoded.length
+    if (total > 18 * 1024 * 1024)
+      throw new CapabilityError('BAD_REQUEST', 'Attachments exceed 18 MiB')
+    return part as unknown as MailPart
+  })
 }
 
 function cliMail(
@@ -1639,6 +1677,58 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       params: accountParams,
       run: async (ctx, { expectedAccountSub }) =>
         google(() => listDrafts(apiOf(ctx, expectedAccountSub))),
+    }),
+
+    'google.chooseMailAttachments': cap({
+      doors: ['ui'],
+      params: accountParams,
+      run: async (ctx, { expectedAccountSub }) => {
+        if (expectedAccountSub === undefined)
+          throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
+        const choose = deps.chooseLocalMailFiles
+        const window = deps.getWindow?.() ?? null
+        if (!choose || !window || window.isDestroyed())
+          throw new CapabilityError('UNAVAILABLE', 'The file picker is unavailable.')
+        const binding = await deps.accounts.bindingFor(ctx.remote, expectedAccountSub)
+        const current = () =>
+          !disposed &&
+          !window.isDestroyed() &&
+          deps.getWindow?.() === window &&
+          binding?.isCurrent()
+        if (!binding || !current())
+          throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
+        const paths = await choose(window)
+        if (!current())
+          throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
+        if (paths === null) return null
+        const attachments = await readMailFiles(paths)
+        if (!current())
+          throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
+        return attachments
+      },
+    }),
+
+    'google.forwardAttachments': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const p = paramsObject(raw)
+        return {
+          messageId: stringParam(p, 'messageId'),
+          ...(expectedAccountParam(p) === undefined
+            ? {}
+            : { expectedAccountSub: expectedAccountParam(p) }),
+        }
+      },
+      run: async (ctx, { messageId, expectedAccountSub }) => {
+        const { session } = await accountOf(ctx, expectedAccountSub)
+        const validate = validateSession(ctx.remote, session)
+        await validate()
+        const attachments = await google(() =>
+          fetchMessageAttachments(apiForSession(session), messageId),
+        )
+        await validate()
+        return attachments
+      },
     }),
 
     'google.draftBody': cap({
