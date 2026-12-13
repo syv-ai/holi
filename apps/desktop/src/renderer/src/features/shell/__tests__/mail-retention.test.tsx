@@ -61,6 +61,14 @@ const google: Record<string, (params: unknown) => unknown> = {
     })),
     needsReconnect: false,
   }),
+  validateNotificationBinding: (p) => {
+    const target = p as { expectedAccountSub: string; expectedBindingRevision: string }
+    if (
+      !ownedAccounts.has(target.expectedAccountSub) ||
+      target.expectedBindingRevision !== 'retention-binding-1'
+    )
+      throw new Error('Google account binding changed')
+  },
   client: () => ({ id: 'fixture.apps.googleusercontent.com', source: 'own' }),
   mailMarkerPreferences: () => normalizeMailMarkerPreferences(undefined),
   disconnectVault: async (p) => {
@@ -597,7 +605,14 @@ test('a native mail notice focuses Inbox through the retained composer save guar
   await screen.findByRole('textbox', { name: 'Other app state' })
   act(() =>
     googleRenderer.events!['open-mail']!(
-      { remote: 'syv-ai/vault', payload: { mailbox: 'inbox' } },
+      {
+        remote: 'syv-ai/vault',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'a',
+          expectedBindingRevision: 'retention-binding-1',
+        },
+      },
       store,
     ),
   )
@@ -611,7 +626,14 @@ test('a native mail notice focuses Inbox through the retained composer save guar
   saveDraftMock.mockResolvedValue({ id: 'draft-1' })
   act(() =>
     googleRenderer.events!['open-mail']!(
-      { remote: 'syv-ai/vault', payload: { mailbox: 'inbox' } },
+      {
+        remote: 'syv-ai/vault',
+        payload: {
+          mailbox: 'inbox',
+          expectedAccountSub: 'a',
+          expectedBindingRevision: 'retention-binding-1',
+        },
+      },
       store,
     ),
   )

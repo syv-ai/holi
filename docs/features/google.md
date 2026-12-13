@@ -178,7 +178,8 @@ The mail-state and send-consent decisions are recorded in
   notifications always show only an aggregate count. Later arrivals update the
   same pending account banner and add to its count until it is opened or dismissed;
   the next arrival then starts a fresh banner. A click revalidates the captured
-  account session before navigation.
+  account session before navigation and opens the originating account's Inbox,
+  even when another account was selected.
   A shared account raises at most one banner, choosing the first opted-in vault
   by remote, and `ctx.notify` suppresses it while any Holi window is focused. A click uses
   the composed plugin navigation target: it brings the originating vault forward
@@ -198,8 +199,10 @@ The mail-state and send-consent decisions are recorded in
   feature is not closed-app delivery. Receipts are machine-local, hashed and
   claimed before notification, so delivery is at most once across vaults and
   restarts (including an attempted notification). A notification click rechecks
-  that its original vault and account binding remain current, then opens the
-  Google event in the system browser.
+  that its original vault and account binding remain current, then brings that
+  vault forward and opens the exact event occurrence in Holi's Calendar on its
+  date and account. A missing event stays inside Holi; explicit Google Calendar
+  links remain available separately.
 - **The calendar view** (`renderer/calendar/`, the `calendar` app tab) is ReUI's
   `event-calendar-3` block over the same capabilities: a rail with the calendars picker,
   a mini month and the selected day, beside ReUI's event calendar in day, week (the

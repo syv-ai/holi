@@ -73,6 +73,7 @@ const run = async (): Promise<void> => {
   const attention = createMailAttention({
     sessionFor: async () => session,
     grantFor: () => grant,
+    bindingFor: async () => ({ revision: 'synthetic-binding', isCurrent: () => true }),
     apiFor: () => api,
     schedule: () => () => {},
     log: (message) => console.error(message),

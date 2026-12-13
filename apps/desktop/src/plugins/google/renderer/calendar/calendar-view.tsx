@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useAtomValue, useSetAtom } from 'jotai'
+import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
   EventCalendar,
   type EventCalendarRenderEventProps,
@@ -55,7 +55,13 @@ import {
   RepeatIcon,
   UsersIcon,
 } from 'lucide-react'
-import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
+import {
+  googleAccountRevisionAtom,
+  googleAccountLeaveRevisionAtom,
+  registerGoogleAccountLeaveGuardAtom,
+  selectGoogleAccountGuardedAtom,
+  useGoogleAccount,
+} from '../account'
 import {
   FALLBACK_COLOR,
   midnightAfter,
@@ -66,6 +72,10 @@ import {
 import { messageOf } from '../google-errors'
 import type { MailAddress } from '../mail-types'
 import { consumeNewEventRequestAtom, newEventRequestAtom } from '../new-event-request'
+import {
+  calendarNavigationRequestAtom,
+  consumeCalendarNavigationAtom,
+} from '../calendar-navigation'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
 import { CalendarRail, CalendarRailHeader } from './calendar-rail'
 import { CalendarsMenu } from './calendars-menu'
@@ -126,11 +136,14 @@ function draftFromOccurrence(occurrence: Occurrence): EventDraft {
 
 export function CalendarView({ visible = true }: { visible?: boolean }): React.JSX.Element {
   const hosted = useSidebarHosted()
+  const store = useStore()
+  const leaveRevision = useAtomValue(googleAccountLeaveRevisionAtom)
   const remote = useAtomValue(activeRemoteAtom)
   const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
   const accountRevision = useAtomValue(googleAccountRevisionAtom)
   const {
     account,
+    accounts,
     currentSub,
     loading: accountLoading,
     readError: accountReadError,
@@ -139,7 +152,17 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const accountIdentity = account ? `${account.email}:${currentSub ?? ''}` : null
   const accountReady =
     account != null && currentSub !== null && !accountLoading && !accountReadError
-  const calendar = useGoogleCalendar(remote, currentSub, accountReady)
+  const calendarNavigation = useAtomValue(calendarNavigationRequestAtom)
+  const calendar = useGoogleCalendar(
+    remote,
+    currentSub,
+    accountReady,
+    calendarNavigation?.remote === remote &&
+      calendarNavigation.remoteRevision === remoteRevision &&
+      calendarNavigation.expectedAccountSub === currentSub
+      ? calendarNavigation.expectedBindingRevision
+      : undefined,
+  )
   const currentContext = JSON.stringify([remote, accountIdentity])
   useEffect(() => {
     if (contextIdentity.current !== currentContext) {
@@ -190,6 +213,18 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const cardIdentity = useRef(0)
   const pending = useRef(false)
   const contextIdentity = useRef(currentContext)
+  useEffect(() => {
+    const owner = {}
+    return store.set(registerGoogleAccountLeaveGuardAtom, {
+      owner,
+      prepare: (isCurrent) =>
+        isCurrent() &&
+        !saving &&
+        !pending.current &&
+        card?.mode !== 'create' &&
+        card?.mode !== 'edit',
+    })
+  }, [card?.mode, saving, store])
 
   const attachmentContext =
     remote && currentSub && account && contextIdentity.current === currentContext
@@ -342,6 +377,148 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     },
     [ownCalendar, account, accountReady, card],
   )
+
+  const consumeCalendarNavigation = useSetAtom(consumeCalendarNavigationAtom)
+  const selectGoogleAccount = useSetAtom(selectGoogleAccountGuardedAtom)
+  const handledCalendarNavigation = useRef(0)
+  const notifiedNavigation = useRef<number | null>(null)
+  const selectedNavigation = useRef<number | null>(null)
+  const admittedNavigation = useRef<{ id: number; accountRevision: number } | null>(null)
+  useEffect(() => {
+    if (!calendarNavigation) return
+    if (
+      calendarNavigation.remote !== remote ||
+      calendarNavigation.remoteRevision !== remoteRevision ||
+      (admittedNavigation.current?.id === calendarNavigation.id &&
+        admittedNavigation.current.accountRevision !== accountRevision)
+    ) {
+      consumeCalendarNavigation(calendarNavigation.id)
+      return
+    }
+    if (!visible || handledCalendarNavigation.current === calendarNavigation.id) return
+    if (card?.mode === 'create' || card?.mode === 'edit' || saving || pending.current) {
+      if (notifiedNavigation.current !== calendarNavigation.id) {
+        notifiedNavigation.current = calendarNavigation.id
+        toast.info('Finish or close the current event before opening this request.')
+      }
+      return
+    }
+    if (accountLoading || accountReadError) return
+    if (!accounts.some((entry) => entry.sub === calendarNavigation.expectedAccountSub)) {
+      consumeCalendarNavigation(calendarNavigation.id)
+      toast.info('The account for this calendar notification is no longer connected.')
+      return
+    }
+    if (calendarNavigation.expectedAccountSub !== currentSub) {
+      if (selectedNavigation.current !== calendarNavigation.id) {
+        selectedNavigation.current = calendarNavigation.id
+        void selectGoogleAccount({
+          sub: calendarNavigation.expectedAccountSub,
+          isCurrent: () =>
+            store.get(calendarNavigationRequestAtom)?.id === calendarNavigation.id &&
+            store.get(activeRemoteAtom) === calendarNavigation.remote &&
+            store.get(activeRemoteRevisionValueAtom) === calendarNavigation.remoteRevision,
+        }).then((selected) => {
+          if (!selected && selectedNavigation.current === calendarNavigation.id)
+            selectedNavigation.current = null
+        })
+      }
+      return
+    }
+    if (!accountReady) return
+    admittedNavigation.current = { id: calendarNavigation.id, accountRevision }
+    if (
+      calendar.status.kind === 'disconnected' ||
+      (calendar.status.kind === 'error' && calendar.status.refreshConnection)
+    ) {
+      consumeCalendarNavigation(calendarNavigation.id)
+      toast.info('This calendar notification is no longer current.')
+      return
+    }
+    const targetDate = calendarNavigation.allDay
+      ? new Date(`${calendarNavigation.start.slice(0, 10)}T00:00:00`)
+      : new Date(calendarNavigation.start)
+    if (Number.isNaN(targetDate.getTime())) {
+      consumeCalendarNavigation(calendarNavigation.id)
+      toast.error('This calendar event could not be opened.')
+      return
+    }
+    setDate((current) => (localDate(current) === localDate(targetDate) ? current : targetDate))
+    absentSince.current = null
+    const targetDay = localDate(targetDate)
+    const liveWindow = calendar.liveWindow
+    if (
+      calendar.loading ||
+      liveWindow === null ||
+      calendar.liveBindingRevision !== calendarNavigation.expectedBindingRevision ||
+      targetDay < localDate(new Date(liveWindow.from)) ||
+      targetDay >= localDate(new Date(liveWindow.to))
+    )
+      return
+    const event = calendar.events.find(
+      (entry) =>
+        entry.calendarId === calendarNavigation.calendarId &&
+        entry.id === calendarNavigation.eventId,
+    )
+    if (!event) {
+      if (calendar.status.kind === 'ready') {
+        handledCalendarNavigation.current = calendarNavigation.id
+        consumeCalendarNavigation(calendarNavigation.id)
+        toast.info('This event is no longer available in this calendar.')
+      }
+      return
+    }
+    handledCalendarNavigation.current = calendarNavigation.id
+    const start = event.allDay
+      ? new Date(`${event.start.slice(0, 10)}T00:00:00`)
+      : new Date(event.start)
+    const end = event.allDay ? new Date(`${event.end.slice(0, 10)}T00:00:00`) : new Date(event.end)
+    const item = toCalendarItem(event, ownCalendarId, undefined, calendar.sourceGeneration)
+    const occurrence: Occurrence = {
+      key: item.id,
+      eventId: item.id,
+      event: item,
+      start,
+      end,
+      allDay: event.allDay,
+      isRecurring: event.recurring,
+    }
+    const draft = draftFromOccurrence(occurrence)
+    cardIdentity.current += 1
+    cardDraft.current = draft
+    setCard({ mode: 'view', identity: cardIdentity.current, draft })
+    const trigger = newEventTrigger.current
+    setCardAnchor({
+      rect: trigger?.getBoundingClientRect() ?? new DOMRect(),
+      element: trigger,
+      fallback: trigger,
+    })
+    consumeCalendarNavigation(calendarNavigation.id)
+  }, [
+    calendarNavigation,
+    visible,
+    accountReady,
+    accountLoading,
+    accountReadError,
+    accounts,
+    accountRevision,
+    leaveRevision,
+    remote,
+    remoteRevision,
+    currentSub,
+    store,
+    selectGoogleAccount,
+    card,
+    saving,
+    calendar.loading,
+    calendar.liveWindow,
+    calendar.liveBindingRevision,
+    calendar.status,
+    calendar.events,
+    calendar.sourceGeneration,
+    ownCalendarId,
+    consumeCalendarNavigation,
+  ])
 
   const newEventRequest = useAtomValue(newEventRequestAtom)
   const consumeNewEventRequest = useSetAtom(consumeNewEventRequestAtom)
