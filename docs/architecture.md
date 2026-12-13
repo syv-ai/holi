@@ -101,12 +101,17 @@ replacing vault identity resets browser navigation. A cancelled iOS edge swipe l
 the current page and its pending note read intact. Committed departure cancels the read,
 and a vault switch disposes the old browser. Collections refresh their metadata on return
 without replacing their lists.
-Existing-note body drafts are owned by a vault-scoped draft module, not by a browser
-page. A versioned machine-local settings record stores the source snapshot, expected
-revision and LF body; flush publishes through revision-checked vault storage. Draft
-recovery refuses changed source rather than rebasing, and the shared Markdown-body
-projection preserves frontmatter and newline conventions. See the
-[durable draft decision](adr/0024-durable-mobile-note-drafts.md).
+Existing-note body drafts are owned by an app-lifetime registry keyed by remote and
+branch, not by a browser page. A versioned machine-local settings record stores the
+source snapshot, expected revision and LF body; confirmed settings flush publishes
+through revision-checked vault storage. A failed write restores the prior value when
+rollback is confirmed; otherwise that key is unavailable for the rest of the process.
+Draft recovery refuses changed source rather than rebasing, and the shared Markdown-body
+projection preserves frontmatter and newline conventions. Settings are size-limited;
+confirmed flush supports ordinary process restart, not guarantees against power loss.
+The browser keeps saved-note previews available when a draft cannot be opened. This
+integration does not add native editing or promise that switching pages cancels save
+work. See the [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated

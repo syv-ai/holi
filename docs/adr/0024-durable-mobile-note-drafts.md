@@ -23,12 +23,17 @@ endings must remain lossless.
 Use machine-local settings keyed by remote, branch and normalized path. Persist
 original source, expected revision and edited LF body; reconstruct through the
 shared Markdown-body projection. Flush through vault storage and retain recovery
-state when publication refuses. The browser may expose a draft handle, but does
-not own its lifetime.
+state when publication refuses. The application owns draft coordinators keyed by
+remote and branch; browsers may expose handles but do not own their lifetime.
+Settings mutations are accepted only after flush confirmation. On failure, restore
+the prior cache value and confirm that rollback; if confirmation fails, refuse all
+further access to that key for the process. The browser may continue to present the
+saved file when draft opening fails.
 
 ## Consequences
 
-Drafts remain local and do not enter Git or network sync. Settings persistence
-is limited in size and depends on confirmed flush; a persistence failure remains
-memory-only. Changed or unreadable notes must be resolved rather than rebased or
-silently overwritten.
+Drafts remain local and do not enter Git or network sync. Settings persistence is
+limited in size. Confirmed flush supports recovery after ordinary process restart,
+not power-loss durability. Changed or unreadable notes must be resolved rather than
+rebased or silently overwritten. This decision covers draft ownership and storage,
+not native editing UI or cancellation of save work on page changes.
