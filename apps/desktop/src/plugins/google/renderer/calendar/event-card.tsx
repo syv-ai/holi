@@ -527,8 +527,8 @@ function EventView({
         {!editable && data !== undefined && (
           <p className="type-caption min-w-0">
             {data.attendeeCount > 0
-              ? 'Has guests: change it in Google Calendar, which emails them.'
-              : 'Not on your calendar: change it in Google Calendar.'}
+              ? 'Has guests: editing attendee events is not supported in Holi.'
+              : 'Not on your calendar: this event cannot be edited in Holi.'}
           </p>
         )}
         <div aria-hidden="true" className="flex-1" />

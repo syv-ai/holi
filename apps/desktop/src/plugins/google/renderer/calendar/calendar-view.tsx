@@ -106,8 +106,8 @@ const nextHalfHour = (now: Date) =>
 
 const lockedReason = (title: string, data: GoogleEventData | undefined): string =>
   (data?.attendeeCount ?? 0) > 0
-    ? `"${title}" has guests: move it in Google Calendar, which emails them.`
-    : `"${title}" is not on your calendar: move it in Google Calendar.`
+    ? `"${title}" has guests: moving attendee events is not supported in Holi.`
+    : `"${title}" is not on your calendar and cannot be moved in Holi.`
 
 const toDate = (day: string, time: string) => new Date(`${day}T${time}:00`)
 
