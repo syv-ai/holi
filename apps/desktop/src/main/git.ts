@@ -65,6 +65,7 @@ export interface GitDeps {
   identity?: { name: string; email: string }
   gitPath?: string
   env?: Record<string, string>
+  resolveDefaultBranch?: () => Promise<string | null>
   commitProvenance?: {
     begin(root: string): Promise<unknown> | unknown
     record(ticket: unknown, root: string, oid: string | null): Promise<void>
@@ -552,6 +553,33 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     return mergeRemote({ abortOnConflict: false })
   }
 
+  async function requireDefaultBranch(): Promise<{ branch: string; oid: string }> {
+    const authority = deps.resolveDefaultBranch
+      ? await deps.resolveDefaultBranch()
+      : await defaultBranch()
+    const branch = await currentBranch()
+    const repoStatus = await status()
+    if (
+      authority === null ||
+      branch === null ||
+      branch !== authority ||
+      repoStatus.detached ||
+      repoStatus.merging
+    )
+      throw new BranchRefusedError(
+        'Sync is paused until this vault is on its verified default branch.',
+      )
+    const target = await tryGit(
+      root,
+      ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${authority}`],
+      opts,
+    )
+    const head = await tryGit(root, ['rev-parse', '--verify', 'HEAD'], opts)
+    if (!head.ok)
+      throw new BranchRefusedError('The verified default branch is unavailable locally.')
+    return { branch: authority, oid: head.stdout.trim() }
+  }
+
   async function mergeRemote({
     abortOnConflict,
   }: {
@@ -582,8 +610,8 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
     }
     try {
       await runGit(root, ['fetch', 'origin'], opts)
-      const target = await remoteTarget()
-      if (target === null) return { kind: 'up-to-date' }
+      const verified = await requireDefaultBranch()
+      const target = `origin/${verified.branch}`
 
       const before = await runGit(root, ['rev-parse', 'HEAD'], opts)
       let evidenceDeadline = Date.now() + 1000
@@ -1315,10 +1343,10 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function push(): Promise<PushResult> {
-    const branch = await currentBranch()
-    if (branch === null) return { kind: 'nothing-to-push' }
+    const verified = await requireDefaultBranch()
+    const { branch, oid } = verified
     const hasRemote = (await remoteTarget()) !== null
-    const range = hasRemote ? [`origin/${branch}..HEAD`] : ['HEAD', '--not', '--remotes=origin']
+    const range = hasRemote ? [`origin/${branch}..${oid}`] : [oid, '--not', '--remotes=origin']
     const waiting = Number(
       await runGit(root, ['rev-list', '--count', ...range], opts).catch(() => '0'),
     )
@@ -1336,7 +1364,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
         '--porcelain',
         ...(upstream === '' ? ['-u'] : []),
         'origin',
-        `HEAD:refs/heads/${branch}`,
+        `${oid}:refs/heads/${branch}`,
       ],
       opts,
     )
@@ -1451,6 +1479,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
 
   async function commitAll(message: string, paths: string[]): Promise<string | null> {
     if (paths.length === 0) return null
+    await requireDefaultBranch()
     const indexed = new Set(
       (await runGit(root, ['ls-files', '-z', '--', ...paths], opts)).split('\0'),
     )
@@ -1469,6 +1498,7 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function commitFileNoVerify(path: string): Promise<string | null> {
+    await requireDefaultBranch()
     if (!(await status()).dirtyPaths.includes(path)) return null
     await runGit(root, ['--literal-pathspecs', 'add', '-A', '--', path], opts)
     return commitWithProvenance([
@@ -1670,12 +1700,17 @@ export function openRepo(root: string, deps: GitDeps = {}): GitRepo {
   }
 
   async function defaultBranch(): Promise<string | null> {
+    if (deps.resolveDefaultBranch !== undefined) return deps.resolveDefaultBranch()
     const ref = await runGit(
       root,
       ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'],
       opts,
     ).catch(() => null)
-    return ref === null ? null : ref.replace(/^origin\//, '')
+    if (ref !== null) return ref.replace(/^origin\//, '')
+    const advertised = await tryGit(root, ['ls-remote', '--symref', 'origin', 'HEAD'], opts)
+    if (!advertised.ok) return null
+    const match = /^ref: refs\/heads\/(.+)\tHEAD$/m.exec(advertised.stdout)
+    return match?.[1] ?? null
   }
 
   async function isMerging(): Promise<boolean> {

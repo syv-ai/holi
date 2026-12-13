@@ -129,6 +129,9 @@ function stateLine(state: SyncState): { message: string; level: 'info' | 'warn' 
 function blockedReason(status: RepoStatus): string | null {
   if (status.detached) return 'detached HEAD — sync paused'
   if (status.merging) return 'a merge is in progress — sync paused'
+  if (status.defaultBranch === null) return 'the repository default branch is unknown — sync paused'
+  if (status.branch !== status.defaultBranch)
+    return `switch to ${status.defaultBranch} to resume sync`
   return null
 }
 
