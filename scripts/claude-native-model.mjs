@@ -38,29 +38,29 @@ export function startModelServer({ holdFirstResponse = false } = {}) {
         response.end()
         return
       }
-      if (request.method !== 'POST' || request.url !== '/v1/messages' || !body?.model) {
+      const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+      if (
+        request.method !== 'POST' ||
+        path !== '/v1/messages' ||
+        typeof body?.model !== 'string' ||
+        !body.model ||
+        !Array.isArray(body.messages) ||
+        !body.messages.length ||
+        !body.messages.every(
+          (message) =>
+            message &&
+            ['user', 'assistant'].includes(message.role) &&
+            (typeof message.content === 'string' || Array.isArray(message.content)),
+        )
+      ) {
         requests.push({ method: request.method, url: request.url, body })
         response.writeHead(404)
         response.end()
         return
       }
       requests.push({ method: request.method, url: request.url, body })
-      const stream = { started: true, closed: false, completed: false }
+      const stream = { started: false, closed: false, completed: false }
       streams.push(stream)
-      if (holdFirstResponse && !firstResponseHeld) {
-        firstResponseHeld = true
-        await new Promise((resolve) => {
-          releaseHeldResponse = resolve
-          response.once('close', () => {
-            stream.closed = true
-            resolve()
-          })
-        })
-      }
-      if (response.destroyed) {
-        stream.closed = true
-        return
-      }
       response.writeHead(200, {
         'content-type': 'text/event-stream',
         'cache-control': 'no-cache',
@@ -87,8 +87,20 @@ export function startModelServer({ holdFirstResponse = false } = {}) {
       anthropicEvent(response, 'content_block_delta', {
         type: 'content_block_delta',
         index: 0,
-        delta: { type: 'text_delta', text: 'Fixture response.' },
+        delta: { type: 'text_delta', text: holdFirstResponse && !firstResponseHeld ? 'Synthetic response underway.' : 'Fixture response.' },
       })
+      stream.started = true
+      response.once('close', () => {
+        if (!stream.completed) stream.closed = true
+      })
+      if (holdFirstResponse && !firstResponseHeld) {
+        firstResponseHeld = true
+        await new Promise((resolve) => {
+          releaseHeldResponse = resolve
+          response.once('close', resolve)
+        })
+      }
+      if (response.destroyed) return
       anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
       anthropicEvent(response, 'message_delta', {
         type: 'message_delta',

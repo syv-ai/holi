@@ -9,7 +9,7 @@ test('model holds then closes a first valid stream and serves recovery', async (
   const controller = new AbortController()
   const first = fetch(url, {
     method: 'POST',
-    body: JSON.stringify({ model: 'fixture' }),
+    body: JSON.stringify({ model: 'fixture', messages: [{ role: 'user', content: 'hello' }] }),
     signal: controller.signal,
   })
   while (model.streams.length === 0) await new Promise((resolve) => setTimeout(resolve, 5))
@@ -18,7 +18,7 @@ test('model holds then closes a first valid stream and serves recovery', async (
   controller.abort()
   await first.catch(() => {})
   model.releaseHeldResponse()
-  await fetch(url, { method: 'POST', body: JSON.stringify({ model: 'fixture' }) })
+  await fetch(url, { method: 'POST', body: JSON.stringify({ model: 'fixture', messages: [{ role: 'user', content: 'hello' }] }) })
   assert.equal(model.streams[1].completed, true)
 })
 
@@ -30,7 +30,7 @@ test('default model response completes immediately and invalid routes fail', asy
   assert.equal((await fetch(`${url}/v1/messages`, { method: 'POST', body: '{' })).status, 400)
   const response = await fetch(`${url}/v1/messages`, {
     method: 'POST',
-    body: JSON.stringify({ model: 'fixture' }),
+    body: JSON.stringify({ model: 'fixture', messages: [{ role: 'user', content: 'hello' }] }),
   })
   assert.equal(response.status, 200)
   await response.text()
