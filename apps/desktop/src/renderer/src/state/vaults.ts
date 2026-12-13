@@ -23,7 +23,7 @@ import { openDocumentAtom, pendingHeadingAtom } from './open-document'
 import { revealInFilesAtom } from './reveal-in-files'
 import { documentRunsAtom, documentUpgradesAtom, isRunLive } from './document-runs'
 import { settledRect } from '@/lib/settled-rect'
-import { folderSurfacesAtom } from './plugins'
+import { enabledPluginsAtom, folderSurfacesAtom, installedPluginsAtom } from './plugins'
 
 type JotaiStore = ReturnType<typeof createStore>
 
@@ -415,7 +415,11 @@ export function subscribeToVault(
         events !== undefined && Object.hasOwn(events, request.name)
           ? events[request.name]
           : undefined
-      handler?.({ remote: request.remote, payload: request.payload }, store)
+      const knownPlugin = store
+        .get(installedPluginsAtom)
+        .some((candidate) => candidate.info.id === request.plugin)
+      if (handler && (!knownPlugin || store.get(enabledPluginsAtom).has(request.plugin)))
+        handler({ remote: request.remote, payload: request.payload }, store)
     }
     void navigate().catch((error: unknown) => {
       if (

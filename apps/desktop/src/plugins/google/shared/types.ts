@@ -14,7 +14,7 @@ export const OPEN_CALENDAR_EVENT = 'open-calendar-event'
 
 export interface OpenCalendarEventRequest {
   expectedAccountSub: string
-  expectedBindingRevision: number
+  expectedBindingRevision: string
   calendarId: string
   eventId: string
   start: string

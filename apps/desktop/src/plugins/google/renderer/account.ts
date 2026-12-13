@@ -287,13 +287,15 @@ export interface GoogleAccountState {
   refreshAndWait: () => Promise<void>
 }
 
-const selectGoogleAccountAtom = atom(null, (get, set, sub: string) => {
+export const selectGoogleAccountAtom = atom(null, (get, set, sub: string) => {
   const connection = get(currentConnectionReadAtom)?.connection
-  if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return
+  if (!connection || !connection.accounts.some((entry) => entry.sub === sub)) return false
   const remote = connection.remote ?? ''
-  if (get(selectedAccountsAtom)[remote] === sub) return
-  set(selectedAccountsAtom, (selections) => ({ ...selections, [remote]: sub }))
-  set(googleAccountRevisionAtom, (revision) => revision + 1)
+  if (get(selectedAccountsAtom)[remote] !== sub) {
+    set(selectedAccountsAtom, (selections) => ({ ...selections, [remote]: sub }))
+    set(googleAccountRevisionAtom, (revision) => revision + 1)
+  }
+  return true
 })
 
 export function useGoogleAccount(): GoogleAccountState {

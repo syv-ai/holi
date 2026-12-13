@@ -246,7 +246,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return going.length === 0 ? on : new Set([...on, ...going])
   }
 
-  const inBackground = new Map<string, { why: string; dispose: Disposer }>()
+  const inBackground = new Map<string, { why: string; dispose: Disposer; retire(): void }>()
   let backgroundQueue: Promise<void> = Promise.resolve()
   let activationPrevented = false
 
@@ -276,11 +276,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       const running = inBackground.get(id)
       if (!wanted && running !== undefined) {
         inBackground.delete(id)
+        running.retire()
         await Promise.resolve()
           .then(running.dispose)
           .catch((err) => console.error(`[plugins] ${id} background stop failed:`, err))
       } else if (wanted && running === undefined) {
-        let backgroundContext: { why: string; dispose: Disposer } | null = null
+        let backgroundContext: { why: string; dispose: Disposer; retire(): void } | null = null
         let active = true
         const ctx: AppCtx = {
           userData: deps.userData,
@@ -297,7 +298,13 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         }
         try {
           const dispose = await work.start(ctx)
-          backgroundContext = { why: work.why, dispose }
+          backgroundContext = {
+            why: work.why,
+            dispose,
+            retire: () => {
+              active = false
+            },
+          }
           if (activationPrevented) {
             active = false
             await dispose()
@@ -1233,6 +1240,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       queuedBackground(async () => {
         for (const [id, b] of [...inBackground].reverse()) {
           inBackground.delete(id)
+          b.retire()
           await Promise.resolve()
             .then(b.dispose)
             .catch((err) => console.error(`[plugins] ${id} background stop failed:`, err))

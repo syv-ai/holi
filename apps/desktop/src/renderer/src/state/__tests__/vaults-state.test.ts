@@ -13,6 +13,7 @@ import {
 import { revealInFilesRequestAtom } from '@/state/reveal-in-files'
 import { documentRunsAtom } from '@/state/document-runs'
 import type { RendererPlugin } from '@/plugin-api'
+import { installedPluginsAtom } from '@/state/plugins'
 import {
   activeRemoteAtom,
   addVaultAtom,
@@ -296,6 +297,28 @@ describe('vaults', () => {
     expect(store.get(activeRemoteAtom)).toBe('syv-ai/beta')
     expect(store.get(syncStateAtom)).toEqual({ kind: 'conflict', paths: ['main.md'] })
     expect(store.get(heldBackAtom).map((file) => file.path)).toEqual(['beta.bin'])
+  })
+
+  it('refuses navigation into a plugin disabled in the target vault', async () => {
+    holi = installFakeHoli((op) => (op.path === 'vaults.open' ? snapshot() : undefined))
+    const store = createStore()
+    const handled = atom(false)
+    const plugin: RendererPlugin = {
+      info: { id: 'target', label: 'Target', default: false },
+      events: { 'target-open': (_event, eventStore) => eventStore.set(handled, true) },
+    }
+    store.set(installedPluginsAtom, [plugin])
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    unsubscribe = subscribeToVault(store, [plugin])
+
+    holi.pushNavigate({
+      remote: 'syv-ai/alpha',
+      plugin: 'target',
+      name: 'target-open',
+      payload: {},
+    })
+    expect(store.get(handled)).toBe(false)
   })
 
   it('dispatches ready same-vault notification without reopening the plugin vault', async () => {

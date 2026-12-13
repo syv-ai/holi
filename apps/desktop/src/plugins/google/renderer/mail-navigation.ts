@@ -4,6 +4,7 @@ interface MailNavigationRequest {
   id: number
   remote: string
   mailbox: 'inbox'
+  expectedAccountSub: string
 }
 
 const sequenceAtom = atom(0)

@@ -312,13 +312,14 @@ function MailAccountShell({
       mailNavigation === null ||
       mailNavigation.remote !== remote ||
       mailNavigation.mailbox !== 'inbox' ||
+      mailNavigation.expectedAccountSub !== currentSub ||
       handledMailNavigation.current === mailNavigation.id
     )
       return
     handledMailNavigation.current = mailNavigation.id
     consumeMailNavigation(mailNavigation.id)
     navigateToInbox.current()
-  }, [consumeMailNavigation, mailNavigation, remote])
+  }, [consumeMailNavigation, currentSub, mailNavigation, remote])
 
   const beginComposition = (intent: ComposeIntent, draftId?: string) => {
     transition(() => {

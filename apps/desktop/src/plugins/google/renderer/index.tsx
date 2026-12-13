@@ -2,14 +2,21 @@ import { Cable, CalendarDays, Mail } from 'lucide-react'
 import { PLUGINS_FILE, PLUGINS_LOCAL_FILE } from '@holi/shared'
 import { openTabAtom, type RendererPlugin, type SidebarApp } from '@/plugin-api'
 import { GOOGLE_INFO } from '../info'
-import { MAIL_ATTENTION_EVENT, OPEN_MAIL_EVENT } from '../shared/types'
-import { googleConnectedAtom } from './account'
+import {
+  MAIL_ATTENTION_EVENT,
+  OPEN_CALENDAR_EVENT,
+  OPEN_MAIL_EVENT,
+  type OpenCalendarEventRequest,
+} from '../shared/types'
+import { googleConnectedAtom, selectGoogleAccountAtom } from './account'
 import { ConnectionsSection } from './connections-section'
 import { CalendarView } from './calendar/calendar-view'
 import { CalendarSettingsSection } from './calendar/calendar-settings-section'
 import { MailShell } from './mail/mail-shell'
 import { mailAttentionChanged, mailUnreadAtom, startMailAttention } from './mail-attention-state'
 import { requestMailNavigationAtom } from './mail-navigation'
+import { activeRemoteRevisionValueAtom } from '@/plugin-api'
+import { requestCalendarNavigationAtom, isOpenCalendarEventRequest } from './calendar-navigation'
 
 export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp[] } = {
   info: GOOGLE_INFO,
@@ -22,8 +29,29 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
         (payload as { mailbox?: unknown }).mailbox !== 'inbox'
       )
         return
-      store.set(requestMailNavigationAtom, { remote, mailbox: 'inbox' })
+      const request = payload as { mailbox: 'inbox'; expectedAccountSub?: string }
+      if (
+        typeof request.expectedAccountSub !== 'string' ||
+        !store.set(selectGoogleAccountAtom, request.expectedAccountSub)
+      )
+        return
+      store.set(requestMailNavigationAtom, {
+        remote,
+        mailbox: 'inbox',
+        expectedAccountSub: request.expectedAccountSub,
+      })
       store.set(openTabAtom, { kind: 'app', id: 'mail' })
+    },
+    [OPEN_CALENDAR_EVENT]: ({ remote, payload }, store) => {
+      if (!isOpenCalendarEventRequest(payload)) return
+      const request: OpenCalendarEventRequest = payload
+      if (!store.set(selectGoogleAccountAtom, request.expectedAccountSub)) return
+      store.set(requestCalendarNavigationAtom, {
+        ...request,
+        remote,
+        remoteRevision: store.get(activeRemoteRevisionValueAtom),
+      })
+      store.set(openTabAtom, { kind: 'app', id: 'calendar' })
     },
   },
   vault: (remote, store) => startMailAttention(remote, store),

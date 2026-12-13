@@ -66,6 +66,10 @@ import {
 import { messageOf } from '../google-errors'
 import type { MailAddress } from '../mail-types'
 import { consumeNewEventRequestAtom, newEventRequestAtom } from '../new-event-request'
+import {
+  calendarNavigationRequestAtom,
+  consumeCalendarNavigationAtom,
+} from '../calendar-navigation'
 import { TASKS_CREATE, tasksCreateCap } from '../tasks-cap'
 import { CalendarRail, CalendarRailHeader } from './calendar-rail'
 import { CalendarsMenu } from './calendars-menu'
@@ -139,7 +143,15 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
   const accountIdentity = account ? `${account.email}:${currentSub ?? ''}` : null
   const accountReady =
     account != null && currentSub !== null && !accountLoading && !accountReadError
-  const calendar = useGoogleCalendar(remote, currentSub, accountReady)
+  const calendarNavigation = useAtomValue(calendarNavigationRequestAtom)
+  const calendar = useGoogleCalendar(
+    remote,
+    currentSub,
+    accountReady,
+    calendarNavigation?.remote === remote && calendarNavigation.expectedAccountSub === currentSub
+      ? calendarNavigation.expectedBindingRevision
+      : undefined,
+  )
   const currentContext = JSON.stringify([remote, accountIdentity])
   useEffect(() => {
     if (contextIdentity.current !== currentContext) {
@@ -342,6 +354,95 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     },
     [ownCalendar, account, accountReady, card],
   )
+
+  const consumeCalendarNavigation = useSetAtom(consumeCalendarNavigationAtom)
+  const handledCalendarNavigation = useRef(0)
+  useEffect(() => {
+    if (
+      !calendarNavigation ||
+      !visible ||
+      !accountReady ||
+      calendarNavigation.remote !== remote ||
+      calendarNavigation.remoteRevision !== remoteRevision ||
+      calendarNavigation.expectedAccountSub !== currentSub ||
+      handledCalendarNavigation.current === calendarNavigation.id
+    )
+      return
+    if (card !== null || saving || pending.current) {
+      toast.info('Finish or close the current event before opening this request.')
+      return
+    }
+    const targetDate = calendarNavigation.allDay
+      ? new Date(`${calendarNavigation.start.slice(0, 10)}T00:00:00`)
+      : new Date(calendarNavigation.start)
+    if (Number.isNaN(targetDate.getTime())) {
+      consumeCalendarNavigation(calendarNavigation.id)
+      toast.error('This calendar event could not be opened.')
+      return
+    }
+    setDate(targetDate)
+    const targetDay = localDate(targetDate)
+    const liveWindow = calendar.liveWindow
+    if (
+      calendar.loading ||
+      liveWindow === null ||
+      targetDay < localDate(new Date(liveWindow.from)) ||
+      targetDay >= localDate(new Date(liveWindow.to))
+    )
+      return
+    const event = calendar.events.find(
+      (entry) =>
+        entry.calendarId === calendarNavigation.calendarId &&
+        entry.id === calendarNavigation.eventId,
+    )
+    if (!event) {
+      if (calendar.status.kind === 'ready') {
+        handledCalendarNavigation.current = calendarNavigation.id
+        consumeCalendarNavigation(calendarNavigation.id)
+        toast.info('This event is no longer available in this calendar.')
+      }
+      return
+    }
+    handledCalendarNavigation.current = calendarNavigation.id
+    const start = event.allDay
+      ? new Date(`${event.start.slice(0, 10)}T00:00:00`)
+      : new Date(event.start)
+    const end = event.allDay ? new Date(`${event.end.slice(0, 10)}T00:00:00`) : new Date(event.end)
+    const item = toCalendarItem(event, ownCalendarId, undefined, calendar.sourceGeneration)
+    const draft: EventDraft = {
+      key: item.id,
+      googleId: event.id,
+      calendarId: event.calendarId,
+      title: event.title,
+      location: event.location ?? '',
+      description: event.description ?? '',
+      date: localDate(start),
+      dateEnd: localDate(event.allDay ? subDays(end, 1) : end),
+      start: hhmm(start),
+      end: hhmm(end),
+      allDay: event.allDay,
+      calendarName: event.calendarName,
+      color: item.color ?? FALLBACK_COLOR,
+      data: item.data,
+    }
+    cardIdentity.current += 1
+    cardDraft.current = draft
+    setCard({ mode: 'view', identity: cardIdentity.current, draft })
+    setCardAnchor(null)
+    consumeCalendarNavigation(calendarNavigation.id)
+  }, [
+    calendarNavigation,
+    visible,
+    accountReady,
+    remote,
+    remoteRevision,
+    currentSub,
+    card,
+    saving,
+    calendar,
+    ownCalendarId,
+    consumeCalendarNavigation,
+  ])
 
   const newEventRequest = useAtomValue(newEventRequestAtom)
   const consumeNewEventRequest = useSetAtom(consumeNewEventRequestAtom)

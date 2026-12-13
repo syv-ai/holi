@@ -112,6 +112,7 @@ export interface GoogleCalendarData {
   status: CalendarStatus
   loading: boolean
   events: GoogleEvent[]
+  liveWindow: { from: string; to: string } | null
   calendars: CalendarChoice[]
   showRange: (range: { start: Date; end: Date }) => void
   reload: () => void
@@ -131,11 +132,13 @@ export function useGoogleCalendar(
   remote: string | null,
   expectedAccountSub: string | null,
   accountReady = true,
+  expectedBindingRevision?: string,
 ): GoogleCalendarData {
   const [agenda, setAgenda] = useState<{
     generation: number
     events: GoogleEvent[]
     status: CalendarStatus
+    liveWindow: { from: string; to: string } | null
   } | null>(null)
   const [loadingGeneration, setLoadingGeneration] = useState<number | null>(null)
   const [choices, setChoices] = useState<{
@@ -190,7 +193,11 @@ export function useGoogleCalendar(
     const asked = ++latest.current
     const generation = contextGeneration
     const current = () => asked === latest.current && ownsContext()
-    const request = { ...window, expectedAccountSub }
+    const request = {
+      ...window,
+      expectedAccountSub,
+      ...(expectedBindingRevision === undefined ? {} : { expectedBindingRevision }),
+    }
     const lostAuthority = (error: unknown) => codeOf(error) === 'FORBIDDEN' || isDisconnected(error)
     let liveAnswered = false
     let authorityLost = false
@@ -207,6 +214,7 @@ export function useGoogleCalendar(
               message: messageOf(error, 'Could not load your calendar.'),
               refreshConnection: authorityLost,
             },
+        liveWindow: null,
       }))
     }
     setLoadingGeneration(generation)
@@ -216,7 +224,7 @@ export function useGoogleCalendar(
           setAgenda((shown) =>
             shown?.generation === generation && shown.events.length > 0
               ? shown
-              : { generation, events: cached, status: { kind: 'ready' } },
+              : { generation, events: cached, status: { kind: 'ready' }, liveWindow: null },
           )
         }
       },
@@ -228,7 +236,7 @@ export function useGoogleCalendar(
       (events) => {
         liveAnswered = true
         if (!current() || authorityLost) return
-        setAgenda({ generation, events, status: { kind: 'ready' } })
+        setAgenda({ generation, events, status: { kind: 'ready' }, liveWindow: window })
         setLoadingGeneration(null)
       },
       (error: unknown) => {
@@ -236,7 +244,7 @@ export function useGoogleCalendar(
         if (current() && !authorityLost) reject(error)
       },
     )
-  }, [remote, window, expectedAccountSub, contextGeneration, ownsContext])
+  }, [remote, window, expectedAccountSub, expectedBindingRevision, contextGeneration, ownsContext])
   latestLoad.current = load
 
   useEffect(load, [load])
@@ -345,6 +353,7 @@ export function useGoogleCalendar(
   return {
     sourceGeneration: contextGeneration,
     status: remote === null ? { kind: 'disconnected' } : (shown?.status ?? { kind: 'loading' }),
+    liveWindow: shown?.liveWindow ?? null,
     loading: !shown || loadingGeneration === contextGeneration,
     events: shown?.events ?? NO_EVENTS,
     calendars:

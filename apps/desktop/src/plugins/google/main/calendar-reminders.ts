@@ -221,13 +221,15 @@ export function startCalendarReminders(deps: CalendarReminderDeps): {
   async function openEvent(
     remote: string,
     accountSub: string,
-    bindingRevision: number,
+    bindingRevision: string,
     event: CalendarEvent,
     valid: () => Promise<boolean>,
   ) {
     if (!(await valid()) || closed) return
     const allDay = event.allDay
-    const start = allDay ? event.start : new Date(event.start).toISOString()
+    const occurrenceStart = reminderInstant(event, 0)
+    if (occurrenceStart === null) return
+    const start = allDay ? event.start : new Date(occurrenceStart).toISOString()
     deps.ctx.navigate(remote, OPEN_CALENDAR_EVENT, {
       expectedAccountSub: accountSub,
       expectedBindingRevision: bindingRevision,

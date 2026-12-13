@@ -366,8 +366,10 @@ for a vault that is not open. It starts at launch while some registered vault ru
 plugin, so a launch's catch-up runs whichever vault opens, and is looked at again
 whenever that may change: a change to what the open vault runs, a vault leaving the
 registry, or no vault being open. Its context (`AppCtx`) lists those vaults, scans their
-files, can show a path, knows the signed-in login and raises a notification whatever has
-focus, and holds no vault open. While any runs, Holi stays in the tray with its window
+files, can show a path or navigate to its own plugin in a vault, knows the signed-in
+login and raises a notification whatever has focus, and holds no vault open. Background
+navigation is retired with its worker; the renderer checks plugin enablement after
+opening the target vault. While any runs, Holi stays in the tray with its window
 closed; with none, closing the last window quits (except on macOS). Turning off a plugin
 whose renderer side says stopping it costs something (`leaveGuard`, the agent's busy
 sessions) asks before the write; a hand edit stops it without asking. Dispatch refuses a

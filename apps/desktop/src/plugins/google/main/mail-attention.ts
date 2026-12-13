@@ -368,7 +368,7 @@ export function createMailAttention<S extends MailAttentionSession>(
         },
         navigate: {
           name: OPEN_MAIL_EVENT,
-          payload: { mailbox: 'inbox' },
+          payload: { mailbox: 'inbox', expectedAccountSub: subscriber.session!.accountSub },
           guard: async () => {
             if (!isLive(subscriber) || subscriber.state !== state) return false
             try {
