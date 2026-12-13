@@ -87,7 +87,13 @@ export function startModelServer({ holdFirstResponse = false } = {}) {
       anthropicEvent(response, 'content_block_delta', {
         type: 'content_block_delta',
         index: 0,
-        delta: { type: 'text_delta', text: holdFirstResponse && !firstResponseHeld ? 'Synthetic response underway.' : 'Fixture response.' },
+        delta: {
+          type: 'text_delta',
+          text:
+            holdFirstResponse && !firstResponseHeld
+              ? 'Synthetic response underway.'
+              : 'Fixture response.',
+        },
       })
       stream.started = true
       response.once('close', () => {

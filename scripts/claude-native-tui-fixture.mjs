@@ -441,9 +441,7 @@ console.log(JSON.stringify({local,denied}));`,
       )
       const text = lines.join('\n')
       if (
-        /(?:do you want|allow .+\?|permission|enter to confirm|yes,? i trust|no,? exit)/i.test(
-          text,
-        ) ||
+        /(?:do you want|allow .+\?|enter to confirm|yes,? i trust|no,? exit)/i.test(text) ||
         lines.some((line) => /^\s*❯\s*(?:(?:\d+[.)]\s*)?(?:yes|no)\b|\d+[.)]\s)/i.test(line))
       ) {
         decisionNeeded = { kind: 'unrelated-native-selector', approved: false }
@@ -457,7 +455,9 @@ console.log(JSON.stringify({local,denied}));`,
         row > 0 &&
         /^[─━-]{10,}\s*$/.test(lines[row - 1].trim()) &&
         lines.slice(row + 1).some((line) => /^[─━-]{10,}\s*$/.test(line.trim())) &&
-        /(?:\? for shortcuts|esc to interrupt|ctrl\+c to interrupt)/i.test(lines.join('\n')) &&
+        /(?:\? for shortcuts|esc to interrupt|ctrl\+c to interrupt|auto mode on \(shift\+tab to cycle\))/i.test(
+          lines.join('\n'),
+        ) &&
         (expected === undefined || lines[row].replace(/^\s*❯\s?/, '').trimEnd() === expected)
       )
     }

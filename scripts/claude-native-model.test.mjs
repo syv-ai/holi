@@ -18,7 +18,10 @@ test('model holds then closes a first valid stream and serves recovery', async (
   controller.abort()
   await first.catch(() => {})
   model.releaseHeldResponse()
-  await fetch(url, { method: 'POST', body: JSON.stringify({ model: 'fixture', messages: [{ role: 'user', content: 'hello' }] }) })
+  await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({ model: 'fixture', messages: [{ role: 'user', content: 'hello' }] }),
+  })
   assert.equal(model.streams[1].completed, true)
 })
 

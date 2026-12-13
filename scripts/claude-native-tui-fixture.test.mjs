@@ -432,12 +432,13 @@ for (const scenario of [
           process.stdout.write(
             clear +
               'Claude Code v2.1.319\r\n' +
+              'Auto mode lets Claude handle permission prompts automatically.\r\n' +
               '─'.repeat(60) +
               '\r\n❯ ' +
               draft +
               '\r\n' +
               '─'.repeat(60) +
-              '\r\n? for shortcuts',
+              '\r\n⏵⏵ auto mode on (shift+tab to cycle) · ← for agents',
           )
         const submit = () => {
           const prompt = draft
