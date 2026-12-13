@@ -44,6 +44,16 @@ const rules = maintained.autoconsent.flatMap((rule) => {
     !rule.detectPopup.every(isSelectorStep)
   )
     return []
+  const positiveIdentity = [...rule.detectCmp, ...rule.detectPopup].some(
+    (step) =>
+      !step.negated &&
+      typeof (step.exists ?? step.visible) === 'string' &&
+      /cookie|consent|gdpr|cmp/i.test(String(step.exists ?? step.visible)),
+  )
+  if (!positiveIdentity) return []
+  const popupSelectors = rule.detectPopup
+    .filter((step) => !step.negated && typeof step.visible === 'string')
+    .map((step) => step.visible as string)
   const prehideSelectors = Array.isArray(rule.prehideSelectors)
     ? rule.prehideSelectors.filter((selector): selector is string => typeof selector === 'string')
     : []
@@ -54,6 +64,7 @@ const rules = maintained.autoconsent.flatMap((rule) => {
       runContext: rule.runContext,
       detectCmp: rule.detectCmp,
       detectPopup: rule.detectPopup,
+      popupSelectors,
       selector,
       prehideSelectors,
     },

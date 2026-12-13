@@ -10,7 +10,12 @@ function runPage(url: string, html: string) {
   Object.defineProperty(page.window.HTMLElement.prototype, 'getClientRects', {
     configurable: true,
     value() {
-      return this.isConnected ? [{ width: 10, height: 10 }] : []
+      if (!this.isConnected) return []
+      for (let element: Element | null = this; element; element = element.parentElement) {
+        const style = page.window.getComputedStyle(element)
+        if (style.display === 'none' || style.visibility === 'hidden') return []
+      }
+      return [{ width: 10, height: 10 }]
     },
   })
   return page.window
@@ -110,6 +115,57 @@ describe('browser cookie banner runtime', () => {
       target.document.querySelector<HTMLElement>('#cookie-information-template-wrapper')!.style
         .visibility,
     ).toBe('hidden')
+  })
+
+  test('leaves unrelated warnings with generic maintained-rule classes untouched', () => {
+    const target = runPage(
+      'https://example.com/',
+      '<div class="warning warning--active"><p class="warning__text">You have unsaved changes</p><button class="warning__apply">Keep editing</button></div>',
+    )
+    let changed = false
+    target.document.querySelector('button')!.addEventListener('click', () => {
+      changed = true
+    })
+    target.eval(COOKIE_BANNER_SCRIPT)
+    expect(target.document.querySelector<HTMLElement>('.warning')!.style.visibility).toBe('')
+    expect(changed).toBe(false)
+  })
+
+  test('keeps an active CMP visible when a native modal dialog is open', () => {
+    const target = runPage(
+      'https://www.adroll.com/',
+      `<dialog open><div id="adroll_consent_container">Consent</div></dialog>`,
+    )
+    target.eval(COOKIE_BANNER_SCRIPT)
+
+    expect(
+      target.document.querySelector('#adroll_consent_container')!.getClientRects().length,
+    ).toBe(1)
+    expect(target.document.querySelector('dialog')!.open).toBe(true)
+  })
+
+  test('waits for an attribute-only reveal and enabled explicit rejection', async () => {
+    const target = runPage(
+      'https://www.adroll.com/',
+      '<div id="adroll_consent_container" hidden><button id="adroll_consent_reject" disabled>Reject</button><button id="adroll_consent_accept">Accept all</button></div>',
+    )
+    const reject = vi.spyOn(
+      target.document.querySelector<HTMLElement>('#adroll_consent_reject')!,
+      'click',
+    )
+    const accept = vi.spyOn(
+      target.document.querySelector<HTMLElement>('#adroll_consent_accept')!,
+      'click',
+    )
+    target.eval(COOKIE_BANNER_SCRIPT)
+    target.document.querySelector('#adroll_consent_container')!.removeAttribute('hidden')
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    expect(reject).not.toHaveBeenCalled()
+    target.document.querySelector<HTMLButtonElement>('#adroll_consent_reject')!.disabled = false
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    expect(reject).toHaveBeenCalledOnce()
+    expect(accept).not.toHaveBeenCalled()
   })
 
   test('a delayed rejection remains usable after the banner was briefly hidden', async () => {

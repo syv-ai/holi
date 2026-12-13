@@ -140,7 +140,15 @@ export function createFrameContextSessionOwner(
   }
   const send = async (...args: Parameters<typeof shared.backend.send>) => {
     assertLease()
-    return run(shared.backend.send(...args))
+    const [method, params, sessionId, failOnCommandError = true] = args
+    const operation = shared.backend
+      .send(method, params, sessionId, false)
+      .catch((error: unknown) => {
+        if (failOnCommandError && !subscriber.disposed)
+          dispose(error instanceof Error ? error.message : String(error))
+        throw error
+      })
+    return run(operation)
   }
   const sendInput = async (...args: Parameters<typeof shared.backend.sendInput>) => {
     assertLease()

@@ -169,6 +169,43 @@ describe('frame context session owner leases', () => {
     late.dispose()
   })
 
+  it('isolates failed consumer commands to their lease, including late failures', async () => {
+    const { contents, debuggerClient } = fixture()
+    const first = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    const second = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    await Promise.all([first.ensureReady(), second.ensureReady()])
+    let rejectCommand!: (error: Error) => void
+    debuggerClient.sendCommand.mockImplementation((method: string) =>
+      method === 'Runtime.delayed'
+        ? new Promise((_resolve, reject) => (rejectCommand = reject))
+        : Promise.resolve({}),
+    )
+    const commandFailure = new Error('consumer command failed')
+    const pending = first.send('Runtime.delayed')
+    rejectCommand(commandFailure)
+    await expect(pending).rejects.toThrow('consumer command failed')
+    expect(first.terminal).toBe(true)
+    expect(second.terminal).toBe(false)
+    await expect(second.send('Runtime.healthy')).resolves.toEqual({})
+
+    const third = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    await third.ensureReady()
+    let rejectLate!: (error: Error) => void
+    debuggerClient.sendCommand.mockImplementation((method: string) =>
+      method === 'Runtime.late'
+        ? new Promise((_resolve, reject) => (rejectLate = reject))
+        : Promise.resolve({}),
+    )
+    const latePending = third.send('Runtime.late')
+    third.dispose()
+    await expect(latePending).rejects.toThrow('lease is no longer available')
+    rejectLate(new Error('late consumer failure'))
+    await Promise.resolve()
+    expect(second.terminal).toBe(false)
+    await expect(second.send('Runtime.stillHealthy')).resolves.toEqual({})
+    second.dispose()
+  })
+
   it('retires a failed probe lease without stopping background document handling', async () => {
     const { contents, events, debuggerClient } = fixture()
     const probe = createFrameContextSessionOwner(
@@ -210,6 +247,20 @@ describe('frame context session owner leases', () => {
     rejectNative(new Error('late native rejection'))
     owner.dispose()
     expect(debuggerClient.isAttached()).toBe(false)
+  })
+
+  it('invalidates every lease when the native debugger detaches', async () => {
+    const { contents, debuggerClient } = fixture()
+    const first = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    const second = createFrameContextSessionOwner(contents, () => {}, vi.fn())
+    await Promise.all([first.ensureReady(), second.ensureReady()])
+    const firstPending = first.run(new Promise(() => {}))
+    const secondPending = second.run(new Promise(() => {}))
+    debuggerClient.detach()
+    await expect(firstPending).rejects.toThrow('no longer available')
+    await expect(secondPending).rejects.toThrow('no longer available')
+    first.dispose()
+    second.dispose()
   })
 
   it('consumes and rejects work submitted through a disposed lease', async () => {

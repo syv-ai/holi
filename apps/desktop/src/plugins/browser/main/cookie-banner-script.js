@@ -4,6 +4,7 @@
   const owned = new Map()
   const timers = new Set()
   const handled = new WeakSet()
+  const ownStyleWrites = new WeakMap()
   let disposed = false
   let observer
   let passes = 0
@@ -27,8 +28,13 @@
     return style.visibility !== 'hidden' && style.display !== 'none'
   }
 
+  function markStyleWrite(element) {
+    ownStyleWrites.set(element, (ownStyleWrites.get(element) ?? 0) + 1)
+  }
+
   function setHidden(element) {
     if (
+      document.querySelector('dialog[open], [aria-modal="true"], [inert]') ||
       !element ||
       element === document.documentElement ||
       element === document.body ||
@@ -41,6 +47,7 @@
       visibility: element.style.getPropertyValue('visibility'),
       priority: element.style.getPropertyPriority('visibility'),
     })
+    markStyleWrite(element)
     element.style.setProperty('visibility', 'hidden', 'important')
   }
 
@@ -51,6 +58,7 @@
         element.style.getPropertyPriority('visibility') !== 'important'
       )
         continue
+      markStyleWrite(element)
       if (previous.visibility)
         element.style.setProperty('visibility', previous.visibility, previous.priority)
       else element.style.removeProperty('visibility')
@@ -102,6 +110,9 @@
     for (const rule of rules) {
       if (!contextMatches(rule.runContext) || !detected(rule)) continue
       relevant = true
+      const activePopups = rule.popupSelectors.flatMap((popupSelector) =>
+        elements(popupSelector).filter(visible),
+      )
       const selector = rule.selector
       const button = selector && matches(selector)
       if (
@@ -118,7 +129,14 @@
       }
       if (!acted) {
         for (const prehide of rule.prehideSelectors) {
-          for (const target of elements(prehide)) setHidden(target)
+          for (const target of elements(prehide)) {
+            if (
+              activePopups.some(
+                (popup) => popup === target || popup.contains(target) || target.contains(popup),
+              )
+            )
+              setHidden(target)
+          }
         }
       }
     }
@@ -131,8 +149,33 @@
     if (relevant && !acted) schedule(400)
   }
 
-  observer = new MutationObserver(() => schedule(100))
-  observer.observe(document, { childList: true, subtree: true })
+  observer = new MutationObserver((mutations) => {
+    let relevant = false
+    for (const mutation of mutations) {
+      if (mutation.type !== 'attributes' || mutation.attributeName !== 'style') {
+        relevant = true
+        continue
+      }
+      const pending = ownStyleWrites.get(mutation.target) ?? 0
+      if (pending) ownStyleWrites.set(mutation.target, pending - 1)
+      else relevant = true
+    }
+    if (relevant) schedule(100)
+  })
+  observer.observe(document, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: [
+      'style',
+      'class',
+      'hidden',
+      'aria-hidden',
+      'open',
+      'disabled',
+      'aria-disabled',
+    ],
+  })
   run()
 
   Object.defineProperty(globalThis, '__holiCookieBanners', {
