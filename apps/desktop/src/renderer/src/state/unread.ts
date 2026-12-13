@@ -83,7 +83,11 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
   let requestToken = 0
   const refresh = () => {
     const remote = store.get(activeRemoteAtom)
-    if (remote === null || store.get(openedRemoteAtom) !== remote) {
+    if (
+      store.get(sessionAtom) == null ||
+      remote === null ||
+      store.get(openedRemoteAtom) !== remote
+    ) {
       requestToken += 1
       store.set(unreadLoadingAtom, true)
       return
@@ -93,12 +97,18 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
     store.set(unreadLoadingAtom, true)
     requested = true
     if (running) return
+    let staleRetries = 0
     running = true
     void (async () => {
       while (requested && !stopped) {
         requested = false
         const remoteAtStart = store.get(activeRemoteAtom)
-        if (remoteAtStart === null || store.get(openedRemoteAtom) !== remoteAtStart) continue
+        if (
+          store.get(sessionAtom) == null ||
+          remoteAtStart === null ||
+          store.get(openedRemoteAtom) !== remoteAtStart
+        )
+          continue
         const token = store.get(generationsAtom).get(remoteAtStart) ?? 0
         const request = requestToken
         try {
@@ -130,7 +140,7 @@ export function subscribeToUnread(store: ReturnType<typeof createStore>): () => 
               error.message === 'The unread view changed; retry.' &&
               (error as Error & { data?: { code?: string } }).data?.code === 'PRECONDITION_FAILED'
             ) {
-              requested = true
+              if (staleRetries++ < 1) requested = true
             } else {
               store.set(
                 unreadErrorAtom,

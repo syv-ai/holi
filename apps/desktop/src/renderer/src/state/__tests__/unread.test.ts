@@ -40,6 +40,7 @@ const installWindow = () => {
     else (globalThis as { window?: unknown }).window = prior
   }
 }
+const viewer = { login: 'viewer' }
 const view = (paths: string[], receipt = 'captured') => ({
   paths,
   receipt,
@@ -63,6 +64,7 @@ test('retries a stale publication without exposing it as an unread error', async
     () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
   )
   const store = createStore()
+  store.set(sessionAtom, viewer)
   store.set(activeRemoteAtom, 'team/a')
   store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
@@ -79,12 +81,64 @@ test('retries a stale publication without exposing it as an unread error', async
   restore()
 })
 
+test('bounds stale retries and recovers on a later refresh signal', async () => {
+  const restore = installWindow()
+  const answers: {
+    resolve: (value: ReturnType<typeof view>) => void
+    reject: (error: Error) => void
+  }[] = []
+  unreadQuery.mockImplementation(
+    () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
+  )
+  const store = createStore()
+  store.set(sessionAtom, viewer)
+  store.set(activeRemoteAtom, 'team/a')
+  store.set(openedRemoteAtom, 'team/a')
+  const stop = subscribeToUnread(store)
+  const stale = Object.assign(new Error('The unread view changed; retry.'), {
+    data: { code: 'PRECONDITION_FAILED' },
+  })
+  answers[0]!.reject(stale)
+  await vi.waitFor(() => expect(answers).toHaveLength(2))
+  answers[1]!.reject(stale)
+  await vi.waitFor(() => expect(unreadQuery).toHaveBeenCalledTimes(2))
+  await Promise.resolve()
+  expect(unreadQuery).toHaveBeenCalledTimes(2)
+  expect(store.get(unreadReadyAtom)).toBe(false)
+  snapshotListeners.forEach((listener) => listener({ remote: 'team/a', snapshot: {} }))
+  await vi.waitFor(() => expect(answers).toHaveLength(3))
+  answers[2]!.resolve(view(['fresh.md']))
+  await vi.waitFor(() => expect([...store.get(unreadAtom)]).toEqual(['fresh.md']))
+  stop()
+  restore()
+})
+
+test('waits for a signed-in session and resumes after sign-in', async () => {
+  const restore = installWindow()
+  unreadQuery.mockResolvedValue(view(['fresh.md']))
+  const store = createStore()
+  store.set(activeRemoteAtom, 'team/a')
+  store.set(openedRemoteAtom, 'team/a')
+  const stop = subscribeToUnread(store)
+  await Promise.resolve()
+  expect(unreadQuery).not.toHaveBeenCalled()
+  store.set(sessionAtom, viewer)
+  await vi.waitFor(() => expect([...store.get(unreadAtom)]).toEqual(['fresh.md']))
+  store.set(sessionAtom, null)
+  expect(store.get(unreadReadyAtom)).toBe(false)
+  await Promise.resolve()
+  expect(unreadQuery).toHaveBeenCalledTimes(1)
+  stop()
+  restore()
+})
+
 test('waits for the selected vault to open before querying and recovers after readiness', async () => {
   const restore = installWindow()
   unreadQuery
     .mockResolvedValueOnce(view(['fresh.md']))
     .mockRejectedValue(new Error('History query failed'))
   const store = createStore()
+  store.set(sessionAtom, viewer)
   store.set(activeRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
   await Promise.resolve()
@@ -115,6 +169,7 @@ test.each(['success', 'failure'])(
       () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
     )
     const store = createStore()
+    store.set(sessionAtom, viewer)
     store.set(activeRemoteAtom, 'team/b')
     store.set(openedRemoteAtom, 'team/b')
     const stop = subscribeToUnread(store)
@@ -150,6 +205,7 @@ test('loads the active vault and ignores answers made stale by switching away an
   const answers: ((value: ReturnType<typeof view>) => void)[] = []
   unreadQuery.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
   const store = createStore()
+  store.set(sessionAtom, viewer)
   store.set(activeRemoteAtom, 'team/a')
   store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
@@ -177,6 +233,7 @@ test('retains the warning throughout background retries until a complete respons
     () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
   )
   const store = createStore()
+  store.set(sessionAtom, viewer)
   store.set(activeRemoteAtom, 'team/a')
   store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
@@ -230,6 +287,7 @@ test.each(['vault', 'account', 'subscription'])(
     const answers: ((value: ReturnType<typeof view>) => void)[] = []
     unreadQuery.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
     const store = createStore()
+    store.set(sessionAtom, viewer)
     store.set(activeRemoteAtom, 'team/a')
     store.set(openedRemoteAtom, 'team/a')
     const stop = subscribeToUnread(store)
@@ -244,7 +302,7 @@ test.each(['vault', 'account', 'subscription'])(
     if (context === 'vault') {
       store.set(activeRemoteAtom, 'team/b')
       store.set(openedRemoteAtom, 'team/b')
-    } else if (context === 'account') store.set(sessionAtom, null)
+    } else if (context === 'account') store.set(sessionAtom, { login: 'other' })
     else store.set(subscriptionEpochAtom, (epoch) => epoch + 1)
 
     expect(store.get(unreadErrorAtom)).toBeNull()
@@ -269,6 +327,7 @@ test('marks only the captured selection read and refreshes the unread view', asy
   unreadQuery.mockResolvedValueOnce(view(['a.md', 'b.md'])).mockResolvedValueOnce(view(['b.md']))
   markRead.mockResolvedValue(true)
   const store = createStore()
+  store.set(sessionAtom, viewer)
   store.set(activeRemoteAtom, 'team/a')
   store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
@@ -285,6 +344,7 @@ test('refreshes after an unsuccessful receipt mutation so later changes remain u
   unreadQuery.mockResolvedValueOnce(view(['a.md'])).mockResolvedValueOnce(view(['a.md', 'b.md']))
   markRead.mockResolvedValue(false)
   const store = createStore()
+  store.set(sessionAtom, viewer)
   store.set(activeRemoteAtom, 'team/a')
   store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
@@ -302,6 +362,7 @@ test('refreshes after a snapshot and keeps other vault activity isolated', async
   const restore = installWindow()
   unreadQuery.mockResolvedValue(view(['a.md']))
   const store = createStore()
+  store.set(sessionAtom, viewer)
   store.set(activeRemoteAtom, 'team/a')
   store.set(openedRemoteAtom, 'team/a')
   const stop = subscribeToUnread(store)
