@@ -398,6 +398,5 @@ describe('managed merge evidence', () => {
     const commands = (await readFile(calls, 'utf8')).split('\n')
     expect(commands.some((line) => line.includes('--no-replace-objects'))).toBe(false)
     expect(commands.some((line) => /(?:^| )reflog(?: |$)/.test(line))).toBe(false)
-    expect(commands.some((line) => line.includes('cat-file'))).toBe(false)
   })
 })

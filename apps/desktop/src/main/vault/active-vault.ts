@@ -2,8 +2,8 @@ import { emptyVaultSnapshot, SCRATCHPAD_PATH, syncLabel, vaultRelPath } from '@h
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
-import type { BranchList, GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
-import { BranchRefusedError, isIndexLockError, openRepo } from '../git'
+import type { GitDeps, GitRepo, PullResult, RepoStatus } from '../git'
+import { isIndexLockError, openRepo } from '../git'
 import { errorText, type ActivityWrite } from '../activity/log'
 import {
   installGitHook,
@@ -95,14 +95,8 @@ export interface ActiveVault {
   heldBack(): HeldBackFile[]
   syncInfo(): SyncInfo
   syncNow(): Promise<void>
-  branches(): Promise<BranchList>
-  fetchBranches(): Promise<void>
-  switchBranch(name: string, opts?: { create?: boolean }): Promise<void>
   close(): Promise<void>
 }
-
-const FETCH_DEBOUNCE_MS = 15_000
-const SWITCH_WAIT_MS = 5_000
 
 export interface SyncInfo {
   lastSyncAt: string | null
@@ -127,8 +121,12 @@ function stateLine(state: SyncState): { message: string; level: 'info' | 'warn' 
 }
 
 function blockedReason(status: RepoStatus): string | null {
+  if (status.syncBlockedReason) return status.syncBlockedReason
   if (status.detached) return 'detached HEAD — sync paused'
   if (status.merging) return 'a merge is in progress — sync paused'
+  if (status.defaultBranch === null) return 'the repository default branch is unknown — sync paused'
+  if (status.branch !== status.defaultBranch)
+    return `switch to ${status.defaultBranch} to resume sync`
   return null
 }
 
@@ -240,7 +238,6 @@ export async function openActiveVault(args: {
   let maintenanceInFlight = 0
   let lastSyncAt: string | null = null
   let lastError: string | null = null
-  let lastFetchAt = 0
   let loggedState: string | null = null
 
   function noteSynced(): void {
@@ -289,6 +286,7 @@ export async function openActiveVault(args: {
   }
 
   function noteGotThrough(): void {
+    if (conflictPaths !== null) return
     if (failingTimer !== null) clearTimeout(failingTimer)
     failingTimer = null
     if (alerted) log('sync', 'info', 'Sync is getting through again')
@@ -453,6 +451,11 @@ export async function openActiveVault(args: {
         setState(computeState(status))
         return null
       }
+      const latest = await args.repo.status()
+      if (blockedReason(latest) !== null || manualPause !== null) {
+        setState(computeState(latest))
+        return null
+      }
       const message = commitMessage(partitioned.commit)
       sha = await args.repo.commitAll(message, partitioned.commit)
       if (sha !== null) {
@@ -479,6 +482,22 @@ export async function openActiveVault(args: {
     }
   }
 
+  async function refreshDefaultBranch(status: RepoStatus): Promise<RepoStatus | null> {
+    if (
+      status.detached ||
+      status.merging ||
+      (status.defaultBranch !== null && status.branch === status.defaultBranch)
+    )
+      return status
+    try {
+      await args.repo.refreshDefaultBranch()
+    } catch (error) {
+      console.error('[vault] default branch refresh failed:', error)
+      return status
+    }
+    return args.repo.status().catch(() => null)
+  }
+
   async function maybePull(): Promise<PullResult | null> {
     if (
       closed ||
@@ -495,8 +514,15 @@ export async function openActiveVault(args: {
       let status = await args.repo.status().catch(() => null)
       if (status === null) return null
       if (blockedReason(status) !== null) {
-        setState(computeState(status))
-        return null
+        if (manualPause !== null || conflictPaths !== null) {
+          setState(computeState(status))
+          return null
+        }
+        status = (await refreshDefaultBranch(status)) ?? null
+        if (status === null || blockedReason(status) !== null) {
+          if (status !== null) setState(computeState(status))
+          return null
+        }
       }
 
       if (status.dirty) {
@@ -506,6 +532,11 @@ export async function openActiveVault(args: {
         if (status === null || status.dirtyPaths.some((p) => !held.has(p))) return null
       }
 
+      status = await args.repo.status().catch(() => null)
+      if (status === null || blockedReason(status) !== null || manualPause !== null) {
+        if (status !== null) setState(computeState(status))
+        return null
+      }
       syncing = 'pulling'
       await refreshState()
       const result = await args.repo.pull()
@@ -591,33 +622,60 @@ export async function openActiveVault(args: {
     }, timings.pushQuietMs)
   }
 
-  function pushNow(duringDelivery = false): Promise<boolean> {
+  function pushNow(duringDelivery = false, deliveryPath?: string): Promise<boolean> {
     if (
       closed ||
       manualPause !== null ||
       conflictPaths !== null ||
       (deliveryVerifying && !duringDelivery) ||
       reservationWriteFailed ||
-      rejectedDeliveries.size > 0
+      (rejectedDeliveries.size > 0 &&
+        !(
+          duringDelivery &&
+          deliveryPath !== undefined &&
+          rejectedDeliveries.size === 1 &&
+          rejectedDeliveries.has(deliveryPath)
+        ))
     )
       return Promise.resolve(false)
     if (pullInFlight || committing) return Promise.resolve(false)
     if (pushInFlight) {
       pushFollowUp ??= pushRun!.then(() => {
         pushFollowUp = null
-        return pushNow(duringDelivery)
+        return pushNow()
       })
       return pushFollowUp
     }
     pushInFlight = true
-    pushRun = runPush().finally(() => {
+    pushRun = runPush(duringDelivery ? deliveryPath : undefined).finally(() => {
       pushRun = null
     })
     return pushRun
   }
 
-  async function runPush(): Promise<boolean> {
+  async function runPush(deliveryPath?: string): Promise<boolean> {
     try {
+      let status = await args.repo.status().catch(() => null)
+      if (status === null || manualPause !== null || conflictPaths !== null) {
+        if (status !== null) setState(computeState(status))
+        return false
+      }
+      if (blockedReason(status) !== null) {
+        status = await refreshDefaultBranch(status)
+        if (status === null || blockedReason(status) !== null || manualPause !== null) {
+          if (status !== null) setState(computeState(status))
+          return false
+        }
+      }
+      if (
+        rejectedDeliveries.size > 0 &&
+        !(
+          deliveryPath !== undefined &&
+          rejectedDeliveries.size === 1 &&
+          rejectedDeliveries.has(deliveryPath)
+        )
+      )
+        return false
       let result = await args.repo.push()
       if (result.kind === 'rejected' && result.reason === 'non-fast-forward') {
         log('git', 'info', 'Push rejected: the remote moved, pulling first')
@@ -629,6 +687,15 @@ export async function openActiveVault(args: {
           noteFailure()
         }
         if (pulled?.kind !== 'merged') return false
+        if (
+          rejectedDeliveries.size > 0 &&
+          !(
+            deliveryPath !== undefined &&
+            rejectedDeliveries.size === 1 &&
+            rejectedDeliveries.has(deliveryPath)
+          )
+        )
+          return false
         result = await args.repo.push()
       }
       const succeeded = result.kind === 'pushed' || result.kind === 'nothing-to-push'
@@ -732,6 +799,9 @@ export async function openActiveVault(args: {
         commitRun = new Promise((resolve) => (landed = resolve))
         let sha: string | null = null
         try {
+          const beforeCommit = await args.repo.status()
+          if (blockedReason(beforeCommit) !== null || manualPause !== null)
+            throw new Error('Vault sync is paused; held-back files cannot be committed')
           sha = await args.repo.commitFileNoVerify(path)
           const status = await args.repo.status()
           const sizes = new Map<string, number>()
@@ -776,72 +846,6 @@ export async function openActiveVault(args: {
         } catch (err) {
           console.error('[vault] sync now failed:', err)
         }
-      },
-      branches: () => args.repo.branches(),
-      async fetchBranches() {
-        if (closed || pullInFlight || Date.now() - lastFetchAt < FETCH_DEBOUNCE_MS) return
-        lastFetchAt = Date.now()
-        await args.repo.fetch().catch((err) => {
-          console.error('[vault] branch fetch failed:', err)
-          lastFetchAt = 0
-        })
-      },
-      async switchBranch(name, opts = {}) {
-        if (closed) throw new BranchRefusedError('The vault is closing')
-        if (reconciling) {
-          throw new BranchRefusedError('A reconcile is in progress. Finish or abandon it first.')
-        }
-        if (conflictPaths !== null) {
-          throw new BranchRefusedError('A merge conflict is waiting. Resolve it before switching.')
-        }
-        if (manualPause !== null) {
-          throw new BranchRefusedError(`Sync is paused (${manualPause}). Switch when it resumes.`)
-        }
-        const before = await args.repo.status()
-        if (manualPause !== null) {
-          throw new BranchRefusedError(`Sync is paused (${manualPause}). Switch when it resumes.`)
-        }
-        const blocked = blockedReason(before)
-        if (blocked !== null) {
-          throw new BranchRefusedError(
-            before.detached
-              ? 'HEAD is detached. Check out a branch from the terminal first.'
-              : 'A merge is in progress. Finish or abort it first.',
-          )
-        }
-        const deadline = Date.now() + SWITCH_WAIT_MS
-        while (pullInFlight || pushInFlight || committing) {
-          if (Date.now() > deadline) {
-            throw new BranchRefusedError('Sync is busy. Try again in a moment.')
-          }
-          await new Promise((r) => setTimeout(r, 50))
-        }
-        if (manualPause !== null) {
-          throw new BranchRefusedError(`Sync is paused (${manualPause}). Switch when it resumes.`)
-        }
-        pullInFlight = true
-        try {
-          if (commitTimer !== null) {
-            clearTimeout(commitTimer)
-            commitTimer = null
-          }
-          await maybeCommit(true)
-          try {
-            await args.repo.switchBranch(name, opts)
-          } catch (err) {
-            if (!(err instanceof BranchRefusedError)) {
-              log('git', 'error', `Could not switch to ${name}`, errorText(err))
-            }
-            throw err
-          }
-          log('git', 'info', opts.create ? `Created branch ${name}` : `Switched to branch ${name}`)
-        } finally {
-          pullInFlight = false
-        }
-        await rescan()
-        if (!closed) args.onCommitted?.(null)
-        await refreshState()
-        schedulePush()
       },
       refresh: () => rescan(true),
       async commitNow() {
@@ -895,6 +899,29 @@ export async function openActiveVault(args: {
             scheduleCommit()
             return false
           }
+          scheduleCommit()
+          const pushed = await pushNow(true, path)
+          if (!pushed) {
+            rejectedDeliveries.delete(path)
+            try {
+              await persistReservations()
+            } catch (error) {
+              rejectedDeliveries.add(path)
+              reservationWriteFailed = true
+              console.error('[vault] delivery reservation clear failed:', error)
+            }
+            return false
+          }
+          await waitForSync()
+          if (closed) return false
+          const latest = await args.repo.status().catch(() => null)
+          if (latest === null || blockedReason(latest) !== null || manualPause !== null)
+            return false
+          if (latest.dirty) {
+            await maybeCommit(false, true)
+            await waitForSync()
+            if (closed || !(await verify())) return false
+          }
           rejectedDeliveries.delete(path)
           try {
             await persistReservations()
@@ -904,44 +931,12 @@ export async function openActiveVault(args: {
             console.error('[vault] delivery reservation clear failed:', error)
             return false
           }
-          scheduleCommit()
           schedulePush()
-          const pushed = await pushNow(true)
-          if (!pushed) return false
-          await waitForSync()
-          if (closed) return false
-          const latest = await args.repo.status().catch(() => null)
-          if (latest === null || blockedReason(latest) !== null || manualPause !== null)
-            return false
-          if (latest.dirty) {
-            rejectedDeliveries.add(path)
-            try {
-              await persistReservations()
-            } catch (error) {
-              reservationWriteFailed = true
-              console.error('[vault] delivery reservation write failed:', error)
-              return false
-            }
-            if ((await maybeCommit(false, true)) !== null) {
-              await waitForSync()
-              if (closed || !(await verify())) return false
-              rejectedDeliveries.delete(path)
-              try {
-                await persistReservations()
-              } catch (error) {
-                rejectedDeliveries.add(path)
-                reservationWriteFailed = true
-                console.error('[vault] delivery reservation clear failed:', error)
-                return false
-              }
-              schedulePush()
-            }
-          }
           const finalStatus = await args.repo.status().catch(() => null)
           if (finalStatus === null || blockedReason(finalStatus) !== null || manualPause !== null)
             return false
           if (finalStatus.ahead > 0) {
-            if (!(await pushNow(true))) return false
+            if (!(await pushNow(true, path))) return false
             await waitForSync()
           }
           return !closed
@@ -1120,6 +1115,7 @@ export function createVaultHost(args: {
   registry: VaultRegistry
   beforeOpen?: (remote: string) => Promise<void>
   prepareClone?: (remote: string) => Promise<void>
+  resolveDefaultBranch?: (remote: string) => Promise<string | null>
   gitDeps?: GitDeps
   commitProvenance?: (remote: string, root: string) => NonNullable<GitDeps['commitProvenance']>
   claims: (root: string) => Promise<readonly ScanClaim[]>
@@ -1138,7 +1134,7 @@ export function createVaultHost(args: {
   const runtimes = new Map<string, ActiveVault>()
   const starts = new Map<string, Promise<ActiveVault>>()
   const startPreparations = new Map<string, Promise<void>>()
-  const preparedStarts = new Set<string>()
+  const preparedStarts = new Map<string, GitRepo>()
   const closeFailures = new Map<string, unknown>()
   const locks = new Map<string, Promise<unknown>>()
   const closeQueues = new Map<string, Promise<unknown>>()
@@ -1270,10 +1266,25 @@ export function createVaultHost(args: {
     const pending = starts.get(remote)
     if (pending !== undefined) return pending
     const opening = (async () => {
-      if (!preparedStarts.delete(remote)) {
+      let repo = preparedStarts.get(remote)
+      if (repo === undefined) {
         await args.beforeOpen?.(remote)
-        await args.prepareClone?.(remote)
+        const entry = (await args.registry.list()).find((e) => e.remote === remote)
+        if (!entry) throw new Error(`no such vault: ${remote}`)
+        repo = openRepo(entry.path, {
+          ...args.gitDeps,
+          ...(args.resolveDefaultBranch === undefined
+            ? {}
+            : { resolveDefaultBranch: () => args.resolveDefaultBranch!(remote) }),
+          ...(args.commitProvenance === undefined
+            ? {}
+            : { commitProvenance: args.commitProvenance(remote, entry.path) }),
+        })
+        const result = await repo.prepareDefaultBranch()
+        if (result.kind === 'ready') await args.prepareClone?.(remote)
+        preparedStarts.set(remote, repo)
       }
+      preparedStarts.delete(remote)
       const entry = (await args.registry.list()).find((e) => e.remote === remote)
       if (!entry) throw new Error(`no such vault: ${remote}`)
       let callbacksEnabled = true
@@ -1286,12 +1297,7 @@ export function createVaultHost(args: {
       }
       const vault = await openActiveVault({
         remote,
-        repo: openRepo(entry.path, {
-          ...args.gitDeps,
-          ...(args.commitProvenance === undefined
-            ? {}
-            : { commitProvenance: args.commitProvenance(remote, entry.path) }),
-        }),
+        repo,
         claims: () => args.claims(entry.path),
         onSnapshot: (snapshot, force) => {
           if (callbacksEnabled) safely(() => args.onSnapshot(remote, snapshot, force))
@@ -1346,9 +1352,21 @@ export function createVaultHost(args: {
     }
     if (preparedStarts.has(remote)) return
     await args.beforeOpen?.(remote)
-    if (preparation) await preparation(true)
-    else await args.prepareClone?.(remote)
-    preparedStarts.add(remote)
+    await preparation?.(true)
+    const entry = (await args.registry.list()).find((e) => e.remote === remote)
+    if (!entry) throw new Error(`no such vault: ${remote}`)
+    const repo = openRepo(entry.path, {
+      ...args.gitDeps,
+      ...(args.resolveDefaultBranch === undefined
+        ? {}
+        : { resolveDefaultBranch: () => args.resolveDefaultBranch!(remote) }),
+      ...(args.commitProvenance === undefined
+        ? {}
+        : { commitProvenance: args.commitProvenance(remote, entry.path) }),
+    })
+    const result = await repo.prepareDefaultBranch()
+    if (result.kind === 'ready') await args.prepareClone?.(remote)
+    preparedStarts.set(remote, repo)
   }
 
   async function prepareForOpen(
@@ -1393,8 +1411,6 @@ export function createVaultHost(args: {
       return admit(() =>
         priorClose.then(() =>
           serialise(remote, async () => {
-            if (!(await args.registry.list()).some((entry) => entry.remote === remote))
-              throw new Error(`no such vault: ${remote}`)
             await prepareLocked(remote, preparation)
             return operation(await start(remote))
           }),
