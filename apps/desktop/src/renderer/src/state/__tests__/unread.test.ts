@@ -53,6 +53,32 @@ afterEach(() => {
   markRead.mockReset()
 })
 
+test('retries a stale publication without exposing it as an unread error', async () => {
+  const restore = installWindow()
+  const answers: {
+    resolve: (value: ReturnType<typeof view>) => void
+    reject: (error: Error) => void
+  }[] = []
+  unreadQuery.mockImplementation(
+    () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
+  )
+  const store = createStore()
+  store.set(activeRemoteAtom, 'team/a')
+  store.set(openedRemoteAtom, 'team/a')
+  const stop = subscribeToUnread(store)
+  const stale = Object.assign(new Error('The unread view changed; retry.'), {
+    data: { code: 'PRECONDITION_FAILED' },
+  })
+  answers[0]!.reject(stale)
+  await vi.waitFor(() => expect(answers).toHaveLength(2))
+  expect(store.get(unreadErrorAtom)).toBeNull()
+  answers[1]!.resolve(view(['fresh.md']))
+  await vi.waitFor(() => expect([...store.get(unreadAtom)]).toEqual(['fresh.md']))
+  expect(store.get(unreadErrorAtom)).toBeNull()
+  stop()
+  restore()
+})
+
 test('waits for the selected vault to open before querying and recovers after readiness', async () => {
   const restore = installWindow()
   unreadQuery
