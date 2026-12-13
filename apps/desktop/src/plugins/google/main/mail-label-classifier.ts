@@ -330,16 +330,16 @@ export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
       const annotation = await deps.labels.read(connectionId, item.threadId)
       if (annotation.revision !== item.revision || !(await valid())) continue
       const labels = results.get(item.threadId)!
-      if (labels.length === 0) continue
-      if (
-        (annotation.labels.includes('fyi') && labels.some((id) => id.endsWith('-needed'))) ||
-        (labels.includes('fyi') && annotation.labels.some((id) => id.endsWith('-needed')))
+      await deps.labels.suggest(
+        connectionId,
+        item.threadId,
+        labels,
+        item.revision,
+        { subject: item.subject, webUrl: item.webUrl },
+        async () => {
+          if (!(await valid())) throw new Error('Mail classification superseded')
+        },
       )
-        continue
-      await deps.labels.suggest(connectionId, item.threadId, labels, item.revision, {
-        subject: item.subject,
-        webUrl: item.webUrl,
-      })
     }
   }
   return {

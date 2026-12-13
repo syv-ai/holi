@@ -11,7 +11,6 @@ import {
   CalendarDaysIcon,
   ChevronDownIcon,
   FilePenIcon,
-  FilterIcon,
   InboxIcon,
   Columns2Icon,
   PanelTopIcon,
@@ -34,8 +33,6 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -66,7 +63,8 @@ import { CatchUpButton, type CatchUpControl } from './catch-up-button'
 import { listStamp } from '../mail-stamp'
 import { MailMarkerStatus } from '../mail-marker-icon'
 import type { MailMarkerStatus as MarkerState } from '../use-mail-markers'
-import { CATEGORIES, MAILBOXES, initialsOf, type MailFolder } from './data'
+import { MAILBOXES, initialsOf, type MailFolder } from './data'
+import { MailLabelFilter } from './mail-header'
 import { senderIconUrl } from './sender-icon'
 import type { DraftSummary, MailState, ThreadSummary } from './use-mail'
 import { useMailListViewport } from './use-mail-list-viewport'
@@ -425,20 +423,14 @@ export function MailList({
   const inbox = mail.folder === 'inbox' && !mail.searching
 
   const filterable = mail.folder === 'inbox' || mail.folder === 'starred'
-  const categoryLabel = CATEGORIES.find((c) => c.value === mail.category)?.label ?? 'All tabs'
-
   const title = mail.searching
     ? 'Search'
-    : inbox && mail.category !== null
-      ? categoryLabel
+    : mail.label !== null
+      ? MAIL_LABEL_NAMES[mail.label]
       : mail.folder === 'starred'
         ? 'Starred'
         : mailbox.label
-  const unreadCount = !inbox
-    ? null
-    : mail.category === null
-      ? (mail.counts?.unread ?? null)
-      : (mail.categoryCounts?.[mail.category]?.count ?? null)
+  const unreadCount = inbox && mail.label === null ? (mail.counts?.unread ?? null) : null
 
   const clearSearch = () => {
     setQuery('')
@@ -747,57 +739,7 @@ export function MailList({
           </Tooltip>
 
           {}
-          {inbox && (
-            <DropdownMenu
-              key={`category-${visible ? 'visible' : 'hidden'}`}
-              onOpenChange={(open) => {
-                if (open && mail.categoryCounts === null) mail.loadCategoryCounts()
-              }}
-            >
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label={`Inbox tab: ${categoryLabel}`}>
-                  <FilterIcon aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" size="roomy">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="type-caption">Gmail tab</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup
-                    value={mail.category ?? 'all'}
-                    onValueChange={(value) =>
-                      mail.setCategory(
-                        value === 'all' ? null : (value as NonNullable<typeof mail.category>),
-                      )
-                    }
-                  >
-                    {CATEGORIES.map((category) => {
-                      const count =
-                        category.value === null
-                          ? mail.counts?.unread
-                          : mail.categoryCounts?.[category.value]
-                      const shown =
-                        typeof count === 'number'
-                          ? count
-                          : count == null
-                            ? null
-                            : `${count.count}${count.more ? '+' : ''}`
-                      return (
-                        <DropdownMenuRadioItem
-                          key={category.value ?? 'all'}
-                          value={category.value ?? 'all'}
-                        >
-                          {category.label}
-                          {shown !== null && shown !== 0 && (
-                            <span className="type-caption ml-auto tabular-nums">{shown}</span>
-                          )}
-                        </DropdownMenuRadioItem>
-                      )
-                    })}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+          {!mail.showsDrafts && <MailLabelFilter mail={mail} visible={visible} />}
 
           {onToggleLayout !== undefined && (
             <Tooltip>

@@ -11,6 +11,7 @@ import {
 } from '../shared/types'
 import { googleConnectedAtom } from './account'
 import { ConnectionsSection } from './connections-section'
+import { mailLabelsChanged } from './use-mail-labels'
 import { CalendarView } from './calendar/calendar-view'
 import { CalendarSettingsSection } from './calendar/calendar-settings-section'
 import { MailShell } from './mail/mail-shell'
@@ -22,6 +23,7 @@ import { requestCalendarNavigationAtom, isOpenCalendarEventRequest } from './cal
 export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp[] } = {
   info: GOOGLE_INFO,
   events: {
+    'mail-labels-changed': mailLabelsChanged,
     [MAIL_ATTENTION_EVENT]: mailAttentionChanged,
     [OPEN_MAIL_EVENT]: ({ remote, payload }, store) => {
       if (

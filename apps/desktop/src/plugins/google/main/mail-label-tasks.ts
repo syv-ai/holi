@@ -32,6 +32,7 @@ export type MailLabelTaskLabels = {
     connectionId: string,
     threadId: string,
     expectedRevision: number,
+    assertCurrent?: () => void | Promise<void>,
   ): Promise<MailLabelState>
   entries(connectionId: string): Promise<Array<{ threadId: string } & MailLabelState>>
   subscribe(listener: () => void): () => void
@@ -179,7 +180,10 @@ export function createMailLabelTaskProjection(input: {
         if (!connections().has(connectionId)) return
         if (task && statuses.find((item) => item.id === task.status)?.category === 'completed') {
           if (actionable(state).length)
-            state = await labels.complete(connectionId, threadId, state.revision)
+            state = await labels.complete(connectionId, threadId, state.revision, async () => {
+              await assertCurrent()
+              if (!connections().has(connectionId)) throw cancelled
+            })
           await assertCurrent()
           if (!connections().has(connectionId) || actionable(state).length) return
         }
