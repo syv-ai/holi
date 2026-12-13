@@ -40,6 +40,7 @@ type GmailReader = {
 }
 type Binding = { revision: string; isCurrent(): boolean; api: GmailReader }
 type Labels = Pick<ReturnType<typeof createMailLabels>, 'preferences' | 'read' | 'suggest'>
+/** @public */
 export type MailLabelClassifierDeps = {
   connectionIds(): string[]
   bind(connectionId: string): Promise<Binding | null>
@@ -121,6 +122,7 @@ function response(
   return result
 }
 
+/** @public */
 export function createMailLabelClassifier(deps: MailLabelClassifierDeps) {
   const controller = new AbortController()
   const signal = AbortSignal.any([deps.signal, controller.signal])

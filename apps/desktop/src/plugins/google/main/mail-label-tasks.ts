@@ -47,6 +47,7 @@ export interface MailLabelTaskContext {
   onSnapshot(listener: (snapshot: VaultSnapshot) => void): () => void
 }
 
+/** @public */
 export function mailLabelTaskPath(connectionId: string, threadId: string): string {
   const key = createHash('sha256').update(`${connectionId}\0${threadId}`).digest('hex')
   return vaultRelPath(`task.mail-${key}.local.md`)
@@ -94,6 +95,7 @@ function newTask(
   })
 }
 
+/** @public */
 export function createMailLabelTaskProjection(input: {
   ctx: MailLabelTaskContext
   accounts: GoogleAccountsManager
