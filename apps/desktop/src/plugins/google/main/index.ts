@@ -99,6 +99,7 @@ export const googleMain: MainPlugin = {
       localEventUploads,
       chooseLocalEventFile,
       chooseLocalMailFiles,
+      presentationLease: ctx.presentationLease,
       getWindow: ctx.window,
       dataFor,
       dataForSession,

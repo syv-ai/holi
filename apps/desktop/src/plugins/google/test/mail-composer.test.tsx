@@ -19,6 +19,7 @@ const send = vi.fn()
 const discardDraft = vi.fn()
 const draftQuery = vi.fn()
 const chooseMailAttachments = vi.fn()
+const forwardAttachments = vi.fn()
 
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
 Range.prototype.getClientRects ??= () =>
@@ -46,6 +47,7 @@ const google: Record<string, (params: unknown) => unknown> = {
   'google.discardDraft': (p) => discardDraft(p),
   'google.draftBody': (p) => draftQuery(p),
   'google.chooseMailAttachments': (p) => chooseMailAttachments(p),
+  'google.forwardAttachments': (p) => forwardAttachments(p),
 }
 
 vi.mock('@/lib/trpc', () => ({
@@ -124,6 +126,8 @@ beforeEach(async () => {
   saveDraft.mockResolvedValue({ id: 'd-1' })
   send.mockResolvedValue({ id: 'm-9' })
   discardDraft.mockResolvedValue(undefined)
+  chooseMailAttachments.mockResolvedValue([])
+  forwardAttachments.mockResolvedValue([])
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })
 
@@ -226,6 +230,42 @@ describe('composer focus', () => {
     expect(screen.getByRole('combobox', { name: /to/i })).toHaveFocus()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(trigger).toHaveFocus())
+  })
+})
+
+describe('forwarded attachment snapshots', () => {
+  it('keeps the original attachments when message text changes during their load', async () => {
+    const user = setup()
+    let resolveOriginal!: (parts: { filename: string; mimeType: string; data: string }[]) => void
+    forwardAttachments.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOriginal = resolve
+        }),
+    )
+    chooseMailAttachments.mockResolvedValueOnce([
+      { filename: 'local.txt', mimeType: 'text/plain', data: 'bG9jYWw=' },
+    ])
+    await mount({ intent: { kind: 'forward', threadId: 't1', subject: 'Forward', parent: PARENT } })
+    await waitFor(() => expect(forwardAttachments).toHaveBeenCalledOnce())
+    await user.type(subjectField(), ' latest')
+    await act(async () => {
+      resolveOriginal([{ filename: 'original.txt', mimeType: 'text/plain', data: 'b3JpZ2luYWw=' }])
+    })
+    await user.click(await screen.findByRole('button', { name: 'Attach files' }))
+    await user.click(screen.getByRole('combobox', { name: /to/i }))
+    await user.type(screen.getByRole('combobox', { name: /to/i }), 'ada@example.com{Enter}')
+    await user.click(await screen.findByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      mail: {
+        subject: 'Fwd: Forward latest',
+        attachments: [
+          { filename: 'original.txt', data: 'b3JpZ2luYWw=' },
+          { filename: 'local.txt', data: 'bG9jYWw=' },
+        ],
+      },
+    })
   })
 })
 

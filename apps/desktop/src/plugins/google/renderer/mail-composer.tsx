@@ -130,6 +130,8 @@ export function MailComposer({
   const attachmentsEditedRef = useRef(false)
   const [selectingAttachments, setSelectingAttachments] = useState(false)
   const [loadingForwardAttachments, setLoadingForwardAttachments] = useState(false)
+  const [forwardLoadAttempt, setForwardLoadAttempt] = useState(0)
+  const [forwardLoadFailed, setForwardLoadFailed] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const attachButtonRef = useRef<HTMLButtonElement | null>(null)
   const selectingAttachmentsRef = useRef(false)
@@ -261,12 +263,15 @@ export function MailComposer({
         expectedAccountSub: accountSubRef.current,
       })
       .then((parts) => {
-        if (cancelled || !mountedRef.current || editVersion.current !== 0) return
+        if (cancelled || !mountedRef.current) return
         latest.current = { ...latest.current, attachments: parts }
         setAttachments(parts)
+        setForwardLoadFailed(false)
+        setAttachmentError(null)
       })
       .catch((error: unknown) => {
         if (!cancelled && mountedRef.current) {
+          setForwardLoadFailed(true)
           setAttachmentError(
             error instanceof Error ? error.message : 'Attachments could not be loaded.',
           )
@@ -278,7 +283,7 @@ export function MailComposer({
     return () => {
       cancelled = true
     }
-  }, [intent, draftId, remote])
+  }, [intent, draftId, remote, forwardLoadAttempt])
 
   const html = useMemo(() => renderMailMarkdown(markdown), [markdown])
 
@@ -416,6 +421,7 @@ export function MailComposer({
   const discardingRef = useRef(false)
   const canSend =
     to.length > 0 &&
+    attachmentError === null &&
     !sending &&
     !departing &&
     !discarding &&
@@ -710,7 +716,11 @@ export function MailComposer({
             type="button"
             size="sm"
             variant="ghost"
-            onClick={() => attachButtonRef.current?.click()}
+            onClick={() =>
+              forwardLoadFailed
+                ? setForwardLoadAttempt((attempt) => attempt + 1)
+                : attachButtonRef.current?.click()
+            }
           >
             Retry
           </Button>

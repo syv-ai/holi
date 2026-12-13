@@ -25,29 +25,33 @@ export async function readMailFiles(paths: readonly string[]): Promise<MailPart[
   let total = 0
   for (const path of paths) {
     const canonical = await realpath(path).catch(() => null)
+    const selectedForClassification = path.replaceAll('\\', '/')
+    const canonicalForClassification = canonical?.replaceAll('\\', '/')
     if (
       canonical === null ||
-      isLocalOnlyPath(path) ||
-      isSecretPath(path) ||
-      isLocalOnlyPath(canonical) ||
-      isSecretPath(canonical)
+      isLocalOnlyPath(selectedForClassification) ||
+      isSecretPath(selectedForClassification) ||
+      canonicalForClassification === undefined ||
+      isLocalOnlyPath(canonicalForClassification) ||
+      isSecretPath(canonicalForClassification)
     ) {
       throw new CapabilityError('FORBIDDEN', 'This file cannot be attached.')
     }
     const prior = await lstat(path).catch(() => null)
     if (!prior || !prior.isFile() || prior.isSymbolicLink())
       throw new CapabilityError('FORBIDDEN', 'The selected file is not a regular file.')
-    const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(
-      () => null,
-    )
+    const handle = await open(
+      path,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    ).catch(() => null)
     if (!handle) throw new CapabilityError('FORBIDDEN', 'The selected file changed.')
     try {
-      const info = await handle.stat()
-      const current = await lstat(path).catch(() => null)
+      const info = await handle.stat({ bigint: true })
+      const current = await lstat(path, { bigint: true }).catch(() => null)
       if (
         !info.isFile() ||
-        info.dev !== prior.dev ||
-        info.ino !== prior.ino ||
+        info.dev !== BigInt(prior.dev) ||
+        info.ino !== BigInt(prior.ino) ||
         !current ||
         current.isSymbolicLink() ||
         current.dev !== info.dev ||
@@ -55,12 +59,30 @@ export async function readMailFiles(paths: readonly string[]): Promise<MailPart[
         (await realpath(path).catch(() => null)) !== canonical
       )
         throw new CapabilityError('FORBIDDEN', 'The selected file changed.')
-      total += info.size
-      if (total > MAX_BYTES) throw new CapabilityError('BAD_REQUEST', 'Attachments exceed 18 MiB.')
-      const buffer = Buffer.alloc(info.size)
-      const { bytesRead } = await handle.read(buffer, 0, info.size, 0)
-      if (bytesRead !== info.size)
+      const initialSize = Number(info.size)
+      if (!Number.isSafeInteger(initialSize) || initialSize < 0 || total + initialSize > MAX_BYTES)
+        throw new CapabilityError('BAD_REQUEST', 'Attachments exceed 18 MiB.')
+      const chunks: Buffer[] = []
+      let bytesRead = 0
+      while (true) {
+        const chunk = Buffer.alloc(Math.min(64 * 1024, MAX_BYTES - total - bytesRead + 1))
+        const result = await handle.read(chunk, 0, chunk.length, bytesRead)
+        if (result.bytesRead === 0) break
+        bytesRead += result.bytesRead
+        if (total + bytesRead > MAX_BYTES)
+          throw new CapabilityError('BAD_REQUEST', 'Attachments exceed 18 MiB.')
+        chunks.push(chunk.subarray(0, result.bytesRead))
+      }
+      const after = await handle.stat({ bigint: true })
+      if (
+        bytesRead !== initialSize ||
+        after.size !== info.size ||
+        after.mtimeNs !== info.mtimeNs ||
+        after.ctimeNs !== info.ctimeNs
+      )
         throw new CapabilityError('FORBIDDEN', 'The selected file changed.')
+      total += bytesRead
+      const buffer = Buffer.concat(chunks, bytesRead)
       const filename = basename(canonical)
       if (/[\r\n\0]/.test(filename)) throw new CapabilityError('BAD_REQUEST', 'Invalid filename.')
       parts.push({
