@@ -40,7 +40,9 @@ function parse(raw: unknown): Data {
         !record(state) ||
         !Array.isArray(state.labels) ||
         state.labels.some((id) => !isMailLabelId(id)) ||
-        !Number.isSafeInteger(state.revision)
+        (state.manualOverrides !== undefined &&
+          (!Array.isArray(state.manualOverrides) || state.manualOverrides.some((id) => !isMailLabelId(id)))) ||
+        !Number.isSafeInteger(state.revision) || state.revision < 0
       )
         throw new Error('Invalid mail labels store')
     }
