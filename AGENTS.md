@@ -120,6 +120,9 @@ There is no `lint:gate`.
 
 ## Commits
 
+Make all changes on a separate branch and merge them into `main` through a pull
+request. Never make changes or commit directly on `main`.
+
 A commit message is a single subject line, `type: subject`, with type one of `feat`,
 `fix`, `chore`, `doc` or `refac`, and the subject in lowercase saying what the change
 does (`feat: an inbox tab for messages that need you`). No attribution trailers of any kind (no
@@ -269,16 +272,20 @@ an implementation specification.
 
 ### Before you finish
 
-Run these from the repository root and fix what they report:
+Before pushing or finishing, run these from the repository root and fix what they
+report:
 
 ```sh
 pnpm typecheck
 pnpm lint
-pnpm test
 pnpm knip
 pnpm rulecast
 pnpm exec prettier --check <the files you touched>
 ```
+
+Run only the localised tests covering the changed behaviour and affected consumers,
+not the full `pnpm test` suite. Documentation-only changes need no tests. Report the
+test commands run and their outcomes; CI runs the full suite.
 
 Then check that the commit message is one `type: subject` line and that any page in
 `docs/` you changed still matches the code.
