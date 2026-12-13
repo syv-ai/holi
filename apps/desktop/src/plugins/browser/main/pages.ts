@@ -27,6 +27,7 @@ import {
 import type { Pages, Rect } from './capabilities'
 import PAGE_SCRIPT from './page-script.js?raw'
 import { createChildFrameVim } from './child-frame-vim'
+import { installBrowserAdBlocking } from './ad-blocking'
 
 const PARTITION = 'persist:holi-browser'
 const WORLD = 1017
@@ -1451,9 +1452,11 @@ export function createPages(deps: PagesDeps): Pages & {
   }): Promise<PageInfo> {
     const known = id === undefined ? undefined : tabs.get(id)
     if (known !== undefined) return url === undefined ? info(known) : load(known, url)
+    const ses = browserSession()
+    installBrowserAdBlocking(ses)
     const view = new WebContentsView({
       webPreferences: {
-        session: browserSession(),
+        session: ses,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,

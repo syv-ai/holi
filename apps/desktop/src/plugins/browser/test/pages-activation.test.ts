@@ -61,6 +61,7 @@ const native = vi.hoisted(() => ({
   menus: [] as any[],
   pageZoom: 1,
   shellZoom: 1,
+  blockingInstalled: false,
 }))
 vi.mock('electron', () => {
   class WebContentsView {
@@ -121,6 +122,7 @@ vi.mock('electron', () => {
     getBounds = vi.fn(() => ({ ...this.bounds }))
     constructor() {
       native.views.push(this)
+      Object.assign(this, { blockingWasInstalled: native.blockingInstalled })
     }
   }
   return {
@@ -132,6 +134,11 @@ vi.mock('electron', () => {
         getUserAgent: () => 'test',
         setPermissionRequestHandler: vi.fn(),
         setPermissionCheckHandler: vi.fn(),
+        webRequest: {
+          onBeforeRequest: vi.fn(() => {
+            native.blockingInstalled = true
+          }),
+        },
       }),
     },
     Menu: {
@@ -175,6 +182,21 @@ describe('browser page activation', () => {
     native.menus.length = 0
     native.pageZoom = 1
     native.shellZoom = 1
+    native.blockingInstalled = false
+  })
+
+  it('installs request filtering before creating the first guest', async () => {
+    const { createPages } = await import('../main/pages')
+    const pages = createPages({
+      window: () => win(),
+      changed: () => {},
+      address: () => {},
+      key: () => {},
+      reveal: () => {},
+    })
+    await pages.open({ id: 'first', reveal: false })
+    expect(native.views[0].blockingWasInstalled).toBe(true)
+    pages.dispose()
   })
 
   it('requires an exact live native capture before handing focus to a split pane', async () => {

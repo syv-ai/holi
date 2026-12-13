@@ -27,6 +27,11 @@ as Electron does.
 **One session for the machine.** Every vault's pages share `persist:holi-browser`, so a site signed in
 to once stays signed in, across vaults and restarts. The user agent leaves out Electron and Holi.
 
+**Network ad blocking.** Before creating the first guest, main parses the bundled EasyList
+snapshot and installs its network filters on this session only. Filtering is network-only:
+there is no cosmetic hiding or element removal. The list is local, so browser startup and
+requests never fetch rules; see [decision 0022](../adr/0022-browser-ad-blocking.md).
+
 **Its keys.** While a page has the keyboard, ⌘L goes to the address bar, ⌘R reloads and ⌘[ and ⌘] go
 back and forward; the editing keys (⌘A, ⌘C, ⌘V, ⌘X, ⌘Z, ⌘Y) are the page's; any other ⌘ key is
 pressed again in Holi's window, so ⌘K and the rest work from a page. Plain ⌘W stays with the
