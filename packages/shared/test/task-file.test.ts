@@ -143,6 +143,12 @@ describe('parseTaskFile', () => {
     })
   })
 
+  it('reads numeric YAML tags as text and preserves them through a save', () => {
+    const task = parse('---\ntags: [example, 2030, 0, -2, 1.5, "02030"]\n---\n# Plan\n')
+    expect(task.tags).toEqual(['example', '2030', '0', '-2', '1.5', '02030'])
+    expect(parse(serializeTaskFile(task))).toEqual(task)
+  })
+
   it('falls back to the filename when the body carries no heading', () => {
     const parsed = parse('---\nstatus: todo\n---\n\njust prose\n', 'projects/task.fix-login.md')
     expect(parsed.title).toBe('Fix login')
@@ -318,6 +324,17 @@ describe('parseTaskPatch', () => {
       description: 'New body.',
     })
   })
+
+  it('accepts numeric tags in edits as text', () => {
+    expect(parseTaskPatch({ tags: ['example', 2030] })).toEqual({ tags: ['example', '2030'] })
+  })
+
+  it.each([true, null, {}, [], Number.NaN, Number.POSITIVE_INFINITY])(
+    'rejects invalid tag entries rather than turning them into text: %j',
+    (tag) => {
+      expect(() => parseTaskPatch({ tags: ['example', tag] })).toThrow(TaskFileError)
+    },
+  )
 
   it('leaves an omitted key out entirely — a patch touches only what it names', () => {
     expect(Object.keys(parseTaskPatch({ status: 'done' }))).toEqual(['status'])
