@@ -841,7 +841,7 @@ export function MailList({
             </Tooltip>
           )}
           {}
-          <Button size="sm" aria-label="Compose new email" onClick={onCompose}>
+          <Button type="button" size="sm" aria-label="Compose new email" onClick={onCompose}>
             <SquarePenIcon aria-hidden="true" />
             Compose
           </Button>
