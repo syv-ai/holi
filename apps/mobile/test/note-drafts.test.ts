@@ -109,7 +109,8 @@ describe('mobile note drafts', () => {
 
   it('does not claim persistence for a reverted body after persistence failure', async () => {
     const f = await fixture()
-    const draft = await f.create().open('note.md')
+    const drafts = f.create()
+    const draft = await drafts.open('note.md')
     draft.change('B')
     const [key, acknowledged] = [...f.values.entries()][0]!
     let failOnce = true
@@ -122,9 +123,10 @@ describe('mobile note drafts', () => {
     }
     draft.change('# Note\noriginal\n')
     expect(draft.getState()).toMatchObject({ durability: 'memory-only', dirty: false })
+    expect((await drafts.open('note.md')).getState().currentLFBody).toBe('# Note\noriginal\n')
     expect(f.values.get(key)).toBe(acknowledged)
     await draft.flush()
-    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'durable-draft' })
+    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'saved-file' })
   })
 
   it('persists reverts while an older publication is pending and retries to the newest body', async () => {
@@ -137,9 +139,12 @@ describe('mobile note drafts', () => {
     })
     const original = f.storage.save.bind(f.storage)
     let first = true
+    let entered!: () => void
+    const saving = new Promise<void>((resolve) => (entered = resolve))
     f.storage.save = async (...args) => {
       if (first) {
         first = false
+        entered()
         await waiting
         await original(...args)
         throw new Error('published then rejected')
@@ -148,8 +153,7 @@ describe('mobile note drafts', () => {
     }
     draft.change('B')
     const flushing = draft.flush()
-    while (!JSON.parse([...f.values.values()][0]!).candidate)
-      await new Promise((resolve) => setTimeout(resolve, 0))
+    await saving
     draft.change('A')
     const recovered = await f.create().open('note.md')
     expect(recovered.getState().currentLFBody).toBe('A')
@@ -169,13 +173,15 @@ describe('mobile note drafts', () => {
       release = resolve
     })
     const original = f.storage.save.bind(f.storage)
+    let entered!: () => void
+    const saving = new Promise<void>((resolve) => (entered = resolve))
     f.storage.save = async (...args) => {
+      entered()
       await waiting
       return original(...args)
     }
     const flushing = draft.flush()
-    while (!JSON.parse([...f.values.values()][0]!).candidate)
-      await new Promise((resolve) => setTimeout(resolve, 0))
+    await saving
     draft.change('C')
     release()
     await flushing
@@ -186,10 +192,13 @@ describe('mobile note drafts', () => {
   it('refreshes clean handles on reopen but retains dirty handles', async () => {
     const f = await fixture()
     const drafts = f.create()
-    await drafts.open('note.md')
+    const priorHandle = await drafts.open('note.md')
     const saved = await f.storage.read('note.md')
     await f.storage.save('note.md', utf8Encode('external B'), saved.revision)
-    expect((await drafts.open('note.md')).getState().currentLFBody).toBe('external B')
+    const refreshed = await drafts.open('note.md')
+    expect(refreshed.getState().currentLFBody).toBe('external B')
+    priorHandle.change('edit through retained handle')
+    expect(refreshed.getState().currentLFBody).toBe('edit through retained handle')
     const dirty = await drafts.open('note.md')
     dirty.change('local A')
     expect((await drafts.open('note.md')).getState().currentLFBody).toBe('local A')
@@ -266,12 +275,30 @@ describe('mobile note drafts', () => {
     expect((await lower.open('note.md')).getState().currentLFBody).toBe('case scoped')
   })
 
+  it('blocks editing when acknowledged settings cannot be read', async () => {
+    const f = await fixture()
+    const first = await f.create().open('note.md')
+    first.change('acknowledged draft')
+    const prior = new Map(f.values)
+    f.settings.get = () => {
+      throw new Error('unreadable settings')
+    }
+    const blocked = await f.create().open('note.md')
+    expect(blocked.getState().error).toBeTruthy()
+    expect(() => blocked.change('replacement')).toThrow()
+    await expect(blocked.flush()).rejects.toThrow()
+    expect(f.values).toEqual(prior)
+  })
+
   it('preserves corrupt records and blocks editing', async () => {
     const f = await fixture()
-    f.values.set('holi.mobile.note-draft.v2:holi%2Fnotes:main:note.md', '{broken')
+    const prior = await f.create().open('note.md')
+    prior.change('acknowledged')
+    const key = [...f.values.keys()][0]!
+    f.values.set(key, '{broken')
     const handle = await f.create().open('note.md')
     expect(handle.getState().error).toBe('Draft recovery unavailable')
-    expect(f.values.get('holi.mobile.note-draft.v2:holi%2Fnotes:main:note.md')).toBe('{broken')
+    expect(f.values.get(key)).toBe('{broken')
     expect(() => handle.change('overwrite')).toThrow()
   })
 

@@ -333,6 +333,54 @@ describe('notes browser', () => {
     second.dispose()
   })
 
+  it('retains the newest draft and pending publication across browser replacement', async () => {
+    const base = await root()
+    await writeFile(join(base, 'note.md'), 'saved')
+    const storage = createVaultStorage(nodeFiles, { remote: 'holi/owned-drafts', root: base })
+    const values = new Map<string, string>()
+    const settings = {
+      get: (key: string) => values.get(key),
+      set: (key: string, value: string) => values.set(key, value),
+      remove: (key: string) => values.delete(key),
+    }
+    const drafts = createNoteDrafts({
+      remote: 'holi/owned-drafts',
+      branch: 'main',
+      storage,
+      settings,
+    })
+    const first = createNotesBrowser(storage, undefined, drafts.open)
+    const draft = (await first.note('note.md')).draft!
+    draft.change('older pending save')
+    let entered!: () => void
+    let release!: () => void
+    const saving = new Promise<void>((resolve) => (entered = resolve))
+    const released = new Promise<void>((resolve) => (release = resolve))
+    const save = storage.save
+    storage.save = async (...args) => {
+      entered()
+      await released
+      return save(...args)
+    }
+    const pending = draft.flush()
+    await saving
+    first.dispose()
+    const second = createNotesBrowser(storage, undefined, drafts.open)
+    const reopened = await second.note('note.md')
+    expect(reopened.text).toBe('saved')
+    reopened.draft!.change('newest edit')
+    release()
+    await pending
+    second.dispose()
+    const third = createNotesBrowser(storage, undefined, drafts.open)
+    const retained = await third.note('note.md')
+    expect(retained.text).toBe('older pending save')
+    expect(retained.draft!.getState()).toMatchObject({ currentLFBody: 'newest edit', dirty: true })
+    await retained.draft!.flush()
+    expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('newest edit')
+    third.dispose()
+  })
+
   it('does not deliver a draft result after cancellation during draft opening', async () => {
     const base = await root()
     await writeFile(join(base, 'note.md'), 'saved')
@@ -340,17 +388,35 @@ describe('notes browser', () => {
     let release!: () => void
     let started!: () => void
     const opened = new Promise<void>((resolve) => (started = resolve))
-    const browser = createNotesBrowser(storage, undefined, async () => {
-      started()
-      await new Promise<void>((resolve) => (release = resolve))
-      return { getState: () => ({ body: 'saved' }), change: () => {}, flush: async () => {} }
+    const values = new Map<string, string>()
+    const settings = {
+      get: (key: string) => values.get(key),
+      set: (key: string, value: string) => values.set(key, value),
+      remove: (key: string) => values.delete(key),
+    }
+    const metadata = createNoteMetadata(settings, 'holi/draft-cancel')
+    const drafts = createNoteDrafts({
+      remote: 'holi/draft-cancel',
+      branch: 'main',
+      storage,
+      settings,
     })
+    const browser = createNotesBrowser(
+      storage,
+      () => metadata,
+      async () => {
+        started()
+        await new Promise<void>((resolve) => (release = resolve))
+        return drafts.open('note.md')
+      },
+    )
     const signal = { aborted: false }
     const pending = browser.note('note.md', signal)
     await opened
     signal.aborted = true
     release()
     await expect(pending).rejects.toThrow('Note read cancelled')
+    expect((await browser.library()).recents).toEqual([])
   })
 
   it('rejects file-as-folder and missing paths and excludes private entries', async () => {

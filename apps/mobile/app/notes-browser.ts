@@ -152,25 +152,25 @@ export function createNotesBrowser(
       } catch {
         metadataError = metadataFault('load')
       }
-      if (!metadataError && store && !disposed && !signal?.aborted) {
-        try {
-          store.recent(safe)
-        } catch {
-          metadataError = metadataFault('recent')
-        }
-      }
-      if (disposed || signal?.aborted) throw new Error('Note read cancelled')
       let draft: import('./note-drafts').NoteDraftHandle | undefined
       let draftError: string | undefined
       if (openDraft) {
         try {
           draft = await openDraft(safe)
+          draftError = draft.getState().error
         } catch (error) {
           if (disposed || signal?.aborted) throw new Error('Note read cancelled')
           draftError = error instanceof Error ? error.message : 'Draft unavailable'
         }
       }
       if (disposed || signal?.aborted) throw new Error('Note read cancelled')
+      if (!metadataError && store) {
+        try {
+          store.recent(safe)
+        } catch {
+          metadataError = metadataFault('recent')
+        }
+      }
       return {
         path: document.path,
         text,

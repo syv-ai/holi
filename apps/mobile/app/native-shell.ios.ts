@@ -24,6 +24,7 @@ export function createProductionMobileShell() {
   const storages = new Map<string, ReturnType<typeof createVaultStorage>>()
   const drafts = new Map<string, ReturnType<typeof createNoteDrafts>>()
   const storageFor = (remote: string) => {
+    remote = remote.toLowerCase()
     let storage = storages.get(remote)
     if (!storage) {
       storage = createVaultStorage(nativeFiles, { remote, root: roots(remote, false) })
@@ -32,7 +33,7 @@ export function createProductionMobileShell() {
     return storage
   }
   const draftsFor = (selection: { remote: string; branch: string }) => {
-    const key = JSON.stringify([selection.remote, selection.branch])
+    const key = JSON.stringify([selection.remote.toLowerCase(), selection.branch])
     let draftsForSelection = drafts.get(key)
     if (!draftsForSelection) {
       draftsForSelection = createNoteDrafts({

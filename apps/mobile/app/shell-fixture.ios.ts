@@ -485,7 +485,7 @@ export function createFixtureMobileShell() {
           return document
         },
       }
-      const draftKey = JSON.stringify([selection.remote, selection.branch])
+      const draftKey = JSON.stringify([selection.remote.toLowerCase(), selection.branch])
       let drafts = fixtureDraftRegistry.get(draftKey)
       if (!drafts) {
         drafts = createNoteDrafts({

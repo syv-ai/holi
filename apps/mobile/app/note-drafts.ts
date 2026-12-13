@@ -77,7 +77,10 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     Object.keys(value).length !== fields.length
   )
     throw new Error('Invalid draft record')
-  if (fields.some((field) => field !== 'candidate' && !(field in value)))
+  if (
+    Object.keys(value).some((field) => !fields.includes(field)) ||
+    fields.some((field) => field !== 'candidate' && !(field in value))
+  )
     throw new Error('Invalid draft record')
   if (
     record.version !== 3 ||
@@ -93,7 +96,9 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
     record.body.includes('\r')
   )
     throw new Error('Invalid draft record')
-  markdownBody(record.basis)
+  const projection = markdownBody(record.basis)
+  if (record.savedBody.includes('\r') || projection.replace(record.savedBody) !== record.source)
+    throw new Error('Invalid draft record')
   if (record.candidate !== undefined) {
     const c = record.candidate
     if (
@@ -101,7 +106,10 @@ function parseRecord(raw: string, remote: string, branch: string, path: VaultRel
       typeof c.source !== 'string' ||
       typeof c.body !== 'string' ||
       typeof c.revision !== 'string' ||
-      !c.revision
+      !c.revision ||
+      c.body.includes('\r') ||
+      c.revision !== record.revision ||
+      projection.replace(c.body) !== c.source
     )
       throw new Error('Invalid draft record')
   }
@@ -127,7 +135,7 @@ export function createNoteDrafts(options: {
       const existing = handles.get(key)
       if (existing) {
         const state = existing.getState()
-        if (state.dirty || state.saving) return existing
+        if (state.dirty || state.saving || state.error) return existing
         handles.delete(key)
       }
       const opening = openings.get(key)
@@ -137,7 +145,7 @@ export function createNoteDrafts(options: {
         try {
           raw = options.settings.get(key)
         } catch {
-          raw = undefined
+          return blockedHandle('', '', 'Draft recovery unavailable', 'memory-only')
         }
         let record: DraftRecord | undefined
         if (raw !== undefined) {
@@ -165,7 +173,10 @@ export function createNoteDrafts(options: {
           }
           throw new Error('Note could not be read')
         }
-        if (existing && (existing.getState().dirty || existing.getState().saving)) {
+        if (
+          existing &&
+          (existing.getState().dirty || existing.getState().saving || existing.getState().error)
+        ) {
           handles.set(key, existing)
           return existing
         }
@@ -218,10 +229,8 @@ export function createNoteDrafts(options: {
         let error: string | undefined
         let dirty = currentBody !== savedBody || !!candidate
         let saving = false
-        let durability: NoteDraftState['durability'] = record ? 'durable-draft' : 'saved-file'
-        let ackRaw = raw
+        let durability: NoteDraftState['durability'] = dirty ? 'durable-draft' : 'saved-file'
         let writeFailed = false
-        let poisoned = false
         let generation = 0
         let serial: Promise<void> = Promise.resolve()
         const state = (): NoteDraftState => ({
@@ -246,36 +255,29 @@ export function createNoteDrafts(options: {
             ...(candidate ? { candidate } : {}),
           } satisfies DraftRecord)
         const persist = () => {
-          if (poisoned) {
-            durability = 'memory-only'
-            error = 'Draft persistence unavailable'
-            return false
-          }
           const next = serialize()
           try {
             options.settings.set(key, next)
-            ackRaw = next
             writeFailed = false
-            durability = 'durable-draft'
+            durability = dirty || candidate ? 'durable-draft' : 'saved-file'
             error = undefined
             return true
           } catch {
             writeFailed = true
             durability = 'memory-only'
             error = 'Draft persistence failed'
-            try {
-              if (ackRaw === undefined) options.settings.remove(key)
-              else options.settings.set(key, ackRaw)
-            } catch {
-              poisoned = true
-              error = 'Draft persistence unavailable'
-            }
             return false
           }
         }
         const handle: NoteDraftHandle = {
-          getState: state,
+          getState: () => {
+            const current = handles.get(key)
+            return current && current !== handle ? current.getState() : state()
+          },
           change(body) {
+            const current = handles.get(key)
+            if (current && current !== handle) return current.change(body)
+            if (body === currentBody && !writeFailed) return
             if (body.includes('\r'))
               throw new Error('Native Markdown body must use LF line endings')
             generation++
@@ -284,6 +286,8 @@ export function createNoteDrafts(options: {
             persist()
           },
           flush() {
+            const currentHandle = handles.get(key)
+            if (currentHandle && currentHandle !== handle) return currentHandle.flush()
             const task = serial.then(async () => {
               if (writeFailed && !persist()) throw new Error('Draft persistence failed')
               if (!dirty && !candidate) return
