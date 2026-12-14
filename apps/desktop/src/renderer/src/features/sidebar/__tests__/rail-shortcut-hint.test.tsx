@@ -1,7 +1,7 @@
 import { atom, Provider, createStore } from 'jotai'
 import { AppWindowIcon } from 'lucide-react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { fireEvent, render, screen } from '@/test/render'
+import { fireEvent, render, screen, waitFor } from '@/test/render'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { installedPluginsAtom } from '@/state/plugins'
@@ -13,7 +13,7 @@ afterEach(() => {
 
 test.each([true, false])(
   'sidebar hints follow live shortcuts and the held platform modifier (Mac: %s)',
-  (mac) => {
+  async (mac) => {
     document.documentElement.dataset.platform = mac ? 'mac' : 'windows'
     const store = createStore()
     const onOpenApp = vi.fn()
@@ -44,12 +44,14 @@ test.each([true, false])(
         />
       )
     }
-    const view = (live: boolean) => (
-      <Provider store={store}>
-        <SidebarProvider>
-          <Destinations live={live} />
-        </SidebarProvider>
-      </Provider>
+    const view = (live: boolean, inactive = false) => (
+      <div inert={inactive}>
+        <Provider store={store}>
+          <SidebarProvider>
+            <Destinations live={live} />
+          </SidebarProvider>
+        </Provider>
+      </div>
     )
     const { rerender } = render(view(true))
     const hint = mac ? '⇧M' : 'Shift M'
@@ -73,6 +75,10 @@ test.each([true, false])(
     fireEvent.blur(window)
     expect(screen.queryByText(hint)).not.toBeInTheDocument()
     fireEvent.keyDown(window, held)
+    rerender(view(true, true))
+    await waitFor(() => expect(screen.queryByText(hint)).not.toBeInTheDocument())
+    rerender(view(true))
+    await waitFor(() => expect(screen.getByText(hint)).toBeVisible())
     rerender(view(false))
     expect(screen.queryByText(hint)).not.toBeInTheDocument()
   },

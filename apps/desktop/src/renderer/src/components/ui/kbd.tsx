@@ -1,4 +1,4 @@
-import { useId, type CSSProperties, type ReactElement } from "react"
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement } from "react"
 import { createPortal } from "react-dom"
 import { Slot } from "radix-ui"
 import { cn } from "@/lib/cn"
@@ -29,10 +29,23 @@ function KbdGroup({ className, ...props }: React.ComponentProps<"div">) {
 
 function KbdShortcut({ children, shortcut, side = "right" }: { children: ReactElement; shortcut?: string; side?: "right" | "top" }) {
   const anchor = `--kbd-${useId().replace(/[^a-zA-Z0-9-]/g, "")}`
+  const target = useRef<HTMLElement>(null)
+  const [available, setAvailable] = useState(false)
+  useLayoutEffect(() => {
+    if (!shortcut || target.current === null) return
+    const node = target.current
+    const update = () => setAvailable(node.closest('[inert], [hidden], [aria-hidden="true"]') === null)
+    update()
+    const observer = new MutationObserver(update)
+    for (let ancestor: HTMLElement | null = node; ancestor !== null; ancestor = ancestor.parentElement) {
+      observer.observe(ancestor, { attributes: true, attributeFilter: ["inert", "hidden", "aria-hidden"] })
+    }
+    return () => observer.disconnect()
+  }, [shortcut])
   return (
     <>
-      <Slot.Root style={{ anchorName: anchor } as CSSProperties}>{children}</Slot.Root>
-      {shortcut ? createPortal(
+      <Slot.Root ref={target} style={{ anchorName: anchor } as CSSProperties}>{children}</Slot.Root>
+      {shortcut && available ? createPortal(
         <Kbd
           aria-hidden="true"
           style={{ positionAnchor: anchor } as CSSProperties}
