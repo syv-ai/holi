@@ -159,6 +159,7 @@ export function createNoteDrafts(options: {
       snapshot(): DraftRecord
       flush(): Promise<void>
       adopt(record: DraftRecord): void
+      stale(error: string): void
     }
   >()
   const forwarded = new WeakMap<NoteDraftHandle, NoteDraftHandle>()
@@ -245,7 +246,8 @@ export function createNoteDrafts(options: {
       let staleSource = false
       let recovered = record?.recovered ?? []
       if (record) {
-        const intent = record.body !== record.savedBody || !!record.candidate
+        const intent =
+          record.body !== record.savedBody || !!record.candidate || !!record.recovered?.length
         if (!intent) {
           if (source !== record.source || saved.revision !== record.revision) record = undefined
         } else if (record.candidate && source === record.candidate.source) {
@@ -517,6 +519,14 @@ export function createNoteDrafts(options: {
       controls.set(handle, {
         snapshot: () => JSON.parse(serialize()) as DraftRecord,
         flush: () => flush(),
+        stale(message) {
+          stale = true
+          automaticBlocked = true
+          error = message
+          recovered = [...recovered, currentBody]
+          persist()
+          notify(handle)
+        },
         adopt(next) {
           const previousKey = key
           path = vaultRelPath(next.path)
@@ -822,8 +832,10 @@ export function createNoteDrafts(options: {
       if (
         entry.path === from &&
         (saved !== sourceRecord.source || stored.revision !== sourceRecord.revision)
-      )
+      ) {
+        controls.get(source)!.stale('Saved note changed')
         throw new Error('Saved note changed')
+      }
       const after = rewrite(saved, entry.path, from, to)
       if (record && entry.path !== from && after === saved && record.source !== saved) {
         const bodySource = markdownBody(record.basis).replace(record.body)

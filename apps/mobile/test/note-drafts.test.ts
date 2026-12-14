@@ -705,6 +705,29 @@ describe('mobile note relocation', () => {
     await expect(f.storage.read('new.md')).rejects.toThrow()
   })
 
+  it('retains a flushed source as stale when relocation finds an external revision', async () => {
+    const f = await fixture('# Note\\nOriginal stale body.\\n')
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    source.change('Original stale body.\\nstale retained')
+    await source.flush()
+    const external = join(f.root, 'note.md')
+    await (await import('node:fs/promises')).writeFile(external, '# Note\\nExternal body.\\n')
+    await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow('Saved note changed')
+    const reopened = await drafts.open('note.md')
+    expect(reopened).toBe(source)
+    expect(reopened.getState()).toMatchObject({
+      currentLFBody: 'Original stale body.\\nstale retained',
+      editable: false,
+      error: 'Saved note changed',
+    })
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\\nExternal body.\\n')
+    const restarted = f.create()
+    const recovered = await restarted.open('note.md')
+    expect(recovered.getState().currentLFBody).toBe('Original stale body.\\nstale retained')
+    expect(recovered.getState().editable).toBe(false)
+  })
+
   it('refuses a destination with retained recovery even when that file is absent', async () => {
     const f = await fixture()
     await f.storage.create('destination.md', utf8Encode('old destination'))
