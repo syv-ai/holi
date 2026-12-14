@@ -51,6 +51,20 @@ test('default callers receive an immediately completed response', async (t) => {
   assert.equal(model.streams[0].completed, true)
 })
 
+test('opt-in native hint response includes a URL and inert permission prose', async (t) => {
+  const model = await startModelServer({ responseScenario: 'native-link-hint' })
+  t.after(() => close(model))
+  const response = await fetch('http://127.0.0.1:' + model.port + '/v1/messages', {
+    method: 'POST',
+    body,
+  })
+  const text = await response.text()
+  assert.match(text, /https:\/\/example\.invalid\/holi-1169-recovery/)
+  assert.match(text, /Permission denied; approval required/)
+  assert.match(text, /fixture-command-name/)
+  assert.doesNotMatch(text, /Allow this command\?|rm -rf/)
+})
+
 test('aggregate body and request bounds fail without producing model success', async (t) => {
   const oversized = await startModelServer()
   t.after(() => close(oversized))

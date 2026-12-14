@@ -45,6 +45,7 @@ async function fixture() {
   git(root, 'config', 'user.name', 'Test')
   git(root, 'config', 'user.email', 'test@example.invalid')
   git(root, 'remote', 'add', 'origin', `https://github.com/${REMOTE}.git`)
+  git(root, 'config', '--local', 'protocol.https.allow', 'never')
   await mkdir(join(root, 'talk.deck'), { recursive: true })
   await writeFile(join(root, 'talk.deck/slides.md'), 'before\n')
   await writeFile(join(root, 'talk.deck/sibling.md'), 'before\n')

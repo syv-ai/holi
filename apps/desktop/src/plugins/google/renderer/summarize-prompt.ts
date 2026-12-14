@@ -1,10 +1,6 @@
 import { fenceUntrusted } from '@holi/shared'
 
-export function buildSummarizePrompt(thread: {
-  subject: string
-  threadId: string
-  webUrl: string
-}): string {
+export function buildSummarizePrompt(thread: { subject: string; threadId: string }): string {
   return [
     `Summarise this email thread for me: ${fenceUntrusted(thread.subject, 'mail')}.`,
     '',
@@ -12,8 +8,6 @@ export function buildSummarizePrompt(thread: {
     '',
     'Tell me what it is about, what was decided, and what, if anything, is waiting on me. ' +
       'Keep it short; I can ask for more.',
-    '',
-    `The thread in Gmail, for reference: ${thread.webUrl}`,
   ].join('\n')
 }
 

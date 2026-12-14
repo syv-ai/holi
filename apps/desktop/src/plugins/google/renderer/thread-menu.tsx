@@ -15,7 +15,7 @@ export interface ThreadActions {
   toggleStar: (id: string, starred: boolean) => void
   archive: (id: string) => void
   trash: (id: string) => void
-  linkToTask: (thread: { subject: string; webUrl: string }) => void
+  linkToTask: (thread: { subject: string }) => void
   canLinkToTask: boolean
   openExternal: (url: string) => void
 }
@@ -23,7 +23,6 @@ export interface ThreadActions {
 export interface MenuThread {
   id: string
   subject: string
-  webUrl: string
   unread: boolean
   starred: boolean
   unsubscribeUrl: string | null
@@ -82,9 +81,6 @@ export function ThreadMenu({
             Link to task
           </ContextMenuItem>
         )}
-        <ContextMenuItem onSelect={() => actions.openExternal(thread.webUrl)}>
-          Open in Gmail
-        </ContextMenuItem>
         {}
         {thread.unsubscribeUrl !== null && (
           <ContextMenuItem onSelect={() => actions.openExternal(thread.unsubscribeUrl!)}>

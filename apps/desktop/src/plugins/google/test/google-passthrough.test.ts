@@ -12,6 +12,16 @@ const refusal = (run: () => unknown): string | null => {
   }
 }
 
+const refusalMessage = (run: () => unknown): string | null => {
+  try {
+    run()
+    return null
+  } catch (error) {
+    if (error instanceof CapabilityError) return error.message
+    throw error
+  }
+}
+
 describe('what a raw call is', () => {
   it.each([
     ['GET', 'gmail/v1/users/me/messages?q=from:ada', undefined, 'read'],
@@ -68,6 +78,12 @@ describe('what a raw call is', () => {
 })
 
 describe('what a raw call may never do', () => {
+  it('refuses permanent Calendar deletion without directing the user to Google Calendar', () => {
+    const message = refusalMessage(() => planApiCall('DELETE', 'calendar/v3/calendars/c1/acl/rule'))
+    expect(message).toMatch(/permanent|unsupported/i)
+    expect(message).not.toMatch(/Google Calendar/i)
+  })
+
   it.each([
     ['DELETE', 'gmail/v1/users/me/messages/m1'],
     ['DELETE', 'gmail/v1/users/me/threads/t1'],

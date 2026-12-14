@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { TRPCError } from '@trpc/server'
 import { describe, expect, it, vi } from 'vitest'
 import { rig, REMOTE } from './helpers/router-fixtures'
 import { commitChanges } from './commit-changes'
@@ -212,7 +213,18 @@ describe('subscribed unread IPC', () => {
     await exec('git', ['-C', active.root, 'rm', '-rf', '.'])
     await add(active.root, 'replacement.md')
     await commit(active.root, ['replacement.md'], 'unrelated history')
-    await expect(caller.files.unread({ remote: REMOTE })).resolves.toMatchObject({
+    const result = await vi.waitUntil(
+      async () => {
+        try {
+          return await caller.files.unread({ remote: REMOTE })
+        } catch (error) {
+          if (error instanceof TRPCError && error.code === 'PRECONDITION_FAILED') return false
+          throw error
+        }
+      },
+      { timeout: 20_000 },
+    )
+    expect(result).toMatchObject({
       paths: [],
       receipt: null,
       histories: [{ path: '', complete: false, history: 'history-unavailable' }],

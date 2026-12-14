@@ -286,11 +286,6 @@ export function AppHeader({
                     Open the sender’s unsubscribe page
                   </DropdownMenuItem>
                 )}
-                {(thread?.webUrl ?? row?.webUrl) !== undefined && (
-                  <DropdownMenuItem onSelect={() => openExternal((thread?.webUrl ?? row?.webUrl)!)}>
-                    Open in Gmail
-                  </DropdownMenuItem>
-                )}
               </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>

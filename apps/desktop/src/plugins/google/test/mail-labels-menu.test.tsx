@@ -71,7 +71,6 @@ function Controls({
           thread={{
             id: 'thread',
             subject: 'Message',
-            webUrl: 'https://mail.google.com/thread',
             unread: true,
             starred: true,
             unsubscribeUrl: null,

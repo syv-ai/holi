@@ -89,7 +89,7 @@ const RULES: readonly Rule[] = [
     service: 'calendar',
     methods: ['DELETE'],
     path: /.*/,
-    verdict: { blocked: 'this deletes permanently; ask the user to do it in Google Calendar' },
+    verdict: { blocked: 'permanent Calendar deletion is not supported' },
   },
   {
     service: 'calendar',

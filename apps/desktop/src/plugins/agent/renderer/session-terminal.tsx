@@ -86,6 +86,7 @@ export function SessionTerminal({
   const lifetimeRef = useRef<{ remote: string; live: boolean } | null>(null)
   const visibleRef = useRef(visible)
   visibleRef.current = visible
+  const presentationVisitRef = useRef(0)
   const remoteRef = useRef(remote)
   remoteRef.current = remote
   const snapshot = useAtomValue(snapshotAtom)
@@ -293,11 +294,13 @@ export function SessionTerminal({
         case 'copy':
           void navigator.clipboard.writeText(selected)
           break
-        case 'paste':
+        case 'paste': {
+          const presentationVisit = presentationVisitRef.current
           void navigator.clipboard.readText().then((text) => {
-            if (text) type(text)
+            if (text && presentationVisitRef.current === presentationVisit) type(text)
           })
           break
+        }
       }
       return false
     })
@@ -424,6 +427,7 @@ export function SessionTerminal({
   useEffect(() => () => disposeRef.current?.(), [build])
 
   useLayoutEffect(() => {
+    presentationVisitRef.current += 1
     invalidateHints.current?.()
   }, [visible, remote, vaultRevision, viewer, sessionId, provider, focusId])
 

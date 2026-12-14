@@ -42,6 +42,8 @@
         "scripts/ipc-sender-native-smoke.ts",
         "scripts/terminal-hints-native-smoke-main.ts",
         "scripts/terminal-hints-native-smoke.tsx",
+        "scripts/claude-link-hints-native-smoke.tsx",
+        "scripts/claude-link-hints-native-smoke-main.ts",
         "scripts/community-hints-native-smoke-main.ts",
         "scripts/community-hints-native-smoke.tsx",
         "scripts/community-hints-native-smoke-serve.cjs",
@@ -70,11 +72,7 @@
         "!src/plugins/*/test/**",
         "!src/main/vault/seed/vault/once/.holi/settings/theme.css",
       ],
-      "ignore": [
-        "test/fixtures/**",
-        "scripts/fixtures/mdx-external/**",
-        "src/plugins/google/renderer/thread-menu.tsx",
-      ],
+      "ignore": ["test/fixtures/**", "scripts/fixtures/mdx-external/**"],
       "ignoreIssues": {
         "src/main/plugin-api.ts": ["exports", "types"],
         "src/renderer/src/components/ui/**": ["exports", "types"],
