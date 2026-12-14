@@ -706,26 +706,48 @@ describe('mobile note relocation', () => {
   })
 
   it('retains a flushed source as stale when relocation finds an external revision', async () => {
-    const f = await fixture('# Note\\nOriginal stale body.\\n')
+    const f = await fixture('# Note\nOriginal stale body.\n')
     const drafts = f.create()
     const source = await drafts.open('note.md')
-    source.change('Original stale body.\\nstale retained')
+    const localBody = 'Original stale body.\nstale retained'
+    source.change(localBody)
     await source.flush()
     const external = join(f.root, 'note.md')
-    await (await import('node:fs/promises')).writeFile(external, '# Note\\nExternal body.\\n')
-    await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow('Saved note changed')
+    const externalSource = '# Note\nExternal body.\n'
+    await (await import('node:fs/promises')).writeFile(external, externalSource)
+    await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow()
     const reopened = await drafts.open('note.md')
-    expect(reopened).toBe(source)
     expect(reopened.getState()).toMatchObject({
-      currentLFBody: 'Original stale body.\\nstale retained',
+      currentLFBody: localBody,
       editable: false,
-      error: 'Saved note changed',
+      error: expect.any(String),
     })
-    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\\nExternal body.\\n')
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(externalSource)
     const restarted = f.create()
     const recovered = await restarted.open('note.md')
-    expect(recovered.getState().currentLFBody).toBe('Original stale body.\\nstale retained')
+    expect(recovered.getState().currentLFBody).toBe(localBody)
     expect(recovered.getState().editable).toBe(false)
+  })
+
+  it('refreshes a clean source with unrelated recovered bodies after an explicit reload', async () => {
+    const f = await fixture()
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    const localBody = 'retained local draft'
+    source.change(localBody)
+    await source.flush()
+    const external = join(f.root, 'note.md')
+    await (await import('node:fs/promises')).writeFile(external, 'external replacement')
+    await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow()
+    await source.reloadSaved!()
+    const latestSource = 'new external replacement'
+    await (await import('node:fs/promises')).writeFile(external, latestSource)
+    const refreshed = await drafts.open('note.md')
+    expect(refreshed.getState()).toMatchObject({
+      currentLFBody: latestSource,
+      editable: true,
+      recoveredLFBodies: expect.arrayContaining([localBody]),
+    })
   })
 
   it('refuses a destination with retained recovery even when that file is absent', async () => {

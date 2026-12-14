@@ -247,7 +247,9 @@ export function createNoteDrafts(options: {
       let recovered = record?.recovered ?? []
       if (record) {
         const intent =
-          record.body !== record.savedBody || !!record.candidate || !!record.recovered?.length
+          record.body !== record.savedBody ||
+          !!record.candidate ||
+          record.recovered?.includes(record.body) === true
         if (!intent) {
           if (source !== record.source || saved.revision !== record.revision) record = undefined
         } else if (record.candidate && source === record.candidate.source) {
