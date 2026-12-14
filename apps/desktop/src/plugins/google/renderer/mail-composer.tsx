@@ -1,4 +1,5 @@
 import { useAtomValue } from 'jotai'
+import { createPortal } from 'react-dom'
 import { PaperclipIcon } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
@@ -69,6 +70,7 @@ export interface MailComposerProps {
   onClose: () => void
   onReconnect?: () => void
   bare?: boolean
+  sendActionTarget?: HTMLElement | null
 }
 
 const COMPOSE_VIEWS = [
@@ -99,6 +101,7 @@ export function MailComposer({
   bare = false,
   ref,
   accountSub: accountSubProp,
+  sendActionTarget,
 }: MailComposerProps): React.JSX.Element {
   const [remote] = useState(useAtomValue(activeRemoteAtom))
   const vimEnabled = useAtomValue(vimCodeEditingAtom)
@@ -866,7 +869,7 @@ export function MailComposer({
         />
       )}
 
-      {confirmingSubject && (
+      {confirmingSubject && sendActionTarget == null && (
         <div className="flex items-center gap-2 text-xs" role="alert">
           <span className="min-w-0 flex-1">Send without a subject?</span>
           <Button size="sm" disabled={sending || departing || discarding} onClick={attemptSend}>
@@ -910,9 +913,11 @@ export function MailComposer({
       )}
 
       <div className="flex items-center gap-2">
-        <Button size="sm" disabled={!canSend} onClick={attemptSend}>
-          Send
-        </Button>
+        {sendActionTarget == null && (
+          <Button size="sm" disabled={!canSend} onClick={attemptSend}>
+            Send
+          </Button>
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -940,6 +945,35 @@ export function MailComposer({
           {SAVE_LABEL[saveState]}
         </span>
       </div>
+      {sendActionTarget != null &&
+        createPortal(
+          <>
+            {confirmingSubject && (
+              <div className="flex items-center gap-2 text-xs" role="alert">
+                <span>Send without a subject?</span>
+                <Button
+                  size="sm"
+                  disabled={sending || departing || discarding}
+                  onClick={attemptSend}
+                >
+                  Send anyway
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={sending || departing || discarding}
+                  onClick={() => setConfirmingSubject(false)}
+                >
+                  Go back
+                </Button>
+              </div>
+            )}
+            <Button size="sm" disabled={!canSend} onClick={attemptSend}>
+              Send
+            </Button>
+          </>,
+          sendActionTarget,
+        )}
     </section>
   )
 }

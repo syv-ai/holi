@@ -255,6 +255,7 @@ function MailAccountShell({
     })
   }
   const composerRef = useRef<MailComposerHandle | null>(null)
+  const [sendActionTarget, setSendActionTarget] = useState<HTMLDivElement | null>(null)
   const composeGate = useRef(new ComposeSessionGate()).current
   const transitionRef = useRef(0)
   const continueRef = useRef(0)
@@ -611,6 +612,7 @@ function MailAccountShell({
         onDiscarded={() => finishComposition(composition.identity, false)}
         onClose={() => finishComposition(composition.identity, false)}
         onReconnect={openConnections}
+        sendActionTarget={composition.intent.kind === 'new' ? null : sendActionTarget}
         bare={composition.intent.kind === 'new'}
       />
     )
@@ -663,6 +665,7 @@ function MailAccountShell({
         singleColumn={oneColumn}
         onBack={() => void navigate(() => mail.closeThread())}
         hasStandaloneComposer={standaloneComposer !== null}
+        sendActionRef={setSendActionTarget}
       />
       <MailReader
         mail={guardedMail}
