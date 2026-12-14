@@ -60,6 +60,7 @@ import { meetingParams, type MeetingCreation } from './meeting-creation'
 import { cleanSearchSnippet } from './mail-text'
 import { fenceEvents, fenceThread, fenceThreads } from './untrusted'
 import { isMailMarker, validateBatch, validateThreadId, type MarkerValue } from './markers'
+import { fenceUntrusted } from '@holi/shared'
 import { normalizeMailMarkerPreferences, type MailMarkerPreferences } from '../shared/mail-markers'
 import {
   GOOGLE_CALENDAR_READ_SCOPE,
@@ -543,6 +544,8 @@ function mailAttachments(value: unknown): MailPart[] {
     return part as unknown as MailPart
   })
 }
+
+const fenceMailText = (text: string): string => fenceUntrusted(text, 'mail')
 
 function cliMail(
   p: Record<string, unknown>,
@@ -1788,6 +1791,34 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
         await validate()
         return attachments
       },
+    }),
+
+    'google.draftRead': accountCap({
+      doors: ['cli'],
+      cli: { args: ['id'], summary: 'read a draft as plain text' },
+      params: (raw) => idParams(paramsObject(raw)),
+      run: async (ctx, { id }) => {
+        const draft = await google(() => readDraft(apiOf(ctx), id))
+        return {
+          draftId: draft.draftId,
+          threadId: draft.threadId,
+          to: draft.to.map((address) => address.email),
+          cc: draft.cc.map((address) => address.email),
+          bcc: draft.bcc.map((address) => address.email),
+          subject: draft.subject,
+          body: draft.text,
+          attachments: draft.attachments.map(({ filename, mimeType }) => ({ filename, mimeType })),
+        }
+      },
+      cliValue: (draft) => ({
+        ...draft,
+        subject: fenceMailText(draft.subject),
+        body: fenceMailText(draft.body),
+        attachments: draft.attachments.map((attachment) => ({
+          ...attachment,
+          filename: fenceMailText(attachment.filename),
+        })),
+      }),
     }),
 
     'google.draftBody': cap({
