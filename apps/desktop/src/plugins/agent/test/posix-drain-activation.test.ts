@@ -161,6 +161,9 @@ posix.each(cells)(
         expect(await f.call(f.A, 'agent.reply', { session: fresh.sessionId })).toEqual({
           output: freshMarker,
         })
+        expect(await f.call(f.B, 'agent.reply', { session: b.sessionId })).toEqual({
+          output: lastLiveB,
+        })
         expect(await f.cli(f.B, 'agent', 'message', b.sessionId, 'hold')).toEqual({
           status: 200,
           text: 'sent',
@@ -229,7 +232,7 @@ posix.each(cells)(
       const noPiResult = async () => {
         expect(f.syncHeld(f.B)).toBe(true)
         expect(await f.call(f.B, 'agent.reply', { session: b.sessionId })).toEqual({
-          output: lastLiveB,
+          output: null,
         })
         expect(await f.rows(f.B)).toContainEqual(
           expect.objectContaining({ id: b.sessionId, state: 'working' }),
@@ -258,7 +261,7 @@ posix.each(cells)(
         b.eof.open()
         await bounded(b.emittedEOF.promise, 'B stdout EOF delivered')
         expect(await f.call(f.B, 'agent.reply', { session: b.sessionId })).toEqual({
-          output: lastLiveB,
+          output: null,
         })
         await access(b.ownershipPath)
         expect(f.syncHeld(f.B)).toBe(true)
@@ -300,7 +303,7 @@ posix.each(cells)(
         )
         await vi.waitFor(async () => {
           expect(await f.call(f.B, 'agent.reply', { session: b.sessionId })).toEqual({
-            output: code === 0 ? tail : lastLiveB,
+            output: code === 0 ? tail : null,
           })
           await missing(dirname(dirname(b.ownershipPath)))
         })
