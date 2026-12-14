@@ -75,9 +75,9 @@ The mail-state and send-consent decisions are recorded in
   meeting invite has its own coloured icon. Right-clicking a card opens
   its menu (Open, Mark read or unread, Star, Archive, Move to trash, Link to task,
   Unsubscribe), so triage does not open the thread. The thread's
-  header keeps its subject as the view's title and Star,
-  Archive, Trash, Reply and Reply all on the row; Forward, Continue your draft,
-  Mark as unread, Summarize, Make a task and the sender's unsubscribe page sit in
+  header keeps its subject as the view's title and Star, Archive, Trash, Reply,
+  Reply all and an active reply's Send action on the row; Forward, Continue your
+  draft, Mark as unread, Summarize, Make a task and the sender's unsubscribe page sit in
   **More actions**. An open message lists From, To, Cc and Bcc, and each address
   opens a menu: **Compose new email to**, **Copy address**, **Filter inbox to**
   (Gmail's `from:… OR to:…`), **New event with**, which opens the Calendar's
