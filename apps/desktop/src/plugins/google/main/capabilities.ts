@@ -645,6 +645,15 @@ function inviteAnswer(p: Record<string, unknown>): InviteAnswer {
       ['maybe', 'tentative'],
     ] as const
   ).filter(([flag]) => flagParam(p, flag))
+  if (p.answer !== undefined) {
+    if (
+      answers.length !== 0 ||
+      typeof p.answer !== 'string' ||
+      !['accepted', 'tentative', 'declined'].includes(p.answer)
+    )
+      throw new CapabilityError('BAD_REQUEST', 'choose one invitation response')
+    return p.answer as InviteAnswer
+  }
   if (answers.length !== 1) {
     throw new CapabilityError('BAD_REQUEST', 'answer with exactly one of --yes, --no, --maybe')
   }
@@ -2215,7 +2224,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
     }),
 
     'google.respond': accountCap({
-      doors: ['cli'],
+      doors: ['cli', 'ui'],
       cli: {
         args: ['id'],
         flags: ['yes', 'no', 'maybe'],
@@ -2228,10 +2237,25 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           id: stringParam(p, 'id'),
           answer: inviteAnswer(p),
           comment: optionalStringParam(p, 'comment'),
+          calendarId: optionalStringParam(p, 'calendarId') ?? 'primary',
+          expectedAccountSub: expectedAccountParam(p),
         }
       },
-      run: async (ctx, { id, answer, comment }) => {
-        await google(() => respondToEvent(apiOf(ctx), id, answer, comment))
+      run: async (ctx, { id, answer, comment, calendarId, expectedAccountSub }) => {
+        if (ctx.door === 'ui' && expectedAccountSub === undefined)
+          throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
+        const bound =
+          ctx.door === 'ui' && expectedAccountSub !== undefined
+            ? await invitationBinding(ctx.remote, expectedAccountSub)
+            : null
+        const api = bound
+          ? new GoogleApi({
+              accessToken: () => bound.session.getAccessToken(),
+              assertRequest: bound.assertBinding,
+            })
+          : apiOf(ctx, expectedAccountSub)
+        await google(() => respondToEvent(api, id, answer, comment, calendarId))
+        bound?.assertBinding()
         return { ok: true as const, response: answer }
       },
     }),

@@ -262,12 +262,12 @@ describe('the seed tables', () => {
     for (const slug of THEME_TOKENS) expect(local, slug).toContain(`/* --${slug}: ; */`)
   })
 
-  it('seeds the gmail-calendar skill with the command and the linking rule', () => {
+  it('seeds the gmail-calendar skill with the command and the referencing rule', () => {
     const skill = SEED_FILES['.claude/skills/gmail-calendar/SKILL.md']!
     expect(skill).toContain('name: gmail-calendar')
     expect(skill).toContain('holi google')
-    expect(skill).toContain('markdown link')
-    expect(skill).toContain('rfc822msgid')
+    expect(skill).toContain('Identify mail by its subject and thread id')
+    expect(skill).toContain('Do not add Gmail or Google')
     expect(skill).not.toContain('scopes are read-only')
     expect(skill).not.toContain('no subcommand that writes')
     expect(skill).not.toContain('You have no write commands')

@@ -728,7 +728,7 @@ async function run() {
         observed.attachmentCopyReads > readsBeforeCalendarCopy.attachmentCopyReads &&
         observed.sentReceiptReads > readsBeforeCalendarCopy.sentReceiptReads &&
         (await containsCard(attachment.title, 'Response: Accepted')) &&
-        (await containsCard(attachment.title, 'Open in Google Calendar'))
+        !(await containsCard(attachment.title, 'Open in Google Calendar'))
       )
     })
     assert(!(await containsCard(attachment.title, 'No response yet')))

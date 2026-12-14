@@ -106,8 +106,8 @@ const nextHalfHour = (now: Date) =>
 
 const lockedReason = (title: string, data: GoogleEventData | undefined): string =>
   (data?.attendeeCount ?? 0) > 0
-    ? `"${title}" has guests: move it in Google Calendar, which emails them.`
-    : `"${title}" is not on your calendar: move it in Google Calendar.`
+    ? `"${title}" has guests: moving attendee events is not supported in Holi.`
+    : `"${title}" is not on your calendar and cannot be moved in Holi.`
 
 const toDate = (day: string, time: string) => new Date(`${day}T${time}:00`)
 
@@ -726,6 +726,33 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     }
   }
 
+  const respondToInvitation = async (
+    answer: 'accepted' | 'tentative' | 'declined',
+  ): Promise<void> => {
+    const draft = card?.draft
+    if (!draft?.googleId || !draft.calendarId || draft.data?.canRespond !== true || pending.current)
+      return
+    const identity = cardIdentity.current
+    pending.current = true
+    setSaving(true)
+    try {
+      await calendar.respond(draft.calendarId, draft.googleId, answer)
+      if (identity === cardIdentity.current) {
+        const updated = { ...draft, data: { ...draft.data, myResponse: answer } }
+        cardDraft.current = updated
+        setCard((shown) => (shown?.identity === identity ? { ...shown, draft: updated } : shown))
+      }
+    } catch (err) {
+      if (identity === cardIdentity.current)
+        toast.error(messageOf(err, 'Could not respond to the invitation.'))
+    } finally {
+      if (identity === cardIdentity.current) {
+        pending.current = false
+        setSaving(false)
+      }
+    }
+  }
+
   const createTask = async (): Promise<void> => {
     const draft = card?.draft
     if (remote === null || draft?.data === undefined || pending.current) return
@@ -736,9 +763,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
       const { path } = await tasksCreateCap.create(remote, {
         title: draft.title,
         folder: '',
-        description:
-          `[${draft.title}](${draft.data.htmlLink})\n` +
-          (draft.data.description === null ? '' : `\n${draft.data.description}\n`),
+        description: draft.data.description ?? '',
       })
       if (identity === cardIdentity.current) {
         setCard(null)
@@ -1132,6 +1157,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           onSave={saveDraft}
           onDraftChange={updateDraft}
           onDelete={deleteDraft}
+          onRespond={respondToInvitation}
           onCreateTask={createTask}
           onOpenExternal={(url) => openExternal(url)}
         />

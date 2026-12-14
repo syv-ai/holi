@@ -60,17 +60,6 @@ export function MailEventCard({
                 Join meeting
               </Button>
             )}
-            {inCalendar.htmlLink && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={state === 'busy'}
-                onClick={() => openCopy(inCalendar.htmlLink!)}
-              >
-                Open in Google Calendar
-              </Button>
-            )}
           </>
         ) : (
           refusal === null && (

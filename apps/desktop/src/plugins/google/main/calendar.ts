@@ -29,6 +29,7 @@ export interface CalendarEvent {
   attendeeCount: number
   organizer: string | null
   organizerEmail: string | null
+  canRespond?: boolean
   conferenceUrl: string | null
   recurring: boolean
   calendarTimeZone?: string
@@ -168,7 +169,7 @@ export interface AgendaWindow {
 export async function listAgenda(
   api: GoogleApi,
   window: AgendaWindow,
-  options: { overrides?: CalendarOverrides } = {},
+  options: { overrides?: CalendarOverrides; includeDeclined?: boolean } = {},
 ): Promise<CalendarEvent[]> {
   const calendars = (await resolveCalendars(api, options.overrides ?? {})).filter((c) => c.enabled)
 
@@ -189,7 +190,10 @@ export async function listAgenda(
           100,
           true,
         )
-        return { calendar, raw: raw.filter(isAgendaEventVisible) }
+        return {
+          calendar,
+          raw: raw.filter((event) => isAgendaEventVisible(event, options.includeDeclined ?? true)),
+        }
       }),
     ),
   ])
@@ -199,10 +203,13 @@ export async function listAgenda(
     .sort(byStart)
 }
 
-export function isAgendaEventVisible(event: RawEvent): boolean {
+export function isAgendaEventVisible(event: RawEvent, includeDeclined = false): boolean {
   if (event.status === 'cancelled') return false
   if (event.eventType === 'workingLocation') return false
-  return event.attendees?.some((a) => a.self === true && a.responseStatus === 'declined') !== true
+  return (
+    includeDeclined ||
+    event.attendees?.some((a) => a.self === true && a.responseStatus === 'declined') !== true
+  )
 }
 
 const RSVP_STATUSES: readonly RsvpStatus[] = ['needsAction', 'tentative', 'accepted', 'declined']
@@ -265,6 +272,9 @@ function toCalendarEvent(
     attendeeCount: attendees.filter((a) => a.resource !== true).length,
     organizer,
     organizerEmail: event.organizer?.email ?? null,
+    ...(calendar.mine && event.organizer?.self !== true && attendees.some((a) => a.self === true)
+      ? { canRespond: true }
+      : {}),
     conferenceUrl: conferenceUrlOf(event),
     recurring: event.recurringEventId !== undefined,
     ...(calendar.timeZone !== undefined ? { calendarTimeZone: calendar.timeZone } : {}),
@@ -330,7 +340,7 @@ async function assertNobodyIsInvited(api: GoogleApi, eventId: string): Promise<v
   if (Array.isArray(event.attendees) && event.attendees.length > 0) {
     throw new Error(
       `${eventName(eventId, event.summary)} has attendees, so changing it would email them. ` +
-        'Holi does not let me do that: ask the user to make this change in Google Calendar.',
+        'Holi does not support changing or deleting events with attendees because it could notify them.',
     )
   }
 }
@@ -374,13 +384,14 @@ export async function respondToEvent(
   id: string,
   answer: InviteAnswer,
   comment?: string,
+  calendarId = 'primary',
 ): Promise<void> {
-  const url = `${PRIMARY_EVENTS}/${encodeURIComponent(id)}`
+  const url = `${BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`
   const event = await api.get<RawInvite>(url)
   if (event.organizer?.self === true) {
     throw new Error(
       `${eventName(id, event.summary)} is one the user organises, so there is no invitation ` +
-        'to answer. Ask the user to change it in Google Calendar.',
+        'to answer; Holi cannot change an event the user organizes through this invitation action.',
     )
   }
   const self = (event.attendees ?? []).find((a) => a.self === true)
