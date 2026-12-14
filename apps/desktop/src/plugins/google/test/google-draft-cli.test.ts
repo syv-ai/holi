@@ -235,7 +235,7 @@ describe('google draft CLI', () => {
 
   it('reads the current draft body as fenced plain text without HTML or attachment bytes', async () => {
     const { calls, run } = rig()
-    const result = await run('vault/one', ['draftRead', 'draft id/1'])
+    const result = await run('vault/one', ['draft-read', 'draft id/1'])
     expect(result.value).toMatchObject({
       body: expect.stringContaining('old body'),
       subject: expect.stringContaining('Old subject'),

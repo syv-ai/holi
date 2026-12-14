@@ -1803,7 +1803,7 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
     }),
 
-    'google.draftRead': accountCap({
+    'google.draft-read': accountCap({
       doors: ['cli'],
       cli: { args: ['id'], summary: 'read a draft as plain text' },
       params: (raw) => idParams(paramsObject(raw)),
