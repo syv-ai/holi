@@ -1159,33 +1159,55 @@ export async function deleteDraft(api: GoogleApi, draftId: string): Promise<void
   await api.del(`${BASE}/drafts/${encodeURIComponent(draftId)}`)
 }
 
-const DRAFT_LIST_CAP = 50
+const DRAFT_LIST_PAGE_SIZE = 50
+const DRAFT_METADATA_CONCURRENCY = 50
 
 export async function listDrafts(api: GoogleApi): Promise<DraftSummary[]> {
-  const page = await api.get<{ drafts?: { id?: string }[] }>(`${BASE}/drafts`, {
-    maxResults: String(DRAFT_LIST_CAP),
-  })
-  const ids = (page.drafts ?? [])
-    .map((draft) => draft.id)
-    .filter((id): id is string => id !== undefined)
+  const ids: string[] = []
+  let pageToken: string | undefined
+  const seenPageTokens = new Set<string>()
 
-  const summaries = await Promise.all(
-    ids.map(async (id) => {
-      const draft = await api.get<{ id?: string; message?: RawMessage }>(
-        `${BASE}/drafts/${encodeURIComponent(id)}`,
-        { format: 'metadata', metadataHeaders: ['To', 'Subject'] },
-      )
-      const message = draft.message
-      return {
-        draftId: id,
-        threadId: threadIdOf(message),
-        to: parseAddresses(headerOf(message?.payload, 'To')),
-        subject: headerOf(message?.payload, 'Subject') ?? '',
-        snippet: message?.snippet ?? '',
-        date: message === undefined ? '' : isoDate(message),
-      }
-    }),
-  )
+  do {
+    const page = await api.get<{
+      drafts?: { id?: string }[]
+      nextPageToken?: string
+    }>(`${BASE}/drafts`, {
+      maxResults: String(DRAFT_LIST_PAGE_SIZE),
+      ...(pageToken === undefined ? {} : { pageToken }),
+    })
+    ids.push(
+      ...(page.drafts ?? [])
+        .map((draft) => draft.id)
+        .filter((id): id is string => id !== undefined),
+    )
+    pageToken = page.nextPageToken
+    if (pageToken !== undefined && seenPageTokens.has(pageToken))
+      throw new Error('Gmail returned a repeated draft page token.')
+    if (pageToken !== undefined) seenPageTokens.add(pageToken)
+  } while (pageToken !== undefined)
+
+  const summaries: DraftSummary[] = []
+  for (let offset = 0; offset < ids.length; offset += DRAFT_METADATA_CONCURRENCY) {
+    summaries.push(
+      ...(await Promise.all(
+        ids.slice(offset, offset + DRAFT_METADATA_CONCURRENCY).map(async (id) => {
+          const draft = await api.get<{ id?: string; message?: RawMessage }>(
+            `${BASE}/drafts/${encodeURIComponent(id)}`,
+            { format: 'metadata', metadataHeaders: ['To', 'Subject'] },
+          )
+          const message = draft.message
+          return {
+            draftId: id,
+            threadId: threadIdOf(message),
+            to: parseAddresses(headerOf(message?.payload, 'To')),
+            subject: headerOf(message?.payload, 'Subject') ?? '',
+            snippet: message?.snippet ?? '',
+            date: message === undefined ? '' : isoDate(message),
+          }
+        }),
+      )),
+    )
+  }
   return summaries
 }
 
