@@ -2,9 +2,10 @@ import {
   ArchiveIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CornerUpLeftIcon,
   ListFilterIcon,
   MoreHorizontalIcon,
+  ReplyAllIcon,
+  ReplyIcon,
   StarIcon,
   Trash2Icon,
 } from 'lucide-react'
@@ -146,28 +147,36 @@ export function AppHeader({
         >
           {repliesAll && (
             <>
-              <Button
-                variant="secondary"
-                size="sm"
-                aria-label="Reply"
-                disabled={thread === null}
-                onClick={() => commands.reply(false)}
-                className="hidden sm:flex"
-              >
-                <CornerUpLeftIcon aria-hidden="true" />
-                Reply
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                aria-label="Reply all"
-                disabled={thread === null}
-                onClick={() => commands.reply(true)}
-                className="hidden sm:flex"
-              >
-                <CornerUpLeftIcon aria-hidden="true" />
-                Reply all
-              </Button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    size="icon-sm"
+                    aria-label="Reply"
+                    disabled={thread === null}
+                    onClick={() => commands.reply(false)}
+                    className="hidden sm:flex"
+                  >
+                    <ReplyIcon aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                {visible && <TooltipContent>Reply</TooltipContent>}
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    size="icon-sm"
+                    aria-label="Reply all"
+                    disabled={thread === null}
+                    onClick={() => commands.reply(true)}
+                    className="hidden sm:flex"
+                  >
+                    <ReplyAllIcon aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                {visible && <TooltipContent>Reply all</TooltipContent>}
+              </Tooltip>
 
               <div className="me-0.5 ml-2 hidden items-center sm:flex">
                 <Separator orientation="vertical" className="h-5" />

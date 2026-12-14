@@ -3327,6 +3327,19 @@ test('Mail reopens its saved layout and can restore split without remounting its
   expect(localStorage.getItem('holi.mail.single-column')).toBe('false')
 })
 
+test('reply actions expose identifying tooltips on hover and keyboard focus', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  const reply = await screen.findByRole('button', { name: 'Reply' })
+  await user.hover(reply)
+  expect(await screen.findByRole('tooltip', { name: 'Reply' })).toBeVisible()
+  await user.unhover(reply)
+  const replyAll = screen.getByRole('button', { name: 'Reply all' })
+  act(() => replyAll.focus())
+  expect(await screen.findByRole('tooltip', { name: 'Reply all' })).toBeVisible()
+})
+
 test('sender-only Reply excludes other participants while Reply all includes them', async () => {
   threadMock.mockResolvedValue({
     ...thread,
