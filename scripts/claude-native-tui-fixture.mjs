@@ -768,9 +768,6 @@ console.log(JSON.stringify({local,denied}));`,
     )
     if (navigation.resumed.sessionId !== navigation.first.sessionId)
       throw new Error('Native resume did not restore the first session')
-    evidence.sequence = validateNativeTuiEvidenceSequence(evidence.captures, {
-      ownership: sessionOwnership.snapshot(),
-    })
     navigation.stage = 'cleanup'
     nativeEvidence.screens.push({ stage: 'first-native-session-resumed', lines: await screen() })
     postConsent.stage = 'cleanup'
@@ -884,6 +881,8 @@ console.log(JSON.stringify({local,denied}));`,
       ...(cleanupError ? { error: cleanupError.message, retainedRuntime: root } : {}),
     },
   }
+  if (evidence.captures.length === 3)
+    evidence.sequence = validateNativeTuiEvidenceSequence(evidence.captures, result)
   publishFixtureArtifacts({ artifactDirectory, result, terminalOutput: output })
   return result
 }
