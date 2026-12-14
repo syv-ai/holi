@@ -15,6 +15,7 @@ import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
 import { createMobileShell, type ShellDependencies } from './shell-model'
 import { createNoteMetadata, type MetadataKeyValue } from './note-metadata'
+import { utf8Encode } from './utf8'
 import { noteMetadataSettings } from './note-metadata-settings.ios'
 
 const runIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -117,6 +118,7 @@ export function createFixtureMobileShell() {
   let metadataReadFault = mode === 'notes-metadata-read-once'
   let metadataWriteFault = mode === 'notes-metadata-write-once'
   let favouriteWriteFault = mode === 'notes-favourite-write-once'
+  let releaseMoveCompletion: (() => void) | undefined
   let releaseDelayedRead: (() => void) | undefined
   let releaseSearchRead: (() => void) | undefined
   let searchReadStarted = false
@@ -137,10 +139,32 @@ export function createFixtureMobileShell() {
       return Reflect.apply(navigate, this, [entry])
     }
   }
+  let moveBackFaultArmed = false
+  if (mode === 'notes-move-navigation-error-once') {
+    const goBack = Frame.prototype.goBack
+    Frame.prototype.goBack = function (this: Frame, ...args: Parameters<Frame['goBack']>) {
+      if (moveBackFaultArmed) {
+        moveBackFaultArmed = false
+        Frame.prototype.goBack = goBack
+        throw new Error('Disposable relocation navigation failure')
+      }
+      return Reflect.apply(goBack, this, args)
+    }
+  }
   let readFault = mode === 'notes-error-once'
+  let movePublicationFault = mode === 'notes-move-refusal-once'
+  let moveMetadataFault =
+    mode === 'notes-move-metadata-once' || mode === 'notes-move-metadata-pending-once'
+  let moveCompleted = false
+  let staleMove = mode === 'notes-move-stale-once'
+  const movePublications: Array<{ from: string; to: string }> = []
   let notePublishFault = mode === 'notes-save-error-once'
   const fixtureFiles = createNativeFiles({
     onFault: (relative) => {
+      if (movePublicationFault && /^move-[0-9a-f-]+\.json$/i.test(relative)) {
+        movePublicationFault = false
+        return 'stage-write'
+      }
       if (notePublishFault && relative === 'Editing.md') {
         notePublishFault = false
         return 'stage-write'
@@ -157,6 +181,10 @@ export function createFixtureMobileShell() {
       return noteMetadataSettings.get(key)
     },
     set(key, value) {
+      if (moveMetadataFault && moveCompleted && key.includes('note-metadata')) {
+        moveMetadataFault = false
+        throw new Error('Disposable relocation metadata failure')
+      }
       if (metadataWriteFault) {
         metadataWriteFault = false
         throw new Error('Disposable metadata write failure')
@@ -393,11 +421,60 @@ export function createFixtureMobileShell() {
     },
     { createParents: false },
   )
+  const metadataRegistry = new Map<string, ReturnType<typeof createNoteMetadata>>()
+  const metadataFor = (remote: string) => {
+    const key = remote.toLowerCase()
+    let metadata = metadataRegistry.get(key)
+    if (!metadata) {
+      metadata = createNoteMetadata(metadataSettings, remote)
+      metadataRegistry.set(key, metadata)
+    }
+    return metadata
+  }
+  const relocationStorage = (storage: ReturnType<typeof createVaultStorage>, remote: string) => ({
+    ...storage,
+    async move(...args: Parameters<typeof storage.move>) {
+      const moved = await storage.move(...args)
+      movePublications.push({ from: args[0], to: args[1] })
+      recordEvidence(`move-publications-${mode ?? 'default'}`, JSON.stringify(movePublications))
+      moveCompleted = true
+      if (mode === 'notes-move-navigation-error-once') moveBackFaultArmed = true
+      if (
+        mode === 'notes-move-completion-overlay' &&
+        remote === 'fixture/shell' &&
+        args[0] === 'Overlay move.md'
+      ) {
+        recordEvidence('move-completion-overlay', 'durable-waiting-for-settings')
+        const frame = Frame.topmost()
+        if (!frame) throw new Error('Missing fixture frame')
+        await new Promise<void>((resolve) => {
+          let settled = false
+          const finish = () => {
+            if (settled) return
+            settled = true
+            frame.off(Frame.navigatedToEvent, watch)
+            releaseMoveCompletion = undefined
+            resolve()
+          }
+          const watch = () => {
+            if (frame.currentPage?.automationText !== 'mobile-settings') return
+            recordEvidence('move-completion-overlay', 'settings-arrived')
+            finish()
+          }
+          releaseMoveCompletion = finish
+          frame.on(Frame.navigatedToEvent, watch)
+          watch()
+        })
+      }
+      return moved
+    },
+  })
   const fixtureDrafts = createNoteDrafts({
     remote: 'fixture/shell',
     branch: 'main',
-    storage: fixtureStorage,
+    storage: relocationStorage(fixtureStorage, 'fixture/shell'),
     settings: metadataSettings,
+    metadataFor: () => metadataFor('fixture/shell'),
   })
   const fixtureStorages = new Map<string, ReturnType<typeof createVaultStorage>>([
     ['fixture/shell', fixtureStorage],
@@ -541,15 +618,32 @@ export function createFixtureMobileShell() {
         drafts = createNoteDrafts({
           remote: selection.remote,
           branch: selection.branch,
-          storage,
+          storage: relocationStorage(storage, selection.remote),
           settings: metadataSettings,
+          metadataFor: () => metadataFor(selection.remote),
         })
         fixtureDraftRegistry.set(draftKey, drafts)
       }
+      const coordinator = drafts
       const browser = createNotesBrowser(
         notesStorage,
-        () => createNoteMetadata(metadataSettings, selection.remote),
-        drafts.open,
+        () => metadataFor(selection.remote),
+        coordinator.open,
+        {
+          async move(from, to) {
+            if (staleMove && from === 'Stale move.md') {
+              staleMove = false
+              const saved = await storage.read(from)
+              await storage.save(
+                from,
+                utf8Encode('Externally changed stale body.\n'),
+                saved.revision,
+              )
+            }
+            return coordinator.move(from, to)
+          },
+          retryMoveRecovery: coordinator.retryMoveRecovery,
+        },
       )
       let disposed = false
       return {
@@ -612,6 +706,7 @@ export function createFixtureMobileShell() {
           disposed = true
           releaseSearchRead?.()
           releaseCreateCompletion?.()
+          releaseMoveCompletion?.()
           browser.dispose()
         },
       }

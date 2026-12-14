@@ -5,7 +5,7 @@ import {
   vaultRelPath,
 } from '@holi/shared/mobile-path-safety'
 import { formatWikiLink, parseWikiLinks, rewriteWikiLinksLosslessly } from '@holi/shared/wiki-links'
-import { rewriteMarkdownMoveLinks } from '@holi/shared/markdown-move-links'
+import { rewriteMarkdownMoveLinks, rewriteNoteMoveLinks } from '@holi/shared/markdown-move-links'
 import type { NativeFiles, StorageCheckpointCallback } from './native-files'
 import { utf8Decode, utf8Encode } from './utf8'
 
@@ -15,7 +15,7 @@ const maxJournalBytes = 16 * 1024 * 1024
 
 type Change = { path: string; before: number[] | null; after: number[] | null }
 type Journal = {
-  schema: 2 | 3
+  schema: 2 | 3 | 4
   root: string
   operationId: string
   from: string
@@ -29,15 +29,28 @@ const equal = (a: Uint8Array | null, b: Uint8Array | null) =>
   a === null
     ? b === null
     : b !== null && a.length === b.length && a.every((byte, i) => byte === b[i])
-const rewriteDocumentLinks = (text: string, documentPath: string, from: string, to: string) => {
-  const bom = text.startsWith('\uFEFF')
-  const rewritten = rewriteWikiLinksLosslessly(bom ? text.slice(1) : text, from, to)
-  const markdown = rewriteMarkdownMoveLinks(rewritten.text, documentPath, from, to)
-  return {
-    text: `${bom ? '\uFEFF' : ''}${markdown}`,
-    count: rewritten.count + (markdown !== rewritten.text ? 1 : 0),
+const rewriteDocumentLinks = (
+  text: string,
+  documentPath: string,
+  from: string,
+  to: string,
+  schema = 4,
+) => {
+  if (schema === 3) {
+    const bom = text.startsWith('\uFEFF')
+    const rewritten = rewriteWikiLinksLosslessly(bom ? text.slice(1) : text, from, to)
+    const markdown = rewriteMarkdownMoveLinks(rewritten.text, documentPath, from, to, {
+      references: false,
+    })
+    return {
+      text: `${bom ? '\uFEFF' : ''}${markdown}`,
+      count: rewritten.count + (markdown !== rewritten.text ? 1 : 0),
+    }
   }
+  const rewritten = rewriteNoteMoveLinks(text, documentPath, from, to)
+  return { text: rewritten, count: rewritten !== text ? 1 : 0 }
 }
+
 const rewriteLegacyDocumentLinks = (text: string, from: string, to: string) => {
   const bom = text.startsWith('\uFEFF')
   const rewritten = rewriteWikiLinksLosslessly(bom ? text.slice(1) : text, from, to)
@@ -77,7 +90,7 @@ function validateJournal(raw: Uint8Array, root: string, name: string): Journal {
   const candidate = value as Partial<Journal>
   if (
     Object.keys(value).sort().join(',') !== 'changes,from,operationId,root,schema,to' ||
-    ![2, 3].includes(candidate.schema as number) ||
+    ![2, 3, 4].includes(candidate.schema as number) ||
     candidate.root !== root ||
     typeof candidate.operationId !== 'string' ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -156,7 +169,7 @@ function validateJournal(raw: Uint8Array, root: string, name: string): Journal {
   const rewrite = (text: string, documentPath: string) =>
     candidate.schema === 2
       ? rewriteLegacyDocumentLinks(text, from, to)
-      : rewriteDocumentLinks(text, documentPath, from, to)
+      : rewriteDocumentLinks(text, documentPath, from, to, candidate.schema)
   const moved = rewrite(sourceText, from)
   if (!equal(decode((changes[1] as Change).after), utf8Encode(moved.text)))
     throw new Error('Invalid moved-note postimage')
@@ -257,7 +270,7 @@ export async function recoverMoves(
       const rewritten =
         journal.schema === 2
           ? rewriteLegacyDocumentLinks(currentText, journal.from, journal.to)
-          : rewriteDocumentLinks(currentText, entry.path, journal.from, journal.to)
+          : rewriteDocumentLinks(currentText, entry.path, journal.from, journal.to, journal.schema)
       if (rewritten.count) throw new Error(`Move recovery omitted backlink at ${entry.path}`)
     }
     const states = await Promise.all(
@@ -345,7 +358,7 @@ export async function moveNote(
       })
   }
   const operationId = adapter.operationId()
-  const journal: Journal = { schema: 3, root, operationId, from: source, to: target, changes }
+  const journal: Journal = { schema: 4, root, operationId, from: source, to: target, changes }
   const name = journalName(operationId)
   const journalBytes = utf8Encode(JSON.stringify(journal))
   if (journalBytes.length > maxJournalBytes) throw new Error('Move recovery journal is too large')

@@ -117,6 +117,27 @@ key for the process. Settings are size-limited; confirmed flush supports ordinar
 restart, not guarantees against power loss.
 The native notes browser creates blank Markdown notes only in the root or an existing public folder, using an exclusive storage create after validating the basename and destination. Creation does not create parent folders or target hidden, local, secret, or ignored paths. Its scrollable native naming page retains the result across Settings navigation and blocks Back while creation is pending. Once creation succeeds, the same full-screen note editor opens the file through the app-owned draft handle; a subsequent draft or navigation failure never causes creation to be retried. See [ADR 0026](adr/0026-exclusive-mobile-note-creation.md).
 
+Note relocation is owned by that same draft coordinator, through `move(from, to)`
+and `retryMoveRecovery(path)`. The browser optionally exposes relocation after
+validating a basename and a real existing public destination folder or root; read-only
+adapters need not support it. Opens and file publications share the coordinator's
+operation queue with relocation. Required source and backlink drafts, including retained
+records not yet opened in this process, flush strictly before moving; unrelated drafts
+are not flushed. The storage move receives the source's acknowledged revision, never
+a newly accepted external revision.
+
+Before storage runs, versioned machine-local evidence records the original projection
+contexts and exact full-document postimages from shared link rewriting. Storage's
+schema-4 journal owns filesystem roll-forward; coordinator recovery reads storage and
+requires source absence and every affected postimage, not destination existence alone.
+Recovery never resubmits the filesystem move. After proof, retained source handles follow
+the new path and backlink handles adopt rewritten projection contexts and bodies, while
+newer typing and recovered bodies survive. Confirmed draft bookkeeping advances evidence
+to a settled phase so metadata-only retry remains valid after further editing. The result
+always distinguishes the durable new path and draft from draft-bookkeeping and metadata
+warnings; production relocation and browsing share one lazy metadata instance. See
+[ADR 0027](adr/0027-coordinator-owned-mobile-note-relocation.md).
+
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
 text is saved to the local file, retained as a durable draft, or only held in memory,

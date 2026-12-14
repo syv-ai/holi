@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rewriteMarkdownMoveLinks } from '../src/markdown-move-links'
+import { rewriteMarkdownMoveLinks, rewriteNoteMoveLinks } from '../src/markdown-move-links'
 
 describe('Markdown move targets', () => {
   it('relocates inline links/images without changing frontmatter, code or source layout', () => {
@@ -115,9 +115,92 @@ describe('Markdown move targets', () => {
     ).toBe('[note](../new/a%3Cb.md)')
   })
 
-  it('leaves non-inline and unresolved paths untouched', () => {
+  it('rewrites reference definitions while preserving their labels and titles', () => {
+    const source = '[target][note]\n\n[note]: ../old/note.md?raw=1 "title"\n'
+    expect(rewriteMarkdownMoveLinks(source, 'notes/ref.md', 'old/note.md', 'new/note.md')).toBe(
+      '[target][note]\n\n[note]: ../new/note.md?raw=1 "title"\n',
+    )
+  })
+
+  it('changes only parsed reference destinations across reference usage forms and containers', () => {
     const source =
-      '[ref][target]\n\n[target]: peer.md\n\n<a href="peer.md">html</a>\n[bad](%ZZ.md) [escape](../../../outside.md) [separator](a%2Fb.md)'
+      '\uFEFF---\r\nvalue: x\r\n[meta]: peer.md\r\n---\r\n[full][A] [A][] [A] ![A]\r\n\r\n[A]: <a\\>b.md?x=1&amp;y=2#Part> "keep title"\r\n\r\n> [quoted]: a%20b.md\r\n\r\n- item\r\n\r\n  [nested]: a\\(b\\).md\r\n\r\n[split]:\r\n  peer.md\r\n  (keep title)\r\n'
+    expect(rewriteMarkdownMoveLinks(source, 'old/note.md', 'old/note.md', 'new/note.md')).toBe(
+      '\uFEFF---\r\nvalue: x\r\n[meta]: peer.md\r\n---\r\n[full][A] [A][] [A] ![A]\r\n\r\n[A]: <../old/a%3Eb.md?x=1&amp;y=2#Part> "keep title"\r\n\r\n> [quoted]: ../old/a%20b.md\r\n\r\n- item\r\n\r\n  [nested]: ../old/a%28b%29.md\r\n\r\n[split]:\r\n  ../old/peer.md\r\n  (keep title)\r\n',
+    )
+  })
+
+  it('matches encoded and escaped incoming references without touching unrelated destinations or usages', () => {
+    const source =
+      '[full][a] [a][] [a]\n\n[a]: ../old/a%20b.md?x=1&amp;y=2#Part "title"\n[unrelated]: ../old/other.md\n[external]: https://example.com/old/a%20b.md\n[heading]: #here\n'
+    expect(rewriteMarkdownMoveLinks(source, 'notes/ref.md', 'old/a b.md', 'new/a b.md')).toBe(
+      '[full][a] [a][] [a]\n\n[a]: ../new/a%20b.md?x=1&amp;y=2#Part "title"\n[unrelated]: ../old/other.md\n[external]: https://example.com/old/a%20b.md\n[heading]: #here\n',
+    )
+    expect(
+      rewriteMarkdownMoveLinks(
+        '[a]: <../old/a\\>b.md#Part>\n',
+        'notes/ref.md',
+        'old/a>b.md',
+        'new/a>b.md',
+      ),
+    ).toBe('[a]: <../new/a%3Eb.md#Part>\n')
+  })
+
+  it('preserves reference-shaped nonlinks and malformed definitions byte for byte', () => {
+    const source =
+      '---\n[meta]: peer.md\n---not a fence\n[still meta]: peer.md\n---\n`[code]: peer.md`\n\n    [indented]: peer.md\n\n~~~md\n[fenced]: peer.md\n~~~\n\n<div>\n[html]: peer.md\n</div>\n\n<!--\n[comment]: peer.md\n-->\n\n[broken]: a(b.md\n[title]: peer.md "ti"tle"\n[angle]: <a<b.md>\n'
+    expect(rewriteMarkdownMoveLinks(source, 'old/note.md', 'old/note.md', 'new/note.md')).toBe(
+      source,
+    )
+  })
+
+  it.each(['\n', '\r\n', '\r'])(
+    'retains the original line endings around moved references: %j',
+    (ending) => {
+      const source = [
+        '\uFEFF---',
+        'title: keep',
+        '---',
+        '[ref]',
+        '',
+        '[ref]: old/note.md?x=1#h "title"',
+        '',
+      ].join(ending)
+      const expected = [
+        '\uFEFF---',
+        'title: keep',
+        '---',
+        '[ref]',
+        '',
+        '[ref]: new/note.md?x=1#h "title"',
+        '',
+      ].join(ending)
+      expect(rewriteMarkdownMoveLinks(source, 'ref.md', 'old/note.md', 'new/note.md')).toBe(
+        expected,
+      )
+    },
+  )
+
+  it('keeps reference destinations unchanged in the legacy inline mode', () => {
+    const source = '\uFEFF[x](peer.md)\r\n\r\n[ref]: peer.md "title"\r\n'
+    expect(
+      rewriteMarkdownMoveLinks(source, 'old/note.md', 'old/note.md', 'new/note.md', {
+        references: false,
+      }),
+    ).toBe('\uFEFF[x](../old/peer.md)\r\n\r\n[ref]: peer.md "title"\r\n')
+  })
+
+  it('combines lossless wiki moves with inline and reference destination moves', () => {
+    const source =
+      '\uFEFF[[ old/note.md | label ]] [[old/note.md#Heading]] `[[old/note.md]]`\r\n[x](old/note.md#part) [x][ref] [ref][] [ref]\r\n\r\n[ref]: <old/note.md?raw=1#part> "title"\r\n'
+    expect(rewriteNoteMoveLinks(source, 'ref.md', 'old/note.md', 'new/note.md')).toBe(
+      '\uFEFF[[ new/note.md | label ]] [[old/note.md#Heading]] `[[new/note.md]]`\r\n[x](new/note.md#part) [x][ref] [ref][] [ref]\r\n\r\n[ref]: <new/note.md?raw=1#part> "title"\r\n',
+    )
+  })
+
+  it('leaves HTML and unresolved paths untouched', () => {
+    const source =
+      '<a href="peer.md">html</a>\n[bad](%ZZ.md) [escape](../../../outside.md) [separator](a%2Fb.md)'
     expect(rewriteMarkdownMoveLinks(source, 'old/note.md', 'old/note.md', 'new/note.md')).toBe(
       source,
     )

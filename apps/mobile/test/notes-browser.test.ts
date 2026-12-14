@@ -578,3 +578,68 @@ describe('notes browser', () => {
     await expect(browser.note('linked/escaped.md')).rejects.toThrow()
   })
 })
+
+it('moves through the coordinator using public existing destinations and shares updated library metadata', async () => {
+  const base = await root()
+  await mkdir(join(base, 'folder'))
+  await writeFile(join(base, 'note.md'), '[[note.md]]')
+  const storage = createVaultStorage(
+    nodeFiles,
+    { remote: 'holi/move', root: base },
+    { createParents: false },
+  )
+  const values = new Map<string, string>()
+  const settings = {
+    get: (key: string) => values.get(key),
+    set: (key: string, value: string) => {
+      values.set(key, value)
+    },
+    remove: (key: string) => {
+      values.delete(key)
+    },
+  }
+  const metadata = createNoteMetadata(settings, 'holi/move')
+  const drafts = createNoteDrafts({
+    remote: 'holi/move',
+    branch: 'main',
+    storage,
+    settings,
+    metadataFor: () => metadata,
+  })
+  const browser = createNotesBrowser(storage, () => metadata, drafts.open, drafts)
+  const source = await browser.note('note.md')
+  browser.setFavourite('note.md', true)
+  expect(browser.canMoveNotes).toBe(true)
+  for (const [folder, name] of [
+    [null, '../escape'],
+    [null, '.hidden'],
+    [null, 'secret.local'],
+    ['missing', 'name'],
+    ['.git', 'name'],
+    ['note.md', 'name'],
+  ] as const)
+    await expect(browser.moveNote('note.md', folder, name)).rejects.toThrow()
+  const moved = await browser.moveNote('note.md', 'folder', 'Renamed')
+  expect(moved.path).toBe('folder/Renamed.md')
+  expect(moved.draft).toBe(source.draft)
+  expect(moved.draft.getState().currentLFBody).toBe('[[folder/Renamed.md]]')
+  expect(await browser.library()).toEqual({
+    recents: ['folder/Renamed.md'],
+    favourites: ['folder/Renamed.md'],
+  })
+  expect(await browser.folder('folder')).toEqual({ folders: [], notes: ['folder/Renamed.md'] })
+  browser.dispose()
+  await expect(browser.moveNote('folder/Renamed.md', null, 'again')).rejects.toThrow()
+  await expect(browser.retryMoveRecovery('folder/Renamed.md')).rejects.toThrow()
+})
+
+it('keeps read-only browser adapters compatible without claiming relocation support', async () => {
+  const browser = createNotesBrowser({
+    entries: async () => [{ path: 'note.md', kind: 'file' }],
+    read: async (path) => ({ path, bytes: new TextEncoder().encode('read only') }),
+  })
+  expect(browser.canMoveNotes).toBe(false)
+  expect((await browser.note('note.md')).text).toBe('read only')
+  await expect(browser.moveNote('note.md', null, 'renamed')).rejects.toThrow()
+  await expect(browser.retryMoveRecovery('note.md')).rejects.toThrow()
+})
