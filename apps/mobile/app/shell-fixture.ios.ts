@@ -385,10 +385,14 @@ export function createFixtureMobileShell() {
   }
   const http = createGitHubHttp(request)
   const roots = createNativeVaultRoot()
-  const fixtureStorage = createVaultStorage(fixtureFiles, {
-    remote: 'fixture/shell',
-    root: roots('fixture/shell', false),
-  })
+  const fixtureStorage = createVaultStorage(
+    fixtureFiles,
+    {
+      remote: 'fixture/shell',
+      root: roots('fixture/shell', false),
+    },
+    { createParents: false },
+  )
   const fixtureDrafts = createNoteDrafts({
     remote: 'fixture/shell',
     branch: 'main',
@@ -402,10 +406,14 @@ export function createFixtureMobileShell() {
   const storageFor = (remote: string) => {
     let storage = fixtureStorages.get(remote)
     if (!storage) {
-      storage = createVaultStorage(fixtureFiles, {
-        remote,
-        root: roots(remote, false),
-      })
+      storage = createVaultStorage(
+        fixtureFiles,
+        {
+          remote,
+          root: roots(remote, false),
+        },
+        { createParents: false },
+      )
       fixtureStorages.set(remote, storage)
     }
     return storage
@@ -439,7 +447,39 @@ export function createFixtureMobileShell() {
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
     notesFor: (selection) => {
       const storage = storageFor(selection.remote)
+      let releaseCreateCompletion: (() => void) | undefined
       const notesStorage = {
+        async create(path: VaultRelPath, bytes: Uint8Array) {
+          const created = await storage.create(path, bytes)
+          if (
+            mode !== 'notes-create-completion-overlay' ||
+            selection.remote !== 'fixture/shell' ||
+            path !== 'overlay note.md'
+          )
+            return created
+          recordEvidence('create-completion-overlay', 'durable-waiting-for-settings')
+          const frame = Frame.topmost()
+          if (!frame) throw new Error('Missing fixture frame')
+          await new Promise<void>((resolve) => {
+            let settled = false
+            const finish = () => {
+              if (settled) return
+              settled = true
+              frame.off(Frame.navigatedToEvent, watch)
+              releaseCreateCompletion = undefined
+              resolve()
+            }
+            const watch = () => {
+              if (frame.currentPage?.automationText !== 'mobile-settings') return
+              recordEvidence('create-completion-overlay', 'settings-arrived')
+              finish()
+            }
+            releaseCreateCompletion = finish
+            frame.on(Frame.navigatedToEvent, watch)
+            if (frame.currentPage?.automationText === 'mobile-settings') watch()
+          })
+          return created
+        },
         async entries() {
           if (selection.remote !== 'fixture/shell') releaseSearchRead?.()
           const entries = await storage.entries()
@@ -571,6 +611,7 @@ export function createFixtureMobileShell() {
         dispose() {
           disposed = true
           releaseSearchRead?.()
+          releaseCreateCompletion?.()
           browser.dispose()
         },
       }

@@ -5,6 +5,7 @@ import {
   type Frame,
   type ItemEventData,
   type Page,
+  type View,
 } from '@nativescript/core'
 import { copyToClipboard } from '@nativescript/core/utils'
 import {
@@ -131,7 +132,7 @@ export function createNotesBrowserView(navigation: Navigation) {
     }
     return {
       run,
-      header: (title: string, nested: boolean, vaultLabel: string) =>
+      header: (title: string, nested: boolean, vaultLabel: string, canGoBack = true) =>
         h(
           ActionBar,
           { title },
@@ -141,7 +142,10 @@ export function createNotesBrowserView(navigation: Navigation) {
                 ? h('NavigationButton', {
                     text: 'Back',
                     automationText: 'notes-back',
-                    onTap: () => run((frame) => frame.goBack()),
+                    visibility: canGoBack ? 'visible' : 'collapse',
+                    onTap: () => {
+                      if (canGoBack) run((frame) => frame.goBack())
+                    },
                   })
                 : null,
               action('⚙', 'notes-settings', 'Settings', navigation.showSettings),
@@ -407,6 +411,206 @@ export function createNotesBrowserView(navigation: Navigation) {
     },
   })
 
+  const CreateNoteView = defineComponent({
+    name: 'HoliCreateNote',
+    props: {
+      ...vaultProps,
+      folder: { type: String, default: null },
+      onCreated: { type: Function as PropType<(path: VaultRelPath) => void>, required: true },
+    },
+    setup(props) {
+      const nav = pageNavigation()
+      const vault = { browser: props.browser, remote: props.remote }
+      const noteName = ref('')
+      const error = ref('')
+      const createdPath = ref<VaultRelPath | null>(null)
+      const creating = ref(false)
+      let active = false
+      let keyboardView: UIView | undefined
+      const keyboardObservers: NSObjectProtocol[] = []
+      let keyboardFrame: CGRect | undefined
+      const keyboardInset = ref(0)
+      const stopObservingKeyboard = () => {
+        keyboardObservers.forEach((observer) =>
+          NSNotificationCenter.defaultCenter.removeObserver(observer),
+        )
+        keyboardObservers.length = 0
+        keyboardFrame = undefined
+        keyboardInset.value = 0
+        keyboardView = undefined
+      }
+      const updateKeyboardInset = (frame?: CGRect) => {
+        const nativeView = keyboardView
+        const window = nativeView?.window
+        keyboardFrame = frame
+        if (!nativeView || !window || !frame) {
+          keyboardInset.value = 0
+          return
+        }
+        const screenRect = window.convertRectFromCoordinateSpace(
+          frame,
+          window.screen.coordinateSpace,
+        )
+        const keyboardRect = nativeView.convertRectFromView(screenRect, window)
+        const visible = CGRectIntersection(nativeView.bounds, keyboardRect)
+        const docked =
+          CGRectGetMinX(visible) <= CGRectGetMinX(nativeView.bounds) + 1 &&
+          CGRectGetMaxX(visible) >= CGRectGetMaxX(nativeView.bounds) - 1 &&
+          CGRectGetMaxY(visible) >= CGRectGetMaxY(nativeView.bounds) - 1
+        keyboardInset.value = docked ? Math.max(0, CGRectGetHeight(visible)) : 0
+      }
+      const layoutKeyboardViewport = (event: EventData) => {
+        keyboardView = (event.object as View).nativeViewProtected as UIView
+        updateKeyboardInset(keyboardFrame)
+      }
+      const startObservingKeyboard = () => {
+        active = true
+        if (keyboardObservers.length) return
+        keyboardObservers.push(
+          NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
+            UIKeyboardWillChangeFrameNotification,
+            null,
+            null,
+            (notification) => {
+              const frame = notification.userInfo?.objectForKey(UIKeyboardFrameEndUserInfoKey)
+              updateKeyboardInset(frame?.CGRectValue)
+            },
+          ),
+        )
+        keyboardObservers.push(
+          NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
+            UIKeyboardWillHideNotification,
+            null,
+            null,
+            () => updateKeyboardInset(),
+          ),
+        )
+        updateKeyboardInset(keyboardFrame)
+      }
+      onUnmounted(() => {
+        active = false
+        stopObservingKeyboard()
+      })
+      const submit = async () => {
+        if (!active || creating.value || createdPath.value) return
+        creating.value = true
+        error.value = ''
+        try {
+          const path = await props.browser.createNote(
+            props.folder === null ? null : vaultRelPath(props.folder),
+            noteName.value,
+          )
+          createdPath.value = path
+          noteName.value = ''
+          error.value = ''
+          props.onCreated(path)
+          if (active) openCreated()
+        } catch (reason) {
+          if (!createdPath.value)
+            error.value = reason instanceof Error ? reason.message : 'Note could not be created.'
+        } finally {
+          creating.value = false
+        }
+      }
+      const openCreated = () => {
+        const path = createdPath.value
+        if (!active || !path) return
+        nav.run((frame) => {
+          const entry = frame.currentEntry
+          const visible = entry.backstackVisible
+          entry.backstackVisible = false
+          try {
+            $navigateTo(NoteView, { frame, props: { ...vault, path } })
+          } catch (reason) {
+            entry.backstackVisible = visible
+            throw reason
+          }
+        })
+      }
+      return () =>
+        h(
+          'Page',
+          {
+            automationText: 'notes-create-note',
+            style: dynamicType,
+            enableSwipeBackNavigation: !creating.value,
+            onNavigatedTo: startObservingKeyboard,
+            onNavigatedFrom: () => {
+              active = false
+              stopObservingKeyboard()
+            },
+            onUnloaded: () => {
+              active = false
+              stopObservingKeyboard()
+            },
+          },
+          [
+            nav.header(
+              'New note',
+              true,
+              props.remote.split('/').at(-1) ?? props.remote,
+              !creating.value,
+            ),
+            h(
+              'GridLayout',
+              {
+                paddingBottom: keyboardInset.value,
+                onLoaded: layoutKeyboardViewport,
+                onLayoutChanged: layoutKeyboardViewport,
+              },
+              [
+                h('ScrollView', [
+                  h('StackLayout', { padding: 20 }, [
+                    createdPath.value
+                      ? h('StackLayout', [
+                          label(
+                            `Created ${createdPath.value} on this device.`,
+                            'notes-created-status',
+                          ),
+                          button('Open created note', 'notes-created-open', openCreated),
+                        ])
+                      : h('StackLayout', [
+                          label('Note name', 'notes-new-note-label'),
+                          h('TextField', {
+                            text: noteName.value,
+                            hint: 'Note name',
+                            automationText: 'notes-new-note-name',
+                            accessibilityLabel: 'Note name',
+                            autocorrect: false,
+                            autocapitalizationType: 'none',
+                            returnKeyType: 'done',
+                            isEnabled: !creating.value,
+                            style: { ...dynamicType, minHeight: 44 },
+                            onReturnPress: submit,
+                            onTextChange: (event: {
+                              value?: string
+                              object?: { text?: string }
+                            }) => {
+                              noteName.value = event.value ?? event.object?.text ?? ''
+                            },
+                          }),
+                          error.value ? label(error.value, 'notes-new-note-error') : null,
+                          button('Create', 'notes-new-note-create', submit, !creating.value),
+                          button(
+                            'Cancel',
+                            'notes-new-note-cancel',
+                            () => {
+                              if (creating.value) return
+                              nav.run((frame) => frame.goBack())
+                            },
+                            !creating.value,
+                          ),
+                        ]),
+                    nav.recovery(),
+                  ]),
+                ]),
+              ],
+            ),
+          ],
+        )
+    },
+  })
+
   const NotesView = defineComponent({
     name: 'HoliNotesBrowser',
     props: {
@@ -485,6 +689,11 @@ export function createNotesBrowserView(navigation: Navigation) {
         leave()
         search.dispose()
       })
+      const created = (path: VaultRelPath) => {
+        initialized = false
+        returnFocus = `note-${path}`
+        if (active) void refresh()
+      }
       const dismissSearchKeyboard = () => {
         notesPage?.ios?.view?.endEditing(true)
       }
@@ -646,6 +855,22 @@ export function createNotesBrowserView(navigation: Navigation) {
                   [
                     h('StackLayout', { row: 0 }, [
                       root ? label(props.remote, 'notes-vault-identity') : null,
+                      !props.collection
+                        ? button(
+                            'New note',
+                            'notes-new-note',
+                            () => {
+                              dismissSearchKeyboard()
+                              nav.run((frame) =>
+                                $navigateTo(CreateNoteView, {
+                                  frame,
+                                  props: { ...vault, folder: props.folder, onCreated: created },
+                                }),
+                              )
+                            },
+                            !loading.value,
+                          )
+                        : null,
                       root
                         ? h('StackLayout', [
                             button('Recents', 'notes-recents', () => openCollection('recents')),

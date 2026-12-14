@@ -27,7 +27,11 @@ export function createProductionMobileShell() {
     remote = remote.toLowerCase()
     let storage = storages.get(remote)
     if (!storage) {
-      storage = createVaultStorage(nativeFiles, { remote, root: roots(remote, false) })
+      storage = createVaultStorage(
+        nativeFiles,
+        { remote, root: roots(remote, false) },
+        { createParents: false },
+      )
       storages.set(remote, storage)
     }
     return storage

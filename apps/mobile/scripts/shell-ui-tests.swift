@@ -120,6 +120,10 @@ final class HoliShellAcceptance: XCTestCase {
             switch character {
             case " ":
                 keyboard.keys["space"].tap()
+            case ".", "/", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9":
+                keyboard.keys["more"].tap()
+                keyboard.keys[String(character)].tap()
+                keyboard.keys["more"].tap()
             case "\\":
                 keyboard.keys["more"].tap()
                 keyboard.buttons["shift"].tap()
@@ -563,6 +567,181 @@ final class HoliShellAcceptance: XCTestCase {
         try notesRow("note-Note 01.md").tap()
         expectSource("Note 01.md", "Public root fixture.\n")
         returnFromNotes()
+    }
+
+    func testNativeNotesCreationAndRestart() throws {
+        launchOffline()
+        openShellBrowser()
+        app.buttons["notes-new-note"].tap()
+        let cancelledName = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(cancelledName.waitForExistence(timeout: 20))
+        cancelledName.tap()
+        typeNativeKeyboardText("cancelled")
+        app.buttons["notes-new-note-cancel"].tap()
+        XCTAssertTrue(app.tables["notes-folder-list"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["note-cancelled.md"].exists)
+
+        app.buttons["notes-new-note"].tap()
+        let name = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 20))
+        name.tap()
+        typeNativeKeyboardText("../invalid")
+        app.buttons["notes-new-note-create"].tap()
+        XCTAssertTrue(app.staticTexts["notes-new-note-error"].waitForExistence(timeout: 20))
+        XCTAssertEqual(name.value as? String, "../invalid")
+        capture("native-notes-create-invalid-path")
+        app.buttons["notes-new-note-cancel"].tap()
+
+        app.buttons["notes-new-note"].tap()
+        let collisionName = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(collisionName.waitForExistence(timeout: 20))
+        collisionName.tap()
+        typeNativeKeyboardText("Note 01")
+        app.buttons["notes-new-note-create"].tap()
+        XCTAssertTrue(app.staticTexts["notes-new-note-error"].waitForExistence(timeout: 20))
+        XCTAssertEqual(collisionName.value as? String, "Note 01")
+        capture("native-notes-create-collision")
+        app.buttons["notes-new-note-cancel"].tap()
+
+        app.buttons["notes-new-note"].tap()
+        let rootName = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(rootName.waitForExistence(timeout: 20))
+        rootName.tap()
+        typeNativeKeyboardText("created root")
+        app.buttons["notes-new-note-create"].tap()
+        let rootSource = app.textViews["note-source"]
+        XCTAssertTrue(rootSource.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.keyboards.count, 0)
+        rootSource.tap()
+        typeNativeKeyboardText("root note body")
+        XCTAssertEqual(rootSource.value as? String, "root note body")
+        capture("native-notes-created-root")
+        returnFromNotes()
+        XCTAssertTrue(app.buttons["note-created root.md"].waitForExistence(timeout: 20))
+        app.terminate()
+        app.launch()
+        openShellBrowser()
+        try notesRow("note-created root.md").tap()
+        expectSource("created root.md", "root note body")
+        XCTAssertEqual(app.keyboards.count, 0)
+        capture("native-notes-created-root-reopened")
+        returnFromNotes()
+        app.buttons["folder-Empty"].tap()
+        app.buttons["notes-new-note"].tap()
+        let nestedName = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(nestedName.waitForExistence(timeout: 20))
+        nestedName.tap()
+        typeNativeKeyboardText("nested note")
+        app.buttons["notes-new-note-create"].tap()
+        let nestedSource = app.textViews["note-source"]
+        XCTAssertTrue(nestedSource.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.keyboards.count, 0)
+        nestedSource.tap()
+        typeNativeKeyboardText("nested note body")
+        XCTAssertEqual(nestedSource.value as? String, "nested note body")
+        capture("native-notes-created-nested")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertEqual(app.textViews["note-source"].value as? String, "nested note body")
+        app.terminate()
+        app.launch()
+        openShellBrowser()
+        app.buttons["folder-Empty"].tap()
+        XCTAssertTrue(app.buttons["note-Empty/nested note.md"].waitForExistence(timeout: 20))
+        try notesRow("note-Empty/nested note.md").tap()
+        expectSource("Empty/nested note.md", "nested note body")
+        XCTAssertEqual(app.keyboards.count, 0)
+        capture("native-notes-created-nested-reopened")
+    }
+
+
+    func testNativeNotesCreationCompletionSurvivesSettings() throws {
+        launchOffline("notes-create-completion-overlay")
+        openShellBrowser()
+        app.buttons["notes-new-note"].tap()
+        let name = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 20))
+        name.tap()
+        typeNativeKeyboardText("overlay note")
+        app.buttons["notes-new-note-create"].tap()
+        let edgeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let edgeEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        edgeStart.press(forDuration: 0.05, thenDragTo: edgeEnd, withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(name.exists)
+        XCTAssertFalse(app.buttons["BackButton"].exists)
+        showSettings()
+        overlayBack()
+        XCTAssertTrue(app.staticTexts["notes-created-status"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["notes-new-note-create"].exists)
+        XCTAssertFalse(app.textFields["notes-new-note-name"].exists)
+        let open = app.buttons["notes-created-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        XCTAssertTrue(app.textViews["note-source"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.textViews["note-source"].value as? String, "")
+        returnFromNotes()
+        XCTAssertTrue(app.buttons["note-overlay note.md"].waitForExistence(timeout: 20))
+        try notesRow("note-overlay note.md", swipingUp: true).tap()
+        expectSource("overlay note.md", "")
+    }
+
+    func testNativeNotesCreationDynamicTypeLandscape() {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launchOffline()
+        openShellBrowser()
+        app.buttons["notes-new-note"].tap()
+        let name = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+        name.tap()
+        typeNativeKeyboardText("../invalid")
+        let scroll = app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 20))
+        let create = app.buttons["notes-new-note-create"]
+        for _ in 0..<8 {
+            if create.isHittable { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(create.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        create.tap()
+        let error = app.staticTexts["notes-new-note-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 20))
+        XCTAssertEqual(name.value as? String, "../invalid")
+        for _ in 0..<8 {
+            if name.isHittable { break }
+            scroll.swipeDown()
+        }
+        XCTAssertTrue(name.isHittable)
+        name.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        for _ in 0..<16 {
+            if error.isHittable { break }
+            let top = max(scroll.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+            let bottom = min(scroll.frame.maxY, app.keyboards.firstMatch.frame.minY)
+            let below = error.frame.midY > (top + bottom) / 2
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.7)).press(
+                forDuration: 0.1,
+                thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: below ? 0.5 : 0.9)),
+                withVelocity: 100,
+                thenHoldForDuration: 0.2
+            )
+        }
+        XCTAssertTrue(error.isHittable)
+        let cancel = app.buttons["notes-new-note-cancel"]
+        for _ in 0..<8 {
+            if cancel.isHittable { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        capture("native-notes-create-dynamic-type-landscape")
+        cancel.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["notes-browser"].waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.tables["notes-folder-list"].waitForExistence(timeout: 20))
     }
 
     func testNativeNotesEditingFaultRetrySwitchAndRestart() throws {
