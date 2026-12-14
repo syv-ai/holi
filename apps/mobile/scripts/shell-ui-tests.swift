@@ -717,9 +717,17 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(name.isHittable)
         name.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
-        for _ in 0..<8 {
+        for _ in 0..<16 {
             if error.isHittable { break }
-            scroll.swipeUp()
+            let top = max(scroll.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+            let bottom = min(scroll.frame.maxY, app.keyboards.firstMatch.frame.minY)
+            let below = error.frame.midY > (top + bottom) / 2
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).press(
+                forDuration: 0.1,
+                thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.5 : 0.9)),
+                withVelocity: 100,
+                thenHoldForDuration: 0.2
+            )
         }
         XCTAssertTrue(error.isHittable)
         let cancel = app.buttons["notes-new-note-cancel"]
