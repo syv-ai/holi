@@ -726,6 +726,33 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
     }
   }
 
+  const respondToInvitation = async (
+    answer: 'accepted' | 'tentative' | 'declined',
+  ): Promise<void> => {
+    const draft = card?.draft
+    if (!draft?.googleId || !draft.calendarId || draft.data?.canRespond !== true || pending.current)
+      return
+    const identity = cardIdentity.current
+    pending.current = true
+    setSaving(true)
+    try {
+      await calendar.respond(draft.calendarId, draft.googleId, answer)
+      if (identity === cardIdentity.current) {
+        const updated = { ...draft, data: { ...draft.data, myResponse: answer } }
+        cardDraft.current = updated
+        setCard((shown) => (shown?.identity === identity ? { ...shown, draft: updated } : shown))
+      }
+    } catch (err) {
+      if (identity === cardIdentity.current)
+        toast.error(messageOf(err, 'Could not respond to the invitation.'))
+    } finally {
+      if (identity === cardIdentity.current) {
+        pending.current = false
+        setSaving(false)
+      }
+    }
+  }
+
   const createTask = async (): Promise<void> => {
     const draft = card?.draft
     if (remote === null || draft?.data === undefined || pending.current) return
@@ -1130,6 +1157,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
           onSave={saveDraft}
           onDraftChange={updateDraft}
           onDelete={deleteDraft}
+          onRespond={respondToInvitation}
           onCreateTask={createTask}
           onOpenExternal={(url) => openExternal(url)}
         />

@@ -17,6 +17,29 @@ export { validateRequestedTests } from './shell-evidence.mjs'
 const cwd = fileURLToPath(new URL('..', import.meta.url))
 const bundleId = 'ai.syv.holi.compatibility'
 
+export function validateNoteMutations(before, after, mutations) {
+  const expected = { ...before }
+  for (const [path, bytes] of Object.entries(mutations)) {
+    if (bytes === null) {
+      assert.ok(path in before, `Missing relocation source: ${path}`)
+      delete expected[path]
+    } else expected[path] = createHash('sha256').update(bytes).digest('hex')
+  }
+  assert.deepEqual(after, expected, 'Unexpected vault byte mutation')
+  return Object.keys(mutations).sort()
+}
+
+export function validateNativeFocus(observations, targets) {
+  assert.ok(targets.length > 0)
+  let cursor = 0
+  for (const event of observations) {
+    if (!(event.voiceOver === true || event.switchControl === true)) continue
+    if (event.focused === targets[cursor] || event.reported === targets[cursor]) cursor++
+    if (cursor === targets.length) return targets
+  }
+  assert.fail(`Missing authentic assistive-technology focus: ${targets.slice(cursor).join(', ')}`)
+}
+
 export async function finalizeShellResources({ cleanup, resources, device, fixture, buildRoot }) {
   let simulatorCleanup
   const [fixtureDrained] = await Promise.all([
@@ -235,6 +258,25 @@ async function runShellSimulator() {
           '\uFEFF---\r\ntitle: Kept\r\n---\r\nOriginal [link](Note%2002.md)\r\nliteral \\r stays\n',
         )
         await writeFile(join(shellFixture, 'Suspension.md'), '')
+        const relocationFixtures = {
+          'Relocate.md':
+            '\uFEFF---\r\ntitle: Unchanged title\r\n---\r\nrelocation needle [asset](Assets/image.png)\r\n[self](Relocate.md)\r\n',
+          'Relocation backlinks.md':
+            '[inline](Relocate.md#heading)\n[[Relocate.md|Wiki label]]\n[reference][target]\n\n[target]: Relocate.md "Kept"\n![asset](Assets/image.png)\n`[literal](Relocate.md)`\n',
+          'Move away.md': 'Move-away body.\n',
+          'Focus rename.md': 'Focus body.\n',
+          'Refused.md': 'Refused body.\n',
+          'Stale move.md': 'Original stale body.\n',
+          'Metadata move.md': 'Metadata body.\n',
+          'Pending metadata move.md': 'Metadata body.\n',
+          'Overlay move.md': 'Overlay body.\n',
+          'Navigation move.md': 'Navigation body.\n',
+        }
+        for (let index = 1; index <= 20; index++) {
+          const number = String(index).padStart(2, '0')
+          relocationFixtures[`A relocation pages/Match ${number}.md`] =
+            `relocation needle scrolling page ${number}.\n`
+        }
         await writeFile(
           join(shellFixture, 'Searchable.md'),
           'needle body fixture for literal search.\n',
@@ -267,7 +309,12 @@ async function runShellSimulator() {
             { length: 24 },
             (_, index) => `Note ${String(index + 1).padStart(2, '0')}.md`,
           ),
+          ...Object.keys(relocationFixtures),
+          'Assets/image.png',
           'Projects/nested.md',
+          'created root.md',
+          'Empty/nested note.md',
+          'overlay note.md',
           'Editing.md',
           'Suspension.md',
           'Searchable.md',
@@ -286,14 +333,32 @@ async function runShellSimulator() {
         ]
         const ownedNoteHashes = async () =>
           Object.fromEntries(
-            await Promise.all(
-              ownedNotePaths.map(async (path) => [
-                path,
-                createHash('sha256')
-                  .update(await readFile(join(shellFixture, path)))
-                  .digest('hex'),
-              ]),
-            ),
+            (
+              await Promise.all(
+                ownedNotePaths.map(async (path) => {
+                  try {
+                    return [
+                      path,
+                      createHash('sha256')
+                        .update(await readFile(join(shellFixture, path)))
+                        .digest('hex'),
+                    ]
+                  } catch (error) {
+                    if (
+                      error.code === 'ENOENT' &&
+                      [
+                        'created root.md',
+                        'Empty/nested note.md',
+                        'overlay note.md',
+                        ...Object.keys(relocationFixtures),
+                      ].includes(path)
+                    )
+                      return null
+                    throw error
+                  }
+                }),
+              )
+            ).filter(Boolean),
           )
         const notesBeforeBrowsing = await ownedNoteHashes()
         await command('git', ['init', '--initial-branch=main'], {
@@ -407,6 +472,26 @@ async function runShellSimulator() {
           })
           assert.deepEqual(await offlineVaultSnapshot(), offlineSnapshot)
         }
+        const vaultByteSnapshot = async () => {
+          const bytes = {}
+          const walk = async (directory, prefix = '') => {
+            for (const entry of await readdir(directory, { withFileTypes: true })) {
+              if (!prefix && entry.name === '.git') continue
+              const path = `${prefix}${entry.name}`
+              assert.ok(!entry.isSymbolicLink(), 'Unexpected fixture symlink')
+              if (entry.isDirectory()) await walk(join(directory, entry.name), `${path}/`)
+              else {
+                assert.ok(entry.isFile(), 'Unexpected fixture file kind')
+                bytes[path] = createHash('sha256')
+                  .update(await readFile(join(directory, entry.name)))
+                  .digest('hex')
+              }
+            }
+          }
+          await walk(shellFixture)
+          return bytes
+        }
+        let relocationBefore
         let offlineSnapshot
         let offlineRequestCount
         const phases = [
@@ -670,6 +755,11 @@ async function runShellSimulator() {
           {
             name: 'phase-7-offline-remembered-vaults',
             tests: ['testReopensAndSwitchesRememberedVaultsOffline'],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
             after: offlineAssertion,
           },
           {
@@ -679,11 +769,21 @@ async function runShellSimulator() {
               'testNativeNotesFailedSwitchPreservesSourceAndSuccessfulSwitchClearsHistory',
               'testNativeNotesDynamicTypePreservesReachableRowsAndControls',
             ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
             after: offlineAssertion,
           },
           {
             name: 'phase-9-native-notes-delayed-read',
             tests: ['testNativeNotesDelayedReadCannotPublishAfterSwitch'],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
             after: async () => {
               await offlineAssertion()
               assert.equal(
@@ -728,6 +828,70 @@ async function runShellSimulator() {
                 delayedStorageReadCompleted: true,
                 vaults: Object.keys(offlineSnapshot),
                 noteHashesUnchanged: true,
+                networkRequests: 0,
+              })
+            },
+          },
+          {
+            name: 'phase-13-native-notes-creation',
+            tests: [
+              'testNativeNotesCreationAndRestart',
+              'testNativeNotesCreationCompletionSurvivesSettings',
+              'testNativeNotesCreationDynamicTypeLandscape',
+            ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
+            after: async () => {
+              const rootPath = 'created root.md'
+              const nestedPath = 'Empty/nested note.md'
+              const overlayPath = 'overlay note.md'
+              const rootBytes = Buffer.from('root note body')
+              const nestedBytes = Buffer.from('nested note body')
+              const overlayBytes = Buffer.alloc(0)
+              assert.deepEqual(await readFile(join(shellFixture, rootPath)), rootBytes)
+              assert.deepEqual(await readFile(join(shellFixture, nestedPath)), nestedBytes)
+              assert.deepEqual(
+                await readFile(join(shellFixture, 'Note 01.md')),
+                Buffer.from('Public root fixture.\n'),
+              )
+              const newFiles = await command(
+                'git',
+                ['ls-files', '--others', '--exclude-standard', '-z'],
+                { cwd: shellFixture, drainProcessGroup: true },
+              )
+              assert.deepEqual(
+                newFiles.split('\0').filter(Boolean).sort(),
+                [rootPath, nestedPath, overlayPath].sort(),
+              )
+              assert.deepEqual(await readFile(join(shellFixture, overlayPath)), overlayBytes)
+              for (const [path, bytes] of [
+                [rootPath, rootBytes],
+                [nestedPath, nestedBytes],
+                [overlayPath, overlayBytes],
+              ]) {
+                offlineSnapshot.shell.notes[path] = createHash('sha256').update(bytes).digest('hex')
+              }
+              await offlineAssertion()
+              await receipt('native-notes-creation.json', {
+                sourceHead: provenance.sourceHead,
+                binaryHash: provenance.binaryHash,
+                bundleHash: provenance.bundleHash,
+                created: [
+                  { path: rootPath, savedBytes: rootBytes.toString('utf8') },
+                  { path: nestedPath, savedBytes: nestedBytes.toString('utf8') },
+                  { path: overlayPath, savedBytes: overlayBytes.toString('utf8') },
+                ],
+                cancellationLeavesNoFile: true,
+                invalidPathRetainedNameAndError: true,
+                collisionRetainedNameAndError: true,
+                collisionTargetUnchanged: true,
+                restartAndResumeVerified: true,
+                reopenedNotesHaveNoKeyboard: true,
+                settingsOverlayCreationCompletionVerified: true,
+                landscapeDynamicTypeInvalidPathRetained: true,
                 networkRequests: 0,
               })
             },
@@ -789,12 +953,124 @@ async function runShellSimulator() {
               'testNativeNotesCollectionsPersistOfflineAndSeparateSamePathAcrossVaults',
               'testNativeNotesMetadataFaultsKeepSourceAndRetryPersists',
             ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+            },
             after: async () => {
               await offlineAssertion()
               await receipt('native-notes-offline.json', {
                 vaults: Object.keys(offlineSnapshot),
                 noteHashesUnchanged: true,
                 managedIdentitiesUnchanged: true,
+                networkRequests: 0,
+              })
+            },
+          },
+          {
+            name: 'phase-14-native-note-relocation',
+            tests: [
+              'testNativeNoteRelocationCreationRenameNestedAndRoot',
+              'testNativeNoteRelocationLinksSearchAndBackContext',
+              'testNativeNoteRelocationRefusalsRetainFormAndDraft',
+              'testNativeNoteRelocationMetadataOnlyRecoveryAndRestart',
+              'testNativeNoteRelocationPendingRecoveryProtectsFavouriteAcrossRestart',
+              'testNativeNoteRelocationCompletionCoveredBySettingsAndSwitch',
+              'testNativeNoteRelocationNavigationFailureAcknowledgesDurableResult',
+              'testNativeNoteRelocationLargestTypeLandscapeKeyboard',
+            ],
+            before: async () => {
+              await mkdir(join(shellFixture, 'Projects', 'Archive'), { recursive: true })
+              await mkdir(join(shellFixture, 'A relocation pages'), { recursive: true })
+              for (const [path, bytes] of Object.entries(relocationFixtures))
+                await writeFile(join(shellFixture, path), bytes)
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+              relocationBefore = await vaultByteSnapshot()
+            },
+            after: async () => {
+              const mutations = {
+                'Relocation renamed.md': Buffer.from('relocation created body'),
+                'Relocate.md': null,
+                'Projects/Archive/Relocated.md': Buffer.from(
+                  '\uFEFF---\r\ntitle: Unchanged title\r\n---\r\nrelocation needle [asset](../../Assets/image.png)\r\n[self](Relocated.md)\r\n',
+                ),
+                'Relocation backlinks.md': Buffer.from(
+                  '[inline](Projects/Archive/Relocated.md#heading)\n[[Projects/Archive/Relocated.md|Wiki label]]\n[reference][target]\n\n[target]: Projects/Archive/Relocated.md "Kept"\n![asset](Assets/image.png)\n`[literal](Relocate.md)`\n',
+                ),
+                'Focus rename.md': null,
+                'Z focus renamed.md': Buffer.from('Focus body.\n'),
+                'Move away.md': null,
+                'Projects/Archive/Move away.md': Buffer.from('Move-away body.\n'),
+                'Stale move.md': Buffer.from('Externally changed stale body.\n'),
+                'Refused.md': Buffer.from('Refused body.\nretained'),
+                'Metadata move.md': null,
+                'Metadata moved.md': Buffer.from('Metadata body.\n'),
+                'Pending metadata move.md': null,
+                'Metadata pending.md': Buffer.from(
+                  'Metadata body.\nEdited while recovery is pending',
+                ),
+                'Overlay move.md': null,
+                'Overlay moved.md': Buffer.from('Overlay body.\n'),
+                'Navigation move.md': null,
+                'Navigation moved.md': Buffer.from('Navigation body.\n'),
+              }
+              const paths = validateNoteMutations(
+                relocationBefore,
+                await vaultByteSnapshot(),
+                mutations,
+              )
+              offlineSnapshot.shell.notes = await ownedNoteHashes()
+              await offlineAssertion()
+              assert.equal(
+                await readFile(join(appData, `shell-move-completion-overlay-${runId}.txt`), 'utf8'),
+                'settings-arrived',
+              )
+              const metadataPublications = JSON.parse(
+                await readFile(
+                  join(appData, `shell-move-publications-notes-move-metadata-once-${runId}.txt`),
+                  'utf8',
+                ),
+              )
+              assert.deepEqual(metadataPublications, [
+                { from: 'Metadata move.md', to: 'Metadata moved.md' },
+              ])
+              const pendingPublications = JSON.parse(
+                await readFile(
+                  join(
+                    appData,
+                    `shell-move-publications-notes-move-metadata-pending-once-${runId}.txt`,
+                  ),
+                  'utf8',
+                ),
+              )
+              assert.deepEqual(pendingPublications, [
+                { from: 'Pending metadata move.md', to: 'Metadata pending.md' },
+              ])
+              const focus = JSON.parse(
+                await readFile(
+                  join(appData, `shell-native-focus-notes-move-focus-${runId}.txt`),
+                  'utf8',
+                ),
+              )
+              const focusTargets = validateNativeFocus(focus, [
+                'note-location',
+                'notes-search-result-Relocated.md',
+                'notes-search-result-Projects/Archive/Relocated.md',
+                'note-Z focus renamed.md',
+                'notes-refresh',
+              ])
+              await receipt('native-note-relocation.json', {
+                sourceHead: provenance.sourceHead,
+                binaryHash: provenance.binaryHash,
+                bundleHash: provenance.bundleHash,
+                exactMutationPaths: paths,
+                sourceAbsenceAndExpectedBytesVerified: true,
+                metadataOnlyRecoveryVerified: true,
+                focusTargets,
+                focusObservations: focus,
                 networkRequests: 0,
               })
             },
@@ -831,7 +1107,9 @@ async function runShellSimulator() {
               name.startsWith('phase-9') ||
               name.startsWith('phase-10') ||
               name.startsWith('phase-11') ||
-              name.startsWith('phase-12'),
+              name.startsWith('phase-12') ||
+              name.startsWith('phase-13') ||
+              name.startsWith('phase-14'),
           )
         )
           assert.ok(

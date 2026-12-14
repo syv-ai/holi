@@ -106,6 +106,7 @@ interface EventCardProps {
   onSave: (draft: EventDraft) => Promise<boolean>
   onDraftChange: (draft: EventDraft) => void
   onDelete: () => Promise<void>
+  onRespond?: (answer: 'accepted' | 'tentative' | 'declined') => Promise<void>
   onCreateTask: () => Promise<void>
   onOpenExternal: (url: string) => void
 }
@@ -218,6 +219,7 @@ export function EventCard({
   onSave,
   onDraftChange,
   onDelete,
+  onRespond,
   onCreateTask,
   onOpenExternal,
 }: EventCardProps) {
@@ -334,6 +336,7 @@ export function EventCard({
               saving={saving}
               onEdit={onEdit}
               onDelete={onDelete}
+              onRespond={onRespond}
               onCreateTask={onCreateTask}
               onOpenExternal={onOpenExternal}
               onClose={() => {
@@ -383,6 +386,7 @@ function EventView({
   saving,
   onEdit,
   onDelete,
+  onRespond,
   onCreateTask,
   onOpenExternal,
   onClose,
@@ -393,6 +397,7 @@ function EventView({
   saving: boolean
   onEdit: () => void
   onDelete: () => Promise<void>
+  onRespond?: (answer: 'accepted' | 'tentative' | 'declined') => Promise<void>
   onCreateTask: () => Promise<void>
   onOpenExternal: (url: string) => void
   onClose: () => void
@@ -435,6 +440,32 @@ function EventView({
       <div className="flex min-h-0 flex-1">
         <ScrollArea className="flex-1">
           <div className="flex flex-col gap-4 px-5 py-5">
+            {data?.canRespond === true && onRespond && (
+              <div role="group" aria-label="Your response" className="flex flex-col gap-2">
+                <span className="type-label">Your response</span>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      ['accepted', 'Accept'],
+                      ['tentative', 'Maybe'],
+                      ['declined', 'Decline'],
+                    ] as const
+                  ).map(([answer, label]) => (
+                    <Button
+                      key={answer}
+                      type="button"
+                      size="sm"
+                      variant={data.myResponse === answer ? 'default' : 'outline'}
+                      aria-pressed={data.myResponse === answer}
+                      disabled={saving || data.myResponse === answer}
+                      onClick={() => void onRespond(answer)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
             <DetailRow icon={<ClockIcon />}>
               <WhenDetail draft={draft} />
             </DetailRow>
@@ -543,14 +574,10 @@ function EventView({
             Task
           </Button>
         )}
-        {editable ? (
+        {editable && (
           <Button type="button" onClick={onEdit} disabled={saving}>
             <PencilIcon className="size-4" aria-hidden="true" />
             Edit
-          </Button>
-        ) : (
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
-            Close
           </Button>
         )}
       </div>

@@ -218,7 +218,7 @@ describe('listAgenda', () => {
     expect(params.get('timeMax')).toBe(WINDOW.timeMax)
   })
 
-  it('drops cancelled instances and events the user declined', async () => {
+  it('keeps declined invitations discoverable but drops cancelled instances', async () => {
     const { api } = googleApi({
       [CAL_LIST]: { items: [{ id: 'primary', summary: 'Me', accessRole: 'owner' }] },
       [eventsUrl('primary')]: {
@@ -235,7 +235,11 @@ describe('listAgenda', () => {
       },
     })
 
-    expect((await listAgenda(api, WINDOW)).map((e) => e.id)).toEqual(['keep', 'yes'])
+    expect((await listAgenda(api, WINDOW)).map((e) => e.id)).toEqual(['keep', 'nope', 'yes'])
+    expect((await listAgenda(api, WINDOW, { includeDeclined: false })).map((e) => e.id)).toEqual([
+      'keep',
+      'yes',
+    ])
   })
 
   it('asks only the calendars it was given, so a watched colleague stays off the agenda', async () => {
@@ -557,6 +561,36 @@ describe('listAgenda', () => {
     expect((await listAgenda(api, WINDOW)).map((e) => e.color)).toEqual(['#fbd75b', '#039be5'])
   })
 
+  it('offers RSVP only for a guest on an owned calendar, never the organizer or a subscribed copy', async () => {
+    const guest = { self: true, email: 'me@example.test', responseStatus: 'accepted' }
+    const { api } = googleApi({
+      [CAL_LIST]: {
+        items: [
+          { id: 'primary', summary: 'Me', accessRole: 'owner' },
+          { id: 'watched', summary: 'Watched', accessRole: 'reader' },
+        ],
+      },
+      [eventsUrl('primary')]: {
+        items: [
+          timed('invited', 'Invited', '2026-08-04T09:00:00Z', {
+            organizer: { email: 'other@example.test' },
+            attendees: [guest],
+          }),
+          timed('organizer', 'Organizer', '2026-08-04T10:00:00Z', {
+            organizer: { self: true },
+            attendees: [guest],
+          }),
+          timed('solo', 'Solo', '2026-08-04T11:00:00Z'),
+        ],
+      },
+      [eventsUrl('watched')]: {
+        items: [timed('subscribed', 'Subscribed', '2026-08-04T12:00:00Z', { attendees: [guest] })],
+      },
+    })
+    const events = await listAgenda(api, WINDOW, { overrides: { watched: true } })
+    expect(events.filter((event) => event.canRespond).map((event) => event.id)).toEqual(['invited'])
+  })
+
   it('counts attendees and names the organizer', async () => {
     const { api } = googleApi({
       [CAL_LIST]: { items: [{ id: 'primary', summary: 'Me', accessRole: 'owner' }] },
@@ -873,6 +907,16 @@ describe('calendar writes', () => {
           },
         },
       ])
+    })
+
+    it('answers an invitation on its exact non-primary calendar', async () => {
+      const { writes, api } = writable(INVITE)
+
+      await respondToEvent(api, 'ev-3', 'accepted', undefined, 'team-calendar@example.com')
+
+      expect(writes[0]?.url).toBe(
+        `https://www.googleapis.com/calendar/v3/calendars/team-calendar%40example.com/events/ev-3?sendUpdates=all`,
+      )
     })
 
     it('refuses an event the person is not invited to', async () => {

@@ -5,12 +5,14 @@ import {
   vaultRelPath,
   type VaultRelPath,
 } from '@holi/shared/mobile-path-safety'
+import type { NoteMoveResult } from './note-drafts'
 import { utf8Decode } from './utf8'
 
 export type NotesBrowser = ReturnType<typeof createNotesBrowser>
 type VaultStorage = {
   entries(): Promise<Array<{ path: VaultRelPath; kind: 'file' | 'directory' }>>
   read(path: VaultRelPath): Promise<{ path: VaultRelPath; bytes: Uint8Array }>
+  create?(path: VaultRelPath, bytes: Uint8Array): Promise<{ path: VaultRelPath; bytes: Uint8Array }>
 }
 
 const comparePaths = (left: string, right: string) =>
@@ -26,6 +28,10 @@ export function createNotesBrowser(
   storage: VaultStorage,
   metadataFor?: () => import('./note-metadata').NoteMetadata,
   openDraft?: (path: VaultRelPath) => Promise<import('./note-drafts').NoteDraftHandle>,
+  relocation?: Pick<
+    ReturnType<typeof import('./note-drafts').createNoteDrafts>,
+    'move' | 'retryMoveRecovery'
+  >,
 ) {
   let disposed = false
   let metadata: import('./note-metadata').NoteMetadata | undefined
@@ -39,7 +45,47 @@ export function createNotesBrowser(
     (await storage.entries())
       .filter((entry) => entry.kind === 'file' && publicMarkdown(entry.path))
       .map((entry) => entry.path)
+  const destination = async (
+    folder: VaultRelPath | null,
+    basename: string,
+  ): Promise<VaultRelPath> => {
+    const name = basename.trim()
+    if (!name || name === '.' || name === '..' || /[\\/\\\\]/.test(name))
+      throw new Error('Enter a note name without a path')
+    const filename = name.toLowerCase().endsWith('.md') ? name : `${name}.md`
+    const path = vaultRelPath(folder ? `${folder}/${filename}` : filename)
+    if (!publicMarkdown(path)) throw new Error('Note destination is not public')
+    const entries = await storage.entries()
+    if (disposed) throw new Error('Notes browser disposed')
+    const visible = entries.filter((entry) => publicPath(entry.path))
+    if (
+      folder !== null &&
+      !visible.some((entry) => entry.path === folder && entry.kind === 'directory')
+    )
+      throw new Error('Folder not found or is not public')
+    if (visible.some((entry) => entry.path === path))
+      throw new Error('A note already exists at that name')
+    return path
+  }
   return {
+    canMoveNotes: !!relocation,
+    async moveNote(
+      from: VaultRelPath,
+      folder: VaultRelPath | null,
+      basename: string,
+    ): Promise<NoteMoveResult> {
+      if (disposed) throw new Error('Notes browser disposed')
+      if (!relocation) throw new Error('Note relocation is unavailable')
+      const safe = vaultRelPath(from)
+      if (!publicMarkdown(safe)) throw new Error('Source is not a public Markdown note')
+      const path = await destination(folder, basename)
+      return relocation.move(safe, path)
+    },
+    async retryMoveRecovery(path: VaultRelPath): Promise<NoteMoveResult> {
+      if (disposed) throw new Error('Notes browser disposed')
+      if (!relocation) throw new Error('Note relocation is unavailable')
+      return relocation.retryMoveRecovery(vaultRelPath(path))
+    },
     async search(
       query: string,
       signal?: { readonly aborted: boolean },
@@ -103,6 +149,13 @@ export function createNotesBrowser(
         .map((entry) => entry.path)
         .sort(comparePaths)
       return { folders, notes }
+    },
+    async createNote(folder: VaultRelPath | null, basename: string): Promise<VaultRelPath> {
+      if (disposed) throw new Error('Notes browser disposed')
+      if (!storage.create) throw new Error('Note creation is unavailable')
+      const path = await destination(folder, basename)
+      const created = await storage.create(path, new Uint8Array())
+      return created.path
     },
     async library(): Promise<{
       recents: VaultRelPath[]
