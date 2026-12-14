@@ -18,6 +18,8 @@ Individual vault apps, files, sessions, Settings, Graph and Catch up remain tabs
 Current navigation and sidebar hosting follow the displayed destination, not the
 hidden active regular tab. Availability and counts come from the same registered
 contributions in either navigation layout; unavailable plugins leave no rail item.
+Appearance can independently hide Board and Apps from both layouts without disabling
+those destinations or their shortcuts and palette commands.
 
 ## Front page
 

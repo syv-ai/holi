@@ -8,6 +8,7 @@ import { fireEvent, render, screen } from '@/test/render'
 import { nowAtom } from '@/state/clock'
 import { recordStatusesReadAtom } from '@/state/planning'
 import { vaultSettingsAtom } from '@/state/settings'
+import { appsDestinationVisibleAtom, boardDestinationVisibleAtom } from '@/state/navigation-rail'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import {
   activeRemoteAtom,
@@ -36,6 +37,8 @@ const task = (path: string, due?: string, status = 'todo') =>
 
 function setup(tasks: Task[] = [], defaultOpen = true) {
   const store = createStore()
+  store.set(boardDestinationVisibleAtom, true)
+  store.set(appsDestinationVisibleAtom, true)
   store.set(activeRemoteAtom, 'owner/vault')
   store.set(installedPluginsAtom, [
     { info: { id: 'tasks', label: 'Tasks', default: true } },
@@ -153,6 +156,16 @@ test('open tasks without due attention stay in the accessible name without a bad
   render(sidebar())
   expect(screen.getByRole('button', { name: 'Board, 1 open tasks' })).toBeInTheDocument()
   expect(screen.queryByText('1', { selector: '[data-slot="sidebar-menu-badge"]' })).toBeNull()
+})
+
+test('Board and Apps visibility preferences hide only their navigation entries', () => {
+  const { store, sidebar } = setup([task('projects/task.today.md', '2026-11-12')])
+  store.set(boardDestinationVisibleAtom, false)
+  store.set(appsDestinationVisibleAtom, false)
+  render(sidebar())
+  expect(screen.queryByRole('button', { name: /Board/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Apps' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Mail, 4 unread threads' })).toBeInTheDocument()
 })
 
 test('disabled destinations are omitted', () => {
