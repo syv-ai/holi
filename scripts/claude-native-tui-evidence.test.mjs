@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+import {
+  captureNativeTuiEvidence,
+  admitNativeTuiEvidence,
+  validateNativeTuiEvidenceSequence,
+} from './claude-native-tui-evidence.mjs'
+
+const archive = JSON.parse(
+  await readFile(
+    new URL(
+      '../apps/desktop/src/plugins/agent/test/fixtures/claude-native-tui-2.1.319.json',
+      import.meta.url,
+    ),
+    'utf8',
+  ),
+)
+const output = Buffer.from(archive.terminalOutputBase64, 'base64')
+const { captures, fixtureReceipt } = archive
+const admit = (
+  receipt = captures[0],
+  fixture = fixtureReceipt,
+  bytes = output.subarray(0, receipt?.bytes),
+) => admitNativeTuiEvidence({ receipt, fixtureReceipt: fixture, bytes })
+
+test('admits actual bounded A/B/resumed-A prefixes as historical replay, including generation zero', () => {
+  assert.equal(createHash('sha256').update(output).digest('hex'), archive.rawOutputSha256)
+  for (const capture of captures) {
+    const bytes = output.subarray(0, capture.bytes)
+    assert.deepEqual(captureNativeTuiEvidence({ ...capture, bytes }), capture)
+    const result = admit(capture)
+    assert.equal(result.admitted, true)
+    assert.equal(result.historical, true)
+    assert.deepEqual(result.owner, capture.checkpoint)
+  }
+  assert.deepEqual(validateNativeTuiEvidenceSequence(captures, fixtureReceipt), { valid: true })
+})
+
+const invalidFixtures = {
+  'wrong pinned version': (f) => {
+    f.provenance.version = '2.1.318'
+  },
+  'wrong observed native version': (f) => {
+    f.provenance.observedVersion = '2.1.318 (Claude Code)'
+  },
+  'non-native package': (f) => {
+    f.provenance.package = '@anthropic-ai/claude-code'
+  },
+  'mismatched binary': (f) => {
+    f.provenance.binarySha256 = 'a'.repeat(64)
+  },
+  'mismatched manifest': (f) => {
+    f.provenance.packageManifestSha256 = 'a'.repeat(64)
+  },
+  'malformed hash': (f) => {
+    f.provenance.binarySha256 = 'bad'
+  },
+  'dirty source': (f) => {
+    f.source.dirty = true
+  },
+  'missing source revision': (f) => {
+    delete f.source.commit
+  },
+  'no native launch': (f) => {
+    f.nativeLaunched = false
+  },
+  'incomplete consent': (f) => {
+    f.workspaceConsent.progressedBeyondApiKeyConsent = false
+  },
+  'failed post-consent': (f) => {
+    f.postConsent.outcome = 'unverified'
+  },
+  'incomplete cancellation': (f) => {
+    f.postConsent.cancellation.closed = false
+  },
+  'failed recovery': (f) => {
+    f.postConsent.recovery.completed = false
+  },
+  'failed navigation': (f) => {
+    f.navigation.outcome = 'unverified'
+  },
+  'mismatched navigation': (f) => {
+    f.navigation.first.sessionId = 'other'
+  },
+  'no process cleanup': (f) => {
+    f.cleanup.processes = []
+  },
+  'undrained process': (f) => {
+    f.cleanup.processes[0].drained = false
+  },
+  'process failure': (f) => {
+    f.cleanup.processes[0].failure = 'failed'
+  },
+  'no owned TUI': (f) => {
+    f.cleanup.processes = f.cleanup.processes.filter((p) => p.label !== 'tui')
+  },
+  'different TUI PID': (f) => {
+    f.cleanup.processes.find((p) => p.label === 'tui').nativePid++
+  },
+  'no physical anchor': (f) => {
+    delete f.cleanup.processes.find((p) => p.label === 'tui').anchorPid
+  },
+  'missing hook cleanup': (f) => {
+    delete f.cleanup.hooks
+  },
+  'empty hook cleanup': (f) => {
+    f.cleanup.hooks = []
+  },
+  'undrained hook': (f) => {
+    f.cleanup.hooks[0].drained = false
+  },
+  'hook failure': (f) => {
+    f.cleanup.hooks[0].failure = 'failed'
+  },
+  'cleanup error': (f) => {
+    f.cleanup.error = 'failed'
+  },
+  'runtime retained': (f) => {
+    f.cleanup.runtimeRemoved = false
+  },
+  'server open': (f) => {
+    f.cleanup.serverClosed = false
+  },
+  'listener open': (f) => {
+    f.cleanup.listener.closed = false
+  },
+  'current owner retained': (f) => {
+    f.ownership.currentSession = f.navigation.first
+  },
+  'missing final owner': (f) => {
+    delete f.ownership.currentSession
+  },
+  'targets retained': (f) => {
+    f.ownership.targets = [{}]
+  },
+  'missing targets': (f) => {
+    delete f.ownership.targets
+  },
+  'no checkpoints': (f) => {
+    f.ownership.checkpoints = []
+  },
+  'malformed checkpoint': (f) => {
+    f.ownership.checkpoints[0] = null
+  },
+}
+for (const [scenario, mutate] of Object.entries(invalidFixtures)) {
+  test(`refuses archived evidence with ${scenario}`, () => {
+    const fixture = structuredClone(fixtureReceipt)
+    mutate(fixture)
+    assert.equal(admit(captures[0], fixture).admitted, false)
+  })
+}
+
+test('rejects consistently malformed provenance rather than accepting matching claims', () => {
+  for (const change of [
+    { version: '2.1.318', observedVersion: '2.1.318 (Claude Code)' },
+    { observedVersion: '2.1.319' },
+    { package: '@anthropic-ai/claude-code' },
+    { binarySha256: 'bad' },
+    { packageManifestSha256: null },
+  ]) {
+    const fixture = structuredClone(fixtureReceipt)
+    Object.assign(fixture.provenance, change)
+    const receipts = captures.map((capture) => ({ ...capture, provenance: fixture.provenance }))
+    assert.equal(admit(receipts[0], fixture).admitted, false)
+    assert.equal(validateNativeTuiEvidenceSequence(receipts, fixture).valid, false)
+  }
+  for (const fixture of [null, {}, { ...fixtureReceipt, cleanup: null }]) {
+    assert.equal(admit(captures[0], fixture).admitted, false)
+  }
+})
+
+test('rejects malformed, oversized, corrupt and mismatched captures without throwing', () => {
+  for (const receipt of [
+    null,
+    {},
+    { ...captures[0], provider: 'pi' },
+    { ...captures[0], bytes: 262145, outputEpoch: 262145 },
+    { ...captures[0], prefixBase64: 'bad' },
+    { ...captures[0], outputSha256: 'bad' },
+    { ...captures[0], checkpoint: null },
+  ]) {
+    assert.equal(admit(receipt).admitted, false)
+  }
+  const corrupt = Buffer.from(output.subarray(0, captures[0].bytes))
+  corrupt[0] ^= 1
+  assert.equal(admit(captures[0], fixtureReceipt, corrupt).admitted, false)
+  assert.equal(admit(captures[0], fixtureReceipt, output).admitted, false)
+  const receipt = structuredClone(captures[0])
+  receipt.provenance.origin = 'different claim'
+  assert.equal(admit(receipt).admitted, false)
+})
+
+test('rejects a changed physical PID even when the changed checkpoint appears in ownership', () => {
+  const receipts = structuredClone(captures)
+  const fixture = structuredClone(fixtureReceipt)
+  receipts[1].checkpoint.processId++
+  fixture.ownership.checkpoints[1].processId++
+  fixture.navigation.second.processId++
+  assert.equal(validateNativeTuiEvidenceSequence(receipts, fixture).valid, false)
+})
+
+test('rejects invalid ordering, stale generations and different resumed sessions', () => {
+  for (const receipts of [
+    null,
+    captures.slice(1),
+    [captures[1], captures[0], captures[2]],
+    captures.map((c) => ({ ...c, generation: 0 })),
+    captures.map((c, i) => (i === 2 ? { ...c, sessionId: 'other' } : c)),
+  ]) {
+    assert.equal(validateNativeTuiEvidenceSequence(receipts, fixtureReceipt).valid, false)
+  }
+})

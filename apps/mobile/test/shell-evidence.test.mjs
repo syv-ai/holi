@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { validateNoteMutations, validateNativeFocus } from '../scripts/shell-simulator.mjs'
 import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -111,5 +113,56 @@ describe('public shell evidence', () => {
     await expect(publishShellEvidence(f)).rejects.toThrow()
     await rm(join(f.staging, 'whole-run-cleanup.json'))
     await expect(publishShellEvidence(f)).rejects.toThrow()
+  })
+})
+
+describe('relocation acceptance evidence', () => {
+  const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
+  const before = {
+    'source.md': hash('body'),
+    'backlink.md': hash('[note](source.md)'),
+    'asset.png': hash('asset'),
+  }
+  const after = {
+    'folder/destination.md': hash('body'),
+    'backlink.md': hash('[note](folder/destination.md)'),
+    'asset.png': hash('asset'),
+  }
+  const allowed = {
+    'source.md': null,
+    'folder/destination.md': Buffer.from('body'),
+    'backlink.md': Buffer.from('[note](folder/destination.md)'),
+  }
+
+  it('accepts only the declared exact bytes and source absence while preserving unrelated assets', () => {
+    expect(validateNoteMutations(before, after, allowed)).toContain('folder/destination.md')
+  })
+
+  it.each([
+    { ...after, 'source.md': hash('body') },
+    { ...after, 'asset.png': hash('changed asset') },
+    { ...after, 'folder/destination.md': hash('wrong body') },
+    { ...after, 'unsolicited.md': hash('extra') },
+  ])('refuses incorrect or unsolicited filesystem outcomes', (actual) => {
+    expect(() => validateNoteMutations(before, actual, allowed)).toThrow()
+  })
+
+  it('requires observed assistive-technology focus in workflow order', () => {
+    const targets = ['note-location', 'note-renamed.md', 'notes-refresh']
+    const observations = targets.map((focused) => ({
+      voiceOver: true,
+      switchControl: false,
+      focused,
+      reported: null,
+    }))
+    expect(validateNativeFocus(observations, targets)).toEqual(targets)
+    expect(() =>
+      validateNativeFocus(
+        observations.map((event) => ({ ...event, voiceOver: false })),
+        targets,
+      ),
+    ).toThrow()
+    expect(() => validateNativeFocus(observations.toReversed(), targets)).toThrow()
+    expect(() => validateNativeFocus(observations.slice(0, -1), targets)).toThrow()
   })
 })

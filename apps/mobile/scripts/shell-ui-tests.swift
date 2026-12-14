@@ -5,6 +5,7 @@ final class HoliShellAcceptance: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         app = XCUIApplication(bundleIdentifier: "ai.syv.holi.compatibility")
         app.launchEnvironment["HOLI_MOBILE_LAUNCH"] = "shell-fixture"
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RUN_ID"] = ProcessInfo.processInfo.environment["HOLI_MOBILE_SHELL_FIXTURE_RUN_ID"] ?? ""
@@ -111,6 +112,32 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertFalse(app.staticTexts["vault-error"].exists)
         overlayBack()
         notesHome(remote)
+    }
+
+    private func typeNativeKeyboardText(_ text: String) {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+        for character in text {
+            switch character {
+            case " ":
+                keyboard.keys["space"].tap()
+            case ".", "/", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9":
+                keyboard.keys["more"].tap()
+                keyboard.keys[String(character)].tap()
+                keyboard.keys["more"].tap()
+            case "\\":
+                keyboard.keys["more"].tap()
+                keyboard.buttons["shift"].tap()
+                keyboard.keys["\\"].tap()
+                keyboard.keys["more"].tap()
+            default:
+                let key = String(character).lowercased()
+                if String(character) != key {
+                    keyboard.buttons["shift"].tap()
+                }
+                keyboard.keys.matching(NSPredicate(format: "label ==[c] %@", key)).firstMatch.tap()
+            }
+        }
     }
 
     private func capture(_ name: String) {
@@ -454,7 +481,7 @@ final class HoliShellAcceptance: XCTestCase {
     private func notesRow(
         _ identifier: String, in table: String = "notes-folder-list", swipingUp: Bool? = nil
     ) throws -> XCUIElement {
-        for attempt in 0...8 {
+        for attempt in 0...40 {
             let cells = app.tables[table].cells
                 .containing(.button, identifier: identifier).allElementsBoundByIndex
                 .filter { $0.isHittable }
@@ -464,8 +491,8 @@ final class HoliShellAcceptance: XCTestCase {
                 XCTAssertEqual(cell.buttons.matching(identifier: identifier).count, 1)
                 return cell.buttons[identifier]
             }
-            guard attempt < 8, let swipingUp else { break }
-            if swipingUp { app.swipeUp() } else { app.swipeDown() }
+            guard attempt < 40, let swipingUp else { break }
+            if swipingUp { app.tables[table].swipeUp() } else { app.tables[table].swipeDown() }
         }
         return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
     }
@@ -543,6 +570,268 @@ final class HoliShellAcceptance: XCTestCase {
         returnFromNotes()
     }
 
+    func testNativeNotesCreationAndRestart() throws {
+        launchOffline()
+        openShellBrowser()
+        app.buttons["notes-new-note"].tap()
+        let cancelledName = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(cancelledName.waitForExistence(timeout: 20))
+        cancelledName.tap()
+        typeNativeKeyboardText("cancelled")
+        app.buttons["notes-new-note-cancel"].tap()
+        XCTAssertTrue(app.tables["notes-folder-list"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["note-cancelled.md"].exists)
+
+        app.buttons["notes-new-note"].tap()
+        let name = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 20))
+        name.tap()
+        typeNativeKeyboardText("../invalid")
+        app.buttons["notes-new-note-create"].tap()
+        XCTAssertTrue(app.staticTexts["notes-new-note-error"].waitForExistence(timeout: 20))
+        XCTAssertEqual(name.value as? String, "../invalid")
+        capture("native-notes-create-invalid-path")
+        app.buttons["notes-new-note-cancel"].tap()
+
+        app.buttons["notes-new-note"].tap()
+        let collisionName = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(collisionName.waitForExistence(timeout: 20))
+        collisionName.tap()
+        typeNativeKeyboardText("Note 01")
+        app.buttons["notes-new-note-create"].tap()
+        XCTAssertTrue(app.staticTexts["notes-new-note-error"].waitForExistence(timeout: 20))
+        XCTAssertEqual(collisionName.value as? String, "Note 01")
+        capture("native-notes-create-collision")
+        app.buttons["notes-new-note-cancel"].tap()
+
+        app.buttons["notes-new-note"].tap()
+        let rootName = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(rootName.waitForExistence(timeout: 20))
+        rootName.tap()
+        typeNativeKeyboardText("created root")
+        app.buttons["notes-new-note-create"].tap()
+        let rootSource = app.textViews["note-source"]
+        XCTAssertTrue(rootSource.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.keyboards.count, 0)
+        rootSource.tap()
+        typeNativeKeyboardText("root note body")
+        XCTAssertEqual(rootSource.value as? String, "root note body")
+        capture("native-notes-created-root")
+        returnFromNotes()
+        XCTAssertTrue(app.buttons["note-created root.md"].waitForExistence(timeout: 20))
+        app.terminate()
+        app.launch()
+        openShellBrowser()
+        try notesRow("note-created root.md").tap()
+        expectSource("created root.md", "root note body")
+        XCTAssertEqual(app.keyboards.count, 0)
+        capture("native-notes-created-root-reopened")
+        returnFromNotes()
+        app.buttons["folder-Empty"].tap()
+        app.buttons["notes-new-note"].tap()
+        let nestedName = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(nestedName.waitForExistence(timeout: 20))
+        nestedName.tap()
+        typeNativeKeyboardText("nested note")
+        app.buttons["notes-new-note-create"].tap()
+        let nestedSource = app.textViews["note-source"]
+        XCTAssertTrue(nestedSource.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.keyboards.count, 0)
+        nestedSource.tap()
+        typeNativeKeyboardText("nested note body")
+        XCTAssertEqual(nestedSource.value as? String, "nested note body")
+        capture("native-notes-created-nested")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertEqual(app.textViews["note-source"].value as? String, "nested note body")
+        app.terminate()
+        app.launch()
+        openShellBrowser()
+        app.buttons["folder-Empty"].tap()
+        XCTAssertTrue(app.buttons["note-Empty/nested note.md"].waitForExistence(timeout: 20))
+        try notesRow("note-Empty/nested note.md").tap()
+        expectSource("Empty/nested note.md", "nested note body")
+        XCTAssertEqual(app.keyboards.count, 0)
+        capture("native-notes-created-nested-reopened")
+    }
+
+
+    func testNativeNotesCreationCompletionSurvivesSettings() throws {
+        launchOffline("notes-create-completion-overlay")
+        openShellBrowser()
+        app.buttons["notes-new-note"].tap()
+        let name = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 20))
+        name.tap()
+        typeNativeKeyboardText("overlay note")
+        app.buttons["notes-new-note-create"].tap()
+        let edgeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let edgeEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+        edgeStart.press(forDuration: 0.05, thenDragTo: edgeEnd, withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(name.exists)
+        XCTAssertFalse(app.buttons["BackButton"].exists)
+        showSettings()
+        overlayBack()
+        XCTAssertTrue(app.staticTexts["notes-created-status"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["notes-new-note-create"].exists)
+        XCTAssertFalse(app.textFields["notes-new-note-name"].exists)
+        let open = app.buttons["notes-created-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        XCTAssertTrue(app.textViews["note-source"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.textViews["note-source"].value as? String, "")
+        returnFromNotes()
+        XCTAssertTrue(app.buttons["note-overlay note.md"].waitForExistence(timeout: 20))
+        try notesRow("note-overlay note.md", swipingUp: true).tap()
+        expectSource("overlay note.md", "")
+    }
+
+    func testNativeNotesCreationDynamicTypeLandscape() {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launchOffline()
+        openShellBrowser()
+        app.buttons["notes-new-note"].tap()
+        let name = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+        name.tap()
+        typeNativeKeyboardText("../invalid")
+        let scroll = app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 20))
+        let create = app.buttons["notes-new-note-create"]
+        for _ in 0..<8 {
+            if create.isHittable { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(create.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        create.tap()
+        let error = app.staticTexts["notes-new-note-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 20))
+        XCTAssertEqual(name.value as? String, "../invalid")
+        for _ in 0..<8 {
+            if name.isHittable { break }
+            scroll.swipeDown()
+        }
+        XCTAssertTrue(name.isHittable)
+        name.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        for _ in 0..<16 {
+            if error.isHittable { break }
+            let top = max(scroll.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+            let bottom = min(scroll.frame.maxY, app.keyboards.firstMatch.frame.minY)
+            let below = error.frame.midY > (top + bottom) / 2
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.7)).press(
+                forDuration: 0.1,
+                thenDragTo: scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: below ? 0.5 : 0.9)),
+                withVelocity: 100,
+                thenHoldForDuration: 0.2
+            )
+        }
+        XCTAssertTrue(error.isHittable)
+        let cancel = app.buttons["notes-new-note-cancel"]
+        for _ in 0..<8 {
+            if cancel.isHittable { break }
+            scroll.swipeUp()
+        }
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        capture("native-notes-create-dynamic-type-landscape")
+        cancel.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["notes-browser"].waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.tables["notes-folder-list"].waitForExistence(timeout: 20))
+    }
+
+    func testNativeNotesEditingFaultRetrySwitchAndRestart() throws {
+        launchOffline("notes-save-error-once")
+        openShellBrowser()
+        let note = app.buttons["note-Editing.md"]
+        XCTAssertTrue(note.waitForExistence(timeout: 20))
+        note.tap()
+        let source = app.textViews["note-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        let initialBody = "Original [link](Note%2002.md)\nliteral \\r stays\n"
+        let editedBody = initialBody + "Edited native body \\r"
+        XCTAssertEqual(source.value as? String, initialBody)
+        XCTAssertEqual(app.keyboards.count, 0)
+        XCTAssertEqual(app.staticTexts["note-save-status"].label, "Saved on this device")
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
+        typeNativeKeyboardText("Edited native body \\r")
+        let retry = app.buttons["note-save-retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 20))
+        XCTAssertEqual(source.value as? String, editedBody)
+        XCTAssertTrue(app.buttons["note-copy-retained"].exists)
+        capture("native-notes-edit-failure-retained")
+        showSettings()
+        overlayBack()
+        XCTAssertEqual(source.value as? String, editedBody)
+        let edgeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let edgeShort = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5))
+        edgeStart.press(
+            forDuration: 0.05,
+            thenDragTo: edgeShort,
+            withVelocity: .slow,
+            thenHoldForDuration: 0.3
+        )
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        XCTAssertEqual(source.value as? String, editedBody)
+        returnFromNotes()
+        try notesRow("note-Note 02.md").tap()
+        expectSource("Note 02.md", "Public note 02.\n")
+        returnFromNotes()
+        XCTAssertTrue(app.buttons["note-Editing.md"].waitForExistence(timeout: 20))
+        app.buttons["note-Editing.md"].tap()
+        expectSource("Editing.md", editedBody)
+        XCTAssertTrue(app.buttons["note-save-retry"].waitForExistence(timeout: 20))
+        capture("native-notes-edit-after-switch")
+        openRememberedVault("fixture/vault")
+        XCTAssertFalse(app.textViews["note-source"].exists)
+        openRememberedVault("fixture/shell")
+        try notesRow("note-Editing.md").tap()
+        expectSource("Editing.md", editedBody)
+        XCTAssertTrue(app.buttons["note-save-retry"].waitForExistence(timeout: 20))
+        capture("native-notes-edit-after-vault-switch")
+        app.terminate()
+        app.launch()
+        openShellBrowser()
+        try notesRow("note-Editing.md").tap()
+        expectSource("Editing.md", editedBody)
+        XCTAssertTrue(app.buttons["note-save-retry"].waitForExistence(timeout: 20))
+        capture("native-notes-unsaved-restart")
+        app.buttons["note-save-retry"].tap()
+        let saved = app.staticTexts["note-save-status"]
+        let savedPredicate = NSPredicate(format: "label == %@", "Saved on this device")
+        expectation(for: savedPredicate, evaluatedWith: saved)
+        waitForExpectations(timeout: 20)
+        returnFromNotes()
+        try notesRow("note-Suspension.md", swipingUp: true).tap()
+        let suspendedSource = app.textViews["note-source"]
+        XCTAssertTrue(suspendedSource.waitForExistence(timeout: 20))
+        XCTAssertEqual(suspendedSource.value as? String, "")
+        XCTAssertEqual(app.keyboards.count, 0)
+        suspendedSource.tap()
+        typeNativeKeyboardText("Suspended native body")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        expectSource("Suspension.md", "Suspended native body", keyboardVisible: true)
+        let suspensionSaved = app.staticTexts["note-save-status"]
+        let suspensionSavedPredicate = NSPredicate(
+            format: "label == %@",
+            "Saved on this device"
+        )
+        expectation(for: suspensionSavedPredicate, evaluatedWith: suspensionSaved)
+        waitForExpectations(timeout: 20)
+        app.terminate()
+        app.launch()
+        openShellBrowser()
+        try notesRow("note-Suspension.md", swipingUp: true).tap()
+        expectSource("Suspension.md", "Suspended native body")
+        capture("native-notes-edit-after-restart")
+    }
+
     func testNativeNotesEmptyFolderAndRecoverableReadFailure() {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "notes-error-once"
         app.launch()
@@ -570,12 +859,14 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     @discardableResult
-    private func expectSource(_ path: String, _ bytes: String) -> XCUIElement {
+    private func expectSource(
+        _ path: String, _ bytes: String, keyboardVisible: Bool = false
+    ) -> XCUIElement {
         let source = app.textViews["note-source"]
         XCTAssertTrue(source.waitForExistence(timeout: 20))
         XCTAssertEqual(source.label, path)
         XCTAssertEqual(source.value as? String, bytes)
-        XCTAssertEqual(app.keyboards.count, 0)
+        XCTAssertEqual(app.keyboards.count, keyboardVisible ? 1 : 0)
         return source
     }
 
@@ -1009,6 +1300,348 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertFalse(app.tables["notes-search-list"].exists)
         XCTAssertEqual(app.keyboards.count, 0)
         capture("native-notes-search-drained-after-clear-and-switch")
+    }
+
+    private func openLocation(_ title: String? = nil) {
+        let open = app.buttons["note-location"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        let field = app.textFields["note-location-title"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.keyboards.count, 0)
+        if let title {
+            field.tap()
+            if field.value as? String != title {
+                field.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+                field.typeText(title)
+            }
+            XCTAssertEqual(field.value as? String, title)
+            field.typeText("\n")
+        }
+    }
+
+    private func saveLocation(_ folder: String? = nil) {
+        if let folder {
+            let choice = app.buttons["note-location-folder-\(folder)"]
+            swipeUntilHittable(choice)
+            choice.tap()
+        }
+        let save = app.buttons["note-location-save"]
+        swipeUntilHittable(save)
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+    }
+
+    func testNativeNoteRelocationCreationRenameNestedAndRoot() throws {
+        launchOffline()
+        openShellBrowser()
+        app.buttons["notes-new-note"].tap()
+        let field = app.textFields["notes-new-note-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        field.typeText("Relocation created")
+        app.buttons["notes-new-note-create"].tap()
+        let source = expectSource("Relocation created.md", "")
+        source.tap()
+        typeNativeKeyboardText("relocation created body")
+        showSettings()
+        overlayBack()
+        openLocation("Relocation renamed")
+        saveLocation()
+        expectSource("Relocation renamed.md", "relocation created body")
+        openLocation()
+        saveLocation("Projects/Archive")
+        expectSource("Projects/Archive/Relocation renamed.md", "relocation created body")
+        openLocation()
+        saveLocation("root")
+        expectSource("Relocation renamed.md", "relocation created body")
+        returnFromNotes()
+        XCTAssertTrue(try notesRow("note-Relocation renamed.md", swipingUp: true).exists)
+        XCTAssertFalse(app.buttons["note-Relocation created.md"].exists)
+        capture("native-relocation-created-renamed-nested-root")
+    }
+
+    func testNativeNoteRelocationLinksSearchAndBackContext() throws {
+        guard #available(iOS 27.0, *) else {
+            XCTFail("Authentic VoiceOver focus testing requires iOS 27 or later")
+            return
+        }
+        let voiceOver = XCUIDevice.shared.voiceOverService
+        let initiallyEnabled = voiceOver.isEnabled
+        addTeardownBlock {
+            if initiallyEnabled && !voiceOver.isEnabled { try voiceOver.enable() }
+            if !initiallyEnabled && voiceOver.isEnabled { try voiceOver.disable() }
+        }
+        if voiceOver.isEnabled { try voiceOver.disable() }
+        func returnWithVoiceOver(_ control: XCUIElement, to target: XCUIElement) throws {
+            try voiceOver.enable()
+            defer { XCTAssertNoThrow(try voiceOver.disable()) }
+            XCTAssertTrue(voiceOver.isEnabled)
+            XCTAssertTrue(control.waitForExistence(timeout: 20))
+            XCTAssertTrue(control.isHittable)
+            control.tap()
+            control.doubleTap()
+            let visible = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND hittable == true"),
+                object: target
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 20), .completed)
+        }
+        app.launchEnvironment["HOLI_MOBILE_SHELL_OBSERVE_FOCUS"] = "1"
+        launchOffline("notes-move-focus")
+        openShellBrowser()
+        let search = app.descendants(matching: .any)["notes-search"]
+        search.tap()
+        search.typeText("relocation needle\n")
+        let identifier = "notes-search-result-Relocate.md"
+        let originalResult = try notesRow(identifier, in: "notes-search-list", swipingUp: true)
+        let originalFrame = originalResult.frame
+        let listFrame = app.tables["notes-search-list"].frame
+        originalResult.tap()
+        expectSource("Relocate.md", "relocation needle [asset](Assets/image.png)\n[self](Relocate.md)\n")
+        openLocation()
+        try returnWithVoiceOver(app.buttons["note-location-cancel"], to: app.buttons["note-location"])
+        XCTAssertTrue(app.buttons["note-location"].waitForExistence(timeout: 20))
+        openLocation("Relocated")
+        saveLocation()
+        expectSource("Relocated.md", "relocation needle [asset](Assets/image.png)\n[self](Relocated.md)\n")
+        try returnWithVoiceOver(app.buttons["BackButton"], to: app.buttons["notes-search-result-Relocated.md"])
+        XCTAssertEqual(search.value as? String, "relocation needle")
+        let renamed = app.buttons["notes-search-result-Relocated.md"]
+        XCTAssertTrue(renamed.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.tables["notes-search-list"].frame, listFrame)
+        XCTAssertEqual(renamed.frame, originalFrame)
+        XCTAssertFalse(app.buttons[identifier].exists)
+        renamed.tap()
+        openLocation()
+        saveLocation("Projects/Archive")
+        expectSource("Projects/Archive/Relocated.md", "relocation needle [asset](../../Assets/image.png)\n[self](Relocated.md)\n")
+        try returnWithVoiceOver(app.buttons["BackButton"], to: app.buttons["notes-search-result-Projects/Archive/Relocated.md"])
+        XCTAssertEqual(search.value as? String, "relocation needle")
+        XCTAssertTrue(app.buttons["notes-search-result-Projects/Archive/Relocated.md"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["notes-search-result-Relocated.md"].exists)
+        app.buttons["notes-search-clear"].tap()
+        try notesRow("note-Focus rename.md", swipingUp: false).tap()
+        openLocation("Z focus renamed")
+        saveLocation()
+        expectSource("Z focus renamed.md", "Focus body.\n")
+        try returnWithVoiceOver(app.buttons["BackButton"], to: app.buttons["note-Z focus renamed.md"])
+        XCTAssertTrue(app.buttons["note-Z focus renamed.md"].waitForExistence(timeout: 20))
+        try notesRow("note-Move away.md", swipingUp: false).tap()
+        openLocation()
+        saveLocation("Projects/Archive")
+        expectSource("Projects/Archive/Move away.md", "Move-away body.\n")
+        try returnWithVoiceOver(app.buttons["BackButton"], to: app.buttons["notes-refresh"])
+        XCTAssertFalse(app.buttons["note-Move away.md"].exists)
+        capture("native-relocation-search-preserved-and-move-away")
+    }
+
+    func testNativeNoteRelocationRefusalsRetainFormAndDraft() throws {
+        launchOffline("notes-move-refusal-once")
+        openShellBrowser()
+        try notesRow("note-Refused.md", swipingUp: true).tap()
+        let retained = expectSource("Refused.md", "Refused body.\n")
+        retained.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
+        typeNativeKeyboardText("retained")
+        openLocation("Note 01")
+        XCTAssertEqual(app.textFields.count, 1)
+        XCTAssertFalse(app.buttons["note-location-folder-node_modules"].exists)
+        XCTAssertFalse(app.buttons["note-location-folder-.holi"].exists)
+        saveLocation()
+        XCTAssertTrue(app.staticTexts["note-location-error"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.textFields["note-location-title"].value as? String, "Note 01")
+        app.buttons["note-location-cancel"].tap()
+        expectSource("Refused.md", "Refused body.\nretained")
+        openLocation("Refused renamed")
+        saveLocation()
+        XCTAssertTrue(app.staticTexts["note-location-error"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.textFields["note-location-title"].value as? String, "Refused renamed")
+        XCTAssertTrue(app.staticTexts["note-location-selected"].label.contains("Vault root"))
+        capture("native-relocation-publication-refusal-retains-form")
+        app.buttons["note-location-cancel"].tap()
+        expectSource("Refused.md", "Refused body.\nretained")
+        app.terminate()
+        launchOffline("notes-move-stale-once")
+        openShellBrowser()
+        try notesRow("note-Stale move.md", swipingUp: true).tap()
+        let stale = expectSource("Stale move.md", "Original stale body.\n")
+        stale.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
+        typeNativeKeyboardText("stale retained")
+        openLocation("Stale renamed")
+        saveLocation()
+        XCTAssertTrue(app.staticTexts["note-location-error"].waitForExistence(timeout: 20))
+        XCTAssertEqual(app.textFields["note-location-title"].value as? String, "Stale renamed")
+        app.buttons["note-location-cancel"].tap()
+        expectSource("Stale move.md", "Original stale body.\nstale retained")
+        capture("native-relocation-stale-retains-draft")
+    }
+
+    func testNativeNoteRelocationMetadataOnlyRecoveryAndRestart() throws {
+        launchOffline("notes-move-metadata-once")
+        openShellBrowser()
+        try notesRow("note-Metadata move.md", swipingUp: true).tap()
+        expectSource("Metadata move.md", "Metadata body.\n")
+        favouriteButton("Add favourite").tap()
+        openLocation("Metadata moved")
+        saveLocation()
+        XCTAssertTrue(app.staticTexts["note-location-success"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["note-location-metadata-error"].exists)
+        XCTAssertFalse(app.buttons["note-location-save"].exists)
+        showSettings()
+        overlayBack()
+        app.buttons["note-location-retry"].tap()
+        XCTAssertTrue(app.staticTexts["note-location-metadata-error"].waitForNonExistence(timeout: 20))
+        app.buttons["note-location-open"].tap()
+        expectSource("Metadata moved.md", "Metadata body.\n")
+        favouriteButton("Remove favourite").tap()
+        returnFromNotes()
+        try collection("notes-favourites", contains: "Metadata moved.md", expected: false)
+        try notesRow("note-Metadata moved.md", swipingUp: true).tap()
+        expectSource("Metadata moved.md", "Metadata body.\n")
+        favouriteButton("Add favourite").tap()
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        app.terminate()
+        launchOffline()
+        openShellBrowser()
+        try collection("notes-recents", contains: "Metadata moved.md", expected: true)
+        try collection("notes-favourites", contains: "Metadata moved.md", expected: true)
+        try collection("notes-recents", contains: "Metadata move.md", expected: false)
+        try collection("notes-favourites", contains: "Metadata move.md", expected: false)
+        capture("native-relocation-metadata-only-recovery-persisted")
+    }
+
+    func testNativeNoteRelocationPendingRecoveryProtectsFavouriteAcrossRestart() throws {
+        launchOffline("notes-move-metadata-pending-once")
+        openShellBrowser()
+        try notesRow("note-Pending metadata move.md", swipingUp: true).tap()
+        expectSource("Pending metadata move.md", "Metadata body.\n")
+        favouriteButton("Add favourite").tap()
+        openLocation("Metadata pending")
+        saveLocation()
+        XCTAssertTrue(app.staticTexts["note-location-metadata-error"].waitForExistence(timeout: 20))
+        app.buttons["note-location-open"].tap()
+        let source = expectSource("Metadata pending.md", "Metadata body.\n")
+        _ = favouriteButton("Add favourite", enabled: false)
+        XCTAssertFalse(app.buttons["note-location"].isEnabled)
+        source.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)).tap()
+        typeNativeKeyboardText("Edited while recovery is pending")
+        let saved = app.staticTexts["note-save-status"]
+        let savedPredicate = NSPredicate(format: "label == %@", "Saved on this device")
+        expectation(for: savedPredicate, evaluatedWith: saved)
+        waitForExpectations(timeout: 20)
+        XCTAssertTrue(app.buttons["note-move-retry"].exists)
+        XCTAssertFalse(app.buttons["note-favourite"].isEnabled)
+        app.terminate()
+        launchOffline()
+        openShellBrowser()
+        try notesRow("note-Metadata pending.md", swipingUp: true).tap()
+        expectSource("Metadata pending.md", "Metadata body.\nEdited while recovery is pending")
+        _ = favouriteButton("Add favourite", enabled: false)
+        XCTAssertFalse(app.buttons["note-location"].isEnabled)
+        app.buttons["note-move-retry"].tap()
+        let favourite = app.buttons["note-favourite"]
+        let recovered = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@ AND enabled == true", "Remove favourite"),
+            object: favourite
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [recovered], timeout: 20), .completed)
+        XCTAssertFalse(app.buttons["note-move-retry"].exists)
+        XCTAssertTrue(app.buttons["note-location"].isEnabled)
+        favourite.tap()
+        _ = favouriteButton("Add favourite")
+        app.terminate()
+        launchOffline()
+        openShellBrowser()
+        try collection("notes-favourites", contains: "Metadata pending.md", expected: false)
+        try collection("notes-favourites", contains: "Pending metadata move.md", expected: false)
+        capture("native-relocation-pending-recovery-preserves-favourite-intent")
+    }
+
+    func testNativeNoteRelocationCompletionCoveredBySettingsAndSwitch() throws {
+        launchOffline("notes-move-completion-overlay")
+        openShellBrowser()
+        try notesRow("note-Overlay move.md", swipingUp: true).tap()
+        openLocation("Overlay moved")
+        saveLocation()
+        let save = app.buttons["note-location-save"]
+        let cancel = app.buttons["note-location-cancel"]
+        let disabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "enabled == false"),
+            object: save
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 20), .completed)
+        XCTAssertFalse(cancel.isEnabled)
+        showSettings()
+        overlayBack()
+        XCTAssertTrue(app.staticTexts["note-location-success"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["note-location-save"].exists)
+        app.buttons["note-location-open"].tap()
+        expectSource("Overlay moved.md", "Overlay body.\n")
+        app.terminate()
+        launchOffline("notes-checkout-unavailable-once")
+        openShellBrowser()
+        try notesRow("note-Overlay moved.md", swipingUp: true).tap()
+        showVaults()
+        let unavailable = app.buttons["vault-open-fixture-vault"]
+        swipeUntilHittable(unavailable)
+        unavailable.tap()
+        XCTAssertTrue(app.staticTexts["vault-error"].waitForExistence(timeout: 20))
+        overlayBack()
+        expectSource("Overlay moved.md", "Overlay body.\n")
+        openRememberedVault("fixture/vault")
+        openRememberedVault("fixture/shell")
+        try notesRow("note-Overlay moved.md", swipingUp: true).tap()
+        expectSource("Overlay moved.md", "Overlay body.\n")
+        capture("native-relocation-durable-through-overlays-and-switch")
+    }
+
+    func testNativeNoteRelocationNavigationFailureAcknowledgesDurableResult() throws {
+        launchOffline("notes-move-navigation-error-once")
+        openShellBrowser()
+        try notesRow("note-Navigation move.md", swipingUp: true).tap()
+        openLocation("Navigation moved")
+        saveLocation()
+        XCTAssertTrue(app.staticTexts["notes-navigation-error"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["note-location-success"].exists)
+        XCTAssertFalse(app.buttons["note-location-save"].exists)
+        capture("native-relocation-navigation-failure-retains-durable-acknowledgment")
+        app.buttons["notes-navigation-retry"].tap()
+        expectSource("Navigation moved.md", "Navigation body.\n")
+        returnFromNotes()
+        XCTAssertFalse(app.buttons["note-Navigation move.md"].exists)
+        XCTAssertTrue(try notesRow("note-Navigation moved.md", swipingUp: true).exists)
+    }
+
+    func testNativeNoteRelocationLargestTypeLandscapeKeyboard() throws {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        launchOffline()
+        openShellBrowser()
+        try notesRow("note-Refused.md", swipingUp: true).tap()
+        openLocation("../invalid")
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let field = app.textFields["note-location-title"]
+        swipeUntilHittable(field, swipingUp: false)
+        field.tap()
+        let scroll = app.scrollViews.firstMatch
+        let save = app.buttons["note-location-save"]
+        for _ in 0..<12 { if save.isHittable { break }; scroll.swipeUp() }
+        XCTAssertTrue(save.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        save.tap()
+        let error = app.staticTexts["note-location-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 20))
+        for _ in 0..<12 { if error.isHittable { break }; scroll.swipeUp() }
+        XCTAssertTrue(error.isHittable)
+        XCTAssertEqual(field.value as? String, "../invalid")
+        let cancel = app.buttons["note-location-cancel"]
+        for _ in 0..<12 { if cancel.isHittable { break }; scroll.swipeDown() }
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        capture("native-relocation-largest-type-landscape-error-and-actions")
+        cancel.tap()
+        XCUIDevice.shared.orientation = .portrait
     }
 
     func testOfflineVaultStatusRemainsVisible() {

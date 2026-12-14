@@ -4,8 +4,11 @@ import {
   type EventData,
   type Frame,
   type ItemEventData,
+  type ListView as NativeListView,
   type Page,
+  type TextField as NativeTextField,
 } from '@nativescript/core'
+import { copyToClipboard } from '@nativescript/core/utils'
 import {
   $navigateTo,
   ActionBar,
@@ -20,8 +23,10 @@ import {
 } from 'nativescript-vue'
 import { vaultRelPath, type VaultRelPath } from '@holi/shared/mobile-path-safety'
 import { createCancellation } from './device-auth'
+import type { NoteDraftHandle, NoteDraftState, NoteMoveResult } from './note-drafts'
 import type { NotesBrowser } from './notes-browser'
 import { createNotesSearch, type NotesSearchState } from './notes-search'
+import { useNoteFormViewport } from './note-form-viewport'
 
 type Row = { path: VaultRelPath; kind: 'folder' | 'note' }
 type Collection = 'recents' | 'favourites'
@@ -42,17 +47,9 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true) =
     automationText: id,
     onTap,
     isEnabled,
-    ...(id === 'note-favourite'
-      ? { accessible: true, accessibilityRole: AccessibilityRole.Button }
-      : {}),
-    accessibilityState:
-      id === 'note-favourite'
-        ? isEnabled
-          ? AccessibilityState.Unchecked
-          : AccessibilityState.Disabled
-        : isEnabled
-          ? undefined
-          : AccessibilityState.Disabled,
+    accessible: true,
+    accessibilityRole: AccessibilityRole.Button,
+    accessibilityState: isEnabled ? AccessibilityState.Unchecked : AccessibilityState.Disabled,
     style: { ...dynamicType, minHeight: 44 },
   })
 const label = (text: string, id: string) =>
@@ -129,7 +126,7 @@ export function createNotesBrowserView(navigation: Navigation) {
     }
     return {
       run,
-      header: (title: string, nested: boolean, vaultLabel: string) =>
+      header: (title: string, nested: boolean, vaultLabel: string, canGoBack = true) =>
         h(
           ActionBar,
           { title },
@@ -139,7 +136,10 @@ export function createNotesBrowserView(navigation: Navigation) {
                 ? h('NavigationButton', {
                     text: 'Back',
                     automationText: 'notes-back',
-                    onTap: () => run((frame) => frame.goBack()),
+                    visibility: canGoBack ? 'visible' : 'collapse',
+                    onTap: () => {
+                      if (canGoBack) run((frame) => frame.goBack())
+                    },
                   })
                 : null,
               action('⚙', 'notes-settings', 'Settings', navigation.showSettings),
@@ -157,13 +157,279 @@ export function createNotesBrowserView(navigation: Navigation) {
     }
   }
 
-  const NoteView = defineComponent({
-    name: 'HoliNoteSource',
-    props: { ...vaultProps, path: { type: String, required: true } },
+  const mutations = new WeakMap<NotesBrowser, Set<() => void>>()
+  const changed = (browser: NotesBrowser) => mutations.get(browser)?.forEach((notify) => notify())
+
+  const NoteLocationView = defineComponent({
+    name: 'HoliNoteLocation',
+    props: {
+      ...vaultProps,
+      path: { type: String, required: true },
+      onMoved: { type: Function as PropType<(result: NoteMoveResult) => void>, required: true },
+    },
     setup(props) {
       const nav = pageNavigation()
-      const path = vaultRelPath(props.path)
+      const title = ref(name(props.path).replace(/\.md$/i, ''))
+      const folder = ref<VaultRelPath | null>(
+        props.path.includes('/')
+          ? vaultRelPath(props.path.slice(0, props.path.lastIndexOf('/')))
+          : null,
+      )
+      const folders = ref<VaultRelPath[]>([])
+      const foldersLoading = ref(true)
+      const foldersError = ref('')
+      const error = ref('')
+      const pending = ref(false)
+      const result = ref<NoteMoveResult | null>(null)
+      let active = false
+      let navigationEpoch = 0
+      let page: Page | undefined
+      const viewport = useNoteFormViewport()
+      const loadFolders = async () => {
+        foldersLoading.value = true
+        foldersError.value = ''
+        try {
+          const found: VaultRelPath[] = []
+          const visit = async (parent: VaultRelPath | null) => {
+            for (const child of (await props.browser.folder(parent)).folders) {
+              found.push(child)
+              await visit(child)
+            }
+          }
+          await visit(null)
+          folders.value = found
+        } catch (reason) {
+          foldersError.value =
+            reason instanceof Error ? reason.message : 'Locations could not be loaded.'
+        } finally {
+          foldersLoading.value = false
+        }
+      }
+      const finish = () => {
+        if (!active || !result.value || pending.value) return
+        page?.ios?.view?.endEditing(true)
+        nav.run((frame) => frame.goBack())
+      }
+      let titleInput: NativeTextField | undefined
+      const submit = async () => {
+        if (!active || pending.value || result.value || foldersLoading.value || foldersError.value)
+          return
+        const wasEditing = Boolean(titleInput?.ios?.isFirstResponder)
+        pending.value = true
+        const submittedEpoch = navigationEpoch
+        error.value = ''
+        try {
+          const moved = await props.browser.moveNote(
+            vaultRelPath(props.path),
+            folder.value,
+            title.value,
+          )
+          result.value = moved
+          page?.ios?.view?.endEditing(true)
+          props.onMoved(moved)
+          changed(props.browser)
+        } catch (reason) {
+          if (!result.value)
+            error.value = reason instanceof Error ? reason.message : 'Note could not be moved.'
+        } finally {
+          pending.value = false
+          if (wasEditing && !result.value && error.value)
+            void nextTick(() => {
+              if (active && submittedEpoch === navigationEpoch && !pending.value && !result.value)
+                titleInput?.focus()
+            })
+        }
+        if (
+          result.value &&
+          active &&
+          submittedEpoch === navigationEpoch &&
+          !result.value.metadataError &&
+          !result.value.recoveryError
+        )
+          finish()
+      }
+      const retryRecovery = async () => {
+        if (pending.value || (!result.value && !error.value)) return
+        pending.value = true
+        error.value = ''
+        try {
+          const recovered = await props.browser.retryMoveRecovery(
+            result.value?.path ?? vaultRelPath(props.path),
+          )
+          result.value = recovered
+          props.onMoved(recovered)
+          changed(props.browser)
+        } catch (reason) {
+          error.value =
+            reason instanceof Error ? reason.message : 'Recovery could not be completed.'
+        } finally {
+          pending.value = false
+        }
+      }
+      return () =>
+        h(
+          'Page',
+          {
+            automationText: 'note-location-page',
+            style: dynamicType,
+            enableSwipeBackNavigation: !pending.value,
+            onNavigatedTo: (event: EventData) => {
+              active = true
+              page = event.object as Page
+              viewport.startObservingKeyboard()
+              if (foldersLoading.value) void loadFolders()
+            },
+            onNavigatedFrom: () => {
+              active = false
+              navigationEpoch++
+              viewport.stopObservingKeyboard()
+            },
+            onUnloaded: () => {
+              active = false
+              navigationEpoch++
+              viewport.stopObservingKeyboard()
+            },
+          },
+          [
+            nav.header('Title and location', true, 'Vaults', !pending.value),
+            h(
+              'GridLayout',
+              {
+                paddingBottom: viewport.keyboardInset.value,
+                onLoaded: viewport.layoutKeyboardViewport,
+                onLayoutChanged: viewport.layoutKeyboardViewport,
+              },
+              [
+                h('ScrollView', [
+                  h('StackLayout', { padding: 20 }, [
+                    result.value
+                      ? h('StackLayout', [
+                          label(
+                            `Moved to ${result.value.path} on this device.`,
+                            'note-location-success',
+                          ),
+                          result.value.metadataError
+                            ? label(result.value.metadataError, 'note-location-metadata-error')
+                            : null,
+                          result.value.recoveryError
+                            ? label(result.value.recoveryError, 'note-location-recovery-error')
+                            : null,
+                          result.value.metadataError || result.value.recoveryError
+                            ? button(
+                                'Retry bookkeeping',
+                                'note-location-retry',
+                                retryRecovery,
+                                !pending.value,
+                              )
+                            : null,
+                          button('Return to note', 'note-location-open', finish, !pending.value),
+                        ])
+                      : h('StackLayout', [
+                          label('Title (filename only)', 'note-location-title-label'),
+                          h('TextField', {
+                            text: title.value,
+                            automationText: 'note-location-title',
+                            accessibilityLabel: 'Note title',
+                            onLoaded: (event: EventData) => {
+                              titleInput = event.object as NativeTextField
+                            },
+                            onUnloaded: () => {
+                              titleInput = undefined
+                            },
+                            autocorrect: false,
+                            autocapitalizationType: 'none',
+                            returnKeyType: 'done',
+                            isEnabled: !pending.value,
+                            style: { ...dynamicType, minHeight: 44 },
+                            onReturnPress: () => page?.ios?.view?.endEditing(true),
+                            onTextChange: (event: {
+                              value?: string
+                              object?: { text?: string }
+                            }) => {
+                              title.value = event.value ?? event.object?.text ?? ''
+                            },
+                          }),
+                          label(
+                            `Location: ${folder.value ?? 'Vault root'}`,
+                            'note-location-selected',
+                          ),
+                          foldersLoading.value ? spinner('note-location-loading') : null,
+                          foldersError.value
+                            ? h('StackLayout', [
+                                label(foldersError.value, 'note-location-folders-error'),
+                                button(
+                                  'Retry locations',
+                                  'note-location-folders-retry',
+                                  loadFolders,
+                                ),
+                              ])
+                            : null,
+                          ...[null, ...folders.value].map((path) =>
+                            button(
+                              `${folder.value === path ? 'Selected: ' : ''}${path ?? 'Vault root'}`,
+                              `note-location-folder-${path ?? 'root'}`,
+                              () => {
+                                folder.value = path
+                              },
+                              !pending.value,
+                            ),
+                          ),
+                          button(
+                            'Save title and location',
+                            'note-location-save',
+                            submit,
+                            !pending.value && !foldersLoading.value && !foldersError.value,
+                          ),
+                          button(
+                            'Cancel',
+                            'note-location-cancel',
+                            () => {
+                              if (!pending.value) {
+                                page?.ios?.view?.endEditing(true)
+                                nav.run((frame) => frame.goBack())
+                              }
+                            },
+                            !pending.value,
+                          ),
+                        ]),
+                    error.value
+                      ? h('StackLayout', [
+                          label(error.value, 'note-location-error'),
+                          !result.value
+                            ? button(
+                                'Check relocation recovery',
+                                'note-location-check-recovery',
+                                retryRecovery,
+                                !pending.value,
+                              )
+                            : null,
+                        ])
+                      : null,
+                    nav.recovery(),
+                  ]),
+                ]),
+              ],
+            ),
+          ],
+        )
+    },
+  })
+
+  const NoteView = defineComponent({
+    name: 'HoliNoteSource',
+    props: {
+      ...vaultProps,
+      path: { type: String, required: true },
+      onRelocated: { type: Function as PropType<(path: VaultRelPath) => void>, default: undefined },
+    },
+    setup(props) {
+      const nav = pageNavigation()
+      const path = ref(vaultRelPath(props.path))
       const text = ref<string | null>(null)
+      const draftState = ref<NoteDraftState | null>(null)
+      const draftOpenError = ref<string | null>(null)
+      let draft: NoteDraftHandle | undefined
+      let unsubscribeDraft: (() => void) | undefined
       const loading = ref(true)
       const contentError = ref(false)
       const metadataLoading = ref(false)
@@ -183,9 +449,23 @@ export function createNotesBrowserView(navigation: Navigation) {
           contentError.value = false
         } else metadataLoading.value = true
         try {
-          const note = await props.browser.note(path, request.signal)
+          const note = await props.browser.note(path.value, request.signal)
           if (controller !== request) return
           if (initial) text.value = note.text
+          if (note.draft) {
+            unsubscribeDraft?.()
+            draft = note.draft
+            draftOpenError.value = null
+            unsubscribeDraft = draft.subscribe((state) => {
+              draftState.value = state
+              text.value =
+                !state.editable && state.durability === 'memory-only' && !state.currentLFBody
+                  ? note.text
+                  : state.currentLFBody
+            })
+          } else if (initial) {
+            draftOpenError.value = note.draftError ?? null
+          }
           favourite.value = note.favourite
           metadataLoadError.value = note.metadataError === 'load'
           if (!metadataLoadError.value) recentError.value = note.metadataError === 'recent'
@@ -205,12 +485,73 @@ export function createNotesBrowserView(navigation: Navigation) {
         controller = undefined
         metadataLoading.value = false
       }
-      onUnmounted(leave)
+      onUnmounted(() => {
+        leave()
+        unsubscribeDraft?.()
+        unsubscribeDraft = undefined
+      })
+
+      let notePage: Page | undefined
+      let mounted = true
+      const moveWarning = ref<NoteMoveResult | null>(null)
+      const movePending = computed(
+        () => !!moveWarning.value || !!draftState.value?.relocationPending,
+      )
+      const recoveringMove = ref(false)
+      const recoveryError = ref('')
+      onUnmounted(() => {
+        mounted = false
+      })
+      let locationReturned = false
+      const moved = (result: NoteMoveResult) => {
+        if (!mounted) return
+        moveWarning.value = result.metadataError || result.recoveryError ? result : null
+        path.value = result.path
+        unsubscribeDraft?.()
+        draft = result.draft
+        unsubscribeDraft = draft.subscribe((state) => {
+          draftState.value = state
+          if (state.editable || state.durability !== 'memory-only' || state.currentLFBody)
+            text.value = state.currentLFBody
+        })
+        props.onRelocated?.(result.path)
+        if (active) void read()
+      }
+      const recoverMove = async () => {
+        if (recoveringMove.value || !movePending.value) return
+        recoveringMove.value = true
+        recoveryError.value = ''
+        try {
+          moved(await props.browser.retryMoveRecovery(path.value))
+          changed(props.browser)
+        } catch (reason) {
+          recoveryError.value =
+            reason instanceof Error ? reason.message : 'Recovery could not be completed.'
+        } finally {
+          recoveringMove.value = false
+        }
+      }
+      const openLocation = () => {
+        if (movePending.value || recoveringMove.value) return
+        notePage?.ios?.view?.endEditing(true)
+        nav.run((frame) => {
+          locationReturned = true
+          $navigateTo(NoteLocationView, {
+            frame,
+            props: {
+              browser: props.browser,
+              remote: props.remote,
+              path: path.value,
+              onMoved: moved,
+            },
+          })
+        })
+      }
 
       const setFavourite = (desired: boolean) => {
-        if (!active || metadataLoading.value) return
+        if (!active || metadataLoading.value || movePending.value || recoveringMove.value) return
         try {
-          const outcome = props.browser.setFavourite(path, desired)
+          const outcome = props.browser.setFavourite(path.value, desired)
           favourite.value = outcome.favourite
           failedFavourite.value =
             outcome.metadataError || outcome.favourite === null ? desired : null
@@ -226,23 +567,74 @@ export function createNotesBrowserView(navigation: Navigation) {
           recentError.value ? 'This note could not be added to Recents.' : '',
           failedFavourite.value !== null ? 'The favourite could not be saved.' : '',
         ].filter(Boolean)
+        const draftError = draft ? draftState.value?.error : draftOpenError.value
+        const saveStatus =
+          draftError ??
+          (draftState.value?.saving
+            ? 'Saving to this device…'
+            : draftState.value?.durability === 'saved-file'
+              ? 'Saved on this device'
+              : draftState.value?.durability === 'durable-draft'
+                ? 'Draft kept on this device'
+                : draftState.value
+                  ? 'Text only in memory'
+                  : 'Draft editing unavailable')
         return h(
           'Page',
           {
             automationText: 'note-page',
             style: dynamicType,
-            onNavigatedTo: () => {
+            onNavigatedTo: (event: EventData) => {
               active = true
+              notePage = event.object as Page
               if (text.value === null && !contentError.value) void read()
+              if (locationReturned) {
+                locationReturned = false
+                void read()
+                restorePageFocus(notePage, 'note-location', 'note-source')
+              }
             },
             onNavigatedFrom: leave,
             onUnloaded: leave,
           },
           [
-            nav.header(name(path), true, 'Vaults'),
+            nav.header(name(path.value), true, 'Vaults'),
             h('GridLayout', { rows: 'auto,*' }, [
               h('StackLayout', { row: 0 }, [
                 nav.recovery(),
+                movePending.value
+                  ? h('StackLayout', [
+                      !moveWarning.value
+                        ? label(
+                            'Relocation bookkeeping requires recovery.',
+                            'note-move-recovery-error',
+                          )
+                        : null,
+                      moveWarning.value?.metadataError
+                        ? label(moveWarning.value.metadataError, 'note-move-metadata-error')
+                        : null,
+                      moveWarning.value?.recoveryError
+                        ? label(moveWarning.value.recoveryError, 'note-move-recovery-error')
+                        : null,
+                      recoveryError.value
+                        ? label(recoveryError.value, 'note-move-retry-error')
+                        : null,
+                      button(
+                        'Retry relocation bookkeeping',
+                        'note-move-retry',
+                        recoverMove,
+                        !recoveringMove.value,
+                      ),
+                    ])
+                  : null,
+                text.value !== null && props.browser.canMoveNotes
+                  ? button(
+                      'Title and location',
+                      'note-location',
+                      openLocation,
+                      !draftState.value?.saving && !movePending.value && !recoveringMove.value,
+                    )
+                  : null,
                 text.value === null
                   ? null
                   : button(
@@ -255,7 +647,10 @@ export function createNotesBrowserView(navigation: Navigation) {
                       () => {
                         if (favourite.value !== null) setFavourite(!favourite.value)
                       },
-                      favourite.value !== null && !metadataLoading.value,
+                      favourite.value !== null &&
+                        !metadataLoading.value &&
+                        !movePending.value &&
+                        !recoveringMove.value,
                     ),
                 metadataErrors.length
                   ? h('StackLayout', [
@@ -282,7 +677,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                               if (failedFavourite.value !== null)
                                 setFavourite(failedFavourite.value)
                             },
-                            !metadataLoading.value,
+                            !metadataLoading.value && !movePending.value && !recoveringMove.value,
                           )
                         : null,
                     ])
@@ -296,20 +691,228 @@ export function createNotesBrowserView(navigation: Navigation) {
                         label('This note could not be read.', 'notes-error'),
                         button('Retry', 'notes-retry', () => void read()),
                       ])
-                    : h('TextView', {
-                        text: text.value ?? '',
-                        editable: false,
-                        automationText: 'note-source',
-                        accessible: true,
-                        accessibilityLabel: props.path,
-                        style: dynamicType,
-                        padding: 20,
-                      }),
+                    : h('GridLayout', { rows: 'auto,*' }, [
+                        draftState.value || draftOpenError.value
+                          ? h('StackLayout', { row: 0 }, [
+                              label(saveStatus, 'note-save-status'),
+                              (draftOpenError.value ?? draftState.value?.error) &&
+                              (!draft || draftState.value?.editable)
+                                ? button(
+                                    'Retry save',
+                                    'note-save-retry',
+                                    () =>
+                                      draft ? void draft.retry().catch(() => {}) : void read(),
+                                    !draftState.value?.saving,
+                                  )
+                                : null,
+                              draftState.value && !draftState.value.editable && draft?.reloadSaved
+                                ? button(
+                                    'Keep draft and reload saved note',
+                                    'note-reload-saved',
+                                    () => void draft?.reloadSaved?.().catch(() => {}),
+                                  )
+                                : null,
+                              ...(draftState.value?.recoveredLFBodies ?? []).map((body, index) =>
+                                button(
+                                  `Copy recovered draft ${index + 1}`,
+                                  `note-copy-recovered-${index}`,
+                                  () => void copyToClipboard(body),
+                                ),
+                              ),
+                              (draftOpenError.value ?? draftState.value?.error) &&
+                              draftState.value?.dirty &&
+                              draftState.value.currentLFBody.length > 0
+                                ? button('Copy retained text', 'note-copy-retained', () =>
+                                    copyToClipboard(draftState.value?.currentLFBody ?? ''),
+                                  )
+                                : null,
+                            ])
+                          : null,
+                        h('TextView', {
+                          row: 1,
+                          text: text.value ?? '',
+                          editable: Boolean(draft && draftState.value?.editable),
+                          autocorrect: false,
+                          autocapitalizationType: 'none',
+                          automationText: 'note-source',
+                          accessible: true,
+                          accessibilityLabel: path.value,
+                          style: dynamicType,
+                          padding: 20,
+                          onLoaded: (event: { object: { ios?: UITextView } }) => {
+                            const view = event.object.ios
+                            if (view) {
+                              view.smartQuotesType = 1
+                              view.smartDashesType = 1
+                              view.smartInsertDeleteType = 1
+                            }
+                          },
+                          onTextChange: (event: { value?: string; object?: { text?: string } }) => {
+                            const value = (event.value ?? event.object?.text ?? '').replace(
+                              /\r\n?/g,
+                              '\n',
+                            )
+                            if (!draft || !draftState.value?.editable) return
+                            draft.change(value)
+                            text.value = value
+                          },
+                        }),
+                      ]),
               ]),
             ]),
           ],
         )
       }
+    },
+  })
+
+  const CreateNoteView = defineComponent({
+    name: 'HoliCreateNote',
+    props: {
+      ...vaultProps,
+      folder: { type: String, default: null },
+      onCreated: { type: Function as PropType<(path: VaultRelPath) => void>, required: true },
+    },
+    setup(props) {
+      const nav = pageNavigation()
+      const vault = { browser: props.browser, remote: props.remote }
+      const noteName = ref('')
+      const error = ref('')
+      const createdPath = ref<VaultRelPath | null>(null)
+      const creating = ref(false)
+      let active = false
+      const {
+        keyboardInset,
+        layoutKeyboardViewport,
+        startObservingKeyboard,
+        stopObservingKeyboard,
+      } = useNoteFormViewport()
+      onUnmounted(() => {
+        active = false
+      })
+      const submit = async () => {
+        if (!active || creating.value || createdPath.value) return
+        creating.value = true
+        error.value = ''
+        try {
+          const path = await props.browser.createNote(
+            props.folder === null ? null : vaultRelPath(props.folder),
+            noteName.value,
+          )
+          createdPath.value = path
+          noteName.value = ''
+          error.value = ''
+          props.onCreated(path)
+          if (active) openCreated()
+        } catch (reason) {
+          if (!createdPath.value)
+            error.value = reason instanceof Error ? reason.message : 'Note could not be created.'
+        } finally {
+          creating.value = false
+        }
+      }
+      const openCreated = () => {
+        const path = createdPath.value
+        if (!active || !path) return
+        nav.run((frame) => {
+          const entry = frame.currentEntry
+          const visible = entry.backstackVisible
+          entry.backstackVisible = false
+          try {
+            $navigateTo(NoteView, {
+              frame,
+              props: { ...vault, path, onRelocated: props.onCreated },
+            })
+          } catch (reason) {
+            entry.backstackVisible = visible
+            throw reason
+          }
+        })
+      }
+      return () =>
+        h(
+          'Page',
+          {
+            automationText: 'notes-create-note',
+            style: dynamicType,
+            enableSwipeBackNavigation: !creating.value,
+            onNavigatedTo: () => {
+              active = true
+              startObservingKeyboard()
+            },
+            onNavigatedFrom: () => {
+              active = false
+              stopObservingKeyboard()
+            },
+            onUnloaded: () => {
+              active = false
+              stopObservingKeyboard()
+            },
+          },
+          [
+            nav.header(
+              'New note',
+              true,
+              props.remote.split('/').at(-1) ?? props.remote,
+              !creating.value,
+            ),
+            h(
+              'GridLayout',
+              {
+                paddingBottom: keyboardInset.value,
+                onLoaded: layoutKeyboardViewport,
+                onLayoutChanged: layoutKeyboardViewport,
+              },
+              [
+                h('ScrollView', [
+                  h('StackLayout', { padding: 20 }, [
+                    createdPath.value
+                      ? h('StackLayout', [
+                          label(
+                            `Created ${createdPath.value} on this device.`,
+                            'notes-created-status',
+                          ),
+                          button('Open created note', 'notes-created-open', openCreated),
+                        ])
+                      : h('StackLayout', [
+                          label('Note name', 'notes-new-note-label'),
+                          h('TextField', {
+                            text: noteName.value,
+                            hint: 'Note name',
+                            automationText: 'notes-new-note-name',
+                            accessibilityLabel: 'Note name',
+                            autocorrect: false,
+                            autocapitalizationType: 'none',
+                            returnKeyType: 'done',
+                            isEnabled: !creating.value,
+                            style: { ...dynamicType, minHeight: 44 },
+                            onReturnPress: submit,
+                            onTextChange: (event: {
+                              value?: string
+                              object?: { text?: string }
+                            }) => {
+                              noteName.value = event.value ?? event.object?.text ?? ''
+                            },
+                          }),
+                          error.value ? label(error.value, 'notes-new-note-error') : null,
+                          button('Create', 'notes-new-note-create', submit, !creating.value),
+                          button(
+                            'Cancel',
+                            'notes-new-note-cancel',
+                            () => {
+                              if (creating.value) return
+                              nav.run((frame) => frame.goBack())
+                            },
+                            !creating.value,
+                          ),
+                        ]),
+                    nav.recovery(),
+                  ]),
+                ]),
+              ],
+            ),
+          ],
+        )
     },
   })
 
@@ -333,6 +936,9 @@ export function createNotesBrowserView(navigation: Navigation) {
       let generation = 0
       let returnFocus: string | undefined
       let notesPage: Page | undefined
+      let folderList: NativeListView | undefined
+      let searchList: NativeListView | undefined
+      let relocatedReturn = false
       const searchState = ref<NotesSearchState>({
         query: '',
         phase: 'browsing',
@@ -391,6 +997,26 @@ export function createNotesBrowserView(navigation: Navigation) {
         leave()
         search.dispose()
       })
+      const created = (path: VaultRelPath) => {
+        initialized = false
+        relocatedReturn = true
+        returnFocus = `note-${path}`
+        if (active) void refresh()
+      }
+      let searchInvalidated = false
+      const invalidate = () => {
+        initialized = false
+        searchInvalidated = true
+        if (active) {
+          void refresh()
+          searchInvalidated = false
+          void search.retry()
+        }
+      }
+      const listeners = mutations.get(props.browser) ?? new Set<() => void>()
+      mutations.set(props.browser, listeners)
+      listeners.add(invalidate)
+      onUnmounted(() => listeners.delete(invalidate))
       const dismissSearchKeyboard = () => {
         notesPage?.ios?.view?.endEditing(true)
       }
@@ -401,7 +1027,18 @@ export function createNotesBrowserView(navigation: Navigation) {
           returnFocus = result ? `notes-search-result-${item.path}` : `${item.kind}-${item.path}`
           if (item.kind === 'folder')
             $navigateTo(NotesView, { frame, props: { ...vault, folder: item.path } })
-          else $navigateTo(NoteView, { frame, props: { ...vault, path: item.path } })
+          else
+            $navigateTo(NoteView, {
+              frame,
+              props: {
+                ...vault,
+                path: item.path,
+                onRelocated: (path: VaultRelPath) => {
+                  relocatedReturn = true
+                  returnFocus = result ? `notes-search-result-${path}` : `note-${path}`
+                },
+              },
+            })
         })
       }
       const openCollection = (collection: Collection) => {
@@ -436,12 +1073,43 @@ export function createNotesBrowserView(navigation: Navigation) {
             onNavigatedTo: async (event: EventData) => {
               active = true
               notesPage = event.object as Page
-              void search.setActive(true)
+              await search.setActive(true)
+              if (searchInvalidated) {
+                searchInvalidated = false
+                await search.retry()
+              }
               const target = returnFocus
               returnFocus = undefined
               const pending = !initialized || props.collection ? refresh() : undefined
               const request = generation
               await pending
+              if (target && active && request === generation && relocatedReturn) {
+                relocatedReturn = false
+                await nextTick()
+                if (!active || request !== generation) return
+                const view = (notesPage.ios as UIViewController).view
+                view.layoutIfNeeded()
+                if (!accessibleView(view, target)) {
+                  const candidates = searchMode() ? searchRows.value : rows.value
+                  const index = candidates.findIndex(
+                    (item) =>
+                      target ===
+                      (searchMode()
+                        ? `notes-search-result-${item.path}`
+                        : `${item.kind}-${item.path}`),
+                  )
+                  const list = (searchMode() ? searchList : folderList)?.nativeViewProtected as
+                    UITableView | undefined
+                  if (index >= 0 && list) {
+                    list.scrollToRowAtIndexPathAtScrollPositionAnimated(
+                      NSIndexPath.indexPathForRowInSection(index, 0),
+                      0,
+                      false,
+                    )
+                    list.layoutIfNeeded()
+                  }
+                }
+              }
               if (target && active && request === generation)
                 restorePageFocus(
                   event.object as Page,
@@ -526,6 +1194,9 @@ export function createNotesBrowserView(navigation: Navigation) {
                         items: searchRows.value,
                         visibility: searchRows.value.length ? 'visible' : 'collapse',
                         automationText: 'notes-search-list',
+                        onLoaded: (event: EventData) => {
+                          searchList = event.object as NativeListView
+                        },
                         onItemLoading: itemLoading,
                       },
                       {
@@ -552,6 +1223,22 @@ export function createNotesBrowserView(navigation: Navigation) {
                   [
                     h('StackLayout', { row: 0 }, [
                       root ? label(props.remote, 'notes-vault-identity') : null,
+                      !props.collection
+                        ? button(
+                            'New note',
+                            'notes-new-note',
+                            () => {
+                              dismissSearchKeyboard()
+                              nav.run((frame) =>
+                                $navigateTo(CreateNoteView, {
+                                  frame,
+                                  props: { ...vault, folder: props.folder, onCreated: created },
+                                }),
+                              )
+                            },
+                            !loading.value,
+                          )
+                        : null,
                       root
                         ? h('StackLayout', [
                             button('Recents', 'notes-recents', () => openCollection('recents')),
@@ -584,6 +1271,9 @@ export function createNotesBrowserView(navigation: Navigation) {
                           automationText: props.collection
                             ? 'notes-library-list'
                             : 'notes-folder-list',
+                          onLoaded: (event: EventData) => {
+                            folderList = event.object as NativeListView
+                          },
                           onItemLoading: itemLoading,
                         },
                         {

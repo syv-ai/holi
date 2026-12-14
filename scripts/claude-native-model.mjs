@@ -4,13 +4,32 @@ function anthropicEvent(response, event, data) {
   response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
 
-export function startModelServer() {
+export function startModelServer({
+  holdFirstResponse = false,
+  onIdentity,
+  responseScenario = 'default',
+} = {}) {
+  if (!['default', 'native-link-hint'].includes(responseScenario))
+    throw new TypeError('Unknown response scenario')
   const requests = []
+  const streams = []
+  let firstResponseHeld = false
   let requestBytes = 0
   let requestCount = 0
   let handlerError
   const server = createHttpServer(async (request, response) => {
     try {
+      if (request.url === '/fixture/identity' && onIdentity) {
+        let raw = ''
+        for await (const chunk of request) {
+          raw += chunk
+          if (Buffer.byteLength(raw) > 65536) throw new Error('Identity payload bound exceeded')
+        }
+        await onIdentity(JSON.parse(raw))
+        response.writeHead(204)
+        response.end()
+        return
+      }
       requestCount += 1
       if (requestCount > 8) throw new Error('Model request count exceeded')
       const chunks = []
@@ -26,11 +45,38 @@ export function startModelServer() {
         response.end('{}')
         return
       }
+      let body
       try {
-        requests.push({ method: request.method, url: request.url, body: JSON.parse(raw) })
+        body = JSON.parse(raw)
       } catch {
         requests.push({ method: request.method, url: request.url, malformed: true })
+        response.writeHead(400)
+        response.end()
+        return
       }
+      const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+      if (
+        request.method !== 'POST' ||
+        path !== '/v1/messages' ||
+        typeof body?.model !== 'string' ||
+        !body.model ||
+        !Array.isArray(body.messages) ||
+        !body.messages.length ||
+        !body.messages.every(
+          (message) =>
+            message &&
+            ['user', 'assistant', 'system'].includes(message.role) &&
+            (typeof message.content === 'string' || Array.isArray(message.content)),
+        )
+      ) {
+        requests.push({ method: request.method, url: request.url, body })
+        response.writeHead(404)
+        response.end()
+        return
+      }
+      requests.push({ method: request.method, url: request.url, body })
+      const stream = { started: false, closed: false, completed: false }
+      streams.push(stream)
       response.writeHead(200, {
         'content-type': 'text/event-stream',
         'cache-control': 'no-cache',
@@ -57,9 +103,28 @@ export function startModelServer() {
       anthropicEvent(response, 'content_block_delta', {
         type: 'content_block_delta',
         index: 0,
-        delta: { type: 'text_delta', text: 'Fixture response.' },
+        delta: {
+          type: 'text_delta',
+          text:
+            holdFirstResponse && !firstResponseHeld
+              ? 'Synthetic response underway.'
+              : responseScenario === 'native-link-hint'
+                ? 'Fixture response. https://example.invalid/holi-1169-recovery\nQuoted inert text: “Permission denied; approval required.” The fixture-command-name is plain prose, not a control.'
+                : 'Fixture response.',
+        },
       })
       anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
+      stream.started = true
+      response.once('close', () => {
+        if (!stream.completed) stream.closed = true
+      })
+      if (holdFirstResponse && !firstResponseHeld) {
+        firstResponseHeld = true
+        await new Promise((resolve) => {
+          response.once('close', resolve)
+        })
+      }
+      if (response.destroyed) return
       anthropicEvent(response, 'message_delta', {
         type: 'message_delta',
         delta: { stop_reason: 'end_turn', stop_sequence: null },
@@ -67,6 +132,7 @@ export function startModelServer() {
       })
       anthropicEvent(response, 'message_stop', { type: 'message_stop' })
       response.end()
+      stream.completed = true
     } catch (error) {
       handlerError ??= error
       if (!response.headersSent) response.writeHead(500)
@@ -82,6 +148,10 @@ export function startModelServer() {
         server,
         port: server.address().port,
         requests,
+        streams,
+        get requestCount() {
+          return requestCount
+        },
         get handlerError() {
           return handlerError
         },

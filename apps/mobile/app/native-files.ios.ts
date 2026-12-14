@@ -8,6 +8,7 @@ import type { Entry, NativeFiles } from './native-files'
 type Fault = 'stage-open' | 'stage-write' | 'stage-sync' | 'stage-close' | 'publish'
 interface NativeOptions {
   fault?: Fault
+  onFault?: (relative: string) => Fault | undefined
   onNativeIntegrationCheckpoint?: (phase: string, path: string) => void
   staged?: (event: { root: string; relative: string; stage: string }) => Promise<void>
 }
@@ -116,6 +117,7 @@ function migrateLegacyArtifacts(legacy: string, target: string): void {
 
 export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
   const recovered = new Map<string, string>()
+  const fault = (relative: string) => options.onFault?.(relative) ?? options.fault
   const stages = (root: string): string => {
     const previous = recovered.get(root)
     if (previous) return previous
@@ -140,13 +142,13 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
     const stage = `${stages(root)}/stage-${NSUUID.UUID().UUIDString}.tmp`
     let owned = false
     try {
-      nativeIO.writeExclusive(stage, bytes, options.fault)
+      nativeIO.writeExclusive(stage, bytes, fault(relative))
       owned = true
       await options.staged?.({ root, relative, stage })
       target = checkedPath(root, relative, createParents, expected === null && !createParents)
       if (expected !== null && !equal(nativeIO.read(target), expected))
         throw new Error('Changed during save')
-      nativeIO.publish(stage, target, expected === null, options.fault)
+      nativeIO.publish(stage, target, expected === null, fault(relative))
       owned = false
     } finally {
       if (owned && nativeIO.kind(stage) === 'regular') nativeIO.removeFile(stage)
@@ -235,9 +237,9 @@ export function createNativeFiles(options: NativeOptions = {}): NativeFiles {
       )
         throw new Error('Stale private journal')
       const stage = `${directoryPath}/stage-${NSUUID.UUID().UUIDString}.tmp`
-      nativeIO.writeExclusive(stage, bytes, options.fault)
+      nativeIO.writeExclusive(stage, bytes, fault(name))
       try {
-        nativeIO.publish(stage, target, expected === null, options.fault)
+        nativeIO.publish(stage, target, expected === null, fault(name))
       } catch (error) {
         if (nativeIO.kind(stage) === 'regular') nativeIO.removeFile(stage)
         throw error

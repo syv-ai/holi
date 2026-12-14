@@ -2695,6 +2695,18 @@ describe('the calendar view', () => {
     await waitFor(() => expect(event).toHaveFocus())
   })
 
+  test('an invited event has one close control that restores its event trigger', async () => {
+    const user = userEvent.setup()
+    render(<CalendarView />)
+    const event = (await screen.findAllByText('Team sync'))[0]!.closest('button')!
+    await user.click(event)
+    const card = await screen.findByRole('dialog', { name: 'Team sync' })
+    const close = within(card).getByRole('button', { name: 'Close' })
+    await user.click(close)
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(event).toHaveFocus()
+  })
+
   test('nested date picker Escape preserves the card; card Escape restores its event trigger', async () => {
     const user = userEvent.setup()
     render(<CalendarView />)

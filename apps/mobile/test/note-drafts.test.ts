@@ -2,12 +2,14 @@ import { mkdtemp, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createNoteMetadata } from '../app/note-metadata'
 import { createNoteDrafts } from '../app/note-drafts'
 import { createVaultStorage } from '../app/vault-storage'
 import { utf8Decode, utf8Encode } from '../app/utf8'
 import { nodeFiles } from './native-files-node'
 
 const roots: string[] = []
+const coordinators: ReturnType<typeof createNoteDrafts>[] = []
 async function fixture(source = '# Note\noriginal\n') {
   const root = await mkdtemp(join(tmpdir(), 'holi-note-drafts-'))
   roots.push(root)
@@ -25,15 +27,203 @@ async function fixture(source = '# Note\noriginal\n') {
       values.delete(key)
     },
   }
-  const create = (remote = 'holi/notes', branch = 'main') =>
-    createNoteDrafts({ remote, branch, storage, settings })
+  const create = (remote = 'holi/notes', branch = 'main') => {
+    const drafts = createNoteDrafts({ remote, branch, storage, settings })
+    coordinators.push(drafts)
+    return drafts
+  }
   return { root: vault, storage, values, settings, create }
 }
 afterEach(async () => {
+  await Promise.all(coordinators.splice(0).map((drafts) => drafts.flushAll()))
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
 describe('mobile note drafts', () => {
+  it('reloads a changed saved note only on request and keeps the previous draft across restart', async () => {
+    const f = await fixture()
+    const live = await f.create().open('note.md')
+    live.change('retained local draft')
+    const old = await f.storage.read('note.md')
+    await f.storage.save(
+      'note.md',
+      utf8Encode('---\ntitle: External\n---\nexternal body'),
+      old.revision,
+    )
+    await expect(live.flush()).rejects.toThrow()
+    const recovered = await f.create().open('note.md')
+    expect(recovered.getState().editable).toBe(false)
+    await recovered.reloadSaved!()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(
+      '---\ntitle: External\n---\nexternal body',
+    )
+    const reopened = await f.create().open('note.md')
+    expect(reopened.getState()).toMatchObject({
+      editable: true,
+      currentLFBody: 'external body',
+      recoveredLFBodies: ['retained local draft'],
+    })
+    reopened.change('new approved edit')
+    await reopened.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(
+      '---\ntitle: External\n---\nnew approved edit',
+    )
+    expect((await f.create().open('note.md')).getState().recoveredLFBodies).toEqual([
+      'retained local draft',
+    ])
+  })
+
+  it('does not lose the old draft if recording its recovery fails', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    draft.change('keep me')
+    const old = await f.storage.read('note.md')
+    await f.storage.save('note.md', utf8Encode('external'), old.revision)
+    await expect(draft.flush()).rejects.toThrow()
+    const set = f.settings.set
+    f.settings.set = () => {
+      throw new Error('settings unavailable')
+    }
+    await expect(draft.reloadSaved!()).rejects.toThrow('settings unavailable')
+    expect(draft.getState()).toMatchObject({ currentLFBody: 'keep me', editable: false })
+    expect((await f.create().open('note.md')).getState().currentLFBody).toBe('keep me')
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('external')
+    f.settings.set = set
+    await draft.reloadSaved!()
+    expect(draft.getState()).toMatchObject({
+      currentLFBody: 'external',
+      recoveredLFBodies: ['keep me'],
+    })
+  })
+  it('autosaves the latest edit, follows typing during a save, and stops after failure', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    const statuses: string[] = []
+    const unsubscribe = draft.subscribe((state) => statuses.push(state.durability))
+    const original = f.storage.save.bind(f.storage)
+    let release!: () => void
+    let entered!: () => void
+    const waiting = new Promise<void>((resolve) => (release = resolve))
+    const saving = new Promise<void>((resolve) => (entered = resolve))
+    let calls = 0
+    f.storage.save = async (...args) => {
+      calls++
+      if (calls === 1) {
+        entered()
+        await waiting
+      }
+      return original(...args)
+    }
+    draft.change('first')
+    await new Promise((resolve) => setTimeout(resolve, 550))
+    await saving
+    draft.change('latest')
+    release()
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      const saved = await f.storage.read('note.md')
+      if (utf8Decode(saved.bytes).includes('latest')) break
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('latest')
+    expect(calls).toBe(2)
+    expect(statuses).toContain('durable-draft')
+    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'saved-file' })
+    unsubscribe()
+
+    draft.change('failure')
+    f.storage.save = async () => {
+      calls++
+      throw new Error('injected')
+    }
+    const failureDeadline = Date.now() + 3000
+    while (!draft.getState().error && Date.now() < failureDeadline)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(draft.getState().error).toBe('injected')
+    draft.change('latest after failure')
+    expect(draft.getState()).toMatchObject({
+      currentLFBody: 'latest after failure',
+      durability: 'durable-draft',
+      error: 'injected',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(calls).toBe(3)
+    f.storage.save = original
+    await draft.retry()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('latest after failure')
+  })
+
+  it('resumes autosaving after an explicit flush recovers a failed publication', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    const original = f.storage.save.bind(f.storage)
+    f.storage.save = async () => {
+      throw new Error('injected')
+    }
+    draft.change('recovered by explicit flush')
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(draft.getState().error).toBe('injected')
+    await expect(draft.flush()).rejects.toThrow('injected')
+
+    f.storage.save = original
+    await draft.flush()
+    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'saved-file' })
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('recovered by explicit flush')
+
+    draft.change('later automatic save')
+    const deadline = Date.now() + 3000
+    while (Date.now() < deadline) {
+      const saved = await f.storage.read('note.md')
+      if (utf8Decode(saved.bytes) === 'later automatic save') break
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('later automatic save')
+    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'saved-file' })
+  })
+
+  it('does not autosave queued newer typing after a slow save fails', async () => {
+    const f = await fixture()
+    const draft = await f.create().open('note.md')
+    const original = f.storage.save.bind(f.storage)
+    let release!: () => void
+    let entered!: () => void
+    const waiting = new Promise<void>((resolve) => (release = resolve))
+    const saving = new Promise<void>((resolve) => (entered = resolve))
+    f.storage.save = async () => {
+      entered()
+      await waiting
+      throw new Error('injected')
+    }
+    draft.change('first')
+    const flushing = draft.flush()
+    await saving
+    draft.change('newer')
+    release()
+    await expect(flushing).rejects.toThrow('injected')
+    await new Promise((resolve) => setTimeout(resolve, 650))
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+    expect(draft.getState()).toMatchObject({ currentLFBody: 'newer', dirty: true })
+    f.storage.save = original
+    await draft.retry()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('newer')
+  })
+
+  it('does not publish an edit reverted before the autosave delay', async () => {
+    const f = await fixture()
+    const before = await stat(join(f.root, 'note.md'))
+    const bytes = await readFile(join(f.root, 'note.md'))
+    const draft = await f.create().open('note.md')
+    draft.change('temporary edit')
+    draft.change('# Note\noriginal\n')
+    expect(draft.getState()).toMatchObject({
+      currentLFBody: '# Note\noriginal\n',
+      dirty: false,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect((await stat(join(f.root, 'note.md'))).ino).toBe(before.ino)
+    expect(await readFile(join(f.root, 'note.md'))).toEqual(bytes)
+  })
+
   it('deduplicates opens and leaves unchanged files untouched', async () => {
     const f = await fixture()
     const before = await stat(join(f.root, 'note.md'))
@@ -186,7 +376,8 @@ describe('mobile note drafts', () => {
     release()
     await flushing
     expect((await f.create().open('note.md')).getState().currentLFBody).toBe('C')
-    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('B')
+    await draft.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('C')
   })
 
   it('refreshes clean handles on reopen but retains dirty handles', async () => {
@@ -258,20 +449,10 @@ describe('mobile note drafts', () => {
 
   it('recovers case-canonical remote identities', async () => {
     const f = await fixture()
-    const upper = createNoteDrafts({
-      remote: 'Team/Notes',
-      branch: 'main',
-      storage: f.storage,
-      settings: f.settings,
-    })
+    const upper = f.create('Team/Notes')
     const draft = await upper.open('note.md')
     draft.change('case scoped')
-    const lower = createNoteDrafts({
-      remote: 'team/notes',
-      branch: 'main',
-      storage: f.storage,
-      settings: f.settings,
-    })
+    const lower = f.create('team/notes')
     expect((await lower.open('note.md')).getState().currentLFBody).toBe('case scoped')
   })
 
@@ -320,7 +501,8 @@ describe('mobile note drafts', () => {
     const current = await f.storage.read('note.md')
     await f.storage.save('note.md', utf8Encode('external'), current.revision)
     await expect(stale.flush()).rejects.toThrow()
-    expect(stale.getState().currentLFBody).toBe('stale')
+    expect(stale.getState()).toMatchObject({ currentLFBody: 'stale', editable: false })
+    expect(() => stale.change('replace external edit')).toThrow('Saved note changed')
   })
 
   it('rejects unsafe paths and keeps scope isolated by remote and branch', async () => {
@@ -333,4 +515,600 @@ describe('mobile note drafts', () => {
     expect((await f.create('holi/elsewhere').open('note.md')).getState().dirty).toBe(false)
     expect((await f.create('holi/notes', 'other').open('note.md')).getState().dirty).toBe(false)
   })
+})
+
+describe('mobile note relocation', () => {
+  it('preserves a body added after an EOF frontmatter fence through save, move and cold open', async () => {
+    const f = await fixture('---\ntitle: X\n---')
+    const drafts = f.create()
+    const draft = await drafts.open('note.md')
+    draft.change('body')
+    await draft.flush()
+    const moved = await drafts.move('note.md', 'renamed.md')
+    expect(moved.recoveryError).toBeUndefined()
+    expect(moved.draft.getState()).toMatchObject({ currentLFBody: 'body', dirty: false })
+    const cold = await f.create().open('renamed.md')
+    expect(cold.getState()).toMatchObject({ editable: true, currentLFBody: 'body', dirty: false })
+    cold.change('later body')
+    await cold.flush()
+    expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe(
+      '---\ntitle: X\n---\nlater body',
+    )
+  })
+
+  it('retains a new draft at the reused source path when relocation metadata finishes', async () => {
+    const f = await fixture()
+    await f.storage.create('other.md', utf8Encode('other'))
+    const metadata = createNoteMetadata(f.settings, 'holi/notes')
+    let unavailable = true
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      metadataFor: () => {
+        if (unavailable) throw new Error('unavailable')
+        return metadata
+      },
+    })
+    coordinators.push(drafts)
+    expect((await drafts.move('note.md', 'renamed.md')).metadataError).toBeTruthy()
+    await f.storage.create('note.md', utf8Encode(''))
+    const newNote = await drafts.open('note.md')
+    newNote.change('new document retained typing')
+    await drafts.open('other.md')
+    unavailable = false
+    await drafts.retryMoveRecovery('renamed.md')
+    const cold = await f.create().open('note.md')
+    expect(cold.getState()).toMatchObject({
+      editable: true,
+      currentLFBody: 'new document retained typing',
+      dirty: true,
+      durability: 'durable-draft',
+    })
+    await cold.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('new document retained typing')
+  })
+
+  it('keeps settled recovery explicit across editing and restart and publishes when it completes', async () => {
+    const f = await fixture()
+    const metadata = createNoteMetadata(f.settings, 'holi/notes')
+    metadata.setFavourite('note.md', true)
+    let unavailable = true
+    const create = () => {
+      const drafts = createNoteDrafts({
+        remote: 'holi/notes',
+        branch: 'main',
+        storage: f.storage,
+        settings: f.settings,
+        metadataFor: () => {
+          if (unavailable) throw new Error('unavailable')
+          return metadata
+        },
+      })
+      coordinators.push(drafts)
+      return drafts
+    }
+    const drafts = create()
+    const moved = await drafts.move('note.md', 'renamed.md')
+    expect(moved.metadataError).toBeTruthy()
+    unavailable = false
+    moved.draft.change('typing after metadata becomes available')
+    await moved.draft.flush()
+    const cold = create()
+    const reopened = await cold.open('renamed.md')
+    expect(reopened.getState()).toMatchObject({
+      editable: true,
+      relocationPending: true,
+      currentLFBody: 'typing after metadata becomes available',
+    })
+    const pending: boolean[] = []
+    const unsubscribe = reopened.subscribe((state) => pending.push(!!state.relocationPending))
+    const completed = await cold.retryMoveRecovery('renamed.md')
+    expect(completed.metadataError).toBeUndefined()
+    expect(completed.recoveryError).toBeUndefined()
+    expect(pending.at(-1)).toBe(false)
+    expect(completed.draft.getState().relocationPending).toBeFalsy()
+    unsubscribe()
+    expect(metadata.visible(['renamed.md']).favourites).toEqual(['renamed.md'])
+    metadata.setFavourite('renamed.md', false)
+    expect((await create().open('renamed.md')).getState().relocationPending).toBeFalsy()
+    expect(createNoteMetadata(f.settings, 'holi/notes').visible(['renamed.md']).favourites).toEqual(
+      [],
+    )
+  })
+
+  it('flushes dirty source and retained unopened backlinks, rekeys existing handles, and leaves unrelated drafts unsaved', async () => {
+    const f = await fixture('---\ntitle: Note\n---\noriginal\n')
+    await mkdir(join(f.root, 'folder'))
+    await f.storage.create('back.md', utf8Encode('[[note.md]]\n'))
+    await f.storage.create('unrelated.md', utf8Encode('saved unrelated'))
+    const prior = f.create()
+    const back = await prior.open('back.md')
+    back.change('dirty [[note.md|Note]]\n[ref][n]\n\n[n]: note.md#heading\n')
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    const unrelated = await drafts.open('unrelated.md')
+    unrelated.change('unrelated typing')
+    source.change('dirty source\n')
+    const result = await drafts.move('note.md', 'folder/renamed.md')
+    expect(result.path).toBe('folder/renamed.md')
+    expect(result.draft).toBe(source)
+    expect(utf8Decode((await f.storage.read('folder/renamed.md')).bytes)).toBe(
+      '---\ntitle: Note\n---\ndirty source\n',
+    )
+    expect(utf8Decode((await f.storage.read('back.md')).bytes)).toBe(
+      'dirty [[folder/renamed.md|Note]]\n[ref][n]\n\n[n]: folder/renamed.md#heading\n',
+    )
+    expect(utf8Decode((await f.storage.read('unrelated.md')).bytes)).toBe('saved unrelated')
+    source.change('after relocation')
+    await source.flush()
+    expect(utf8Decode((await f.storage.read('folder/renamed.md')).bytes)).toBe(
+      '---\ntitle: Note\n---\nafter relocation',
+    )
+    await expect(f.storage.read('note.md')).rejects.toThrow()
+    const retainedBack = await drafts.open('back.md')
+    retainedBack.change(retainedBack.getState().currentLFBody + 'new text')
+    await retainedBack.flush()
+    expect(utf8Decode((await f.storage.read('back.md')).bytes)).toBe(
+      'dirty [[folder/renamed.md|Note]]\n[ref][n]\n\n[n]: folder/renamed.md#heading\nnew text',
+    )
+  })
+
+  it('keeps typing and saves requested before relocation, including edits while the filesystem move awaits', async () => {
+    const f = await fixture()
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    source.change('first')
+    const saving = source.flush()
+    const original = f.storage.move.bind(f.storage)
+    let release!: () => void
+    let entered!: () => void
+    const waiting = new Promise<void>((resolve) => (release = resolve))
+    const started = new Promise<void>((resolve) => (entered = resolve))
+    f.storage.move = async (...args) => {
+      entered()
+      await waiting
+      return original(...args)
+    }
+    const moving = drafts.move('note.md', 'renamed.md')
+    source.change('before move starts')
+    await started
+    source.change('latest [[note.md]]')
+    const pendingSave = source.flush()
+    const pendingOpen = drafts.open('renamed.md')
+    release()
+    const result = await moving
+    await saving
+    await pendingSave
+    expect((await pendingOpen).getState().currentLFBody).toBe('latest [[renamed.md]]')
+    expect(result.draft.getState().currentLFBody).toBe('latest [[renamed.md]]')
+    expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe('latest [[renamed.md]]')
+    await expect(f.storage.read('note.md')).rejects.toThrow()
+  })
+
+  it('refuses collisions and stale acknowledged revisions without changing identity or discarding typing', async () => {
+    const f = await fixture()
+    await f.storage.create('collision.md', utf8Encode('keep'))
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    source.change('retained typing')
+    await expect(drafts.move('note.md', 'collision.md')).rejects.toThrow()
+    expect(source.getState().currentLFBody).toBe('retained typing')
+    await source.flush()
+    const old = await f.storage.read('note.md')
+    await f.storage.save('note.md', utf8Encode('external change'), old.revision)
+    await expect(drafts.move('note.md', 'new.md')).rejects.toThrow()
+    expect(source.getState().currentLFBody).toBe('retained typing')
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('external change')
+    expect(utf8Decode((await f.storage.read('collision.md')).bytes)).toBe('keep')
+    await expect(f.storage.read('new.md')).rejects.toThrow()
+  })
+
+  it('retains a flushed source as stale when relocation finds an external revision', async () => {
+    const f = await fixture('# Note\nOriginal stale body.\n')
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    const localBody = 'Original stale body.\nstale retained'
+    source.change(localBody)
+    await source.flush()
+    const external = join(f.root, 'note.md')
+    const externalSource = '# Note\nExternal body.\n'
+    await (await import('node:fs/promises')).writeFile(external, externalSource)
+    await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow()
+    const reopened = await drafts.open('note.md')
+    expect(reopened.getState()).toMatchObject({
+      currentLFBody: localBody,
+      editable: false,
+      error: expect.any(String),
+    })
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(externalSource)
+    const restarted = f.create()
+    const recovered = await restarted.open('note.md')
+    expect(recovered.getState().currentLFBody).toBe(localBody)
+    expect(recovered.getState().editable).toBe(false)
+  })
+
+  it('refreshes a clean source with unrelated recovered bodies after an explicit reload', async () => {
+    const f = await fixture()
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    const localBody = 'retained local draft'
+    source.change(localBody)
+    await source.flush()
+    const external = join(f.root, 'note.md')
+    await (await import('node:fs/promises')).writeFile(external, 'external replacement')
+    await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow()
+    await source.reloadSaved!()
+    const latestSource = 'new external replacement'
+    await (await import('node:fs/promises')).writeFile(external, latestSource)
+    const refreshed = await drafts.open('note.md')
+    expect(refreshed.getState()).toMatchObject({
+      currentLFBody: latestSource,
+      editable: true,
+      recoveredLFBodies: expect.arrayContaining([localBody]),
+    })
+  })
+
+  it('refuses a destination with retained recovery even when that file is absent', async () => {
+    const f = await fixture()
+    await f.storage.create('destination.md', utf8Encode('old destination'))
+    const drafts = f.create()
+    const destination = await drafts.open('destination.md')
+    destination.change('retained destination')
+    await destination.flush()
+    await rm(join(f.root, 'destination.md'))
+    await expect(f.create().move('note.md', 'destination.md')).rejects.toThrow()
+    expect((await drafts.open('destination.md')).getState().currentLFBody).toBe(
+      'retained destination',
+    )
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('# Note\noriginal\n')
+  })
+
+  it('separates durable relocation from metadata failure and retries bookkeeping without another move', async () => {
+    const f = await fixture()
+    const metadata = createNoteMetadata(f.settings, 'holi/notes')
+    metadata.recent('note.md')
+    metadata.setFavourite('note.md', true)
+    let unavailable = true
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      metadataFor: () => {
+        if (unavailable) throw new Error('metadata unavailable')
+        return metadata
+      },
+    })
+    coordinators.push(drafts)
+    const result = await drafts.move('note.md', 'renamed.md')
+    expect(result.path).toBe('renamed.md')
+    expect(result.metadataError).toBeTruthy()
+    expect(result.recoveryError).toBeUndefined()
+    let resubmitted = 0
+    f.storage.move = async () => {
+      resubmitted++
+      throw new Error('must never resubmit')
+    }
+    result.draft.change('typing while metadata is unavailable')
+    await result.draft.flush()
+    unavailable = false
+    const retried = await drafts.retryMoveRecovery('renamed.md')
+    expect(retried.metadataError).toBeUndefined()
+    expect(resubmitted).toBe(0)
+    expect(metadata.visible(['note.md', 'renamed.md'])).toEqual({
+      recents: ['renamed.md'],
+      favourites: ['renamed.md'],
+    })
+    retried.draft.change('after metadata recovery')
+    await retried.draft.flush()
+    expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe('after metadata recovery')
+  })
+
+  it('does not call storage when relocation evidence cannot be confirmed', async () => {
+    const f = await fixture()
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    source.change('retained')
+    await source.flush()
+    const set = f.settings.set
+    f.settings.set = () => {
+      throw new Error('settings unavailable')
+    }
+    await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow()
+    expect(source.getState().currentLFBody).toBe('retained')
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('retained')
+    await expect(f.storage.read('renamed.md')).rejects.toThrow()
+    f.settings.set = set
+  })
+
+  it('returns the durable path and preserves new typing when post-move settings fail, then recovers cold', async () => {
+    const f = await fixture('\ufeff---\r\ntitle: Note\n---\rbody\r\nsecond\n')
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    source.change('---\ntyped: body\n---\n[[note.md]]\nsecond\n')
+    const original = f.storage.move.bind(f.storage)
+    const set = f.settings.set
+    f.storage.move = async (...args) => {
+      const result = await original(...args)
+      f.settings.set = () => {
+        throw new Error('settings full')
+      }
+      return result
+    }
+    const result = await drafts.move('note.md', 'renamed.md')
+    expect(result.path).toBe('renamed.md')
+    expect(result.recoveryError).toBeTruthy()
+    expect(source.getState().currentLFBody).toBe('---\ntyped: body\n---\n[[renamed.md]]\nsecond\n')
+    f.settings.set = set
+    const reopened = await f.create().open('renamed.md')
+    expect(reopened.getState()).toMatchObject({
+      editable: true,
+      currentLFBody: '---\ntyped: body\n---\n[[renamed.md]]\nsecond\n',
+    })
+    reopened.change(reopened.getState().currentLFBody + 'tail')
+    await reopened.flush()
+    expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe(
+      '\ufeff---\r\ntitle: Note\n---\r---\r\ntyped: body\r\n---\r\n[[renamed.md]]\r\nsecond\ntail',
+    )
+  })
+
+  it('reconciles an uncertain journal rejection on cold read without resubmitting the move', async () => {
+    const f = await fixture('[[note.md]]\n')
+    await f.storage.create('back.md', utf8Encode('[ref][n]\n\n[n]: note.md\n'))
+    let reject = true
+    const interrupted = createVaultStorage(
+      nodeFiles,
+      { remote: 'holi/notes', root: f.root },
+      {
+        checkpoint: async ({ phase }) => {
+          if (reject && (phase === 'journal-after' || phase === 'file-before'))
+            throw new Error('uncertain journal')
+        },
+      },
+    )
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: interrupted,
+      settings: f.settings,
+    })
+    coordinators.push(drafts)
+    await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow('uncertain journal')
+    reject = false
+    const cold = f.create()
+    const recovered = await cold.open('renamed.md')
+    expect(recovered.getState().currentLFBody).toBe('[[renamed.md]]\n')
+    expect(utf8Decode((await f.storage.read('back.md')).bytes)).toBe(
+      '[ref][n]\n\n[n]: renamed.md\n',
+    )
+    recovered.change('safe newer edit')
+    await recovered.flush()
+    expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe('safe newer edit')
+  })
+
+  it('never infers relocation from destination existence after a rejected move', async () => {
+    const f = await fixture()
+    const drafts = f.create()
+    const source = await drafts.open('note.md')
+    f.storage.move = async () => {
+      await f.storage.create('renamed.md', utf8Encode('unrelated'))
+      await rm(join(f.root, 'note.md'))
+      throw new Error('move rejected')
+    }
+    await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow('move rejected')
+    await expect(drafts.retryMoveRecovery('renamed.md')).rejects.toThrow()
+    expect(source.getState().currentLFBody).toBe('# Note\noriginal\n')
+    expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe('unrelated')
+  })
+
+  it('isolates pending relocation recovery by canonical remote and branch', async () => {
+    const f = await fixture()
+    const original = f.storage.move.bind(f.storage)
+    f.storage.move = async (...args) => {
+      const result = await original(...args)
+      throw new Error(`lost response for ${result.path}`)
+    }
+    const drafts = createNoteDrafts({
+      remote: 'HOLI/NOTES',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      metadataFor: () => {
+        throw new Error('retain recovery')
+      },
+    })
+    coordinators.push(drafts)
+    expect((await drafts.move('note.md', 'renamed.md')).metadataError).toBeTruthy()
+    await expect(f.create('holi/other').retryMoveRecovery('renamed.md')).rejects.toThrow()
+    await expect(f.create('holi/notes', 'other').retryMoveRecovery('renamed.md')).rejects.toThrow()
+    expect((await f.create('holi/notes', 'main').retryMoveRecovery('renamed.md')).path).toBe(
+      'renamed.md',
+    )
+  })
+})
+
+it('keeps retained backlink handles current and preserves recovered bodies and body-typed fences across a cold move', async () => {
+  const f = await fixture('plain original\r\n')
+  await f.storage.create('back.md', utf8Encode('[[note.md]]\n'))
+  const drafts = f.create()
+  const source = await drafts.open('note.md')
+  const back = await drafts.open('back.md')
+  source.change('recover this body')
+  const old = await f.storage.read('note.md')
+  await f.storage.save('note.md', utf8Encode('external\r\n'), old.revision)
+  await expect(source.flush()).rejects.toThrow()
+  await source.reloadSaved!()
+  source.change('---\nbody: not frontmatter\n---\n[[note.md]]\n')
+  back.change('dirty [[note.md]]\n')
+  const result = await drafts.move('note.md', 'renamed.md')
+  expect(back.getState().currentLFBody).toBe('dirty [[renamed.md]]\n')
+  back.change(back.getState().currentLFBody + 'later')
+  await back.flush()
+  expect(utf8Decode((await f.storage.read('back.md')).bytes)).toBe('dirty [[renamed.md]]\nlater')
+  expect(result.draft.getState().recoveredLFBodies).toEqual(['recover this body'])
+  const reopened = await f.create().open('renamed.md')
+  expect(reopened.getState()).toMatchObject({
+    currentLFBody: '---\nbody: not frontmatter\n---\n[[renamed.md]]\n',
+    recoveredLFBodies: ['recover this body'],
+  })
+  reopened.change(reopened.getState().currentLFBody + 'tail')
+  await reopened.flush()
+  expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe(
+    '---\r\nbody: not frontmatter\r\n---\r\n[[renamed.md]]\r\ntail',
+  )
+})
+
+it('waits for an already pending source save and moves its newest typing without writing the old identity again', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const source = await drafts.open('note.md')
+  const save = f.storage.save.bind(f.storage)
+  let release!: () => void
+  let entered!: () => void
+  const waiting = new Promise<void>((resolve) => (release = resolve))
+  const started = new Promise<void>((resolve) => (entered = resolve))
+  f.storage.save = async (...args) => {
+    entered()
+    await waiting
+    return save(...args)
+  }
+  source.change('first pending publication')
+  const saving = source.flush()
+  await started
+  source.change('newest before relocation')
+  const moving = drafts.move('note.md', 'renamed.md')
+  release()
+  await saving
+  const result = await moving
+  expect(result.draft.getState()).toMatchObject({
+    currentLFBody: 'newest before relocation',
+    dirty: false,
+  })
+  expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe('newest before relocation')
+  await expect(f.storage.read('note.md')).rejects.toThrow()
+})
+
+it('keeps older clean handles and subscriptions attached across refresh, move, and moving back to a reused path', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const original = await drafts.open('note.md')
+  const observed: string[] = []
+  const unsubscribe = original.subscribe((state) => observed.push(state.currentLFBody))
+  await drafts.open('note.md')
+  await drafts.move('note.md', 'renamed.md')
+  original.change('edit through older handle')
+  await original.flush()
+  expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe('edit through older handle')
+  expect(observed).toContain('edit through older handle')
+  await drafts.move('renamed.md', 'note.md')
+  original.change('after moving back')
+  await original.flush()
+  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('after moving back')
+  expect(observed).toContain('after moving back')
+  unsubscribe()
+})
+
+it('returns the new identity after acknowledged storage success even if subsequent reads fail', async () => {
+  const f = await fixture('source [[note.md]]')
+  await f.storage.create('back.md', utf8Encode('back [[note.md]]'))
+  const drafts = f.create()
+  const source = await drafts.open('note.md')
+  const back = await drafts.open('back.md')
+  const move = f.storage.move.bind(f.storage)
+  const read = f.storage.read.bind(f.storage)
+  let unreadable = false
+  f.storage.read = async (...args) => {
+    if (unreadable) throw new Error('read unavailable')
+    return read(...args)
+  }
+  f.storage.move = async (...args) => {
+    const result = await move(...args)
+    unreadable = true
+    return result
+  }
+  const result = await drafts.move('note.md', 'renamed.md')
+  expect(result.path).toBe('renamed.md')
+  expect(result.recoveryError).toBeTruthy()
+  expect(result.draft).toBe(source)
+  expect(source.getState().currentLFBody).toBe('source [[renamed.md]]')
+  expect(back.getState().currentLFBody).toBe('back [[renamed.md]]')
+  source.change('newest source')
+  back.change('newest back [[note.md]]')
+  unreadable = false
+  await source.flush()
+  await back.flush()
+  expect(utf8Decode((await read('renamed.md')).bytes)).toBe('newest source')
+  expect(utf8Decode((await read('back.md')).bytes)).toBe('newest back [[renamed.md]]')
+  await expect(read('note.md')).rejects.toThrow()
+})
+
+it('recovers confirmed draft identity after an uncertain evidence-settings rejection without submitting a move', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const source = await drafts.open('note.md')
+  source.change('retained typing')
+  await source.flush()
+  const set = f.settings.set
+  f.settings.set = (key, value) => {
+    set(key, value)
+    throw new Error('confirmation rejected')
+  }
+  await expect(drafts.move('note.md', 'renamed.md')).rejects.toThrow('confirmation rejected')
+  f.settings.set = set
+  const reopened = await f.create().open('note.md')
+  expect(reopened.getState().currentLFBody).toBe('retained typing')
+  expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('retained typing')
+  await expect(f.storage.read('renamed.md')).rejects.toThrow()
+})
+
+it('reports cold post-proof bookkeeping failures as recovery warnings rather than failed moves', async () => {
+  const f = await fixture('original body')
+  const saved = await f.create().open('note.md')
+  saved.change('preserved body')
+  await saved.flush()
+  const original = f.storage.move.bind(f.storage)
+  const set = f.settings.set
+  f.storage.move = async (...args) => {
+    const result = await original(...args)
+    f.settings.set = () => {
+      throw new Error('settings unavailable')
+    }
+    return result
+  }
+  expect((await f.create().move('note.md', 'renamed.md')).recoveryError).toBeTruthy()
+  f.settings.set = set
+  const get = f.settings.get
+  const draftKeys = new Set([...f.values.keys()].filter((key) => key.includes('note-draft')))
+  f.settings.get = (key) => {
+    if (draftKeys.has(key)) throw new Error('draft settings unreadable')
+    return get(key)
+  }
+  const cold = f.create()
+  const pending = await cold.retryMoveRecovery('renamed.md')
+  expect(pending.path).toBe('renamed.md')
+  expect(pending.recoveryError).toBeTruthy()
+  f.settings.get = get
+  f.storage.move = async () => {
+    throw new Error('must not resubmit')
+  }
+  const recovered = await cold.retryMoveRecovery('renamed.md')
+  expect(recovered.recoveryError).toBeUndefined()
+  expect(recovered.draft.getState().currentLFBody).toBe('preserved body')
+})
+
+it('does not flush or discard an unrelated stale draft when relocating another note', async () => {
+  const f = await fixture()
+  await f.storage.create('unrelated.md', utf8Encode('original unrelated'))
+  const drafts = f.create()
+  const unrelated = await drafts.open('unrelated.md')
+  unrelated.change('retained unrelated draft')
+  const old = await f.storage.read('unrelated.md')
+  await f.storage.save('unrelated.md', utf8Encode('external unrelated'), old.revision)
+  const result = await drafts.move('note.md', 'renamed.md')
+  expect(result.path).toBe('renamed.md')
+  expect(unrelated.getState().currentLFBody).toBe('retained unrelated draft')
+  expect(utf8Decode((await f.storage.read('unrelated.md')).bytes)).toBe('external unrelated')
+  await expect(unrelated.flush()).rejects.toThrow()
 })
