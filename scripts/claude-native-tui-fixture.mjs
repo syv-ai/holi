@@ -11,6 +11,7 @@ import { resolveNativeBinary } from './claude-compatibility.mjs'
 import { startModelServer } from './claude-native-model.mjs'
 import { publishFixtureArtifacts } from './pi-native-tui-fixture.mjs'
 import { startOwnedPty } from './pi-native-tui-process.mjs'
+import { createNativeSessionOwnership } from './claude-native-session-ownership.mjs'
 
 const repository = fileURLToPath(new URL('..', import.meta.url))
 const { Terminal } = xterm
@@ -279,8 +280,12 @@ export async function runClaudeNativeTuiFixture({
   }
   publishFixtureArtifacts({ artifactDirectory, result: { outcome: 'unverified', source } })
   const processes = [],
+    processLabels = [],
     processReceipts = [],
     inputs = []
+  let sessionOwnership
+  const nativeEvidence = { commands: [], hooks: [], screens: [] }
+  const navigation = { outcome: 'unverified' }
   const deadline = Date.now() + timeout
   let root,
     server,
@@ -293,7 +298,8 @@ export async function runClaudeNativeTuiFixture({
     containment,
     workspaceConsent,
     decisionNeeded,
-    cleanupError
+    cleanupError,
+    hookCleanup
   let containmentRequests = 0
   const nativeRequestCount = () => (model?.requestCount ?? 0) - containmentRequests
   const sendInput = async (action, bytes, text) => {
@@ -320,6 +326,7 @@ export async function runClaudeNativeTuiFixture({
       maxOutputBytes: 262144,
     })
     processes.push(handle)
+    processLabels.push({ label, command, args })
     return handle
   }
   try {
@@ -335,7 +342,7 @@ export async function runClaudeNativeTuiFixture({
       expectedRegistry: 'https://registry.npmjs.org/',
       origin: 'unverified; installed manifests and hashes do not establish registry integrity',
     }
-    root = await realpath(await mkdtemp(join(tmpdir(), 'holi-661-runtime-')))
+    root = await realpath(await mkdtemp(join(tmpdir(), 'holi-1168-runtime-')))
     const home = join(root, 'home'),
       config = join(root, 'config')
     for (const directory of [home, config, join(root, 'vault')])
@@ -349,8 +356,47 @@ export async function runClaudeNativeTuiFixture({
       }),
       { mode: 0o600, flag: 'wx' },
     )
-    model = await startModelServer({ holdFirstResponse: true })
+    const hookFile = join(root, 'identity-hook.mjs')
+    await writeFile(
+      hookFile,
+      await readFile(new URL('./claude-native-identity-hook.mjs', import.meta.url)),
+      { mode: 0o600 },
+    )
+    model = await startModelServer({
+      holdFirstResponse: true,
+      onIdentity(observation) {
+        if (nativeEvidence.hooks.length >= 32) throw new Error('Identity count bound exceeded')
+        nativeEvidence.hooks.push(sessionOwnership.capture(observation))
+      },
+    })
     server = model.server
+    await writeFile(
+      join(config, 'settings.json'),
+      JSON.stringify({
+        hooks: Object.fromEntries(
+          ['SessionStart', 'UserPromptSubmit'].map((event) => [
+            event,
+            [
+              {
+                hooks: [
+                  {
+                    type: 'command',
+                    command: [
+                      process.execPath,
+                      hookFile,
+                      `http://127.0.0.1:${model.port}/fixture/identity`,
+                    ]
+                      .map((value) => JSON.stringify(value))
+                      .join(' '),
+                  },
+                ],
+              },
+            ],
+          ]),
+        ),
+      }),
+      { mode: 0o600 },
+    )
     const port = model.port
     await writeFile(
       join(root, 'policy.sb'),
@@ -388,12 +434,38 @@ console.log(JSON.stringify({local,denied}));`,
     )
       throw new Error('Network containment not positively established')
     containmentRequests = model.requestCount
+    let listingSerial = 0
+    const nativeListing = async () => {
+      if (listingSerial >= 12) throw new Error('Native listing observation bound exceeded')
+      const args = ['agents', '--json', '--all']
+      const handle = await launch(binary, args, env, 'listing-' + ++listingSerial)
+      const exit = await handle.waitForExit()
+      await handle.close()
+      nativeEvidence.commands.push({ args, exit, output: handle.output.toString() })
+      if (exit.code !== 0) throw new Error('Native session listing failed')
+      return JSON.parse(stripVTControlCharacters(handle.output.toString()))
+    }
+    sessionOwnership = createNativeSessionOwnership({
+      journalPath: join(root, 'tui', 'owned-pty.json'),
+      vault: join(root, 'vault'),
+      output: () => tui?.output ?? Buffer.alloc(0),
+      exited: () => !tui || Boolean(tui.failure || tui.nativeExit),
+      listing: nativeListing,
+    })
     const versionProbe = await launch(binary, ['--version'], env, 'version')
     const versionExit = await versionProbe.waitForExit()
     await versionProbe.close()
     provenance.observedVersion = stripVTControlCharacters(versionProbe.output.toString()).trim()
     if (versionExit.code !== 0 || provenance.observedVersion !== `${version} (Claude Code)`)
       throw new Error('Native version does not match the fixture contract')
+    const help = await launch(binary, ['--help'], env, 'help')
+    const helpExit = await help.waitForExit()
+    await help.close()
+    nativeEvidence.commands.push({
+      args: ['--help'],
+      exit: helpExit,
+      output: help.output.toString(),
+    })
     tui = await launch(
       binary,
       [],
@@ -556,14 +628,121 @@ console.log(JSON.stringify({local,denied}));`,
       outputOffset: terminalOffset,
     }
     postConsent.stage = 'cleanup'
+    const observeOwnership = async (stage) => {
+      for (;;) {
+        const lines = await screen()
+        if (!editor(lines, ''))
+          throw new Error('Native editor is not ready for ownership observation')
+        const observation = await sessionOwnership.observe(stage)
+        if (observation.currentSession) return observation.currentSession
+        await delay(50)
+      }
+    }
+    if (!nativeEvidence.hooks.length) throw new Error('Native identity hook was not observed')
+    const agentsHelp = await launch(binary, ['agents', '--help'], env, 'agents-help')
+    const agentsHelpExit = await agentsHelp.waitForExit()
+    await agentsHelp.close()
+    nativeEvidence.commands.push({
+      args: ['agents', '--help'],
+      exit: agentsHelpExit,
+      output: agentsHelp.output.toString(),
+    })
+    if (
+      !agentsHelp.output.toString().includes('--json') ||
+      !agentsHelp.output.toString().includes('interactive')
+    )
+      throw new Error('Native listing protocol was not discovered')
+    navigation.first = await observeOwnership('initial-session')
+    await sessionOwnership.navigate(async () => {
+      await input('discover-native-commands', '/help', '')
+      await wait('help-command-visible', (lines) => editor(lines, '/help'))
+      await input('submit-native-help', '\r', '/help')
+      await delay(250)
+      nativeEvidence.screens.push({ stage: 'native-help', lines: await screen() })
+      await input('help-commands-tab', '\x1b[C', undefined, false)
+      await input('help-commands-tab', '\x1b[C', undefined, false)
+      await delay(200)
+      nativeEvidence.screens.push({ stage: 'native-commands', lines: await screen() })
+      await input('help-built-in-commands-tab', '\x1b[D', undefined, false)
+      await delay(200)
+      const commandsScreen = await screen()
+      nativeEvidence.screens.push({ stage: 'native-built-in-commands', lines: commandsScreen })
+      const listing = await launch(binary, ['agents', '--json', '--all'], env, 'listing-initial')
+      const listingExit = await listing.waitForExit()
+      await listing.close()
+      nativeEvidence.commands.push({
+        args: ['agents', '--json', '--all'],
+        exit: listingExit,
+        output: listing.output.toString(),
+      })
+      await input('close-native-help', '\x1b', undefined, false)
+      await wait('editor-after-help', (lines) => editor(lines, ''))
+    })
+    await sessionOwnership.navigate(async () => {
+      if (
+        !nativeEvidence.screens
+          .find((entry) => entry.stage === 'native-built-in-commands')
+          ?.lines.join('\n')
+          .includes('/clear')
+      )
+        throw new Error('Native command discovery did not expose /clear')
+      await input('type-native-clear', '/clear', '')
+      await wait('native-clear-visible', (lines) => editor(lines, '/clear'))
+      await input('submit-native-clear', '\r', '/clear')
+      await wait(
+        'second-native-session',
+        (lines) =>
+          editor(lines, '') && nativeEvidence.hooks.some((hook) => hook.native.source === 'clear'),
+      )
+    })
+    navigation.second = await observeOwnership('new-session')
+    if (navigation.first.sessionId === navigation.second.sessionId)
+      throw new Error('Native new session did not change identity')
+    nativeEvidence.screens.push({ stage: 'second-native-session', lines: await screen() })
+    await input('type-second-session-prompt', 'f second native session', '')
+    await wait('second-session-prompt-visible', (lines) => editor(lines, 'f second native session'))
+    await input('submit-second-session-prompt', '\r', 'f second native session')
+    await wait(
+      'second-session-completed',
+      (lines) => model.streams[2]?.completed && editor(lines, ''),
+    )
+    const firstId = navigation.first.sessionId
+    await sessionOwnership.navigate(async () => {
+      await input('type-native-resume', '/resume ' + firstId, '')
+      await wait('native-resume-visible', (lines) => editor(lines, '/resume ' + firstId))
+      await input('submit-native-resume', '\r', '/resume ' + firstId)
+      await wait(
+        'first-native-session-resumed',
+        (lines) =>
+          editor(lines, '') &&
+          lines.join('\n').includes('f native recovery') &&
+          !lines.join('\n').includes('f second native session') &&
+          nativeEvidence.hooks.some((hook) => hook.native.source === 'resume'),
+      )
+    })
+    navigation.resumed = await observeOwnership('resumed-session')
+    if (navigation.resumed.sessionId !== navigation.first.sessionId)
+      throw new Error('Native resume did not restore the first session')
+    navigation.stage = 'cleanup'
+    nativeEvidence.screens.push({ stage: 'first-native-session-resumed', lines: await screen() })
+    postConsent.stage = 'cleanup'
     detail = 'Native post-consent interruption and editor recovery observed; cleanup pending.'
   } catch (error) {
     detail = error.message.slice(0, 1000)
   } finally {
+    sessionOwnership?.close()
+    try {
+      hookCleanup = await sessionOwnership?.teardown()
+    } catch (error) {
+      cleanupError ??= error
+    }
     terminal?.dispose()
-    for (const handle of processes.reverse()) {
+    for (const handle of [...processes].reverse()) {
       try {
-        processReceipts.push(await handle.close())
+        processReceipts.push({
+          ...processLabels[processes.indexOf(handle)],
+          ...(await handle.close()),
+        })
       } catch (error) {
         cleanupError ??= error
       }
@@ -587,19 +766,35 @@ console.log(JSON.stringify({local,denied}));`,
     }
   }
   if (
-    postConsent?.stage === 'cleanup' &&
+    postConsent?.recovery?.completed &&
     !cleanupError &&
     processReceipts.length === processes.length &&
     processReceipts.every((receipt) => receipt.drained && !receipt.failure) &&
     !existsSync(root) &&
     !server?.listening &&
     !model.handlerError &&
-    nativeRequestCount() === 2
+    nativeRequestCount() >= 2
   ) {
     postConsent.outcome = 'verified'
     postConsent.stage = 'complete'
-    detail = 'Native post-consent interruption and editor recovery verified with owned cleanup.'
+    if (navigation.stage === 'cleanup' && nativeRequestCount() === 3) {
+      navigation.outcome = 'verified'
+      navigation.stage = 'complete'
+      detail =
+        'Native two-session navigation/resume and physical ownership verified with owned cleanup; link/control provenance remains unverified.'
+    } else if (!navigation.first) {
+      detail =
+        'Native post-consent interruption and editor recovery verified with owned cleanup; ' +
+        detail
+    }
   }
+  for (const [index, handle] of processes.entries()) {
+    await writeFile(join(resolve(artifactDirectory), `process-${index}.bin`), handle.output)
+  }
+  await writeFile(
+    join(resolve(artifactDirectory), 'native-evidence.json'),
+    JSON.stringify(nativeEvidence, null, 2),
+  )
   const output = tui?.output ?? Buffer.alloc(0)
   const result = {
     outcome: 'unverified',
@@ -610,22 +805,32 @@ console.log(JSON.stringify({local,denied}));`,
     workspaceConsent,
     decisionNeeded,
     postConsent,
+    navigation,
+    nativeEvidence,
     nativeLaunched: Boolean(tui),
     inputs,
     requests: model?.requests ?? [],
     nativeRequests: nativeRequestCount(),
-    ownership: { currentSession: null, targets: [] },
+    ownership: {
+      ...(sessionOwnership?.snapshot() ?? { currentSession: null, checkpoints: [] }),
+      targets: [],
+    },
     remaining: [
       ...(postConsent?.outcome === 'verified'
         ? []
         : ['post-trust typing, cancellation and shortcuts']),
-      'native session identity through navigation/resume',
+      ...(navigation.outcome === 'verified'
+        ? []
+        : ['native session identity through navigation/resume']),
       'native link/control provenance and consumed integration',
     ],
     output: { bytes: output.length, sha256: digest(output), artifact: 'terminal-output.bin' },
     cleanup: {
       processes: processReceipts,
+      hooks: hookCleanup?.hooks ?? [],
+      runtimeDirectory: root,
       runtimeRemoved: !root || !existsSync(root),
+      listener: model ? { host: '127.0.0.1', port: model.port, closed: !server?.listening } : null,
       serverClosed: !server?.listening,
       ...(cleanupError ? { error: cleanupError.message, retainedRuntime: root } : {}),
     },
