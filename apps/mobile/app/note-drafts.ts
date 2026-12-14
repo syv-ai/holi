@@ -33,6 +33,7 @@ export type NoteDraftState = {
   error?: string
   editable: boolean
   recoveredLFBodies?: string[]
+  relocationPending?: boolean
 }
 export type NoteDraftHandle = {
   getState(): NoteDraftState
@@ -304,6 +305,7 @@ export function createNoteDrafts(options: {
         error,
         editable: !stale,
         recoveredLFBodies: [...recovered],
+        ...(relocationPending(path) ? { relocationPending: true } : {}),
       })
       const serialize = () =>
         JSON.stringify({
@@ -595,36 +597,40 @@ export function createNoteDrafts(options: {
     if (!seen.has(value.from)) throw new Error('Missing relocation source')
     return value
   }
-  const rewrittenBody = (record: DraftRecord, evidence: Evidence): string => {
-    const projection = markdownBody(record.basis)
-    const head = rewrite(projection.replace(''), record.path, evidence.from, evidence.to)
-    return rewrite(projection.replace(record.body), record.path, evidence.from, evidence.to)
-      .slice(head.length)
-      .replace(/\r\n|\r/g, '\n')
+  const relocationPending = (path: VaultRelPath): boolean => {
+    try {
+      return readEvidence()?.to === path
+    } catch {
+      return true
+    }
   }
-  const transform = (record: DraftRecord, evidence: Evidence, saved: Stored): DraftRecord => {
+  const rewrittenBody = (record: DraftRecord, evidence: Evidence, body = record.body): string => {
+    const projection = markdownBody(record.basis)
+    const prefix = projection.replace(body ? '\0' : '')
     const head = rewrite(
-      markdownBody(record.basis).replace(''),
+      body ? prefix.slice(0, -1) : prefix,
       record.path,
       evidence.from,
       evidence.to,
     )
-    const source = utf8Decode(saved.bytes)
-    return {
-      ...record,
-      path: saved.path,
-      basis: rewrite(record.basis, record.path, evidence.from, evidence.to),
-      source,
-      revision: saved.revision,
-      savedBody: source.slice(head.length).replace(/\r\n|\r/g, '\n'),
-      body: rewrittenBody(record, evidence),
-      candidate: undefined,
-    }
+    return rewrite(projection.replace(body), record.path, evidence.from, evidence.to)
+      .slice(head.length)
+      .replace(/\r\n|\r/g, '\n')
   }
+  const transform = (record: DraftRecord, evidence: Evidence, saved: Stored): DraftRecord => ({
+    ...record,
+    path: saved.path,
+    basis: rewrite(record.basis, record.path, evidence.from, evidence.to),
+    source: utf8Decode(saved.bytes),
+    revision: saved.revision,
+    savedBody: rewrittenBody(record, evidence, record.savedBody),
+    body: rewrittenBody(record, evidence),
+    candidate: undefined,
+  })
   const retained = (path: VaultRelPath) => handles.get(keyFor(remote, options.branch, path))
-  const reconcile = async (evidence = readEvidence()): Promise<NoteMoveResult> => {
+  const reconcile = async (evidence = readEvidence(), complete = true): Promise<NoteMoveResult> => {
     if (!evidence || !options.storage.entries) throw new Error('Relocation recovery unavailable')
-    if (evidence.settled) return finish(evidence)
+    if (evidence.settled) return finish(evidence, undefined, complete)
     const entries = await options.storage.entries()
     if (entries.some((entry) => entry.path === evidence.from)) {
       if (!entries.some((entry) => entry.path === evidence.to)) {
@@ -698,15 +704,21 @@ export function createNoteDrafts(options: {
         recoveryError = 'Relocation recovery confirmation failed'
       }
     }
-    return finish(evidence, recoveryError)
+    return finish(evidence, recoveryError, complete)
   }
-  const finish = async (evidence: Evidence, recoveryError?: string): Promise<NoteMoveResult> => {
+  const finish = async (
+    evidence: Evidence,
+    recoveryError?: string,
+    complete = true,
+  ): Promise<NoteMoveResult> => {
     let metadataError: string | undefined
-    try {
-      options.metadataFor?.().move(evidence.from, evidence.to)
-    } catch {
-      metadataError = 'Relocation metadata update failed'
-    }
+    if (complete) {
+      try {
+        options.metadataFor?.().move(evidence.from, evidence.to)
+      } catch {
+        metadataError = 'Relocation metadata update failed'
+      }
+    } else metadataError = 'Relocation metadata update pending'
     let draft = retained(evidence.to)
     if (!draft && recoveryError) {
       const source = evidence.notes.find((note) => note.record.path === evidence.from)!
@@ -723,8 +735,12 @@ export function createNoteDrafts(options: {
     if (!controls.has(draft)) recoveryError ??= 'Relocated draft unavailable'
     if (!recoveryError && !metadataError) {
       try {
-        options.settings.remove(keyFor(remote, options.branch, evidence.from))
+        const sourceKey = keyFor(remote, options.branch, evidence.from)
+        const original = evidence.notes.find((note) => note.record.path === evidence.from)!.record
+        if (options.settings.get(sourceKey) === JSON.stringify(original))
+          options.settings.remove(sourceKey)
         options.settings.remove(moveKey)
+        notify(draft)
       } catch {
         recoveryError = 'Relocation recovery cleanup failed'
       }
@@ -867,9 +883,10 @@ export function createNoteDrafts(options: {
     }
   }
   const recoverPending = async () => {
-    if (!readEvidence()) return
+    const evidence = readEvidence()
+    if (!evidence || evidence.settled) return
     try {
-      const result = await reconcile()
+      const result = await reconcile(evidence, false)
       if (result.recoveryError) throw new Error(result.recoveryError)
     } catch (cause) {
       if (options.settings.get(moveKey) !== undefined) throw cause

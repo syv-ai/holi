@@ -518,6 +518,106 @@ describe('mobile note drafts', () => {
 })
 
 describe('mobile note relocation', () => {
+  it('preserves a body added after an EOF frontmatter fence through save, move and cold open', async () => {
+    const f = await fixture('---\ntitle: X\n---')
+    const drafts = f.create()
+    const draft = await drafts.open('note.md')
+    draft.change('body')
+    await draft.flush()
+    const moved = await drafts.move('note.md', 'renamed.md')
+    expect(moved.recoveryError).toBeUndefined()
+    expect(moved.draft.getState()).toMatchObject({ currentLFBody: 'body', dirty: false })
+    const cold = await f.create().open('renamed.md')
+    expect(cold.getState()).toMatchObject({ editable: true, currentLFBody: 'body', dirty: false })
+    cold.change('later body')
+    await cold.flush()
+    expect(utf8Decode((await f.storage.read('renamed.md')).bytes)).toBe(
+      '---\ntitle: X\n---\nlater body',
+    )
+  })
+
+  it('retains a new draft at the reused source path when relocation metadata finishes', async () => {
+    const f = await fixture()
+    await f.storage.create('other.md', utf8Encode('other'))
+    const metadata = createNoteMetadata(f.settings, 'holi/notes')
+    let unavailable = true
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      metadataFor: () => {
+        if (unavailable) throw new Error('unavailable')
+        return metadata
+      },
+    })
+    coordinators.push(drafts)
+    expect((await drafts.move('note.md', 'renamed.md')).metadataError).toBeTruthy()
+    await f.storage.create('note.md', utf8Encode(''))
+    const newNote = await drafts.open('note.md')
+    newNote.change('new document retained typing')
+    await drafts.open('other.md')
+    unavailable = false
+    await drafts.retryMoveRecovery('renamed.md')
+    const cold = await f.create().open('note.md')
+    expect(cold.getState()).toMatchObject({
+      editable: true,
+      currentLFBody: 'new document retained typing',
+      dirty: true,
+      durability: 'durable-draft',
+    })
+    await cold.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('new document retained typing')
+  })
+
+  it('keeps settled recovery explicit across editing and restart and publishes when it completes', async () => {
+    const f = await fixture()
+    const metadata = createNoteMetadata(f.settings, 'holi/notes')
+    metadata.setFavourite('note.md', true)
+    let unavailable = true
+    const create = () => {
+      const drafts = createNoteDrafts({
+        remote: 'holi/notes',
+        branch: 'main',
+        storage: f.storage,
+        settings: f.settings,
+        metadataFor: () => {
+          if (unavailable) throw new Error('unavailable')
+          return metadata
+        },
+      })
+      coordinators.push(drafts)
+      return drafts
+    }
+    const drafts = create()
+    const moved = await drafts.move('note.md', 'renamed.md')
+    expect(moved.metadataError).toBeTruthy()
+    unavailable = false
+    moved.draft.change('typing after metadata becomes available')
+    await moved.draft.flush()
+    const cold = create()
+    const reopened = await cold.open('renamed.md')
+    expect(reopened.getState()).toMatchObject({
+      editable: true,
+      relocationPending: true,
+      currentLFBody: 'typing after metadata becomes available',
+    })
+    const pending: boolean[] = []
+    const unsubscribe = reopened.subscribe((state) => pending.push(!!state.relocationPending))
+    const completed = await cold.retryMoveRecovery('renamed.md')
+    expect(completed.metadataError).toBeUndefined()
+    expect(completed.recoveryError).toBeUndefined()
+    expect(pending.at(-1)).toBe(false)
+    expect(completed.draft.getState().relocationPending).toBeFalsy()
+    unsubscribe()
+    expect(metadata.visible(['renamed.md']).favourites).toEqual(['renamed.md'])
+    metadata.setFavourite('renamed.md', false)
+    expect((await create().open('renamed.md')).getState().relocationPending).toBeFalsy()
+    expect(createNoteMetadata(f.settings, 'holi/notes').visible(['renamed.md']).favourites).toEqual(
+      [],
+    )
+  })
+
   it('flushes dirty source and retained unopened backlinks, rekeys existing handles, and leaves unrelated drafts unsaved', async () => {
     const f = await fixture('---\ntitle: Note\n---\noriginal\n')
     await mkdir(join(f.root, 'folder'))
