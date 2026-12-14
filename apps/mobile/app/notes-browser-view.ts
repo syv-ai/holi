@@ -46,9 +46,8 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true) =
     automationText: id,
     onTap,
     isEnabled,
-    ...(id === 'note-favourite'
-      ? { accessible: true, accessibilityRole: AccessibilityRole.Button }
-      : {}),
+    accessible: true,
+    accessibilityRole: AccessibilityRole.Button,
     accessibilityState:
       id === 'note-favourite'
         ? isEnabled

@@ -1311,15 +1311,7 @@ final class HoliShellAcceptance: XCTestCase {
         if let title {
             field.tap()
             if field.value as? String != title {
-                field.press(forDuration: 1.2)
-                let selectAll = app.menuItems["Select All"]
-                if selectAll.waitForExistence(timeout: 3) {
-                    selectAll.tap()
-                } else {
-                    let cut = app.menuItems["Cut"]
-                    XCTAssertTrue(cut.waitForExistence(timeout: 3))
-                    cut.tap()
-                }
+                field.tap(withNumberOfTaps: 3, numberOfTouches: 1)
                 field.typeText(title)
             }
             XCTAssertEqual(field.value as? String, title)
@@ -1374,19 +1366,31 @@ final class HoliShellAcceptance: XCTestCase {
             return
         }
         let voiceOver = XCUIDevice.shared.voiceOverService
-        if !voiceOver.isEnabled {
-            addTeardownBlock {
-                try voiceOver.disable()
-            }
-            try voiceOver.enable()
+        let initiallyEnabled = voiceOver.isEnabled
+        addTeardownBlock {
+            if initiallyEnabled && !voiceOver.isEnabled { try voiceOver.enable() }
+            if !initiallyEnabled && voiceOver.isEnabled { try voiceOver.disable() }
         }
-        XCTAssertTrue(voiceOver.isEnabled, "VoiceOver must be enabled before app launch")
+        if voiceOver.isEnabled { try voiceOver.disable() }
+        func returnWithVoiceOver(_ control: XCUIElement, to target: XCUIElement) throws {
+            try voiceOver.enable()
+            defer { XCTAssertNoThrow(try voiceOver.disable()) }
+            XCTAssertTrue(voiceOver.isEnabled)
+            XCTAssertTrue(control.waitForExistence(timeout: 20))
+            XCTAssertTrue(control.isHittable)
+            control.tap()
+            control.doubleTap()
+            let visible = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND hittable == true"),
+                object: target
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 20), .completed)
+        }
         app.launchEnvironment["HOLI_MOBILE_SHELL_OBSERVE_FOCUS"] = "1"
         launchOffline("notes-move-focus")
         openShellBrowser()
         let search = app.descendants(matching: .any)["notes-search"]
         search.tap()
-        search.doubleTap()
         search.typeText("relocation needle")
         let identifier = "notes-search-result-Relocate.md"
         let originalResult = try notesRow(identifier, in: "notes-search-list", swipingUp: true)
@@ -1395,12 +1399,12 @@ final class HoliShellAcceptance: XCTestCase {
         originalResult.tap()
         expectSource("Relocate.md", "relocation needle [asset](Assets/image.png)\n[self](Relocate.md)\n")
         openLocation()
-        app.buttons["note-location-cancel"].tap()
+        try returnWithVoiceOver(app.buttons["note-location-cancel"], to: app.buttons["note-location"])
         XCTAssertTrue(app.buttons["note-location"].waitForExistence(timeout: 20))
         openLocation("Relocated")
         saveLocation()
         expectSource("Relocated.md", "relocation needle [asset](Assets/image.png)\n[self](Relocated.md)\n")
-        returnFromNotes()
+        try returnWithVoiceOver(app.buttons["BackButton"], to: app.buttons["notes-search-result-Relocated.md"])
         XCTAssertEqual(search.value as? String, "relocation needle")
         let renamed = app.buttons["notes-search-result-Relocated.md"]
         XCTAssertTrue(renamed.waitForExistence(timeout: 20))
@@ -1411,7 +1415,7 @@ final class HoliShellAcceptance: XCTestCase {
         openLocation()
         saveLocation("Projects/Archive")
         expectSource("Projects/Archive/Relocated.md", "relocation needle [asset](../../Assets/image.png)\n[self](Relocated.md)\n")
-        returnFromNotes()
+        try returnWithVoiceOver(app.buttons["BackButton"], to: app.buttons["notes-search-result-Projects/Archive/Relocated.md"])
         XCTAssertEqual(search.value as? String, "relocation needle")
         XCTAssertTrue(app.buttons["notes-search-result-Projects/Archive/Relocated.md"].waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["notes-search-result-Relocated.md"].exists)
@@ -1420,13 +1424,13 @@ final class HoliShellAcceptance: XCTestCase {
         openLocation("Z focus renamed")
         saveLocation()
         expectSource("Z focus renamed.md", "Focus body.\n")
-        returnFromNotes()
+        try returnWithVoiceOver(app.buttons["BackButton"], to: app.buttons["note-Z focus renamed.md"])
         XCTAssertTrue(app.buttons["note-Z focus renamed.md"].waitForExistence(timeout: 20))
         try notesRow("note-Move away.md", swipingUp: false).tap()
         openLocation()
         saveLocation("Projects/Archive")
         expectSource("Projects/Archive/Move away.md", "Move-away body.\n")
-        returnFromNotes()
+        try returnWithVoiceOver(app.buttons["BackButton"], to: app.buttons["notes-refresh"])
         XCTAssertFalse(app.buttons["note-Move away.md"].exists)
         capture("native-relocation-search-preserved-and-move-away")
     }

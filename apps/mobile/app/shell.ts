@@ -1,4 +1,10 @@
-import { AccessibilityState, type Frame, type NavigationData, type Page } from '@nativescript/core'
+import {
+  AccessibilityRole,
+  AccessibilityState,
+  type Frame,
+  type NavigationData,
+  type Page,
+} from '@nativescript/core'
 import {
   $navigateTo,
   ActionBar,
@@ -26,6 +32,7 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true) =
     onTap,
     isEnabled,
     accessible: true,
+    accessibilityRole: AccessibilityRole.Button,
     accessibilityState: isEnabled ? undefined : AccessibilityState.Disabled,
     style: dynamicType,
   })
