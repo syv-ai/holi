@@ -89,13 +89,14 @@ export function RailShortcutHint({
   children,
   side,
 }: {
-  shortcutId: string
+  shortcutId?: string
   children: ReactElement
   side?: 'right' | 'top'
 }) {
   const held = useShortcutModifierHeld()
   const live = useAtomValue(liveShortcutIdsAtom)
-  const keys = live.has(shortcutId) ? shortcutCaps(shortcutId, isMac()) : undefined
+  const keys =
+    shortcutId !== undefined && live.has(shortcutId) ? shortcutCaps(shortcutId, isMac()) : undefined
   const hint = keys?.filter((key) => key !== '⌘' && key !== 'Ctrl').join(isMac() ? '' : ' ')
   return (
     <KbdShortcut shortcut={held ? hint : undefined} side={side}>
@@ -203,6 +204,7 @@ export function useDestinations({
 }
 
 export function SidebarApps({
+  hintSide = 'top',
   lead,
   activeId,
   activeApp,
@@ -210,12 +212,13 @@ export function SidebarApps({
   onOpenApp,
 }: {
   lead?: ReactNode
+  hintSide?: 'right' | 'top'
   activeId: string | null
   activeApp: string | null
   onOpen: (id: string) => void
   onOpenApp: (id: string) => void
 }) {
-  const destinations = useDestinations({ activeId, activeApp, onOpen, onOpenApp, hintSide: 'top' })
+  const destinations = useDestinations({ activeId, activeApp, onOpen, onOpenApp, hintSide })
   const rank = (d: Destination) => {
     const i = APP_ORDER.indexOf(d.key)
     return i === -1 ? APP_ORDER.length : i
