@@ -81,7 +81,7 @@ for (const scenario of ['incomplete selector', 'request before selector', 'deadl
       const binary = join(native, 'claude')
       await writeFile(
         binary,
-        '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "2.1.319 (Claude Code)\\n"; exit 0; fi\n' +
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then printf "2.1.319 (Claude Code)\\n"; exit 0; fi\nif [ "$1" = "--help" ]; then printf "Constructed producer\\n"; exit 0; fi\n' +
           body +
           '\n',
       )
@@ -171,7 +171,7 @@ for (const scenario of [
       const binary = join(native, 'claude')
       await writeFile(
         binary,
-        `#!/bin/sh\nif [ "$1" = "--version" ]; then printf "2.1.319 (Claude Code)\\n"; exit 0; fi\nexec ${JSON.stringify(process.execPath)} -e ${JSON.stringify(producer)}\n`,
+        `#!/bin/sh\nif [ "$1" = "--version" ]; then printf "2.1.319 (Claude Code)\\n"; exit 0; fi\nif [ "$1" = "--help" ]; then printf "Constructed producer\\n"; exit 0; fi\nexec ${JSON.stringify(process.execPath)} -e ${JSON.stringify(producer)}\n`,
       )
       await chmod(binary, 0o700)
       const result = await runClaudeNativeTuiFixture({
@@ -570,7 +570,7 @@ for (const scenario of [
       )
       await writeFile(
         binary,
-        `#!/bin/sh\nif [ "$1" = "--version" ]; then printf "2.1.319 (Claude Code)\\n"; exit 0; fi\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(producerPath)}\n`,
+        `#!/bin/sh\nif [ "$1" = "--version" ]; then printf "2.1.319 (Claude Code)\\n"; exit 0; fi\nif [ "$1" = "--help" ]; then printf "Constructed producer\\n"; exit 0; fi\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(producerPath)}\n`,
       )
       await chmod(binary, 0o700)
       const result = await runClaudeNativeTuiFixture({
