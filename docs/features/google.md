@@ -200,8 +200,8 @@ The mail-state and send-consent decisions are recorded in
   restarts (including an attempted notification). A notification click rechecks
   that its original vault and account binding remain current, then brings that
   vault forward and opens the exact event occurrence in Holi's Calendar on its
-  date and account. A missing event stays inside Holi; explicit Google Calendar
-  links remain available separately.
+  date and account. A missing event stays inside Holi without a Google Calendar
+  shortcut; sender-authored links remain ordinary content.
 - **The calendar view** (`renderer/calendar/`, the `calendar` destination) is ReUI's
   `event-calendar-3` block over the same capabilities: a rail with the calendars picker,
   a mini month and the selected day, beside ReUI's event calendar in day, week (the
