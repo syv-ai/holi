@@ -5,6 +5,8 @@ import { isMac } from '@/lib/platform'
 import { BlendIcon, SquareDashedIcon, SquareIcon } from 'lucide-react'
 import { Segmented, SettingsGroup, SettingsFieldRow, type Choice } from '../settings-kit'
 import { useVaultSettings } from '../use-vault-settings'
+import { useAtom } from 'jotai'
+import { appsDestinationVisibleAtom, boardDestinationVisibleAtom } from '@/state/navigation-rail'
 
 const THEMES: readonly Choice<ColorScheme>[] = COLOR_SCHEMES.map(
   ({ value, label, icon: Glyph }) => ({
@@ -32,6 +34,8 @@ export function AppearancePage() {
   const { resolved, write } = useVaultSettings()
   const scheme = resolved?.colorScheme ?? VAULT_SETTING_DEFAULTS.colorScheme
   const glass = resolved?.windowGlass ?? VAULT_SETTING_DEFAULTS.windowGlass
+  const [showBoard, setShowBoard] = useAtom(boardDestinationVisibleAtom)
+  const [showApps, setShowApps] = useAtom(appsDestinationVisibleAtom)
 
   return (
     <SettingsGroup
@@ -89,6 +93,23 @@ export function AppearancePage() {
           disabled={resolved === null}
           checked={resolved?.confirmCloseSplitTabs ?? VAULT_SETTING_DEFAULTS.confirmCloseSplitTabs}
           onCheckedChange={(on) => void write('confirmCloseSplitTabs', on)}
+        />
+      </SettingsFieldRow>
+      <SettingsFieldRow
+        title="Show Board in navigation"
+        htmlFor="settings-board-destination-visible"
+      >
+        <Switch
+          id="settings-board-destination-visible"
+          checked={showBoard}
+          onCheckedChange={setShowBoard}
+        />
+      </SettingsFieldRow>
+      <SettingsFieldRow title="Show Apps in navigation" htmlFor="settings-apps-destination-visible">
+        <Switch
+          id="settings-apps-destination-visible"
+          checked={showApps}
+          onCheckedChange={setShowApps}
         />
       </SettingsFieldRow>
       <SettingsFieldRow
