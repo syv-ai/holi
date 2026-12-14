@@ -451,6 +451,8 @@ test('host rejects absent, incomplete or nonportable shared graph evidence', () 
       'entities/decode-codepoint',
       'entities/decode-data-html',
       'entities/decode-data-xml',
+      'fast-diff',
+      'markdown-body.ts',
       'markdown-move-links.ts',
       'mobile-git-path-policy.ts',
       'mobile-path-safety.ts',
@@ -461,6 +463,7 @@ test('host rejects absent, incomplete or nonportable shared graph evidence', () 
       'wiki-links.ts',
     ],
     edges: [
+      { from: 'markdown-body.ts', request: 'fast-diff', to: 'fast-diff' },
       { from: 'markdown-move-links.ts', request: 'entities/decode', to: 'entities/decode' },
       {
         from: 'entities/decode',

@@ -292,6 +292,59 @@ test.each(['claude', 'codex', 'pi'] as const)(
   },
 )
 
+test.each(['claude', 'codex', 'pi'] as const)(
+  '%s refuses a clipboard read from before a hidden presentation visit',
+  async (provider) => {
+    const store = fixture()
+    const paste = deferred<string>()
+    const uninterruptedPaste = deferred<string>()
+    readText.mockReturnValueOnce(paste.promise).mockReturnValueOnce(uninterruptedPaste.promise)
+    const view = (visible: boolean) => (
+      <Provider store={store}>
+        <SessionTerminal terminalId={ID} provider={provider} visible={visible} />
+      </Provider>
+    )
+    const ui = render(view(true))
+    await flush()
+    const term = XtermDouble.instances[0]!
+    term.key(key('KeyV'))
+    term.key(key('KeyV'))
+    act(() => terminals.receivePtyData({ id: ID, data: 'ordinary output' }))
+    await act(async () => uninterruptedPaste.resolve('uninterrupted clipboard'))
+    expect(sent('pty-write')).toEqual([
+      {
+        remote: REMOTE,
+        name: 'pty-write',
+        payload: { id: ID, data: 'uninterrupted clipboard' },
+      },
+    ])
+    mocks.send.mockClear()
+    ui.rerender(view(false))
+    ui.rerender(view(true))
+    await act(async () => paste.resolve('stale clipboard'))
+    expect(sent('pty-write')).toEqual([])
+
+    const freshPaste = deferred<string>()
+    readText.mockReturnValueOnce(freshPaste.promise)
+    term.key(key('KeyV'))
+    await act(async () => freshPaste.resolve('fresh clipboard'))
+    expect(sent('pty-write')).toEqual([
+      {
+        remote: REMOTE,
+        name: 'pty-write',
+        payload: { id: ID, data: 'fresh clipboard' },
+      },
+    ])
+
+    const hiddenPaste = deferred<string>()
+    readText.mockReturnValueOnce(hiddenPaste.promise)
+    term.key(key('KeyV'))
+    ui.rerender(view(false))
+    await act(async () => hiddenPaste.resolve('hidden clipboard'))
+    expect(sent('pty-write')).toHaveLength(1)
+  },
+)
+
 test('hidden terminals still answer automatic xterm device queries', async () => {
   const store = fixture()
   const view = (visible: boolean) => (

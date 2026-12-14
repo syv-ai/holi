@@ -1,4 +1,4 @@
-import { Utils } from '@nativescript/core'
+import { Application, Utils } from '@nativescript/core'
 import { createGitHubCredentials } from './github-credentials'
 import { nativeGitHubHttp } from './github-http.native'
 import { listGitHubBranches, listGitHubRepositories } from './github-repositories'
@@ -22,12 +22,26 @@ export function createProductionMobileShell() {
   const acquisition = createNativeVaultAcquisition()
   const roots = createNativeVaultRoot()
   const storages = new Map<string, ReturnType<typeof createVaultStorage>>()
+  const metadata = new Map<string, ReturnType<typeof createNoteMetadata>>()
+  const metadataFor = (remote: string) => {
+    remote = remote.toLowerCase()
+    let store = metadata.get(remote)
+    if (!store) {
+      store = createNoteMetadata(noteMetadataSettings, remote)
+      metadata.set(remote, store)
+    }
+    return store
+  }
   const drafts = new Map<string, ReturnType<typeof createNoteDrafts>>()
   const storageFor = (remote: string) => {
     remote = remote.toLowerCase()
     let storage = storages.get(remote)
     if (!storage) {
-      storage = createVaultStorage(nativeFiles, { remote, root: roots(remote, false) })
+      storage = createVaultStorage(
+        nativeFiles,
+        { remote, root: roots(remote, false) },
+        { createParents: false },
+      )
       storages.set(remote, storage)
     }
     return storage
@@ -40,6 +54,7 @@ export function createProductionMobileShell() {
         ...selection,
         storage: storageFor(selection.remote),
         settings: noteMetadataSettings,
+        metadataFor: () => metadataFor(selection.remote),
       })
       drafts.set(key, draftsForSelection)
     }
@@ -65,6 +80,9 @@ export function createProductionMobileShell() {
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
     notesFor: (selection) => createNotesBrowser(storageFor(selection.remote)),
   }
+  Application.on(Application.suspendEvent, () => {
+    void Promise.all([...drafts.values()].map((coordinator) => coordinator.flushAll()))
+  })
   return createShellView((publish) =>
     createMobileShell(
       {
@@ -72,8 +90,9 @@ export function createProductionMobileShell() {
         notesFor: (selection) =>
           createNotesBrowser(
             storageFor(selection.remote),
-            () => createNoteMetadata(noteMetadataSettings, selection.remote),
+            () => metadataFor(selection.remote),
             draftsFor(selection).open,
+            draftsFor(selection),
           ),
       },
       publish,

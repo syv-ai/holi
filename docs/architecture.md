@@ -90,8 +90,9 @@ durable publication and cleanup. See the
 The mobile production shell is the default iOS root. Successful restore, open and
 acquisition publish a notes browser and vault identity together and select Notes;
 a failed or cancelled switch preserves the prior usable browser. The native shell
-provides a read-only notes library with recent and favourite collections, folder and
-note navigation, note metadata actions and distinct content and metadata recovery.
+provides a notes library with recent and favourite collections, folder and note
+navigation, existing-note body editing, note metadata actions and distinct content and
+metadata recovery.
 Its native search field matches note paths and bodies across the selected vault; results
 retain full relative paths and unreadable notes are reported without hiding matches.
 Browsing and search lists remain separate so clearing a query restores browsing and
@@ -114,9 +115,43 @@ projection context but do not block external changes. Failed settings writes ret
 newest in-memory body and retryable acknowledged state; uncertain rollback blocks that
 key for the process. Settings are size-limited; confirmed flush supports ordinary process
 restart, not guarantees against power loss.
-The browser keeps saved-note previews available when a draft cannot be opened. This
-integration does not add native editing or promise that switching pages cancels save
-work. See the [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
+The native notes browser creates blank Markdown notes only in the root or an existing public folder, using an exclusive storage create after validating the basename and destination. Creation does not create parent folders or target hidden, local, secret, or ignored paths. Its scrollable native naming page retains the result across Settings navigation and blocks Back while creation is pending. Once creation succeeds, the same full-screen note editor opens the file through the app-owned draft handle; a subsequent draft or navigation failure never causes creation to be retried. See [ADR 0026](adr/0026-exclusive-mobile-note-creation.md).
+
+Note relocation is owned by that same draft coordinator, through `move(from, to)`
+and `retryMoveRecovery(path)`. The browser optionally exposes relocation after
+validating a basename and a real existing public destination folder or root; read-only
+adapters need not support it. Opens and file publications share the coordinator's
+operation queue with relocation. Required source and backlink drafts, including retained
+records not yet opened in this process, flush strictly before moving; unrelated drafts
+are not flushed. The storage move receives the source's acknowledged revision, never
+a newly accepted external revision.
+
+Before storage runs, versioned machine-local evidence records the original projection
+contexts and exact full-document postimages from shared link rewriting. Storage's
+schema-4 journal owns filesystem roll-forward; coordinator recovery reads storage and
+requires source absence and every affected postimage, not destination existence alone.
+Recovery never resubmits the filesystem move. After proof, retained source handles follow
+the new path and backlink handles adopt rewritten projection contexts and bodies, while
+newer typing and recovered bodies survive. Confirmed draft bookkeeping advances evidence
+to a settled phase so metadata-only retry remains valid after further editing. The result
+always distinguishes the durable new path and draft from draft-bookkeeping and metadata
+warnings; production relocation and browsing share one lazy metadata instance. See
+[ADR 0027](adr/0027-coordinator-owned-mobile-note-relocation.md).
+
+The native note page edits only the Markdown body through its app-owned draft handle;
+opening a note neither focuses the keyboard nor writes the source. It reports whether
+text is saved to the local file, retained as a durable draft, or only held in memory,
+and exposes retained text and explicit retry after recoverable failures. A stale source
+or corrupt recovery remains read-only. An explicit stale-note reload retains the draft
+body in the confirmed record before adopting the current saved revision; recovered
+bodies remain available to copy after restart. See the
+[stale-draft recovery decision](adr/0025-mobile-stale-draft-recovery.md).
+Autosave is serialized by the draft coordinator,
+which follows newer typing after an older publication and stops automatic retries after
+failure. Page and browser disposal do not own save work. App suspension attempts a
+best-effort flush; confirmed draft persistence remains the recovery guarantee. These
+local file writes do not imply a Git commit, push or sync. See the
+[durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated
