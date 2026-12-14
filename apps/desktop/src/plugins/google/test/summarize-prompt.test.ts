@@ -22,6 +22,7 @@ describe('buildSummarizePrompt', () => {
   it('hands over the id the mail tool actually takes', () => {
     const prompt = buildSummarizePrompt(thread)
     expect(prompt).toContain('holi google read 18c9a2f')
+    expect(prompt).not.toContain(thread.webUrl)
   })
 
   it('names the thread so the drawer reads as being about something', () => {

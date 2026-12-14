@@ -200,7 +200,7 @@ export function createGoogleData({
 
     async fetchAgenda(window, overrides) {
       assertActive()
-      const events = await listAgenda(api(), window, { overrides })
+      const events = await listAgenda(api(), window, { overrides, includeDeclined: false })
       assertActive()
       return events
     },

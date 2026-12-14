@@ -25,7 +25,6 @@ import {
   CalendarIcon,
   ClipboardListIcon,
   ClockIcon,
-  ExternalLinkIcon,
   FileTextIcon,
   InfoIcon,
   MapPinIcon,
@@ -107,6 +106,7 @@ interface EventCardProps {
   onSave: (draft: EventDraft) => Promise<boolean>
   onDraftChange: (draft: EventDraft) => void
   onDelete: () => Promise<void>
+  onRespond?: (answer: 'accepted' | 'tentative' | 'declined') => Promise<void>
   onCreateTask: () => Promise<void>
   onOpenExternal: (url: string) => void
 }
@@ -219,6 +219,7 @@ export function EventCard({
   onSave,
   onDraftChange,
   onDelete,
+  onRespond,
   onCreateTask,
   onOpenExternal,
 }: EventCardProps) {
@@ -335,6 +336,7 @@ export function EventCard({
               saving={saving}
               onEdit={onEdit}
               onDelete={onDelete}
+              onRespond={onRespond}
               onCreateTask={onCreateTask}
               onOpenExternal={onOpenExternal}
               onClose={() => {
@@ -384,6 +386,7 @@ function EventView({
   saving,
   onEdit,
   onDelete,
+  onRespond,
   onCreateTask,
   onOpenExternal,
   onClose,
@@ -394,6 +397,7 @@ function EventView({
   saving: boolean
   onEdit: () => void
   onDelete: () => Promise<void>
+  onRespond?: (answer: 'accepted' | 'tentative' | 'declined') => Promise<void>
   onCreateTask: () => Promise<void>
   onOpenExternal: (url: string) => void
   onClose: () => void
@@ -429,23 +433,6 @@ function EventView({
         )}
         {}
         <div aria-hidden="true" className="flex-1" />
-        {data && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="shrink-0"
-                onClick={() => onOpenExternal(data.htmlLink)}
-              >
-                <ExternalLinkIcon className="size-4" aria-hidden="true" />
-                <span className="sr-only">Open in Google Calendar</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Open in Google Calendar</TooltipContent>
-          </Tooltip>
-        )}
         <CloseButton onClose={onClose} disabled={saving} />
       </div>
 
@@ -453,6 +440,32 @@ function EventView({
       <div className="flex min-h-0 flex-1">
         <ScrollArea className="flex-1">
           <div className="flex flex-col gap-4 px-5 py-5">
+            {data?.canRespond === true && onRespond && (
+              <div role="group" aria-label="Your response" className="flex flex-col gap-2">
+                <span className="type-label">Your response</span>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      ['accepted', 'Accept'],
+                      ['tentative', 'Maybe'],
+                      ['declined', 'Decline'],
+                    ] as const
+                  ).map(([answer, label]) => (
+                    <Button
+                      key={answer}
+                      type="button"
+                      size="sm"
+                      variant={data.myResponse === answer ? 'default' : 'outline'}
+                      aria-pressed={data.myResponse === answer}
+                      disabled={saving || data.myResponse === answer}
+                      onClick={() => void onRespond(answer)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
             <DetailRow icon={<ClockIcon />}>
               <WhenDetail draft={draft} />
             </DetailRow>
@@ -532,7 +545,6 @@ function EventView({
                   eventTitle={draft.title}
                   onOpenExternal={onOpenExternal}
                   onOpenConnections={attachmentContext.openConnections}
-                  openCalendar={() => onOpenExternal(data.htmlLink)}
                 />
               </DetailRow>
             )}
@@ -546,8 +558,8 @@ function EventView({
         {!editable && data !== undefined && (
           <p className="type-caption min-w-0">
             {data.attendeeCount > 0
-              ? 'Has guests: change it in Google Calendar, which emails them.'
-              : 'Not on your calendar: change it in Google Calendar.'}
+              ? 'Has guests: editing attendee events is not supported in Holi.'
+              : 'Not on your calendar: this event cannot be edited in Holi.'}
           </p>
         )}
         <div aria-hidden="true" className="flex-1" />
@@ -562,14 +574,10 @@ function EventView({
             Task
           </Button>
         )}
-        {editable ? (
+        {editable && (
           <Button type="button" onClick={onEdit} disabled={saving}>
             <PencilIcon className="size-4" aria-hidden="true" />
             Edit
-          </Button>
-        ) : (
-          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
-            Close
           </Button>
         )}
       </div>
@@ -987,27 +995,15 @@ function EventForm({
                 </p>
                 {meeting.operation?.accepted && meeting.operation.conference === 'pending' && (
                   <p>
-                    Event created; Google Meet is still pending. Check status or open Google
-                    Calendar. Do not create another event.
+                    Event created; Google Meet is still pending. Check status before taking another
+                    action. Do not create another event.
                   </p>
                 )}
                 {meeting.operation?.accepted && meeting.operation.conference === 'failure' && (
                   <p>
-                    Event created, but Google Meet failed. Add a conference in Google Calendar; do
-                    not recreate the event.
+                    Event created, but Google Meet failed. Check status; do not recreate the event.
                   </p>
                 )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    onOpenExternal(
-                      meeting.operation?.htmlLink ?? 'https://calendar.google.com/calendar/',
-                    )
-                  }
-                >
-                  Open in Google Calendar
-                </Button>
                 {meeting.operation?.conferenceUrl && (
                   <Button
                     type="button"

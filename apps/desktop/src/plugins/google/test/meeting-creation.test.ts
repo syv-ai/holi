@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -515,12 +515,37 @@ it('read failures preserve the submitted operation and never automatically send'
   expect(r.calls.filter((c) => c.method === 'POST')).toHaveLength(1)
 })
 
+it('warns against recreating a meeting when its saved record is unreadable', async () => {
+  const r = await rig()
+  await r.run('createMeeting', input)
+  const journal = join(
+    r.userData,
+    'google-meetings',
+    (await readdir(join(r.userData, 'google-meetings')))[0]!,
+  )
+  await writeFile(journal, '{invalid')
+  let message = ''
+  await r.run('meetingState', { sub: input.sub }).catch((error: Error) => {
+    message = error.message
+  })
+  expect(message).toMatch(/could not read/i)
+  expect(message).toMatch(/do not recreate/i)
+  expect(message).not.toMatch(/Google Calendar/i)
+  expect(r.calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+})
+
 it('verifies operation and payload identity before acknowledging a recovered id', async () => {
   const r = await rig()
   r.mode('missing')
   const op = (await r.run('createMeeting', input)) as MeetingOperation
   r.events.set(op.eventId, { id: op.eventId, summary: input.title })
-  await expect(r.run('checkMeeting', { sub: input.sub })).rejects.toThrow(/does not match/)
+  let message = ''
+  await r.run('checkMeeting', { sub: input.sub }).catch((error: Error) => {
+    message = error.message
+  })
+  expect(message).toMatch(/does not match/i)
+  expect(message).toMatch(/do not recreate/i)
+  expect(message).not.toMatch(/Google Calendar/i)
   expect(r.calls.filter((c) => c.method === 'POST')).toHaveLength(1)
 })
 

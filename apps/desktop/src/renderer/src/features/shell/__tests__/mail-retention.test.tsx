@@ -20,8 +20,6 @@ import { settingsSectionAtom } from '@/state/settings-section'
 // eslint-disable-next-line no-restricted-imports
 import { ConnectionsSection } from '../../../../../plugins/google/renderer/connections-section'
 // eslint-disable-next-line no-restricted-imports
-import { normalizeMailMarkerPreferences } from '../../../../../plugins/google/shared/mail-markers'
-// eslint-disable-next-line no-restricted-imports
 import { openTarget } from '../../../../../plugins/apps/renderer/bridge-host'
 
 const searchMock = vi.fn()
@@ -70,7 +68,29 @@ const google: Record<string, (params: unknown) => unknown> = {
       throw new Error('Google account binding changed')
   },
   client: () => ({ id: 'fixture.apps.googleusercontent.com', source: 'own' }),
-  mailMarkerPreferences: () => normalizeMailMarkerPreferences(undefined),
+  mailMarkerPreferences: () => ({ enabledOrder: ['yellow-star'] }),
+  mailLabelPreferences: (p) => {
+    const expectedAccountSub = (p as { expectedAccountSub: string }).expectedAccountSub
+    if (!ownedAccounts.has(expectedAccountSub)) throw new Error('Google account changed')
+    return {
+      enabled: [
+        'reply-needed',
+        'action-needed',
+        'decision-needed',
+        'subscriptions',
+        'notification',
+        'fyi',
+      ],
+      automatic: false,
+      boardSync: true,
+      revision: 0,
+    }
+  },
+  mailLabels: (p) => {
+    const target = p as { expectedAccountSub: string; ids: string[] }
+    if (!ownedAccounts.has(target.expectedAccountSub)) throw new Error('Google account changed')
+    return Object.fromEntries(target.ids.map((id) => [id, { labels: [], revision: 0 }]))
+  },
   disconnectVault: async (p) => {
     const sub = (p as { sub: string }).sub
     const result = await disconnectMock(sub)
@@ -470,7 +490,7 @@ test('shell switch and back retains Mail selection and scroll while checking for
 
 test.each([
   ['mailbox', 'Mailbox: Inbox'],
-  ['Gmail category', 'Inbox tab: All tabs'],
+  ['personal mail label', 'Personal mail label: All labels'],
   ['account', 'Google account ada@syv.ai'],
 ] as const)('parked Mail closes its %s menu', async (_name, triggerName) => {
   const user = userEvent.setup()

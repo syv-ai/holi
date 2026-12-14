@@ -72,11 +72,7 @@
         "!src/plugins/*/test/**",
         "!src/main/vault/seed/vault/once/.holi/settings/theme.css",
       ],
-      "ignore": [
-        "test/fixtures/**",
-        "scripts/fixtures/mdx-external/**",
-        "src/plugins/google/renderer/thread-menu.tsx",
-      ],
+      "ignore": ["test/fixtures/**", "scripts/fixtures/mdx-external/**"],
       "ignoreIssues": {
         "src/main/plugin-api.ts": ["exports", "types"],
         "src/renderer/src/components/ui/**": ["exports", "types"],

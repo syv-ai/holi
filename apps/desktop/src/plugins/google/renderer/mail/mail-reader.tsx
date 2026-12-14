@@ -47,7 +47,7 @@ import {
   type AttachmentRef,
 } from './use-attachment-actions'
 import type { MailState } from './use-mail'
-import { cn, openExternal } from '@/plugin-api'
+import { cn } from '@/plugin-api'
 
 export interface AddressActions {
   compose: (address: MailAddress) => void
@@ -181,7 +181,6 @@ export function MailReader({
           <MessageBlock
             key={message.id}
             message={message}
-            threadUrl={thread.webUrl}
             hintOwner={`account:${accountSub ?? 'no-account'}:thread:${thread.id}:visible:${visible}`}
             initiallyOpen={index === thread.messages.length - 1}
             position={index + 1}
@@ -198,7 +197,6 @@ export function MailReader({
 
 function MessageBlock({
   message,
-  threadUrl,
   hintOwner,
   initiallyOpen,
   position,
@@ -208,7 +206,6 @@ function MessageBlock({
   attachmentActions,
 }: {
   message: ThreadMessage
-  threadUrl: string
   hintOwner: string
   initiallyOpen: boolean
   position: number
@@ -274,11 +271,10 @@ function MessageBlock({
             <Attachments
               messageId={message.id}
               attachments={message.attachments}
-              webUrl={threadUrl}
               actions={attachmentActions}
               menuKey={visible ? 'visible' : 'hidden'}
             />
-            <MessageBody message={message} threadUrl={threadUrl} hintOwner={hintOwner} />
+            <MessageBody message={message} hintOwner={hintOwner} />
           </div>
         </CollapsibleContent>
       </article>
@@ -385,15 +381,7 @@ function AddressMenu({
   )
 }
 
-function MessageBody({
-  message,
-  threadUrl,
-  hintOwner,
-}: {
-  message: ThreadMessage
-  threadUrl: string
-  hintOwner: string
-}) {
+function MessageBody({ message, hintOwner }: { message: ThreadMessage; hintOwner: string }) {
   if (message.html === null) {
     return <p className="text-sm break-words whitespace-pre-wrap">{message.body}</p>
   }
@@ -402,7 +390,7 @@ function MessageBody({
       html={message.html}
       label={`Message from ${message.from.name}`}
       identity={{ key: message.id, sender: message.from.email }}
-      hintScope={`${hintOwner}:url:${threadUrl}:message:${message.id}`}
+      hintScope={`${hintOwner}:message:${message.id}`}
       mailHints
     />
   )
@@ -411,13 +399,11 @@ function MessageBody({
 function Attachments({
   messageId,
   attachments,
-  webUrl,
   actions,
   menuKey,
 }: {
   messageId: string
   attachments: MailAttachment[]
-  webUrl: string
   actions: AttachmentActions
   menuKey: string
 }) {
@@ -428,7 +414,6 @@ function Attachments({
         <AttachmentButton
           key={`${attachment.filename}:${index}`}
           target={{ messageId, index, attachment }}
-          webUrl={webUrl}
           actions={actions}
           menuKey={menuKey}
         />
@@ -439,12 +424,10 @@ function Attachments({
 
 function AttachmentButton({
   target,
-  webUrl,
   actions,
   menuKey,
 }: {
   target: AttachmentRef
-  webUrl: string
   actions: AttachmentActions
   menuKey: string
 }) {
@@ -502,7 +485,6 @@ function AttachmentButton({
               Start session with it
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onSelect={() => openExternal(webUrl)}>Open in Gmail</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </ButtonGroup>
