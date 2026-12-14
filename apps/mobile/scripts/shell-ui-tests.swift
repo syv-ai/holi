@@ -5,6 +5,7 @@ final class HoliShellAcceptance: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         app = XCUIApplication(bundleIdentifier: "ai.syv.holi.compatibility")
         app.launchEnvironment["HOLI_MOBILE_LAUNCH"] = "shell-fixture"
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RUN_ID"] = ProcessInfo.processInfo.environment["HOLI_MOBILE_SHELL_FIXTURE_RUN_ID"] ?? ""
