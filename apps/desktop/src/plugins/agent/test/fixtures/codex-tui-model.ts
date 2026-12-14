@@ -11,7 +11,13 @@ const promptArguments = {
   max_output_tokens: 128,
 }
 
-export function startCodexTuiModel({ mode }: { mode: 'success' | 'approval' }) {
+export function startCodexTuiModel({
+  mode,
+  assistantText = 'native fixture answer',
+}: {
+  mode: 'success' | 'approval'
+  assistantText?: string
+}) {
   const requests: Array<{ modelRequest: unknown }> = []
   let closed = false
   let approvalSent = false
@@ -100,21 +106,21 @@ export function startCodexTuiModel({ mode }: { mode: 'success' | 'approval' }) {
               item_id: 'msg_fixture',
               output_index: 0,
               content_index: 0,
-              delta: 'native fixture answer',
+              delta: assistantText,
             },
             {
               type: 'response.output_text.done',
               item_id: 'msg_fixture',
               output_index: 0,
               content_index: 0,
-              text: 'native fixture answer',
+              text: assistantText,
             },
             {
               type: 'response.content_part.done',
               item_id: 'msg_fixture',
               output_index: 0,
               content_index: 0,
-              part: { type: 'output_text', text: 'native fixture answer' },
+              part: { type: 'output_text', text: assistantText },
             },
             {
               type: 'response.output_item.done',
@@ -123,7 +129,7 @@ export function startCodexTuiModel({ mode }: { mode: 'success' | 'approval' }) {
                 id: 'msg_fixture',
                 type: 'message',
                 role: 'assistant',
-                content: [{ type: 'output_text', text: 'native fixture answer', annotations: [] }],
+                content: [{ type: 'output_text', text: assistantText, annotations: [] }],
               },
             },
           ]
@@ -133,7 +139,7 @@ export function startCodexTuiModel({ mode }: { mode: 'success' | 'approval' }) {
           `event: ${item.type}\ndata: ${JSON.stringify({ ...item, response_id: responseId })}\n\n`,
         )
       response.write(
-        `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { id: responseId, status: 'completed', output: trigger ? [{ type: 'function_call', call_id: 'call_fixture', name: 'exec_command', arguments: JSON.stringify(promptArguments) }] : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'native fixture answer', annotations: [] }] }] } })}\n\n`,
+        `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { id: responseId, status: 'completed', output: trigger ? [{ type: 'function_call', call_id: 'call_fixture', name: 'exec_command', arguments: JSON.stringify(promptArguments) }] : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: assistantText, annotations: [] }] }] } })}\n\n`,
       )
       response.end()
     } catch {

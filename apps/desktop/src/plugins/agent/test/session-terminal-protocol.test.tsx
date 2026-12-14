@@ -376,8 +376,8 @@ test('Pi fullscreen wheel routing sends accumulated native SGR events only in mo
   expect(disposed.defaultPrevented).toBe(false)
 })
 
-test.each(['pi', 'claude', 'unknown'] as const)(
-  'only a proven Pi session exposes HTTP links, not native-looking prose (%s)',
+test.each(['pi', 'codex', 'claude', 'unknown'] as const)(
+  'only a proven Pi or Codex session exposes HTTP links, not native-looking prose (%s)',
   async (provider) => {
     vi.stubGlobal('holi', { plugin: { send: fixture.send }, openExternal: fixture.openExternal })
     const store = createStore()
@@ -421,7 +421,7 @@ test.each(['pi', 'claude', 'unknown'] as const)(
         (target) => target.label === 'https://example.test/pi-link',
       )
     }
-    if (provider === 'pi') {
+    if (provider === 'pi' || provider === 'codex') {
       await waitFor(() => expect(discover()).toHaveLength(1))
       const target = discover()[0]!
       expect(activateHostHint(target)).toBe(true)
@@ -437,6 +437,23 @@ test.each(['pi', 'claude', 'unknown'] as const)(
         ])
       })
       expect(activateHostHint(next)).toBe(false)
+      act(() =>
+        store.set(agentSessionsAtom, [
+          {
+            id: 'hint-session',
+            name: 'Other provider',
+            provider: provider === 'pi' ? 'codex' : 'pi',
+            state: 'idle',
+          },
+        ]),
+      )
+      expect(discover()).toHaveLength(0)
+      act(() =>
+        store.set(agentSessionsAtom, [
+          { id: 'hint-session', name: 'Closed', provider, state: 'idle', closed: true },
+        ]),
+      )
+      expect(discover()).toHaveLength(0)
     } else {
       expect(discover()).toHaveLength(0)
       expect(fixture.openExternal).not.toHaveBeenCalled()
