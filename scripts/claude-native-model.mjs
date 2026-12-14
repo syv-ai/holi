@@ -14,7 +14,7 @@ export function startModelServer({
   const requests = []
   const streams = []
   let firstResponseHeld = false
-  let toolUseIssued = false
+  let toolUseState = 'available'
   let requestBytes = 0
   let requestCount = 0
   let handlerError
@@ -76,15 +76,28 @@ export function startModelServer({
         return
       }
       requests.push({ method: request.method, url: request.url, body })
+      const lastMessage = body.messages.at(-1)
       const matchingToolResult =
         responseScenario === 'bash-tool-use' &&
-        toolUseIssued &&
-        body.messages.some(
-          (message) =>
-            Array.isArray(message.content) &&
-            message.content.some(
-              (block) => block?.type === 'tool_result' && block.tool_use_id === 'fixture_bash_1',
-            ),
+        toolUseState === 'pending' &&
+        lastMessage?.role === 'user' &&
+        Array.isArray(lastMessage.content) &&
+        lastMessage.content.some(
+          (block) =>
+            block?.type === 'tool_result' &&
+            block.tool_use_id === 'fixture_bash_1' &&
+            (typeof block.content === 'string' ||
+              (Array.isArray(block.content) &&
+                block.content.length > 0 &&
+                block.content.every(
+                  (content) =>
+                    content &&
+                    typeof content === 'object' &&
+                    ((content.type === 'text' && typeof content.text === 'string') ||
+                      (content.type === 'image' &&
+                        content.source &&
+                        typeof content.source === 'object')),
+                ))),
         )
       const stream = { started: false, closed: false, completed: false }
       streams.push(stream)
@@ -106,8 +119,11 @@ export function startModelServer({
           usage: { input_tokens: 1, output_tokens: 0 },
         },
       })
-      if (responseScenario === 'bash-tool-use' && !matchingToolResult) {
-        toolUseIssued = true
+      if (
+        responseScenario === 'bash-tool-use' &&
+        (toolUseState === 'available' || (toolUseState === 'pending' && !matchingToolResult))
+      ) {
+        toolUseState = 'pending'
         anthropicEvent(response, 'content_block_start', {
           type: 'content_block_start',
           index: 0,
@@ -115,11 +131,20 @@ export function startModelServer({
             type: 'tool_use',
             id: 'fixture_bash_1',
             name: 'Bash',
-            input: { command: 'printf holi-fixture' },
+            input: {},
+          },
+        })
+        anthropicEvent(response, 'content_block_delta', {
+          type: 'content_block_delta',
+          index: 0,
+          delta: {
+            type: 'input_json_delta',
+            partial_json: JSON.stringify({ command: 'printf holi-fixture' }),
           },
         })
         anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
       } else {
+        if (matchingToolResult) toolUseState = 'completed'
         anthropicEvent(response, 'content_block_start', {
           type: 'content_block_start',
           index: 0,

@@ -1,11 +1,19 @@
 import { createServer } from 'node:http'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createBridgeServer } from '../../../main/bridge/server'
 import { createClaudeTuiContext, observeClaudeIdentity } from './fixtures/claude-tui-context'
 
+const startModelServer = createRequire(import.meta.url)(
+  '../../../../../../scripts/claude-native-model.mjs',
+).startModelServer as (options?: Record<string, unknown>) => Promise<{
+  port: number
+  server: ReturnType<typeof createServer>
+  requests: Array<{ url: string; body?: unknown }>
+}>
 const now = Date.now()
 const id = '123e4567-e89b-42d3-a456-426614174000'
 
@@ -19,6 +27,7 @@ describe('Claude context admission and cleanup', () => {
     const before = await readdir(root)
     let receipt: { directory: string | null; removed: boolean; nativeDrained: boolean } | undefined
     let server: ReturnType<typeof createServer> | undefined
+    let nativeModel: Awaited<ReturnType<typeof startModelServer>> | undefined
     try {
       await expect(
         createClaudeTuiContext({
@@ -30,12 +39,28 @@ describe('Claude context admission and cleanup', () => {
             receipt = value
           },
           helpers: {
-            async startModelServer() {
-              server = createServer((_request, response) => response.end())
-              await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
-              return { port: (server.address() as { port: number }).port, server, requests: [] }
+            async startModelServer(options) {
+              const model = await startModelServer(options)
+              nativeModel = model
+              server = model.server
+              return model
             },
             async startOwnedPty() {
+              if (!nativeModel) throw new Error('Model server was not started')
+              const modelUrl = 'http://127.0.0.1:' + nativeModel.port
+              const response = await fetch(modelUrl + '/v1/messages', {
+                method: 'POST',
+                body: JSON.stringify({
+                  model: 'fixture',
+                  system: 'Selected context: vault note alpha',
+                  messages: [{ role: 'user', content: 'Use selected context' }],
+                }),
+              })
+              expect(response.status).toBe(200)
+              expect(await response.text()).toContain('Fixture response.')
+              expect(
+                (nativeModel?.requests[0]?.body as { system?: string } | undefined)?.system,
+              ).toBe('Selected context: vault note alpha')
               throw new Error('allocation refused before spawn')
             },
           },
