@@ -924,17 +924,63 @@ export async function sendMessage(
 
 export async function createDraft(
   api: GoogleApi,
-  mail: OutgoingMail,
+  mail: OutgoingMail | Partial<OutgoingMail>,
   threadId?: string,
   updateId?: string,
+  preserveExisting = false,
 ): Promise<{ id: string | null }> {
   if (updateId !== undefined && (!updateId.trim() || /[\r\n]/.test(updateId))) {
     throw new Error('invalid draft id')
   }
-  const threading = threadId === undefined ? {} : await replyHeaders(api, threadId)
+  let current: RawMessage | undefined
+  let existingAttachments: MailPart[] = []
+  if (
+    updateId !== undefined &&
+    (preserveExisting || mail.to === undefined || mail.subject === undefined)
+  ) {
+    current = (
+      await api.get<{ message?: RawMessage }>(`${BASE}/drafts/${encodeURIComponent(updateId)}`, {
+        format: 'full',
+      })
+    ).message
+    if (!current?.payload) throw new GoogleApiError('not-found', 404, 'Draft not found')
+    existingAttachments = await draftAttachments(api, updateId, current, true)
+  }
+  const payload = current?.payload
+  const unfold = (value: string | null) => {
+    if (value === null) return null
+    if (/(?<!\r)\n|\r(?!\n)|\r\n(?![\t ])/.test(value)) {
+      throw new Error('draft contains an invalid header newline')
+    }
+    return value.replace(/\r\n[\t ]+/g, ' ')
+  }
+  const unfoldedReferences = unfold(headerOf(payload, 'References'))
+  const normalizedReferences =
+    unfoldedReferences === null ? null : normalizeMessageIds(unfoldedReferences)
+  if (unfoldedReferences !== null && normalizedReferences === null) {
+    throw new Error('draft contains an invalid References header')
+  }
+  const existing: OutgoingMail = {
+    to: parseAddresses(unfold(headerOf(payload, 'To'))).map(({ email }) => email),
+    cc: parseAddresses(unfold(headerOf(payload, 'Cc'))).map(({ email }) => email),
+    bcc: parseAddresses(unfold(headerOf(payload, 'Bcc'))).map(({ email }) => email),
+    subject: unfold(headerOf(payload, 'Subject')) ?? '',
+    body: bodyTextOf(payload, { trim: false }),
+    ...(unfold(headerOf(payload, 'In-Reply-To')) === null
+      ? {}
+      : { inReplyTo: unfold(headerOf(payload, 'In-Reply-To'))! }),
+    ...(normalizedReferences === null ? {} : { references: normalizedReferences }),
+    attachments: existingAttachments,
+  }
+  const merged = { ...existing, ...mail }
+  const currentThread = threadIdOf(current)
+  const threading =
+    threadId === undefined || (updateId !== undefined && threadId === currentThread)
+      ? {}
+      : await replyHeaders(api, threadId)
   const message = {
-    raw: toBase64Url(buildRfc822({ ...mail, ...threading })),
-    ...(threadId === undefined ? {} : { threadId }),
+    raw: toBase64Url(buildRfc822({ ...merged, ...threading })),
+    ...(threadId === undefined ? (currentThread ? { threadId: currentThread } : {}) : { threadId }),
   }
   const draft =
     updateId === undefined
@@ -1165,7 +1211,11 @@ export async function listDrafts(api: GoogleApi): Promise<DraftSummary[]> {
   return summaries
 }
 
-export async function readDraft(api: GoogleApi, draftId: string): Promise<DraftBody> {
+export async function readDraft(
+  api: GoogleApi,
+  draftId: string,
+  { includeAttachmentBytes = true }: { includeAttachmentBytes?: boolean } = {},
+): Promise<DraftBody> {
   const draft = await api.get<{ id?: string; message?: RawMessage }>(
     `${BASE}/drafts/${encodeURIComponent(draftId)}`,
     { format: 'full' },
@@ -1185,7 +1235,15 @@ export async function readDraft(api: GoogleApi, draftId: string): Promise<DraftB
     html: bodyHtmlOf(payload),
     text: bodyTextOf(payload, { trim: false }),
     foreign,
-    attachments: await draftAttachments(api, draftId, message, true),
+    attachments: includeAttachmentBytes
+      ? await draftAttachments(api, draftId, message, true)
+      : attachmentRefsOf(payload).map((part) => ({
+          filename: part.filename,
+          mimeType: part.mimeType,
+          data: '',
+          ...(part.disposition === undefined ? {} : { disposition: part.disposition }),
+          ...(part.contentId === undefined ? {} : { contentId: part.contentId }),
+        })),
   }
 }
 
@@ -1265,23 +1323,28 @@ function attachmentRefsOf(part: RawPart | undefined): AttachmentRef[] {
   const refs: AttachmentRef[] = []
   createMimeWalk()(part, (part) => {
     const body = part.body
+    const disposition = headerOf(part, 'Content-Disposition')
+    const contentId = headerOf(part, 'Content-ID')
+    const retainedPart =
+      (part.filename !== undefined && part.filename !== '') ||
+      body?.attachmentId !== undefined ||
+      disposition?.toLowerCase().startsWith('attachment') === true ||
+      disposition?.toLowerCase().startsWith('inline') === true ||
+      contentId !== null
     if (
-      part.filename !== undefined &&
-      part.filename !== '' &&
+      retainedPart &&
       body !== undefined &&
       (body.attachmentId !== undefined || body.data !== undefined || body.size === 0)
     )
       refs.push({
-        filename: part.filename,
+        filename: part.filename ?? '',
         mimeType: part.mimeType ?? 'application/octet-stream',
         ...(body.attachmentId === undefined ? {} : { attachmentId: body.attachmentId }),
         ...(body.data === undefined ? (body.size === 0 ? { data: '' } : {}) : { data: body.data }),
-        ...(headerOf(part, 'Content-Disposition')?.toLowerCase().startsWith('inline')
+        ...(disposition?.toLowerCase().startsWith('inline')
           ? { disposition: 'inline' as const }
           : {}),
-        ...(headerOf(part, 'Content-ID') === null
-          ? {}
-          : { contentId: headerOf(part, 'Content-ID')! }),
+        ...(contentId === null ? {} : { contentId }),
       })
   })
   return refs

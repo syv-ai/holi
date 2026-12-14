@@ -11,11 +11,11 @@ reads and acts on both.
 **The rule that sorts everything you can do here: you may do anything the user
 can undo, and Holi asks them first for what reaches other people.**
 
-| | What | Why |
-| --- | --- | --- |
-| Just do it | `mark-read`, `star`, `archive`, `trash`, `draft`, `schedule`, `reschedule`, `unschedule`, `api GET` | each has a one-click undo in Gmail or Google Calendar, or only reads |
-| Holi asks the user, every time | `send`, `reply`, `respond`, and `api` with any method but `GET` | mail that has reached someone cannot be recalled, and Google tells an organizer your answer |
-| Not possible at all | deleting mail permanently; `reschedule` or `unschedule` on an event that has **attendees** | Holi refuses the first outright; the second would email people, so Holi refuses it |
+|                                | What                                                                                                | Why                                                                                         |
+| ------------------------------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Just do it                     | `mark-read`, `star`, `archive`, `trash`, `draft`, `schedule`, `reschedule`, `unschedule`, `api GET` | each has a one-click undo in Gmail or Google Calendar, or only reads                        |
+| Holi asks the user, every time | `send`, `reply`, `respond`, and `api` with any method but `GET`                                     | mail that has reached someone cannot be recalled, and Google tells an organizer your answer |
+| Not possible at all            | deleting mail permanently; `reschedule` or `unschedule` on an event that has **attendees**          | Holi refuses the first outright; the second would email people, so Holi refuses it          |
 
 You do not need to ask permission before the first group — that is what the
 group is. For the second, a prompt appears for the user **every single
@@ -34,6 +34,7 @@ holi google agenda 2026-08-04T00:00:00Z 2026-08-05T00:00:00Z
 holi google search 'from:jane is:unread'
 holi google search ''                   # the inbox
 holi google read <threadId>
+holi google draft-read <draftId>       # draft metadata and plain-text body
 holi google accounts                    # is Google connected here? reads no mail
 ```
 
@@ -41,7 +42,11 @@ Results over 16 KiB spill to `.holi/state/out/`; `--json` then prints a notice
 instead of the result:
 
 ```json
-{"spilled":".holi/state/out/answer.local.json","bytes":18000,"shape":"a JSON array of 30 items"}
+{
+  "spilled": ".holi/state/out/answer.local.json",
+  "bytes": 18000,
+  "shape": "a JSON array of 30 items"
+}
 ```
 
 Check for `spilled` before reading `.threads` or iterating agenda events. Use
@@ -115,10 +120,21 @@ cancelled events removed. A large array produces the spill notice above instead
 of inline events:
 
 ```json
-[{ "id": "...", "title": "Q2 review", "start": "2026-08-04T09:00:00Z",
-   "end": "...", "allDay": false, "location": "...", "calendarName": "Me",
-   "mine": true, "color": "#039be5",
-   "htmlLink": "https://calendar.google.com/...", "meetLink": "https://meet.google.com/..." }]
+[
+  {
+    "id": "...",
+    "title": "Q2 review",
+    "start": "2026-08-04T09:00:00Z",
+    "end": "...",
+    "allDay": false,
+    "location": "...",
+    "calendarName": "Me",
+    "mine": true,
+    "color": "#039be5",
+    "htmlLink": "https://calendar.google.com/...",
+    "meetLink": "https://meet.google.com/..."
+  }
+]
 ```
 
 **`mine` is the field to read before you say anything about "your" schedule.**
@@ -224,9 +240,9 @@ holi google draft --thread <threadId> --to ada@syv.ai --subject 'Re: Q2 budget' 
 Sounds good.
 EOF
 
-# Keep the id returned by draft; update replaces the whole message in that draft.
-holi google draft --update <draftId> --to ada@syv.ai --subject 'Q2 budget (revised)' <<'EOF'
-The complete replacement body goes here.
+# Keep the id returned by draft; an update can replace only the body.
+holi google draft --update <draftId> <<'EOF'
+A new body; recipients, subject, reply headers and attachments stay as drafted.
 EOF
 
 holi google reply <threadId> <<'EOF'     # to the SENDER; subject from the thread
@@ -264,11 +280,8 @@ a note), write it into the vault first. `send --draft` takes no `--attach`: the
 draft's attachments are already in it.
 
 **If you drafted it, send it with `--draft`.** `draft` returns an `id`; pass
-that id back. Repeat `--cc` for multiple addresses, or provide comma-separated addresses. `--bcc` is available on `draft` only; direct `send` accepts visible To/Cc recipients so its approval can show everyone who will receive the message. `draft --thread` replies to the latest non-draft message and writes its `In-Reply-To` and `References` headers. To revise an
-existing draft, use `draft --update <draftId>` with the complete new message;
-it replaces the whole message rather than patching fields and preserves the
-existing draft id. Composing the same message a second time with `--to` sends a
-*separate* mail and leaves your draft sitting unsent in Drafts — the user ends
+that id back. Repeat `--cc` for multiple addresses, or provide comma-separated addresses. `--bcc` is available on `draft` only; direct `send` accepts visible To/Cc recipients so its approval can show everyone who will receive the message. `draft --thread` replies to the latest non-draft message and writes its `In-Reply-To` and `References` headers. To revise an existing draft, use `draft --update <draftId>`; the body comes from stdin, and any supplied recipients, subject or attachment paths replace only those fields. Omitted recipients, subject, reply headers, thread and attachments are inherited from the current draft. The existing draft id is preserved. An explicit `--thread` equal to the draft's current thread keeps its existing reply headers. Composing the same message a second time with `--to` sends a
+_separate_ mail and leaves your draft sitting unsent in Drafts — the user ends
 up with one message delivered and one orphan they have to clean up. `--draft`
 makes Gmail delete the draft as it sends, so "draft it" then "send it" ends with
 exactly one message. Take no body on stdin with `--draft`: the draft already has
@@ -282,7 +295,7 @@ draft, say so plainly and say where it is, rather than implying it went out.
 turns your draft into the sent message rather than into a duplicate.
 
 For `reply`, do not pass recipients or a subject: they are derived from the
-thread, including the headers that keep the message *in* that thread. Composing
+thread, including the headers that keep the message _in_ that thread. Composing
 a `send` by hand instead would start a new one.
 
 **`reply` goes to the sender. `--all` goes to everyone on the thread.** Use
