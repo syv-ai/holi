@@ -406,6 +406,6 @@ drop the offset. An all-day event's `start` is already a date.
   is not something Holi can do at all, not even through `api`, so never promise it.
 - **Do not cache.** Ask the command again rather than reusing an old answer;
   the user's calendar changes while you work.
-- **Do not copy mail bodies into the vault** unless the user asks. Link instead
-  — Google stays the source of truth, and a vault is shared with teammates who
-  may not be on the thread.
+- **Do not copy mail bodies into the vault** unless the user asks. Reference
+  the subject and thread id instead — Google stays the source of truth, and a
+  vault is shared with teammates who may not be on the thread.
