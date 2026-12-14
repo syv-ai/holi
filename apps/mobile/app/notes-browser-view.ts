@@ -6,6 +6,7 @@ import {
   type ItemEventData,
   type ListView as NativeListView,
   type Page,
+  type TextField as NativeTextField,
 } from '@nativescript/core'
 import { copyToClipboard } from '@nativescript/core/utils'
 import {
@@ -48,14 +49,7 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true) =
     isEnabled,
     accessible: true,
     accessibilityRole: AccessibilityRole.Button,
-    accessibilityState:
-      id === 'note-favourite'
-        ? isEnabled
-          ? AccessibilityState.Unchecked
-          : AccessibilityState.Disabled
-        : isEnabled
-          ? undefined
-          : AccessibilityState.Disabled,
+    accessibilityState: isEnabled ? AccessibilityState.Unchecked : AccessibilityState.Disabled,
     style: { ...dynamicType, minHeight: 44 },
   })
 const label = (text: string, id: string) =>
@@ -216,9 +210,11 @@ export function createNotesBrowserView(navigation: Navigation) {
         page?.ios?.view?.endEditing(true)
         nav.run((frame) => frame.goBack())
       }
+      let titleInput: NativeTextField | undefined
       const submit = async () => {
         if (!active || pending.value || result.value || foldersLoading.value || foldersError.value)
           return
+        const wasEditing = Boolean(titleInput?.ios?.isFirstResponder)
         pending.value = true
         const submittedEpoch = navigationEpoch
         error.value = ''
@@ -237,6 +233,11 @@ export function createNotesBrowserView(navigation: Navigation) {
             error.value = reason instanceof Error ? reason.message : 'Note could not be moved.'
         } finally {
           pending.value = false
+          if (wasEditing && !result.value && error.value)
+            void nextTick(() => {
+              if (active && submittedEpoch === navigationEpoch && !pending.value && !result.value)
+                titleInput?.focus()
+            })
         }
         if (
           result.value &&
@@ -329,6 +330,12 @@ export function createNotesBrowserView(navigation: Navigation) {
                             text: title.value,
                             automationText: 'note-location-title',
                             accessibilityLabel: 'Note title',
+                            onLoaded: (event: EventData) => {
+                              titleInput = event.object as NativeTextField
+                            },
+                            onUnloaded: () => {
+                              titleInput = undefined
+                            },
                             autocorrect: false,
                             autocapitalizationType: 'none',
                             returnKeyType: 'done',

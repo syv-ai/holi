@@ -1618,6 +1618,7 @@ final class HoliShellAcceptance: XCTestCase {
         openShellBrowser()
         try notesRow("note-Refused.md", swipingUp: true).tap()
         openLocation("../invalid")
+        defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         let field = app.textFields["note-location-title"]
         swipeUntilHittable(field, swipingUp: false)

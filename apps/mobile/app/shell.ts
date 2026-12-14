@@ -33,7 +33,7 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true) =
     isEnabled,
     accessible: true,
     accessibilityRole: AccessibilityRole.Button,
-    accessibilityState: isEnabled ? undefined : AccessibilityState.Disabled,
+    accessibilityState: isEnabled ? AccessibilityState.Unchecked : AccessibilityState.Disabled,
     style: dynamicType,
   })
 const label = (text: string, id: string) =>
