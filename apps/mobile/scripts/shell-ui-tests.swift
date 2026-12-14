@@ -480,7 +480,7 @@ final class HoliShellAcceptance: XCTestCase {
     private func notesRow(
         _ identifier: String, in table: String = "notes-folder-list", swipingUp: Bool? = nil
     ) throws -> XCUIElement {
-        for attempt in 0...8 {
+        for attempt in 0...40 {
             let cells = app.tables[table].cells
                 .containing(.button, identifier: identifier).allElementsBoundByIndex
                 .filter { $0.isHittable }
@@ -490,7 +490,7 @@ final class HoliShellAcceptance: XCTestCase {
                 XCTAssertEqual(cell.buttons.matching(identifier: identifier).count, 1)
                 return cell.buttons[identifier]
             }
-            guard attempt < 8, let swipingUp else { break }
+            guard attempt < 40, let swipingUp else { break }
             if swipingUp { app.tables[table].swipeUp() } else { app.tables[table].swipeDown() }
         }
         return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
@@ -1391,7 +1391,7 @@ final class HoliShellAcceptance: XCTestCase {
         openShellBrowser()
         let search = app.descendants(matching: .any)["notes-search"]
         search.tap()
-        search.typeText("relocation needle")
+        search.typeText("relocation needle\n")
         let identifier = "notes-search-result-Relocate.md"
         let originalResult = try notesRow(identifier, in: "notes-search-list", swipingUp: true)
         let originalFrame = originalResult.frame
