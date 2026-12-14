@@ -1939,7 +1939,7 @@ describe('ActiveVault — sync', () => {
       },
       onSnapshot: () => {},
       onSyncState: () => {},
-      timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000 },
+      timings: { pullIntervalMs: 60_000, healIntervalMs: 60_000, focusThrottleMs: 0 },
     })
     open.push(active)
 
