@@ -115,7 +115,7 @@ projection context but do not block external changes. Failed settings writes ret
 newest in-memory body and retryable acknowledged state; uncertain rollback blocks that
 key for the process. Settings are size-limited; confirmed flush supports ordinary process
 restart, not guarantees against power loss.
-The native notes browser creates blank Markdown notes only in the root or an existing public folder, using an exclusive storage create after validating the basename and destination. Creation does not create parent folders or target hidden, local, secret, or ignored paths. Once creation succeeds, the same full-screen note editor opens the file through the app-owned draft handle; a subsequent draft or navigation failure never causes creation to be retried.
+The native notes browser creates blank Markdown notes only in the root or an existing public folder, using an exclusive storage create after validating the basename and destination. Creation does not create parent folders or target hidden, local, secret, or ignored paths. Its scrollable native naming page retains the result across Settings navigation and blocks Back while creation is pending. Once creation succeeds, the same full-screen note editor opens the file through the app-owned draft handle; a subsequent draft or navigation failure never causes creation to be retried. See [ADR 0026](adr/0026-exclusive-mobile-note-creation.md).
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether

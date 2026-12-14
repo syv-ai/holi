@@ -131,7 +131,7 @@ export function createNotesBrowserView(navigation: Navigation) {
     }
     return {
       run,
-      header: (title: string, nested: boolean, vaultLabel: string) =>
+      header: (title: string, nested: boolean, vaultLabel: string, canGoBack = true) =>
         h(
           ActionBar,
           { title },
@@ -141,7 +141,10 @@ export function createNotesBrowserView(navigation: Navigation) {
                 ? h('NavigationButton', {
                     text: 'Back',
                     automationText: 'notes-back',
-                    onTap: () => run((frame) => frame.goBack()),
+                    visibility: canGoBack ? 'visible' : 'collapse',
+                    onTap: () => {
+                      if (canGoBack) run((frame) => frame.goBack())
+                    },
                   })
                 : null,
               action('⚙', 'notes-settings', 'Settings', navigation.showSettings),
@@ -446,7 +449,17 @@ export function createNotesBrowserView(navigation: Navigation) {
       const openCreated = () => {
         const path = createdPath.value
         if (!active || !path) return
-        nav.run((frame) => $navigateTo(NoteView, { frame, props: { ...vault, path } }))
+        nav.run((frame) => {
+          const entry = frame.currentEntry
+          const visible = entry.backstackVisible
+          entry.backstackVisible = false
+          try {
+            $navigateTo(NoteView, { frame, props: { ...vault, path } })
+          } catch (reason) {
+            entry.backstackVisible = visible
+            throw reason
+          }
+        })
       }
       return () =>
         h(
@@ -454,6 +467,7 @@ export function createNotesBrowserView(navigation: Navigation) {
           {
             automationText: 'notes-create-note',
             style: dynamicType,
+            enableSwipeBackNavigation: !creating.value,
             onNavigatedTo: () => {
               active = true
             },
@@ -465,7 +479,12 @@ export function createNotesBrowserView(navigation: Navigation) {
             },
           },
           [
-            nav.header('New note', true, props.remote.split('/').at(-1) ?? props.remote),
+            nav.header(
+              'New note',
+              true,
+              props.remote.split('/').at(-1) ?? props.remote,
+              !creating.value,
+            ),
             h('ScrollView', [
               h('StackLayout', { padding: 20 }, [
                 createdPath.value
@@ -764,7 +783,6 @@ export function createNotesBrowserView(navigation: Navigation) {
                                 $navigateTo(CreateNoteView, {
                                   frame,
                                   props: { ...vault, folder: props.folder, onCreated: created },
-                                  backstackVisible: false,
                                 }),
                               )
                             },
