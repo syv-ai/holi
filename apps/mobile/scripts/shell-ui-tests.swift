@@ -1310,10 +1310,19 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertEqual(app.keyboards.count, 0)
         if let title {
             field.tap()
-            field.press(forDuration: 1.2)
-            if app.menuItems["Select All"].waitForExistence(timeout: 3) { app.menuItems["Select All"].tap() }
-            else { field.doubleTap(); app.menuItems["Select All"].tap() }
-            field.typeText(title)
+            if field.value as? String != title {
+                field.press(forDuration: 1.2)
+                let selectAll = app.menuItems["Select All"]
+                if selectAll.waitForExistence(timeout: 3) {
+                    selectAll.tap()
+                } else {
+                    let cut = app.menuItems["Cut"]
+                    XCTAssertTrue(cut.waitForExistence(timeout: 3))
+                    cut.tap()
+                }
+                field.typeText(title)
+            }
+            XCTAssertEqual(field.value as? String, title)
             field.typeText("\n")
         }
     }
@@ -1377,6 +1386,7 @@ final class HoliShellAcceptance: XCTestCase {
         openShellBrowser()
         let search = app.descendants(matching: .any)["notes-search"]
         search.tap()
+        search.doubleTap()
         search.typeText("relocation needle")
         let identifier = "notes-search-result-Relocate.md"
         let originalResult = try notesRow(identifier, in: "notes-search-list", swipingUp: true)
@@ -1549,8 +1559,14 @@ final class HoliShellAcceptance: XCTestCase {
         try notesRow("note-Overlay move.md", swipingUp: true).tap()
         openLocation("Overlay moved")
         saveLocation()
-        XCTAssertFalse(app.buttons["note-location-save"].isEnabled)
-        XCTAssertFalse(app.buttons["note-location-cancel"].isEnabled)
+        let save = app.buttons["note-location-save"]
+        let cancel = app.buttons["note-location-cancel"]
+        let disabled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "enabled == false"),
+            object: save
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: 20), .completed)
+        XCTAssertFalse(cancel.isEnabled)
         showSettings()
         overlayBack()
         XCTAssertTrue(app.staticTexts["note-location-success"].waitForExistence(timeout: 20))
