@@ -57,12 +57,16 @@ const setAllImages = vi.fn()
 const mailMarkerPreferences = vi.fn()
 const setMailMarkerPreferences = vi.fn()
 const mailLabelPreferences = vi.fn()
-const mailLabels = vi.fn()
 const settingsRead = vi.fn()
 let allImages = false
+let connectedAccountSubs: string[] = []
 
 const google: Record<string, (params: unknown, remote?: string) => unknown> = {
-  'google.status': () => status(),
+  'google.status': async () => {
+    const result = (await status()) as ReturnType<typeof statusResult>
+    connectedAccountSubs = result.accounts.map(({ sub }) => sub)
+    return result
+  },
   'google.disconnectVault': (p) => disconnectVault(p),
   'google.useAccount': (p) => chooseAccountMock(p),
   'google.connect': (_p, remote) => connect(remote),
@@ -77,13 +81,9 @@ const google: Record<string, (params: unknown, remote?: string) => unknown> = {
   'google.mailMarkerPreferences': (p) => mailMarkerPreferences(p),
   'google.mailLabelPreferences': (p) => {
     const expectedAccountSub = (p as { expectedAccountSub: string }).expectedAccountSub
-    if (expectedAccountSub !== status().currentSub) throw new Error('Google account changed')
+    if (!connectedAccountSubs.includes(expectedAccountSub))
+      throw new Error('Google account changed')
     return mailLabelPreferences(p)
-  },
-  'google.mailLabels': (p) => {
-    const target = p as { expectedAccountSub: string; ids: string[] }
-    if (target.expectedAccountSub !== status().currentSub) throw new Error('Google account changed')
-    return mailLabels(p)
   },
   'google.setMailMarkerPreferences': (p) => setMailMarkerPreferences(p),
   'google.client': (_p, remote) => client(remote),
@@ -121,6 +121,7 @@ afterEach(() => vi.useRealTimers())
 
 beforeEach(() => {
   vi.clearAllMocks()
+  connectedAccountSubs = []
   status.mockResolvedValue(statusResult({ account: null, currentSub: null, missingScopes: [] }))
   disconnectVault.mockResolvedValue({ ok: true })
   chooseAccountMock.mockReset().mockResolvedValue({ ok: true })
@@ -144,7 +145,6 @@ beforeEach(() => {
     boardSync: true,
     revision: 0,
   })
-  mailLabels.mockResolvedValue({})
   setMailMarkerPreferences.mockResolvedValue({ ok: true })
   allImages = false
   settingsRead.mockImplementation(async () => ({

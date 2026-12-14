@@ -41,6 +41,7 @@ const removeAccountMock = vi.fn()
 const setClientMock = vi.fn()
 const saveAttachmentMock = vi.fn()
 let accountSub = 'a'
+let connectedAccountSubs: string[] = []
 let accountBinding = 1
 let toastSequence = 0
 const toastMock = Object.assign(
@@ -70,7 +71,11 @@ vi.mock('@/plugin-api', async (importOriginal) => {
 
 const openVaultMock = vi.fn()
 const google: Record<string, (params: unknown, remote: string) => unknown> = {
-  status: (p) => statusMock(p),
+  status: async (p) => {
+    const result = (await statusMock(p)) as Awaited<ReturnType<typeof googleCap.status>>
+    connectedAccountSubs = result.accounts.map(({ sub }) => sub)
+    return result
+  },
   allAccounts: (_p, remote) => readAccountsMock(remote),
   connect: (_p, remote) => connectMock(remote),
   useAccount: (p) => useAccountMock(p),
@@ -151,7 +156,8 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   mailMarkerPreferences: () => ({ enabledOrder: ['yellow-star'] }),
   mailLabelPreferences: (p) => {
     const expectedAccountSub = (p as { expectedAccountSub: string }).expectedAccountSub
-    if (expectedAccountSub !== accountSub) throw new Error('Google account changed')
+    if (!connectedAccountSubs.includes(expectedAccountSub))
+      throw new Error('Google account changed')
     return {
       enabled: [
         'reply-needed',
@@ -168,7 +174,8 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   },
   mailLabels: (p) => {
     const target = p as { expectedAccountSub: string; ids: string[] }
-    if (target.expectedAccountSub !== accountSub) throw new Error('Google account changed')
+    if (!connectedAccountSubs.includes(target.expectedAccountSub))
+      throw new Error('Google account changed')
     return mailLabelsMock(p)
   },
   setMailMarkerPreferences: () => ({ ok: true }),
@@ -368,6 +375,7 @@ beforeEach(async () => {
   removeAccountMock.mockReset().mockResolvedValue({ ok: true })
   setClientMock.mockReset().mockResolvedValue({ ok: true })
   accountSub = 'a'
+  connectedAccountSubs = []
   accountBinding = 1
   toastMock.mockClear()
   toastMock.dismiss.mockClear()
@@ -489,6 +497,15 @@ test('removed selection cannot read the surviving default account through Drafts
 })
 
 test('an open-mail notification loads the originating account inbox from another selected account', async () => {
+  mailLabelsMock.mockImplementation(
+    ({ expectedAccountSub, ids }: { expectedAccountSub: string; ids: string[] }) =>
+      Object.fromEntries(
+        ids.map((id) => [
+          id,
+          { labels: [expectedAccountSub === 'a' ? 'subscriptions' : 'fyi'], revision: 1 },
+        ]),
+      ),
+  )
   accountSub = 'b'
   statusMock.mockImplementation(() => ({
     account: { email: 'ada@home.test' },
@@ -518,6 +535,7 @@ test('an open-mail notification loads the originating account inbox from another
   )
   await screen.findByRole('list', { name: 'Inbox' })
   expect(screen.getByRole('button', { name: 'Google account ada@home.test' })).toBeVisible()
+  expect(await screen.findByText('FYI')).toBeVisible()
 
   await act(async () => {
     googleRenderer.events![OPEN_MAIL_EVENT]!(
@@ -534,6 +552,9 @@ test('an open-mail notification loads the originating account inbox from another
   })
 
   expect(await screen.findByText('Origin account message')).toBeVisible()
+  expect(await screen.findByText('Subscriptions')).toBeVisible()
+  expect(screen.queryByText('FYI')).not.toBeInTheDocument()
+  expect(queryToast(/personal mail labels/i)).toBeNull()
   expect(screen.queryByText('Selected account message')).not.toBeInTheDocument()
   expect(screen.queryByText('Gmail')).not.toBeInTheDocument()
 })
@@ -809,7 +830,10 @@ test('a stale mail notification cannot replace the composer after its target rec
   }
 })
 
-test('lists the inbox with its sender, subject and unread state without Gmail classifications', async () => {
+test('lists the inbox with its sender, subject, unread state and personal labels', async () => {
+  mailLabelsMock.mockImplementation(({ ids }: { ids: string[] }) =>
+    Object.fromEntries(ids.map((id) => [id, { labels: ['subscriptions'], revision: 1 }])),
+  )
   render(<MailShell />)
 
   const list = await screen.findByRole('list', { name: 'Inbox' })
@@ -817,6 +841,7 @@ test('lists the inbox with its sender, subject and unread state without Gmail cl
   expect(within(row).getByText('Jane Doe')).toBeInTheDocument()
   expect(within(row).getByText('Q2 budget')).toBeInTheDocument()
   expect(within(row).getByRole('img', { name: 'Unread' })).toBeInTheDocument()
+  expect(await within(row).findByText('Subscriptions')).toBeVisible()
   expect(within(row).queryByText('Updates')).not.toBeInTheDocument()
   expect(within(row).queryByText('Finance')).not.toBeInTheDocument()
   expect(searchMock).toHaveBeenCalledWith(
@@ -3209,7 +3234,7 @@ test('a failed known-account refresh retains the mounted editable draft', async 
   expect(screen.queryByRole('status', { name: 'Loading Google account' })).toBeNull()
 })
 
-test('pending mail details retain the row while current personal labels resolve', async () => {
+test('pending mail details retain personal labels and the row while invitation metadata resolves', async () => {
   const pending = deferred<ThreadSummary[]>()
   mailLabelsMock.mockImplementation(({ ids }: { ids: string[] }) =>
     Object.fromEntries(ids.map((id) => [id, { labels: ['subscriptions'], revision: 1 }])),
@@ -3219,11 +3244,11 @@ test('pending mail details retain the row while current personal labels resolve'
   render(<MailShell />)
   const inbox = within(await screen.findByRole('list', { name: 'Inbox' }))
   const subject = inbox.getByText('Q2 budget', { selector: 'p' })
-  const placeholder = inbox.getByRole('status', { name: 'Loading mail details' })
-  expect(placeholder).toBeVisible()
-  expect(placeholder).toBeEmptyDOMElement()
-  await act(async () => pending.resolve([summary({ labels: [] })]))
-  expect(inbox.queryByRole('status', { name: 'Loading mail details' })).not.toBeInTheDocument()
+  expect(await inbox.findByText('Subscriptions')).toBeVisible()
+  expect(inbox.queryByRole('img', { name: 'Meeting invite' })).not.toBeInTheDocument()
+  await act(async () => pending.resolve([summary({ hasInvite: true, labels: ['Finance'] })]))
+  expect(await inbox.findByRole('img', { name: 'Meeting invite' })).toBeVisible()
+  expect(inbox.queryByText('Finance')).not.toBeInTheDocument()
   expect(inbox.getByText('Q2 budget', { selector: 'p' })).toBe(subject)
   expect(inbox.getByRole('img', { name: 'Unread' })).toBeInTheDocument()
   expect(inbox.getByText('Subscriptions')).toBeVisible()
