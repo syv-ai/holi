@@ -681,7 +681,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertEqual(app.textViews["note-source"].value as? String, "")
         returnFromNotes()
         XCTAssertTrue(app.buttons["note-overlay note.md"].waitForExistence(timeout: 20))
-        try notesRow("note-overlay note.md").tap()
+        try notesRow("note-overlay note.md", swipingUp: true).tap()
         expectSource("overlay note.md", "")
     }
 
@@ -705,6 +705,7 @@ final class HoliShellAcceptance: XCTestCase {
             scroll.swipeUp()
         }
         XCTAssertTrue(create.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
         create.tap()
         let error = app.staticTexts["notes-new-note-error"]
         XCTAssertTrue(error.waitForExistence(timeout: 20))
@@ -720,8 +721,11 @@ final class HoliShellAcceptance: XCTestCase {
             scroll.swipeUp()
         }
         XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
         capture("native-notes-create-dynamic-type-landscape")
         cancel.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["notes-browser"].waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(app.tables["notes-folder-list"].waitForExistence(timeout: 20))
     }
 

@@ -5,6 +5,7 @@ import {
   type Frame,
   type ItemEventData,
   type Page,
+  type View,
 } from '@nativescript/core'
 import { copyToClipboard } from '@nativescript/core/utils'
 import {
@@ -425,7 +426,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       const createdPath = ref<VaultRelPath | null>(null)
       const creating = ref(false)
       let active = false
-      let page: Page | undefined
+      let keyboardView: UIView | undefined
       const keyboardObservers: NSObjectProtocol[] = []
       let keyboardFrame: CGRect | undefined
       const keyboardInset = ref(0)
@@ -436,27 +437,34 @@ export function createNotesBrowserView(navigation: Navigation) {
         keyboardObservers.length = 0
         keyboardFrame = undefined
         keyboardInset.value = 0
-        page = undefined
+        keyboardView = undefined
       }
       const updateKeyboardInset = (frame?: CGRect) => {
-        const nativeView = page?.ios?.view
+        const nativeView = keyboardView
         const window = nativeView?.window
         keyboardFrame = frame
         if (!nativeView || !window || !frame) {
           keyboardInset.value = 0
           return
         }
-        const keyboardRect = window.convertRectFromCoordinateSpace(
+        const screenRect = window.convertRectFromCoordinateSpace(
           frame,
-          UIScreen.mainScreen.coordinateSpace,
+          window.screen.coordinateSpace,
         )
+        const keyboardRect = nativeView.convertRectFromView(screenRect, window)
         const visible = CGRectIntersection(nativeView.bounds, keyboardRect)
-        const docked = CGRectGetMaxY(visible) >= CGRectGetMaxY(nativeView.bounds) - 1
+        const docked =
+          CGRectGetMinX(visible) <= CGRectGetMinX(nativeView.bounds) + 1 &&
+          CGRectGetMaxX(visible) >= CGRectGetMaxX(nativeView.bounds) - 1 &&
+          CGRectGetMaxY(visible) >= CGRectGetMaxY(nativeView.bounds) - 1
         keyboardInset.value = docked ? Math.max(0, CGRectGetHeight(visible)) : 0
       }
-      const startObservingKeyboard = (event: EventData) => {
+      const layoutKeyboardViewport = (event: EventData) => {
+        keyboardView = (event.object as View).nativeViewProtected as UIView
+        updateKeyboardInset(keyboardFrame)
+      }
+      const startObservingKeyboard = () => {
         active = true
-        page = event.object as Page
         if (keyboardObservers.length) return
         keyboardObservers.push(
           NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
@@ -465,7 +473,7 @@ export function createNotesBrowserView(navigation: Navigation) {
             null,
             (notification) => {
               const frame = notification.userInfo?.objectForKey(UIKeyboardFrameEndUserInfoKey)
-              updateKeyboardInset(frame)
+              updateKeyboardInset(frame?.CGRectValue)
             },
           ),
         )
@@ -479,6 +487,10 @@ export function createNotesBrowserView(navigation: Navigation) {
         )
         updateKeyboardInset(keyboardFrame)
       }
+      onUnmounted(() => {
+        active = false
+        stopObservingKeyboard()
+      })
       const submit = async () => {
         if (!active || creating.value || createdPath.value) return
         creating.value = true
@@ -543,7 +555,8 @@ export function createNotesBrowserView(navigation: Navigation) {
               'GridLayout',
               {
                 paddingBottom: keyboardInset.value,
-                onLayoutChanged: () => updateKeyboardInset(keyboardFrame),
+                onLoaded: layoutKeyboardViewport,
+                onLayoutChanged: layoutKeyboardViewport,
               },
               [
                 h('ScrollView', [
