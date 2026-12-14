@@ -924,17 +924,52 @@ export async function sendMessage(
 
 export async function createDraft(
   api: GoogleApi,
-  mail: OutgoingMail,
+  mail: OutgoingMail | Partial<OutgoingMail>,
   threadId?: string,
   updateId?: string,
+  preserveExisting = false,
 ): Promise<{ id: string | null }> {
   if (updateId !== undefined && (!updateId.trim() || /[\r\n]/.test(updateId))) {
     throw new Error('invalid draft id')
   }
-  const threading = threadId === undefined ? {} : await replyHeaders(api, threadId)
+  let current: RawMessage | undefined
+  let existingAttachments: MailPart[] = []
+  if (
+    updateId !== undefined &&
+    (preserveExisting || mail.to === undefined || mail.subject === undefined)
+  ) {
+    current = (
+      await api.get<{ message?: RawMessage }>(`${BASE}/drafts/${encodeURIComponent(updateId)}`, {
+        format: 'full',
+      })
+    ).message
+    if (!current?.payload) throw new GoogleApiError('not-found', 404, 'Draft not found')
+    existingAttachments = await draftAttachments(api, updateId, current, true)
+  }
+  const payload = current?.payload
+  const existing: OutgoingMail = {
+    to: parseAddresses(headerOf(payload, 'To')).map(({ email }) => email),
+    cc: parseAddresses(headerOf(payload, 'Cc')).map(({ email }) => email),
+    bcc: parseAddresses(headerOf(payload, 'Bcc')).map(({ email }) => email),
+    subject: headerOf(payload, 'Subject') ?? '',
+    body: bodyTextOf(payload, { trim: false }),
+    ...(headerOf(payload, 'In-Reply-To') === null
+      ? {}
+      : { inReplyTo: headerOf(payload, 'In-Reply-To')! }),
+    ...(headerOf(payload, 'References') === null
+      ? {}
+      : { references: normalizeMessageIds(headerOf(payload, 'References')!) ?? [] }),
+    attachments: existingAttachments,
+  }
+  const merged = { ...existing, ...mail }
+  const currentThread = threadIdOf(current)
+  const threading =
+    threadId === undefined || (updateId !== undefined && threadId === currentThread)
+      ? {}
+      : await replyHeaders(api, threadId)
   const message = {
-    raw: toBase64Url(buildRfc822({ ...mail, ...threading })),
-    ...(threadId === undefined ? {} : { threadId }),
+    raw: toBase64Url(buildRfc822({ ...merged, ...threading })),
+    ...(threadId === undefined ? (currentThread ? { threadId: currentThread } : {}) : { threadId }),
   }
   const draft =
     updateId === undefined
@@ -1143,7 +1178,11 @@ export async function listDrafts(api: GoogleApi): Promise<DraftSummary[]> {
   return summaries
 }
 
-export async function readDraft(api: GoogleApi, draftId: string): Promise<DraftBody> {
+export async function readDraft(
+  api: GoogleApi,
+  draftId: string,
+  { includeAttachmentBytes = true }: { includeAttachmentBytes?: boolean } = {},
+): Promise<DraftBody> {
   const draft = await api.get<{ id?: string; message?: RawMessage }>(
     `${BASE}/drafts/${encodeURIComponent(draftId)}`,
     { format: 'full' },
@@ -1163,7 +1202,15 @@ export async function readDraft(api: GoogleApi, draftId: string): Promise<DraftB
     html: bodyHtmlOf(payload),
     text: bodyTextOf(payload, { trim: false }),
     foreign,
-    attachments: await draftAttachments(api, draftId, message, true),
+    attachments: includeAttachmentBytes
+      ? await draftAttachments(api, draftId, message, true)
+      : attachmentRefsOf(payload).map((part) => ({
+          filename: part.filename,
+          mimeType: part.mimeType,
+          data: '',
+          ...(part.disposition === undefined ? {} : { disposition: part.disposition }),
+          ...(part.contentId === undefined ? {} : { contentId: part.contentId }),
+        })),
   }
 }
 

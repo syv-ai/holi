@@ -590,11 +590,21 @@ function attachParam(p: Record<string, unknown>): string[] {
   return paths as string[]
 }
 
-async function withAttachments(
+function withAttachments(
   ctx: CapabilityContext,
   mail: OutgoingMail,
   attach: readonly string[],
-): Promise<OutgoingMail> {
+): Promise<OutgoingMail>
+function withAttachments(
+  ctx: CapabilityContext,
+  mail: Partial<OutgoingMail>,
+  attach: readonly string[],
+): Promise<Partial<OutgoingMail>>
+async function withAttachments(
+  ctx: CapabilityContext,
+  mail: OutgoingMail | Partial<OutgoingMail>,
+  attach: readonly string[],
+): Promise<OutgoingMail | Partial<OutgoingMail>> {
   if (attach.length === 0) return mail
   return { ...mail, attachments: await vaultAttachments(ctx, attach) }
 }
@@ -1798,7 +1808,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       cli: { args: ['id'], summary: 'read a draft as plain text' },
       params: (raw) => idParams(paramsObject(raw)),
       run: async (ctx, { id }) => {
-        const draft = await google(() => readDraft(apiOf(ctx), id))
+        const draft = await google(() =>
+          readDraft(apiOf(ctx), id, { includeAttachmentBytes: false }),
+        )
         return {
           draftId: draft.draftId,
           threadId: draft.threadId,
@@ -1885,16 +1897,39 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       },
       params: (raw) => {
         const p = paramsObject(raw)
+        const update = optionalStringParam(p, 'update')
+        const thread = optionalStringParam(p, 'thread')
+        if (update === undefined) {
+          return { mail: cliMail(p), thread, update, attach: attachParam(p) }
+        }
+        const repeated = (key: string): string[] | undefined => {
+          if (p[key] === undefined) return undefined
+          const values = typeof p[key] === 'string' ? [p[key]] : p[key]
+          if (!Array.isArray(values) || !values.every((value) => typeof value === 'string'))
+            throw new CapabilityError('BAD_REQUEST', `${key} must be addresses`)
+          return values.flatMap((value) =>
+            value
+              .split(',')
+              .map((entry) => entry.trim())
+              .filter(Boolean),
+          )
+        }
         return {
-          mail: cliMail(p),
-          thread: optionalStringParam(p, 'thread'),
-          update: optionalStringParam(p, 'update'),
+          mail: {
+            ...(p.to === undefined ? {} : { to: addressesParam(p, 'to') }),
+            ...(repeated('cc') === undefined ? {} : { cc: repeated('cc') }),
+            ...(repeated('bcc') === undefined ? {} : { bcc: repeated('bcc') }),
+            ...(p.subject === undefined ? {} : { subject: stringParam(p, 'subject') }),
+            ...(typeof p.body === 'string' ? { body: p.body } : {}),
+          },
+          thread,
+          update,
           attach: attachParam(p),
         }
       },
       run: async (ctx, { mail, thread, update, attach }) => {
         const attached = await withAttachments(ctx, mail, attach)
-        return google(() => createDraft(apiOf(ctx), attached, thread, update))
+        return google(() => createDraft(apiOf(ctx), attached, thread, update, update !== undefined))
       },
     }),
 
