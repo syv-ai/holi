@@ -1,4 +1,5 @@
 import { useAtomValue } from 'jotai'
+import { createPortal } from 'react-dom'
 import { PaperclipIcon } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
@@ -15,6 +16,7 @@ import { useGoogleAccount } from './account'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/composites/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -69,6 +71,7 @@ export interface MailComposerProps {
   onClose: () => void
   onReconnect?: () => void
   bare?: boolean
+  sendActionTarget?: HTMLElement | null
 }
 
 const COMPOSE_VIEWS = [
@@ -99,6 +102,7 @@ export function MailComposer({
   bare = false,
   ref,
   accountSub: accountSubProp,
+  sendActionTarget,
 }: MailComposerProps): React.JSX.Element {
   const [remote] = useState(useAtomValue(activeRemoteAtom))
   const vimEnabled = useAtomValue(vimCodeEditingAtom)
@@ -866,7 +870,7 @@ export function MailComposer({
         />
       )}
 
-      {confirmingSubject && (
+      {confirmingSubject && sendActionTarget == null && (
         <div className="flex items-center gap-2 text-xs" role="alert">
           <span className="min-w-0 flex-1">Send without a subject?</span>
           <Button size="sm" disabled={sending || departing || discarding} onClick={attemptSend}>
@@ -910,9 +914,11 @@ export function MailComposer({
       )}
 
       <div className="flex items-center gap-2">
-        <Button size="sm" disabled={!canSend} onClick={attemptSend}>
-          Send
-        </Button>
+        {sendActionTarget == null && (
+          <Button size="sm" disabled={!canSend} onClick={attemptSend}>
+            Send
+          </Button>
+        )}
         <Button
           size="sm"
           variant="ghost"
@@ -940,6 +946,23 @@ export function MailComposer({
           {SAVE_LABEL[saveState]}
         </span>
       </div>
+      {sendActionTarget != null &&
+        createPortal(
+          <Button size="sm" disabled={!canSend} onClick={attemptSend}>
+            Send
+          </Button>,
+          sendActionTarget,
+        )}
+      {sendActionTarget != null && (
+        <ConfirmDialog
+          open={confirmingSubject}
+          onOpenChange={setConfirmingSubject}
+          title="Send without a subject?"
+          confirmLabel="Send anyway"
+          cancelLabel="Go back"
+          onConfirm={attemptSend}
+        />
+      )}
     </section>
   )
 }
