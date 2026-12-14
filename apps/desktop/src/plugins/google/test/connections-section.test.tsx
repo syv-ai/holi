@@ -56,6 +56,8 @@ const cancelConnect = vi.fn()
 const setAllImages = vi.fn()
 const mailMarkerPreferences = vi.fn()
 const setMailMarkerPreferences = vi.fn()
+const mailLabelPreferences = vi.fn()
+const mailLabels = vi.fn()
 const settingsRead = vi.fn()
 let allImages = false
 
@@ -73,6 +75,16 @@ const google: Record<string, (params: unknown, remote?: string) => unknown> = {
     return result
   },
   'google.mailMarkerPreferences': (p) => mailMarkerPreferences(p),
+  'google.mailLabelPreferences': (p) => {
+    const expectedAccountSub = (p as { expectedAccountSub: string }).expectedAccountSub
+    if (expectedAccountSub !== status().currentSub) throw new Error('Google account changed')
+    return mailLabelPreferences(p)
+  },
+  'google.mailLabels': (p) => {
+    const target = p as { expectedAccountSub: string; ids: string[] }
+    if (target.expectedAccountSub !== status().currentSub) throw new Error('Google account changed')
+    return mailLabels(p)
+  },
   'google.setMailMarkerPreferences': (p) => setMailMarkerPreferences(p),
   'google.client': (_p, remote) => client(remote),
   'google.setClient': (p) => setClient(p),
@@ -119,6 +131,20 @@ beforeEach(() => {
   cancelConnect.mockResolvedValue(undefined)
   setAllImages.mockResolvedValue({ ok: true })
   mailMarkerPreferences.mockResolvedValue({ enabledOrder: ['yellow-star'] })
+  mailLabelPreferences.mockResolvedValue({
+    enabled: [
+      'reply-needed',
+      'action-needed',
+      'decision-needed',
+      'subscriptions',
+      'notification',
+      'fyi',
+    ],
+    automatic: false,
+    boardSync: true,
+    revision: 0,
+  })
+  mailLabels.mockResolvedValue({})
   setMailMarkerPreferences.mockResolvedValue({ ok: true })
   allImages = false
   settingsRead.mockImplementation(async () => ({

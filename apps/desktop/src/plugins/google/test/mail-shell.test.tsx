@@ -31,6 +31,7 @@ const respondMock = vi.fn<typeof googleCap.respondToMailInvitation>()
 const validateBinding = vi.fn<() => ReturnType<typeof googleCap.validateMailInvitationBinding>>()
 const starMock = vi.fn()
 const mailMarkersMock = vi.fn()
+const mailLabelsMock = vi.fn()
 const setMailMarkerMock = vi.fn()
 const archiveMock = vi.fn()
 const trashMock = vi.fn()
@@ -148,6 +149,28 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   star: (p) => starMock(p),
   mailMarkerAnnotations: (p) => mailMarkersMock(p),
   mailMarkerPreferences: () => ({ enabledOrder: ['yellow-star'] }),
+  mailLabelPreferences: (p) => {
+    const expectedAccountSub = (p as { expectedAccountSub: string }).expectedAccountSub
+    if (expectedAccountSub !== accountSub) throw new Error('Google account changed')
+    return {
+      enabled: [
+        'reply-needed',
+        'action-needed',
+        'decision-needed',
+        'subscriptions',
+        'notification',
+        'fyi',
+      ],
+      automatic: false,
+      boardSync: true,
+      revision: 0,
+    }
+  },
+  mailLabels: (p) => {
+    const target = p as { expectedAccountSub: string; ids: string[] }
+    if (target.expectedAccountSub !== accountSub) throw new Error('Google account changed')
+    return mailLabelsMock(p)
+  },
   setMailMarkerPreferences: () => ({ ok: true }),
   setMailMarker: (p) => setMailMarkerMock(p),
   archive: (p) => archiveMock(p),
@@ -325,6 +348,11 @@ beforeEach(async () => {
   respondMock.mockReset().mockRejectedValue(new Error('Unexpected RSVP'))
   starMock.mockReset().mockResolvedValue({ ok: true })
   mailMarkersMock.mockReset().mockResolvedValue({})
+  mailLabelsMock
+    .mockReset()
+    .mockImplementation(({ ids }: { ids: string[] }) =>
+      Object.fromEntries(ids.map((id) => [id, { labels: [], revision: 0 }])),
+    )
   setMailMarkerMock.mockReset().mockResolvedValue({ ok: true })
   archiveMock.mockReset().mockResolvedValue({ ok: true })
   trashMock.mockReset().mockResolvedValue({ ok: true })
@@ -781,16 +809,16 @@ test('a stale mail notification cannot replace the composer after its target rec
   }
 })
 
-test('lists the inbox from Gmail with its sender, subject, tab and labels', async () => {
+test('lists the inbox with its sender, subject and unread state without Gmail classifications', async () => {
   render(<MailShell />)
 
   const list = await screen.findByRole('list', { name: 'Inbox' })
   const row = within(list).getByRole('listitem')
   expect(within(row).getByText('Jane Doe')).toBeInTheDocument()
   expect(within(row).getByText('Q2 budget')).toBeInTheDocument()
-  expect(within(row).getByText('Updates')).toBeInTheDocument()
-  expect(within(row).getByText('Finance')).toBeInTheDocument()
   expect(within(row).getByRole('img', { name: 'Unread' })).toBeInTheDocument()
+  expect(within(row).queryByText('Updates')).not.toBeInTheDocument()
+  expect(within(row).queryByText('Finance')).not.toBeInTheDocument()
   expect(searchMock).toHaveBeenCalledWith(
     expect.objectContaining({ uiList: expect.objectContaining({ owner: expect.any(String) }) }),
   )
@@ -3181,24 +3209,25 @@ test('a failed known-account refresh retains the mounted editable draft', async 
   expect(screen.queryByRole('status', { name: 'Loading Google account' })).toBeNull()
 })
 
-test.each([{ labels: ['Finance'] }, { labels: [] }])(
-  'pending mail details show a quiet placeholder before labels resolve: $labels',
-  async ({ labels }) => {
-    const pending = deferred<ThreadSummary[]>()
-    searchMock.mockResolvedValue(page([summary({ detailsPending: true, labels: [] })]))
-    listDetailsMock.mockReturnValue(pending.promise)
-    render(<MailShell />)
-    const inbox = within(await screen.findByRole('list', { name: 'Inbox' }))
-    const subject = inbox.getByText('Q2 budget', { selector: 'p' })
-    const placeholder = inbox.getByRole('status', { name: 'Loading mail details' })
-    expect(placeholder).toBeVisible()
-    expect(placeholder).toBeEmptyDOMElement()
-    await act(async () => pending.resolve([summary({ labels })]))
-    expect(inbox.queryByRole('status', { name: 'Loading mail details' })).not.toBeInTheDocument()
-    expect(inbox.getByText('Q2 budget', { selector: 'p' })).toBe(subject)
-    for (const label of labels) expect(inbox.getByText(label)).toBeVisible()
-  },
-)
+test('pending mail details retain the row while current personal labels resolve', async () => {
+  const pending = deferred<ThreadSummary[]>()
+  mailLabelsMock.mockImplementation(({ ids }: { ids: string[] }) =>
+    Object.fromEntries(ids.map((id) => [id, { labels: ['subscriptions'], revision: 1 }])),
+  )
+  searchMock.mockResolvedValue(page([summary({ detailsPending: true, labels: [] })]))
+  listDetailsMock.mockReturnValue(pending.promise)
+  render(<MailShell />)
+  const inbox = within(await screen.findByRole('list', { name: 'Inbox' }))
+  const subject = inbox.getByText('Q2 budget', { selector: 'p' })
+  const placeholder = inbox.getByRole('status', { name: 'Loading mail details' })
+  expect(placeholder).toBeVisible()
+  expect(placeholder).toBeEmptyDOMElement()
+  await act(async () => pending.resolve([summary({ labels: [] })]))
+  expect(inbox.queryByRole('status', { name: 'Loading mail details' })).not.toBeInTheDocument()
+  expect(inbox.getByText('Q2 budget', { selector: 'p' })).toBe(subject)
+  expect(inbox.getByRole('img', { name: 'Unread' })).toBeInTheDocument()
+  expect(inbox.getByText('Subscriptions')).toBeVisible()
+})
 
 test('single-column Mail replaces the overview with a reader and remembers the layout', async () => {
   const user = userEvent.setup()
