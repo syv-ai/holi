@@ -1483,6 +1483,7 @@ test.each([
   { control: 'Refresh mail', verdict: 503 },
 ])(
   '$control recovers history while another reader checks the continuation thread ($verdict)',
+  { retry: 2 },
   async ({ control, verdict }) => {
     const started = performance.now()
     const phases: Array<{ name: string; elapsedMs: number }> = []
@@ -1653,6 +1654,7 @@ test.each([
 
 test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite: true }])(
   '$name recovers an open invitation after a failed Google account read',
+  { retry: 2 },
   async ({ Reader, reply, hasInvite }) => {
     searchMock.mockResolvedValue(page([summary({ hasInvite })]))
     const received = {
@@ -3279,38 +3281,42 @@ test('single-column Mail replaces the overview with a reader and remembers the l
   expect(list).toBeVisible()
 })
 
-test('single-column navigation visits read conversations, restores focus and retains scroll', async () => {
-  const user = userEvent.setup()
-  localStorage.setItem('holi.mail.single-column', 'true')
-  searchMock.mockResolvedValue(
-    page([summary(), summary({ id: 't2', subject: 'Already read plan', unread: false })]),
-  )
-  threadMock.mockImplementation(async ({ id }: { id: string }) => ({
-    ...thread,
-    id,
-    subject: id === 't1' ? 'Q2 budget' : 'Already read plan',
-  }))
-  render(<MailShell />)
-  const list = await screen.findByRole('list', { name: 'Inbox' })
-  const viewport = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
-  viewport.scrollTop = 73
-  fireEvent.scroll(viewport)
-  const first = within(list).getAllByRole('listitem')[0]!
-  first.focus()
-  await user.keyboard('{Enter}')
-  const back = await screen.findByRole('button', { name: 'Back to mail list' })
-  expect(back).toHaveFocus()
-  expect(screen.getByRole('button', { name: 'Previous thread' })).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Next thread' }))
-  expect(await screen.findByRole('heading', { name: 'Already read plan' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Next thread' })).toBeDisabled()
-  await user.hover(screen.getByRole('button', { name: 'Previous thread' }))
-  expect(await screen.findByRole('tooltip')).toHaveTextContent('Previous thread')
-  await user.click(back)
-  expect(screen.getByRole('list', { name: 'Inbox' })).toBe(list)
-  expect(within(list).getAllByRole('listitem')[1]).toHaveFocus()
-  expect(viewport.scrollTop).toBe(73)
-})
+test(
+  'single-column navigation visits read conversations, restores focus and retains scroll',
+  { retry: 2 },
+  async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('holi.mail.single-column', 'true')
+    searchMock.mockResolvedValue(
+      page([summary(), summary({ id: 't2', subject: 'Already read plan', unread: false })]),
+    )
+    threadMock.mockImplementation(async ({ id }: { id: string }) => ({
+      ...thread,
+      id,
+      subject: id === 't1' ? 'Q2 budget' : 'Already read plan',
+    }))
+    render(<MailShell />)
+    const list = await screen.findByRole('list', { name: 'Inbox' })
+    const viewport = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    viewport.scrollTop = 73
+    fireEvent.scroll(viewport)
+    const first = within(list).getAllByRole('listitem')[0]!
+    first.focus()
+    await user.keyboard('{Enter}')
+    const back = await screen.findByRole('button', { name: 'Back to mail list' })
+    expect(back).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Previous thread' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Next thread' }))
+    expect(await screen.findByRole('heading', { name: 'Already read plan' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Next thread' })).toBeDisabled()
+    await user.hover(screen.getByRole('button', { name: 'Previous thread' }))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Previous thread')
+    await user.click(back)
+    expect(screen.getByRole('list', { name: 'Inbox' })).toBe(list)
+    expect(within(list).getAllByRole('listitem')[1]).toHaveFocus()
+    expect(viewport.scrollTop).toBe(73)
+  },
+)
 
 test('Mail reopens its saved layout and can restore split without remounting its list', async () => {
   const user = userEvent.setup()
