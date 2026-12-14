@@ -12,6 +12,16 @@ export const navigationRailAtom = atom((get): boolean => {
     : VAULT_SETTING_DEFAULTS.navigationRail
 })
 
+export const boardDestinationVisibleAtom = atomWithStorage<boolean>(
+  'holi:boardDestinationVisible',
+  true,
+)
+
+export const appsDestinationVisibleAtom = atomWithStorage<boolean>(
+  'holi:appsDestinationVisible',
+  true,
+)
+
 export const railOrderAtom = atomWithStorage<string[]>(
   'holi:navigationRailOrder',
   [],

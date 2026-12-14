@@ -53,7 +53,10 @@ navigation-scoped Files override follow [the sidebar hosting decision](../adr/00
   and, under the pointer, grow a little and brighten, settling back on leave. Board's badge counts due tasks and its tooltip
   and accessible name include overdue, due-today and open totals. Board, Apps and sidebar apps open full-width destinations without adding strip
   entries or closing files. Individual vault apps remain tabs.
-  Other plugin destinations follow the standard ones.
+  Other plugin destinations follow the standard ones. Appearance has independent,
+  machine-local visibility switches for Board and Apps; hiding either removes only its
+  sidebar and rail entry. Shortcuts, palette commands and an already-open destination
+  remain available.
 - **Type and alignment.** Every row is `text-nav` (13px on an 18px line, medium, muted
   until hovered or current); section labels (Files, Sessions, a settings group) are the
   `type-eyebrow` role. Current is a fill, never
@@ -138,6 +141,8 @@ colours and counts in Files ([not-built](../not-built.md)).
   sidebar and remembered split), `vault-switcher.tsx`, `files-section.tsx` (the
   tree and heading), `sidebar-apps.tsx` (the compact destination bar),
   `account-menu.tsx` (the profile).
+- `apps/desktop/src/renderer/src/state/navigation-rail.ts`: rail ordering and
+  machine-local destination visibility.
 - `apps/desktop/src/plugins/agent/renderer/agents/agents-sidebar.tsx` and
   `sessions/session-list.tsx`: plugin sections and the Sessions heading controls.
 - `apps/desktop/src/renderer/src/features/shell/title-bar.tsx`, `app-shell.tsx`:
