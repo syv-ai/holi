@@ -65,6 +65,47 @@ test('opt-in native hint response includes a URL and inert permission prose', as
   assert.doesNotMatch(text, /Allow this command\?|rm -rf/)
 })
 
+test('tool scenario streams one harmless Bash call then completes only its matching result', async (t) => {
+  const model = await startModelServer({ responseScenario: 'bash-tool-use' })
+  t.after(() => close(model))
+  const url = 'http://127.0.0.1:' + model.port + '/v1/messages'
+  const first = await fetch(url, { method: 'POST', body })
+  const firstText = await first.text()
+  assert.match(firstText, /event: content_block_start[\s\S]*?"type":"tool_use"/)
+  assert.match(firstText, /"name":"Bash"/)
+  assert.match(firstText, /"command":"printf holi-fixture"/)
+  assert.match(firstText, /"stop_reason":"tool_use"/)
+  const invalid = await fetch(url, { method: 'POST', body: JSON.stringify({ model: 'fixture' }) })
+  assert.equal(invalid.status, 404)
+  const unrelated = await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({
+      model: 'fixture',
+      messages: [
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'other', content: 'ok' }] },
+      ],
+    }),
+  })
+  assert.match(await unrelated.text(), /"name":"Bash"/)
+  const matching = await fetch(url, {
+    method: 'POST',
+    body: JSON.stringify({
+      model: 'fixture',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'tool_result', tool_use_id: 'fixture_bash_1', content: 'holi-fixture' },
+          ],
+        },
+      ],
+    }),
+  })
+  const completed = await matching.text()
+  assert.match(completed, /Fixture tool completed/)
+  assert.match(completed, /message_stop/)
+})
+
 test('aggregate body and request bounds fail without producing model success', async (t) => {
   const oversized = await startModelServer()
   t.after(() => close(oversized))

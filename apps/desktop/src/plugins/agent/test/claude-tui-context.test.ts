@@ -100,6 +100,32 @@ describe('Claude context admission and cleanup', () => {
     }
   })
 
+  it('rejects unsupported response scenarios before acquiring resources', async () => {
+    const acquired: string[] = []
+    const bridge = createBridgeServer()
+    await expect(
+      createClaudeTuiContext({
+        root: tmpdir(),
+        bin: '/unused',
+        bridge,
+        remote: 'fixture/test',
+        onOwned() {},
+        responseScenario: 'unsupported' as never,
+        helpers: {
+          async startModelServer() {
+            acquired.push('model')
+            throw new Error('unexpected')
+          },
+          async startOwnedPty() {
+            acquired.push('native')
+            throw new Error('unexpected')
+          },
+        },
+      }),
+    ).rejects.toThrow('Unknown response scenario')
+    expect(acquired).toEqual([])
+  })
+
   it('rejects unsafe and pre-aborted admission without acquiring resources', async () => {
     const controller = new AbortController()
     controller.abort(new Error('cancelled'))

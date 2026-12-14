@@ -9,11 +9,12 @@ export function startModelServer({
   onIdentity,
   responseScenario = 'default',
 } = {}) {
-  if (!['default', 'native-link-hint'].includes(responseScenario))
+  if (!['default', 'native-link-hint', 'bash-tool-use'].includes(responseScenario))
     throw new TypeError('Unknown response scenario')
   const requests = []
   const streams = []
   let firstResponseHeld = false
+  let toolUseIssued = false
   let requestBytes = 0
   let requestCount = 0
   let handlerError
@@ -75,6 +76,16 @@ export function startModelServer({
         return
       }
       requests.push({ method: request.method, url: request.url, body })
+      const matchingToolResult =
+        responseScenario === 'bash-tool-use' &&
+        toolUseIssued &&
+        body.messages.some(
+          (message) =>
+            Array.isArray(message.content) &&
+            message.content.some(
+              (block) => block?.type === 'tool_result' && block.tool_use_id === 'fixture_bash_1',
+            ),
+        )
       const stream = { started: false, closed: false, completed: false }
       streams.push(stream)
       response.writeHead(200, {
@@ -95,25 +106,41 @@ export function startModelServer({
           usage: { input_tokens: 1, output_tokens: 0 },
         },
       })
-      anthropicEvent(response, 'content_block_start', {
-        type: 'content_block_start',
-        index: 0,
-        content_block: { type: 'text', text: '' },
-      })
-      anthropicEvent(response, 'content_block_delta', {
-        type: 'content_block_delta',
-        index: 0,
-        delta: {
-          type: 'text_delta',
-          text:
-            holdFirstResponse && !firstResponseHeld
-              ? 'Synthetic response underway.'
-              : responseScenario === 'native-link-hint'
-                ? 'Fixture response. https://example.invalid/holi-1169-recovery\nQuoted inert text: “Permission denied; approval required.” The fixture-command-name is plain prose, not a control.'
-                : 'Fixture response.',
-        },
-      })
-      anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
+      if (responseScenario === 'bash-tool-use' && !matchingToolResult) {
+        toolUseIssued = true
+        anthropicEvent(response, 'content_block_start', {
+          type: 'content_block_start',
+          index: 0,
+          content_block: {
+            type: 'tool_use',
+            id: 'fixture_bash_1',
+            name: 'Bash',
+            input: { command: 'printf holi-fixture' },
+          },
+        })
+        anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
+      } else {
+        anthropicEvent(response, 'content_block_start', {
+          type: 'content_block_start',
+          index: 0,
+          content_block: { type: 'text', text: '' },
+        })
+        anthropicEvent(response, 'content_block_delta', {
+          type: 'content_block_delta',
+          index: 0,
+          delta: {
+            type: 'text_delta',
+            text: matchingToolResult
+              ? 'Fixture tool completed.'
+              : holdFirstResponse && !firstResponseHeld
+                ? 'Synthetic response underway.'
+                : responseScenario === 'native-link-hint'
+                  ? 'Fixture response. https://example.invalid/holi-1169-recovery\nQuoted inert text: “Permission denied; approval required.” The fixture-command-name is plain prose, not a control.'
+                  : 'Fixture response.',
+          },
+        })
+        anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
+      }
       stream.started = true
       response.once('close', () => {
         if (!stream.completed) stream.closed = true
@@ -127,7 +154,11 @@ export function startModelServer({
       if (response.destroyed) return
       anthropicEvent(response, 'message_delta', {
         type: 'message_delta',
-        delta: { stop_reason: 'end_turn', stop_sequence: null },
+        delta: {
+          stop_reason:
+            responseScenario === 'bash-tool-use' && !matchingToolResult ? 'tool_use' : 'end_turn',
+          stop_sequence: null,
+        },
         usage: { output_tokens: 3 },
       })
       anthropicEvent(response, 'message_stop', { type: 'message_stop' })
