@@ -425,6 +425,60 @@ export function createNotesBrowserView(navigation: Navigation) {
       const createdPath = ref<VaultRelPath | null>(null)
       const creating = ref(false)
       let active = false
+      let page: Page | undefined
+      const keyboardObservers: NSObjectProtocol[] = []
+      let keyboardFrame: CGRect | undefined
+      const keyboardInset = ref(0)
+      const stopObservingKeyboard = () => {
+        keyboardObservers.forEach((observer) =>
+          NSNotificationCenter.defaultCenter.removeObserver(observer),
+        )
+        keyboardObservers.length = 0
+        keyboardFrame = undefined
+        keyboardInset.value = 0
+        page = undefined
+      }
+      const updateKeyboardInset = (frame?: CGRect) => {
+        const nativeView = page?.ios?.view
+        const window = nativeView?.window
+        keyboardFrame = frame
+        if (!nativeView || !window || !frame) {
+          keyboardInset.value = 0
+          return
+        }
+        const keyboardRect = window.convertRectFromCoordinateSpace(
+          frame,
+          UIScreen.mainScreen.coordinateSpace,
+        )
+        const visible = CGRectIntersection(nativeView.bounds, keyboardRect)
+        const docked = CGRectGetMaxY(visible) >= CGRectGetMaxY(nativeView.bounds) - 1
+        keyboardInset.value = docked ? Math.max(0, CGRectGetHeight(visible)) : 0
+      }
+      const startObservingKeyboard = (event: EventData) => {
+        active = true
+        page = event.object as Page
+        if (keyboardObservers.length) return
+        keyboardObservers.push(
+          NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
+            UIKeyboardWillChangeFrameNotification,
+            null,
+            null,
+            (notification) => {
+              const frame = notification.userInfo?.objectForKey(UIKeyboardFrameEndUserInfoKey)
+              updateKeyboardInset(frame)
+            },
+          ),
+        )
+        keyboardObservers.push(
+          NSNotificationCenter.defaultCenter.addObserverForNameObjectQueueUsingBlock(
+            UIKeyboardWillHideNotification,
+            null,
+            null,
+            () => updateKeyboardInset(),
+          ),
+        )
+        updateKeyboardInset(keyboardFrame)
+      }
       const submit = async () => {
         if (!active || creating.value || createdPath.value) return
         creating.value = true
@@ -468,14 +522,14 @@ export function createNotesBrowserView(navigation: Navigation) {
             automationText: 'notes-create-note',
             style: dynamicType,
             enableSwipeBackNavigation: !creating.value,
-            onNavigatedTo: () => {
-              active = true
-            },
+            onNavigatedTo: startObservingKeyboard,
             onNavigatedFrom: () => {
               active = false
+              stopObservingKeyboard()
             },
             onUnloaded: () => {
               active = false
+              stopObservingKeyboard()
             },
           },
           [
@@ -485,45 +539,60 @@ export function createNotesBrowserView(navigation: Navigation) {
               props.remote.split('/').at(-1) ?? props.remote,
               !creating.value,
             ),
-            h('ScrollView', [
-              h('StackLayout', { padding: 20 }, [
-                createdPath.value
-                  ? h('StackLayout', [
-                      label(`Created ${createdPath.value} on this device.`, 'notes-created-status'),
-                      button('Open created note', 'notes-created-open', openCreated),
-                    ])
-                  : h('StackLayout', [
-                      label('Note name', 'notes-new-note-label'),
-                      h('TextField', {
-                        text: noteName.value,
-                        hint: 'Note name',
-                        automationText: 'notes-new-note-name',
-                        accessibilityLabel: 'Note name',
-                        autocorrect: false,
-                        autocapitalizationType: 'none',
-                        returnKeyType: 'done',
-                        isEnabled: !creating.value,
-                        style: { ...dynamicType, minHeight: 44 },
-                        onReturnPress: submit,
-                        onTextChange: (event: { value?: string; object?: { text?: string } }) => {
-                          noteName.value = event.value ?? event.object?.text ?? ''
-                        },
-                      }),
-                      error.value ? label(error.value, 'notes-new-note-error') : null,
-                      button('Create', 'notes-new-note-create', submit, !creating.value),
-                      button(
-                        'Cancel',
-                        'notes-new-note-cancel',
-                        () => {
-                          if (creating.value) return
-                          nav.run((frame) => frame.goBack())
-                        },
-                        !creating.value,
-                      ),
-                    ]),
-                nav.recovery(),
-              ]),
-            ]),
+            h(
+              'GridLayout',
+              {
+                paddingBottom: keyboardInset.value,
+                onLayoutChanged: () => updateKeyboardInset(keyboardFrame),
+              },
+              [
+                h('ScrollView', [
+                  h('StackLayout', { padding: 20 }, [
+                    createdPath.value
+                      ? h('StackLayout', [
+                          label(
+                            `Created ${createdPath.value} on this device.`,
+                            'notes-created-status',
+                          ),
+                          button('Open created note', 'notes-created-open', openCreated),
+                        ])
+                      : h('StackLayout', [
+                          label('Note name', 'notes-new-note-label'),
+                          h('TextField', {
+                            text: noteName.value,
+                            hint: 'Note name',
+                            automationText: 'notes-new-note-name',
+                            accessibilityLabel: 'Note name',
+                            autocorrect: false,
+                            autocapitalizationType: 'none',
+                            returnKeyType: 'done',
+                            isEnabled: !creating.value,
+                            style: { ...dynamicType, minHeight: 44 },
+                            onReturnPress: submit,
+                            onTextChange: (event: {
+                              value?: string
+                              object?: { text?: string }
+                            }) => {
+                              noteName.value = event.value ?? event.object?.text ?? ''
+                            },
+                          }),
+                          error.value ? label(error.value, 'notes-new-note-error') : null,
+                          button('Create', 'notes-new-note-create', submit, !creating.value),
+                          button(
+                            'Cancel',
+                            'notes-new-note-cancel',
+                            () => {
+                              if (creating.value) return
+                              nav.run((frame) => frame.goBack())
+                            },
+                            !creating.value,
+                          ),
+                        ]),
+                    nav.recovery(),
+                  ]),
+                ]),
+              ],
+            ),
           ],
         )
     },
