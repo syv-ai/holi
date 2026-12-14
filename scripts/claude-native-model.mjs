@@ -4,7 +4,7 @@ function anthropicEvent(response, event, data) {
   response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
 
-export function startModelServer({ holdFirstResponse = false } = {}) {
+export function startModelServer({ holdFirstResponse = false, onIdentity } = {}) {
   const requests = []
   const streams = []
   let firstResponseHeld = false
@@ -13,6 +13,17 @@ export function startModelServer({ holdFirstResponse = false } = {}) {
   let handlerError
   const server = createHttpServer(async (request, response) => {
     try {
+      if (request.url === '/fixture/identity' && onIdentity) {
+        let raw = ''
+        for await (const chunk of request) {
+          raw += chunk
+          if (Buffer.byteLength(raw) > 65536) throw new Error('Identity payload bound exceeded')
+        }
+        await onIdentity(JSON.parse(raw))
+        response.writeHead(204)
+        response.end()
+        return
+      }
       requestCount += 1
       if (requestCount > 8) throw new Error('Model request count exceeded')
       const chunks = []
