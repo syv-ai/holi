@@ -268,6 +268,7 @@ async function runShellSimulator() {
           'Refused.md': 'Refused body.\n',
           'Stale move.md': 'Original stale body.\n',
           'Metadata move.md': 'Metadata body.\n',
+          'Pending metadata move.md': 'Metadata body.\n',
           'Overlay move.md': 'Overlay body.\n',
           'Navigation move.md': 'Navigation body.\n',
         }
@@ -974,6 +975,7 @@ async function runShellSimulator() {
               'testNativeNoteRelocationLinksSearchAndBackContext',
               'testNativeNoteRelocationRefusalsRetainFormAndDraft',
               'testNativeNoteRelocationMetadataOnlyRecoveryAndRestart',
+              'testNativeNoteRelocationPendingRecoveryProtectsFavouriteAcrossRestart',
               'testNativeNoteRelocationCompletionCoveredBySettingsAndSwitch',
               'testNativeNoteRelocationNavigationFailureAcknowledgesDurableResult',
               'testNativeNoteRelocationLargestTypeLandscapeKeyboard',
@@ -1006,6 +1008,10 @@ async function runShellSimulator() {
                 'Refused.md': Buffer.from('Refused body.\nretained'),
                 'Metadata move.md': null,
                 'Metadata moved.md': Buffer.from('Metadata body.\n'),
+                'Pending metadata move.md': null,
+                'Metadata pending.md': Buffer.from(
+                  'Metadata body.\nEdited while recovery is pending',
+                ),
                 'Overlay move.md': null,
                 'Overlay moved.md': Buffer.from('Overlay body.\n'),
                 'Navigation move.md': null,
@@ -1030,6 +1036,18 @@ async function runShellSimulator() {
               )
               assert.deepEqual(metadataPublications, [
                 { from: 'Metadata move.md', to: 'Metadata moved.md' },
+              ])
+              const pendingPublications = JSON.parse(
+                await readFile(
+                  join(
+                    appData,
+                    `shell-move-publications-notes-move-metadata-pending-once-${runId}.txt`,
+                  ),
+                  'utf8',
+                ),
+              )
+              assert.deepEqual(pendingPublications, [
+                { from: 'Pending metadata move.md', to: 'Metadata pending.md' },
               ])
               const focus = JSON.parse(
                 await readFile(

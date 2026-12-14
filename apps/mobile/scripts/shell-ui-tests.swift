@@ -1497,10 +1497,10 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     func testNativeNoteRelocationPendingRecoveryProtectsFavouriteAcrossRestart() throws {
-        launchOffline("notes-move-metadata-once")
+        launchOffline("notes-move-metadata-pending-once")
         openShellBrowser()
-        try notesRow("note-Metadata move.md", swipingUp: true).tap()
-        expectSource("Metadata move.md", "Metadata body.\n")
+        try notesRow("note-Pending metadata move.md", swipingUp: true).tap()
+        expectSource("Pending metadata move.md", "Metadata body.\n")
         favouriteButton("Add favourite").tap()
         openLocation("Metadata pending")
         saveLocation()
@@ -1539,7 +1539,7 @@ final class HoliShellAcceptance: XCTestCase {
         launchOffline()
         openShellBrowser()
         try collection("notes-favourites", contains: "Metadata pending.md", expected: false)
-        try collection("notes-favourites", contains: "Metadata move.md", expected: false)
+        try collection("notes-favourites", contains: "Pending metadata move.md", expected: false)
         capture("native-relocation-pending-recovery-preserves-favourite-intent")
     }
 

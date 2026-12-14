@@ -153,7 +153,8 @@ export function createFixtureMobileShell() {
   }
   let readFault = mode === 'notes-error-once'
   let movePublicationFault = mode === 'notes-move-refusal-once'
-  let moveMetadataFault = mode === 'notes-move-metadata-once'
+  let moveMetadataFault =
+    mode === 'notes-move-metadata-once' || mode === 'notes-move-metadata-pending-once'
   let moveCompleted = false
   let staleMove = mode === 'notes-move-stale-once'
   const movePublications: Array<{ from: string; to: string }> = []
