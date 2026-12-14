@@ -711,8 +711,15 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(error.waitForExistence(timeout: 20))
         XCTAssertEqual(name.value as? String, "../invalid")
         for _ in 0..<8 {
-            if error.isHittable { break }
+            if name.isHittable { break }
             scroll.swipeDown()
+        }
+        XCTAssertTrue(name.isHittable)
+        name.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        for _ in 0..<8 {
+            if error.isHittable { break }
+            scroll.swipeUp()
         }
         XCTAssertTrue(error.isHittable)
         let cancel = app.buttons["notes-new-note-cancel"]
