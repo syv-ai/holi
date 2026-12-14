@@ -137,6 +137,19 @@ test('tool scenario streams ordered Bash input deltas and accepts only a valid l
     invalidContent.some((frame) => frame.data.content_block?.type === 'tool_use'),
     true,
   )
+  const wrongRole = await events({
+    model: 'fixture',
+    messages: [
+      {
+        role: 'assistant',
+        content: [{ type: 'tool_result', tool_use_id: 'fixture_bash_1', content: 'ok' }],
+      },
+    ],
+  })
+  assert.equal(
+    wrongRole.some((frame) => frame.data.content_block?.type === 'tool_use'),
+    true,
+  )
   const matching = await events({
     model: 'fixture',
     messages: [
@@ -164,6 +177,13 @@ test('tool scenario streams ordered Bash input deltas and accepts only a valid l
     completed.some((frame) => frame.data.content_block?.type === 'tool_use'),
     false,
   )
+  for (const frames of [matching, completed]) {
+    assert.equal(
+      frames.find((frame) => frame.event === 'message_delta').data.delta.stop_reason,
+      'end_turn',
+    )
+    assert.equal(frames.at(-1).event, 'message_stop')
+  }
 })
 
 test('aggregate body and request bounds fail without producing model success', async (t) => {

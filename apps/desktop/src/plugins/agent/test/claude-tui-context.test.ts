@@ -35,6 +35,7 @@ describe('Claude context admission and cleanup', () => {
           bin: '/not-launched',
           bridge,
           remote: 'fixture/test',
+          responseScenario: 'bash-tool-use',
           onOwned(value) {
             receipt = value
           },
@@ -57,7 +58,16 @@ describe('Claude context admission and cleanup', () => {
                 }),
               })
               expect(response.status).toBe(200)
-              expect(await response.text()).toContain('Fixture response.')
+              const events = (await response.text())
+                .trim()
+                .split(/\n\n/)
+                .map((frame) => JSON.parse(frame.match(/^data: (.+)$/m)![1]!))
+              expect(
+                events.find((event) => event.type === 'content_block_start').content_block,
+              ).toMatchObject({ type: 'tool_use', name: 'Bash' })
+              expect(events.find((event) => event.type === 'message_delta').delta.stop_reason).toBe(
+                'tool_use',
+              )
               expect(
                 (nativeModel?.requests[0]?.body as { system?: string } | undefined)?.system,
               ).toBe('Selected context: vault note alpha')

@@ -119,10 +119,10 @@ export function startModelServer({
           usage: { input_tokens: 1, output_tokens: 0 },
         },
       })
-      if (
+      const sendsToolUse =
         responseScenario === 'bash-tool-use' &&
         (toolUseState === 'available' || (toolUseState === 'pending' && !matchingToolResult))
-      ) {
+      if (sendsToolUse) {
         toolUseState = 'pending'
         anthropicEvent(response, 'content_block_start', {
           type: 'content_block_start',
@@ -180,8 +180,7 @@ export function startModelServer({
       anthropicEvent(response, 'message_delta', {
         type: 'message_delta',
         delta: {
-          stop_reason:
-            responseScenario === 'bash-tool-use' && !matchingToolResult ? 'tool_use' : 'end_turn',
+          stop_reason: sendsToolUse ? 'tool_use' : 'end_turn',
           stop_sequence: null,
         },
         usage: { output_tokens: 3 },
