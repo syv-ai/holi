@@ -1,0 +1,240 @@
+import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const stages = ['settled-a', 'owned-b', 'resumed-a']
+const maximumBytes = 262144
+const positive = (value) => Number.isSafeInteger(value) && value > 0
+const nonempty = (value) => typeof value === 'string' && value.length > 0 && value.length <= 4096
+const hash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+const checkpointStages = ['initial-session', 'new-session', 'resumed-session']
+
+function validProvenance(provenance) {
+  return (
+    provenance?.version === '2.1.319' &&
+    provenance.observedVersion === '2.1.319 (Claude Code)' &&
+    typeof provenance.package === 'string' &&
+    /^@anthropic-ai\/claude-code-(darwin|linux|win32)-(arm64|x64)$/.test(provenance.package) &&
+    hash(provenance.packageManifestSha256) &&
+    hash(provenance.binarySha256) &&
+    provenance.expectedRegistry === 'https://registry.npmjs.org/' &&
+    nonempty(provenance.origin)
+  )
+}
+
+function validCheckpoint(checkpoint) {
+  return (
+    checkpoint &&
+    checkpointStages.includes(checkpoint.stage) &&
+    nonempty(checkpoint.sessionId) &&
+    nonempty(checkpoint.terminal) &&
+    positive(checkpoint.processId) &&
+    Number.isSafeInteger(checkpoint.generation) &&
+    checkpoint.generation >= 0 &&
+    positive(checkpoint.outputEpoch) &&
+    checkpoint.outputEpoch <= maximumBytes
+  )
+}
+
+function validFixture(fixture) {
+  const cleanup = fixture?.cleanup
+  const checkpoints = fixture?.ownership?.checkpoints
+  if (
+    !validProvenance(fixture?.provenance) ||
+    fixture.source?.dirty !== false ||
+    typeof fixture.source?.commit !== 'string' ||
+    !/^[a-f0-9]{40}$/.test(fixture.source.commit) ||
+    fixture.nativeLaunched !== true ||
+    fixture.workspaceConsent?.confirmed !== true ||
+    fixture.workspaceConsent?.apiKeyApproved !== true ||
+    fixture.workspaceConsent?.progressedBeyondApiKeyConsent !== true ||
+    fixture.postConsent?.outcome !== 'verified' ||
+    fixture.postConsent.stage !== 'complete' ||
+    fixture.postConsent.cancellation?.closed !== true ||
+    fixture.postConsent.recovery?.completed !== true ||
+    fixture.navigation?.outcome !== 'verified' ||
+    fixture.navigation.stage !== 'complete' ||
+    fixture.containment?.local !== true ||
+    !['EPERM', 'EACCES'].includes(fixture.containment?.denied) ||
+    cleanup?.runtimeRemoved !== true ||
+    cleanup.serverClosed !== true ||
+    cleanup.listener?.closed !== true ||
+    Object.hasOwn(cleanup, 'error') ||
+    !Array.isArray(cleanup.processes) ||
+    cleanup.processes.length === 0 ||
+    cleanup.processes.some(
+      (process) =>
+        !process ||
+        process.drained !== true ||
+        process.failure ||
+        !positive(process.supervisorPid) ||
+        !positive(process.anchorPid) ||
+        !positive(process.nativePid) ||
+        !process.nativeExit ||
+        !(Number.isInteger(process.nativeExit.code) || positive(process.nativeExit.signal)),
+    ) ||
+    !Array.isArray(cleanup.hooks) ||
+    cleanup.hooks.length === 0 ||
+    cleanup.hooks.some(
+      (hook) =>
+        !hook ||
+        hook.drained !== true ||
+        hook.failure ||
+        !positive(hook.pid) ||
+        !nonempty(hook.identity),
+    ) ||
+    fixture.ownership?.currentSession !== null ||
+    !Array.isArray(fixture.ownership.targets) ||
+    fixture.ownership.targets.length !== 0 ||
+    !Array.isArray(checkpoints) ||
+    checkpoints.length !== 3 ||
+    checkpoints.some(
+      (checkpoint, index) =>
+        !validCheckpoint(checkpoint) || checkpoint.stage !== checkpointStages[index],
+    ) ||
+    !positive(fixture.output?.bytes) ||
+    fixture.output.bytes > maximumBytes ||
+    !hash(fixture.output.sha256)
+  )
+    return false
+  const [a, b, resumed] = checkpoints
+  const tui = cleanup.processes.filter((process) => process.label === 'tui')
+  return (
+    tui.length === 1 &&
+    checkpoints.every(
+      (checkpoint, index) =>
+        checkpoint.processId === tui[0].nativePid &&
+        checkpoint.terminal === a.terminal &&
+        checkpoint.outputEpoch <= fixture.output.bytes &&
+        isDeepStrictEqual(checkpoint, fixture.navigation[['first', 'second', 'resumed'][index]]),
+    ) &&
+    a.sessionId === resumed.sessionId &&
+    a.sessionId !== b.sessionId &&
+    a.generation < b.generation &&
+    b.generation < resumed.generation &&
+    a.outputEpoch < b.outputEpoch &&
+    b.outputEpoch < resumed.outputEpoch
+  )
+}
+
+function validCapture(receipt) {
+  return (
+    receipt &&
+    typeof receipt === 'object' &&
+    receipt.version === 1 &&
+    stages.includes(receipt.stage) &&
+    receipt.provider === 'claude-code' &&
+    nonempty(receipt.sessionId) &&
+    nonempty(receipt.ptyId) &&
+    Number.isSafeInteger(receipt.generation) &&
+    receipt.generation >= 0 &&
+    positive(receipt.outputEpoch) &&
+    receipt.bytes === receipt.outputEpoch &&
+    receipt.bytes <= maximumBytes &&
+    validCheckpoint(receipt.checkpoint) &&
+    receipt.checkpoint.stage === checkpointStages[stages.indexOf(receipt.stage)] &&
+    receipt.checkpoint.sessionId === receipt.sessionId &&
+    receipt.checkpoint.terminal === receipt.ptyId &&
+    receipt.checkpoint.generation === receipt.generation &&
+    receipt.checkpoint.outputEpoch === receipt.outputEpoch &&
+    positive(receipt.checkpoint.processId) &&
+    validProvenance(receipt.provenance) &&
+    hash(receipt.outputSha256) &&
+    hash(receipt.prefixSha256) &&
+    typeof receipt.prefixBase64 === 'string' &&
+    receipt.prefixBase64.length <= 5464
+  )
+}
+
+export function captureNativeTuiEvidence({
+  stage,
+  bytes,
+  provider,
+  sessionId,
+  ptyId,
+  generation,
+  outputEpoch,
+  provenance,
+  checkpoint,
+}) {
+  if (!Buffer.isBuffer(bytes) || bytes.length > maximumBytes)
+    throw new TypeError('Invalid bounded native output capture')
+  const capture = {
+    version: 1,
+    stage,
+    provider,
+    sessionId,
+    ptyId,
+    generation,
+    outputEpoch,
+    provenance,
+    checkpoint,
+    bytes: bytes.length,
+    prefixBase64: bytes.subarray(0, 4096).toString('base64'),
+    prefixSha256: digest(bytes.subarray(0, 4096)),
+    outputSha256: digest(bytes),
+  }
+  if (!validCapture(capture)) throw new TypeError('Native ownership and provenance required')
+  return capture
+}
+
+export function admitNativeTuiEvidence({ receipt, bytes, fixtureReceipt }) {
+  const refuse = (reason) => ({ admitted: false, historical: true, reason })
+  if (!validCapture(receipt)) return refuse('invalid-receipt')
+  if (
+    !Buffer.isBuffer(bytes) ||
+    bytes.length !== receipt.bytes ||
+    digest(bytes) !== receipt.outputSha256
+  )
+    return refuse('bytes-mismatch')
+  if (
+    digest(bytes.subarray(0, 4096)) !== receipt.prefixSha256 ||
+    bytes.subarray(0, 4096).toString('base64') !== receipt.prefixBase64
+  )
+    return refuse('prefix-mismatch')
+  const fixture = fixtureReceipt
+  const checkpoints = fixture?.ownership?.checkpoints
+  if (!validFixture(fixture) || !isDeepStrictEqual(fixture.provenance, receipt.provenance))
+    return refuse('fixture-receipt-invalid')
+  const owner = checkpoints.find((checkpoint) => isDeepStrictEqual(checkpoint, receipt.checkpoint))
+  if (!owner) return refuse('ownership-receipt-mismatch')
+  return { admitted: true, historical: true, owner: { ...owner } }
+}
+
+export function validateNativeTuiEvidenceSequence(receipts, ownershipReceipt) {
+  if (
+    !Array.isArray(receipts) ||
+    receipts.length !== stages.length ||
+    receipts.some((receipt, index) => !validCapture(receipt) || receipt.stage !== stages[index])
+  )
+    return { valid: false, reason: 'checkpoint-sequence' }
+  const [a, b, resumed] = receipts
+  const ownership = ownershipReceipt?.ownership?.checkpoints
+  if (
+    !validFixture(ownershipReceipt) ||
+    receipts.some(
+      (receipt, index) =>
+        !isDeepStrictEqual(ownership[index], receipt.checkpoint) ||
+        !isDeepStrictEqual(receipt.provenance, ownershipReceipt.provenance),
+    )
+  )
+    return { valid: false, reason: 'ownership-receipt-mismatch' }
+  if (
+    receipts.some(
+      (receipt) =>
+        receipt.provider !== a.provider ||
+        receipt.ptyId !== a.ptyId ||
+        receipt.checkpoint.processId !== a.checkpoint.processId ||
+        !isDeepStrictEqual(receipt.provenance, a.provenance),
+    )
+  )
+    return { valid: false, reason: 'identity-or-provenance-mismatch' }
+  if (
+    !(a.generation < b.generation && b.generation < resumed.generation) ||
+    !(a.outputEpoch < b.outputEpoch && b.outputEpoch < resumed.outputEpoch)
+  )
+    return { valid: false, reason: 'non-monotonic-checkpoint' }
+  if (a.sessionId !== resumed.sessionId || a.sessionId === b.sessionId)
+    return { valid: false, reason: 'session-transition-mismatch' }
+  return { valid: true }
+}

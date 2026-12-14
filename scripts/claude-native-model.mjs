@@ -4,7 +4,13 @@ function anthropicEvent(response, event, data) {
   response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
 
-export function startModelServer({ holdFirstResponse = false, onIdentity } = {}) {
+export function startModelServer({
+  holdFirstResponse = false,
+  onIdentity,
+  responseScenario = 'default',
+} = {}) {
+  if (!['default', 'native-link-hint'].includes(responseScenario))
+    throw new TypeError('Unknown response scenario')
   const requests = []
   const streams = []
   let firstResponseHeld = false
@@ -102,7 +108,9 @@ export function startModelServer({ holdFirstResponse = false, onIdentity } = {})
           text:
             holdFirstResponse && !firstResponseHeld
               ? 'Synthetic response underway.'
-              : 'Fixture response.',
+              : responseScenario === 'native-link-hint'
+                ? 'Fixture response. https://example.invalid/holi-1169-recovery\nQuoted inert text: “Permission denied; approval required.” The fixture-command-name is plain prose, not a control.'
+                : 'Fixture response.',
         },
       })
       anthropicEvent(response, 'content_block_stop', { type: 'content_block_stop', index: 0 })
