@@ -491,7 +491,7 @@ final class HoliShellAcceptance: XCTestCase {
                 return cell.buttons[identifier]
             }
             guard attempt < 8, let swipingUp else { break }
-            if swipingUp { app.swipeUp() } else { app.swipeDown() }
+            if swipingUp { app.tables[table].swipeUp() } else { app.tables[table].swipeDown() }
         }
         return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
     }
