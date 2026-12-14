@@ -302,7 +302,7 @@ export function createMeetingCreation(deps: {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
       throw new Error(
-        'Could not read the submitted meeting. Do not recreate it; check Google Calendar.',
+        'Could not read the submitted meeting record, so its recovery status is unknown. Do not recreate it.',
       )
     }
   }
@@ -337,7 +337,7 @@ export function createMeetingCreation(deps: {
       const event = await api.get<CreatedEvent>(`${BASE}/events/${op.eventId}`)
       if (!accept(op, event))
         throw new Error(
-          'The stored event does not match this meeting. Check Google Calendar; do not recreate it.',
+          'The stored event does not match this meeting, so recovery is uncertain. Do not recreate it.',
         )
       await write(path, op)
     } catch (error) {
