@@ -16,6 +16,7 @@ import { useGoogleAccount } from './account'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/composites/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -947,33 +948,21 @@ export function MailComposer({
       </div>
       {sendActionTarget != null &&
         createPortal(
-          <>
-            {confirmingSubject && (
-              <div className="flex items-center gap-2 text-xs" role="alert">
-                <span>Send without a subject?</span>
-                <Button
-                  size="sm"
-                  disabled={sending || departing || discarding}
-                  onClick={attemptSend}
-                >
-                  Send anyway
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={sending || departing || discarding}
-                  onClick={() => setConfirmingSubject(false)}
-                >
-                  Go back
-                </Button>
-              </div>
-            )}
-            <Button size="sm" disabled={!canSend} onClick={attemptSend}>
-              Send
-            </Button>
-          </>,
+          <Button size="sm" disabled={!canSend} onClick={attemptSend}>
+            Send
+          </Button>,
           sendActionTarget,
         )}
+      {sendActionTarget != null && (
+        <ConfirmDialog
+          open={confirmingSubject}
+          onOpenChange={setConfirmingSubject}
+          title="Send without a subject?"
+          confirmLabel="Send anyway"
+          cancelLabel="Go back"
+          onConfirm={attemptSend}
+        />
+      )}
     </section>
   )
 }
