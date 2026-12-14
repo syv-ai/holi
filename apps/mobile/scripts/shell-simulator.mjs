@@ -778,11 +778,10 @@ async function runShellSimulator() {
                 ['ls-files', '--others', '--exclude-standard', '-z'],
                 { cwd: shellFixture, drainProcessGroup: true },
               )
-              assert.deepEqual(newFiles.split('\0').filter(Boolean).sort(), [
-                nestedPath,
-                overlayPath,
-                rootPath,
-              ])
+              assert.deepEqual(
+                newFiles.split('\0').filter(Boolean).sort(),
+                [rootPath, nestedPath, overlayPath].sort(),
+              )
               assert.deepEqual(await readFile(join(shellFixture, overlayPath)), overlayBytes)
               for (const [path, bytes] of [
                 [rootPath, rootBytes],
