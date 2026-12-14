@@ -562,6 +562,7 @@ for (const scenario of [
           }
         })
       }
+      const startupDelay = scenario === 'wrong newest user' ? 'sleep 3\n' : ''
       const binary = join(native, 'claude')
       const producerPath = join(native, 'producer.cjs')
       await writeFile(
@@ -570,14 +571,14 @@ for (const scenario of [
       )
       await writeFile(
         binary,
-        `#!/bin/sh\nif [ "$1" = "--version" ]; then printf "2.1.319 (Claude Code)\\n"; exit 0; fi\nif [ "$1" = "--help" ]; then printf "Constructed producer\\n"; exit 0; fi\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(producerPath)}\n`,
+        `#!/bin/sh\nif [ "$1" = "--version" ]; then ${startupDelay}printf "2.1.319 (Claude Code)\\n"; exit 0; fi\nif [ "$1" = "--help" ]; then ${startupDelay}printf "Constructed producer\\n"; exit 0; fi\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(producerPath)}\n`,
       )
       await chmod(binary, 0o700)
       const result = await runClaudeNativeTuiFixture({
         install: relative(process.cwd(), install),
         version: '2.1.319',
         artifactDirectory: join(root, 'artifacts'),
-        timeout: 6500,
+        timeout: 15000,
       })
       const why =
         JSON.stringify(result) +
