@@ -12,6 +12,10 @@ import { startModelServer } from './claude-native-model.mjs'
 import { publishFixtureArtifacts } from './pi-native-tui-fixture.mjs'
 import { startOwnedPty } from './pi-native-tui-process.mjs'
 import { createNativeSessionOwnership } from './claude-native-session-ownership.mjs'
+import {
+  captureNativeTuiEvidence,
+  validateNativeTuiEvidenceSequence,
+} from './claude-native-tui-evidence.mjs'
 
 const repository = fileURLToPath(new URL('..', import.meta.url))
 const { Terminal } = xterm
@@ -286,6 +290,7 @@ export async function runClaudeNativeTuiFixture({
   let sessionOwnership
   const nativeEvidence = { commands: [], hooks: [], screens: [] }
   const navigation = { outcome: 'unverified' }
+  const evidence = { outcome: 'unverified', captures: [] }
   const deadline = Date.now() + timeout
   let root,
     server,
@@ -364,6 +369,7 @@ export async function runClaudeNativeTuiFixture({
     )
     model = await startModelServer({
       holdFirstResponse: true,
+      responseScenario: 'native-link-hint',
       onIdentity(observation) {
         if (nativeEvidence.hooks.length >= 32) throw new Error('Identity count bound exceeded')
         nativeEvidence.hooks.push(sessionOwnership.capture(observation))
@@ -653,6 +659,19 @@ console.log(JSON.stringify({local,denied}));`,
     )
       throw new Error('Native listing protocol was not discovered')
     navigation.first = await observeOwnership('initial-session')
+    evidence.captures.push(
+      captureNativeTuiEvidence({
+        stage: 'settled-a',
+        bytes: tui.output.subarray(0, navigation.first.outputEpoch),
+        provider: 'claude-code',
+        sessionId: navigation.first.sessionId,
+        ptyId: navigation.first.terminal,
+        generation: navigation.first.generation,
+        outputEpoch: navigation.first.outputEpoch,
+        provenance,
+        checkpoint: navigation.first,
+      }),
+    )
     await sessionOwnership.navigate(async () => {
       await input('discover-native-commands', '/help', '')
       await wait('help-command-visible', (lines) => editor(lines, '/help'))
@@ -696,6 +715,19 @@ console.log(JSON.stringify({local,denied}));`,
       )
     })
     navigation.second = await observeOwnership('new-session')
+    evidence.captures.push(
+      captureNativeTuiEvidence({
+        stage: 'owned-b',
+        bytes: tui.output.subarray(0, navigation.second.outputEpoch),
+        provider: 'claude-code',
+        sessionId: navigation.second.sessionId,
+        ptyId: navigation.second.terminal,
+        generation: navigation.second.generation,
+        outputEpoch: navigation.second.outputEpoch,
+        provenance,
+        checkpoint: navigation.second,
+      }),
+    )
     if (navigation.first.sessionId === navigation.second.sessionId)
       throw new Error('Native new session did not change identity')
     nativeEvidence.screens.push({ stage: 'second-native-session', lines: await screen() })
@@ -721,6 +753,19 @@ console.log(JSON.stringify({local,denied}));`,
       )
     })
     navigation.resumed = await observeOwnership('resumed-session')
+    evidence.captures.push(
+      captureNativeTuiEvidence({
+        stage: 'resumed-a',
+        bytes: tui.output.subarray(0, navigation.resumed.outputEpoch),
+        provider: 'claude-code',
+        sessionId: navigation.resumed.sessionId,
+        ptyId: navigation.resumed.terminal,
+        generation: navigation.resumed.generation,
+        outputEpoch: navigation.resumed.outputEpoch,
+        provenance,
+        checkpoint: navigation.resumed,
+      }),
+    )
     if (navigation.resumed.sessionId !== navigation.first.sessionId)
       throw new Error('Native resume did not restore the first session')
     navigation.stage = 'cleanup'
@@ -807,6 +852,7 @@ console.log(JSON.stringify({local,denied}));`,
     postConsent,
     navigation,
     nativeEvidence,
+    evidence,
     nativeLaunched: Boolean(tui),
     inputs,
     requests: model?.requests ?? [],
@@ -835,6 +881,8 @@ console.log(JSON.stringify({local,denied}));`,
       ...(cleanupError ? { error: cleanupError.message, retainedRuntime: root } : {}),
     },
   }
+  if (evidence.captures.length === 3)
+    evidence.sequence = validateNativeTuiEvidenceSequence(evidence.captures, result)
   publishFixtureArtifacts({ artifactDirectory, result, terminalOutput: output })
   return result
 }
