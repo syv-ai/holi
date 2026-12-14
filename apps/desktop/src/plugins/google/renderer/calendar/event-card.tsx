@@ -25,7 +25,6 @@ import {
   CalendarIcon,
   ClipboardListIcon,
   ClockIcon,
-  ExternalLinkIcon,
   FileTextIcon,
   InfoIcon,
   MapPinIcon,
@@ -434,23 +433,6 @@ function EventView({
         )}
         {}
         <div aria-hidden="true" className="flex-1" />
-        {data && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="shrink-0"
-                onClick={() => onOpenExternal(data.htmlLink)}
-              >
-                <ExternalLinkIcon className="size-4" aria-hidden="true" />
-                <span className="sr-only">Open in Google Calendar</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Open in Google Calendar</TooltipContent>
-          </Tooltip>
-        )}
         <CloseButton onClose={onClose} disabled={saving} />
       </div>
 
@@ -563,7 +545,6 @@ function EventView({
                   eventTitle={draft.title}
                   onOpenExternal={onOpenExternal}
                   onOpenConnections={attachmentContext.openConnections}
-                  openCalendar={() => onOpenExternal(data.htmlLink)}
                 />
               </DetailRow>
             )}
@@ -577,8 +558,8 @@ function EventView({
         {!editable && data !== undefined && (
           <p className="type-caption min-w-0">
             {data.attendeeCount > 0
-              ? 'Has guests: change it in Google Calendar, which emails them.'
-              : 'Not on your calendar: change it in Google Calendar.'}
+              ? 'Has guests: editing attendee events is not supported in Holi.'
+              : 'Not on your calendar: this event cannot be edited in Holi.'}
           </p>
         )}
         <div aria-hidden="true" className="flex-1" />
@@ -1014,27 +995,15 @@ function EventForm({
                 </p>
                 {meeting.operation?.accepted && meeting.operation.conference === 'pending' && (
                   <p>
-                    Event created; Google Meet is still pending. Check status or open Google
-                    Calendar. Do not create another event.
+                    Event created; Google Meet is still pending. Check status before taking another
+                    action. Do not create another event.
                   </p>
                 )}
                 {meeting.operation?.accepted && meeting.operation.conference === 'failure' && (
                   <p>
-                    Event created, but Google Meet failed. Add a conference in Google Calendar; do
-                    not recreate the event.
+                    Event created, but Google Meet failed. Check status; do not recreate the event.
                   </p>
                 )}
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    onOpenExternal(
-                      meeting.operation?.htmlLink ?? 'https://calendar.google.com/calendar/',
-                    )
-                  }
-                >
-                  Open in Google Calendar
-                </Button>
                 {meeting.operation?.conferenceUrl && (
                   <Button
                     type="button"

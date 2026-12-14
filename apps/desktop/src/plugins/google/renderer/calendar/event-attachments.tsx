@@ -114,14 +114,12 @@ export function EventAttachments({
   eventTitle,
   onOpenExternal,
   onOpenConnections,
-  openCalendar,
 }: {
   remote: string
   target: EventAttachmentTarget
   eventTitle: string
   onOpenExternal: (url: string) => void
   onOpenConnections: () => void
-  openCalendar: () => void
 }) {
   const { expectedAccountSub, calendarId, eventId } = target
   const {
@@ -743,14 +741,7 @@ export function EventAttachments({
             ))}
           </ul>
         ) : (
-          <EmptyState
-            title="No attachments"
-            action={
-              data.canAttach
-                ? undefined
-                : { label: 'View event in Google Calendar', onClick: openCalendar }
-            }
-          >
+          <EmptyState title="No attachments">
             {data.canAttach && (
               <Button
                 type="button"

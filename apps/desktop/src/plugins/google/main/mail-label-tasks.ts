@@ -79,13 +79,12 @@ function newTask(
   status: string,
 ) {
   const title = state.subject?.trim().replace(/\s+/g, ' ') || 'Mail follow-up'
-  const link = state.webUrl ? `[Open email](${state.webUrl})` : ''
   return serializeTaskFile({
     path,
     status,
     tags: actionable(state),
     assignees: [],
-    description: `# ${title}\n\n${link}`.trim(),
+    description: `# ${title}`,
     extra: {
       [MARKER]: OWNER,
       holiMailVault: remote,

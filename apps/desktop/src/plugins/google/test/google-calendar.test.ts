@@ -802,7 +802,12 @@ describe('calendar writes', () => {
   it('refuses to delete an event that has attendees, without calling Google', async () => {
     const { writes, api } = writable(WITH_ATTENDEES)
 
-    await expect(deleteEvent(api, 'ev-2')).rejects.toThrow(/attendee/i)
+    let message = ''
+    await deleteEvent(api, 'ev-2').catch((error: Error) => {
+      message = error.message
+    })
+    expect(message).toMatch(/attendee/i)
+    expect(message).not.toMatch(/Google Calendar/i)
 
     expect(writes).toHaveLength(0)
   })
@@ -810,9 +815,12 @@ describe('calendar writes', () => {
   it('refuses to modify an event that has attendees, without calling Google', async () => {
     const { writes, api } = writable(WITH_ATTENDEES)
 
-    await expect(updateEvent(api, 'ev-2', { description: 'Changed details' })).rejects.toThrow(
-      /attendee/i,
-    )
+    let message = ''
+    await updateEvent(api, 'ev-2', { description: 'Changed details' }).catch((error: Error) => {
+      message = error.message
+    })
+    expect(message).toMatch(/attendee/i)
+    expect(message).not.toMatch(/Google Calendar/i)
 
     expect(writes).toHaveLength(0)
   })
@@ -924,7 +932,12 @@ describe('calendar writes', () => {
         organizer: { email: 'ada@syv.ai', self: true },
       })
 
-      await expect(respondToEvent(api, 'ev-3', 'declined')).rejects.toThrow(/organises/)
+      let message = ''
+      await respondToEvent(api, 'ev-3', 'declined').catch((error: Error) => {
+        message = error.message
+      })
+      expect(message).toMatch(/organises/)
+      expect(message).not.toMatch(/Google Calendar/i)
       expect(writes).toHaveLength(0)
     })
   })

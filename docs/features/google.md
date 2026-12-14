@@ -52,7 +52,7 @@ The mail-state and send-consent decisions are recorded in
   reader's action row use `PaneToolbar`; the subject wraps on its own row. Reply,
   Reply all, Archive, Trash and Star stay on the action row; Reply all is left off a thread
   whose sender takes no replies (a no-reply, mailer-daemon or notifications address). Summarize, Task,
-  Continue draft, Forward, Unsubscribe and Open in Gmail sit in **More actions** so
+  Continue draft, Forward and Unsubscribe sit in **More actions** so
   the row fits the reader at its 280px floor. A row's checkbox shows on hover and
   keyboard focus. Loading uses skeleton rows; disconnected, failed, empty and
   “Pick a thread” use the shared `EmptyState`. Failed writes appear above the list.
@@ -74,10 +74,10 @@ The mail-state and send-consent decisions are recorded in
   from its name, as a task label's does) sit at the end of the preview line, and a
   meeting invite has its own coloured icon. Right-clicking a card opens
   its menu (Open, Mark read or unread, Star, Archive, Move to trash, Link to task,
-  Open in Gmail, Unsubscribe), so triage does not open the thread. The thread's
+  Unsubscribe), so triage does not open the thread. The thread's
   header keeps its subject as the view's title and Star,
   Archive, Trash, Reply and Reply all on the row; Forward, Continue your draft,
-  Mark as unread, Summarize, Make a task, the sender's unsubscribe page and Open in Gmail sit in
+  Mark as unread, Summarize, Make a task and the sender's unsubscribe page sit in
   **More actions**. An open message lists From, To, Cc and Bcc, and each address
   opens a menu: **Compose new email to**, **Copy address**, **Filter inbox to**
   (Gmail's `from:… OR to:…`), **New event with**, which opens the Calendar's
@@ -122,9 +122,9 @@ The mail-state and send-consent decisions are recorded in
   `RRULE`, `RDATE` and `EXDATE` lines; one that repeats in a zone Google can't use,
   that changes some of its occurrences, or a lone occurrence is refused, and the card
   says why instead of offering Add. Once the event is there, the card says **In your
-  calendar** and opens the copy in Google Calendar (and its meeting, when the copy
-  has one). A failure is a toast, and the Add icon stays destructive until it next
-  works.
+  calendar** and offers its conference link when the copy has one; it does not open
+  Google Calendar. A failure is a toast, and the Add icon stays destructive until it
+  next works.
 - **Mail RSVP** updates only the attendee's entry on a verified, writable Calendar
   copy, using the selected series or original occurrence. Only when Calendar
   verifies that no matching copy exists does Holi send an iTIP reply through Gmail to
@@ -157,10 +157,10 @@ The mail-state and send-consent decisions are recorded in
   Calendar prefers structured conference fields
   over links in the description or location. Mail and Calendar recognize the
   same conference hosts and paths in prose. In Mail, **Join meeting** requires
-  a recognized conference URL, and **Open in Google Calendar** requires a Google
-  event URL. An unrecognized explicit HTTPS link from the invitation instead
-  shows its actual host beside **Open email link**; prose alone cannot add such a
-  link to the card.
+  a recognized conference URL. Google event URLs are not shown as Holi-provided
+  shortcuts. An unrecognized explicit HTTPS link from the invitation instead shows
+  its actual host beside **Open email link**; sender-authored links remain available,
+  and prose alone cannot add such a link to the card.
 - **Unread attention:** the Mail sidebar badge is Gmail's exact unread `INBOX`
   thread count, available before Mail opens and shown only while its last count is
   fresh. Main polls once a minute per connected account session; vaults sharing
@@ -200,8 +200,8 @@ The mail-state and send-consent decisions are recorded in
   restarts (including an attempted notification). A notification click rechecks
   that its original vault and account binding remain current, then brings that
   vault forward and opens the exact event occurrence in Holi's Calendar on its
-  date and account. A missing event stays inside Holi; explicit Google Calendar
-  links remain available separately.
+  date and account. A missing event stays inside Holi without a Google Calendar
+  shortcut; sender-authored links remain ordinary content.
 - **The calendar view** (`renderer/calendar/`, the `calendar` destination) is ReUI's
   `event-calendar-3` block over the same capabilities: a rail with the calendars picker,
   a mini month and the selected day, beside ReUI's event calendar in day, week (the
@@ -263,13 +263,14 @@ The mail-state and send-consent decisions are recorded in
   Google is called. Reopening and checking status are read-only: uncertain delivery
   keeps the submitted details locked until its status is known, and a created event with
   a pending or failed Meet is recovered without creating a duplicate event. Other events
-  open in the anchored card, with descriptions in the sandboxed frame, or in Google
-  Calendar. A failure is a toast, never a line inside the card or above the grid: a
+  open in the anchored card, with descriptions in the sandboxed frame. Recovery offers
+  status checks and a conference link when one exists, not a Google Calendar shortcut.
+  A failure is a toast, never a line inside the card or above the grid: a
   failed load stays until it is retried or clears, offers **Retry**, and turns the
   Refresh icon destructive meanwhile; options the create form could not read make its
   action **Retry**. Holi does not offer calendar CRUD, booking facts or notes.
 - **Composer:** markdown with a preview through the reader's sanitiser and frame; main sends exactly the previewed HTML as `multipart/alternative`, the markdown as the plain part, marked `X-Holi-Source: markdown`. Drafts live in Gmail and all of them open (unmarked ones via `turndown`). Autosave from the first edit, 2 s idle, single-flight. Local files can be selected as attachments; selected bytes are held in the composer and passed to main, while paths never cross IPC. Draft attachment snapshots preserve existing and forwarded parts unless the person explicitly changes the list. A failed save keeps the text and attachment bytes and blocks guarded account changes, quitting or switching vaults; its error identifies the draft and offers Retry. Navigating away retains the composer; closing unrelated tabs does not flush it. Reply is sender-only unless reply-all. Edit and Preview are a `ToggleGroup`; the editor is named "Message", and the compose dialog's visible title, "New message", is its accessible name.
-- **Linking** a thread or event makes a task with the permalink as a plain markdown link in its body ([tasks](tasks.md)).
+- **Linking** a thread or event makes a task without a generated Gmail or Google Calendar link; Holi has no route to open those items. Event descriptions and sender-authored links remain content ([tasks](tasks.md)). Summarize and Catch me up use thread ids rather than Google web links. The shipped Google skill follows the same rule; existing vaults receive that guidance when the user runs `holi skills update`.
 - **One set of capabilities, three doors** (`google.*`, [architecture](../architecture.md)): the views call them at the UI door, the agent as `holi google <verb>` through the core bridge, which already authenticates per vault and names the caller's remote, and a vault app reads `google.agenda` and `google.search` at the app door behind its `appGrant`. Every call resolves the account from the caller's remote, never the vault on screen. Reads and writes go through the account's data layer, which is never stale: mail is the cache brought current by a delta, the agenda is always fetched. The agent's `read` is prose only (`textOnly`), a separate entry from the reader's `thread`, so unsanitised HTML reaches only the renderer. At the CLI text seam, `read` conservatively removes confidently recognized quoted reply/forward history, signature delimiters and calendar join boilerplate; ambiguous text and ordinary sign-offs remain. `holi google read <id> --full` returns the complete body as before. CLI search snippets likewise lose invisible preheader controls and decode HTML entities; the UI, reader, Gmail data and HTML are unchanged. `send` takes a composed message with its body on stdin, or `--draft <id>`, which reads no stdin. Google's error kinds cross as refusal codes (`UNAUTHORIZED`, `FORBIDDEN`, `RATE_LIMITED`, `NOT_FOUND`), so the UI picks Reconnect or Retry by code.
 
 ## Rules

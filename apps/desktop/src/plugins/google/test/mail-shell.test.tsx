@@ -945,6 +945,9 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
   expect(threadMock).toHaveBeenCalledWith({ id: 't1', expectedAccountSub: 'a' })
   expect(markReadMock).toHaveBeenCalledWith({ id: 't1', unread: false, expectedAccountSub: 'a' })
   expect(await screen.findByRole('heading', { name: 'Q2 budget' })).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  expect(screen.queryByRole('menuitem', { name: 'Open in Gmail' })).not.toBeInTheDocument()
+  await user.keyboard('{Escape}')
 
   const frame = await waitFor(() => {
     const found = document.querySelector('iframe')
@@ -974,8 +977,8 @@ test('opens a thread: marks it read, renders HTML in the sandboxed frame', async
     filename: 'q2.xlsx',
   })
   await user.click(within(expandedMessage).getByRole('button', { name: 'More for q2.xlsx' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'Open in Gmail' }))
-  expect(openExternal).toHaveBeenCalledWith('https://mail.google.com/x')
+  expect(screen.queryByRole('menuitem', { name: 'Open in Gmail' })).not.toBeInTheDocument()
+  expect(screen.getByRole('menuitem', { name: 'Open in Holi' })).toBeInTheDocument()
 })
 
 type Invitation = Awaited<ReturnType<typeof googleCap.mailInvitation>>['invitations'][number]
@@ -1061,6 +1064,9 @@ test.each(
     expect(screen.getByRole('button', { name: 'Maybe' })).toBeEnabled()
     const join = screen.getByRole('button', { name: 'Join meeting' })
     expect(join).toBeEnabled()
+    expect(
+      screen.queryByRole('button', { name: 'Open in Google Calendar' }),
+    ).not.toBeInTheDocument()
     await user.click(join)
     await screen.findByText('Checking invitation link…')
     await user.click(screen.getByRole('button', { name: reply }))
@@ -2832,6 +2838,8 @@ test('catch-up starts a read-only prompt for the signed-in login without opening
   expect(prompt).toContain('holi google read <thread-id>')
   expect(prompt).toContain('holi tasks list --assignee ada --open --json')
   expect(prompt).toContain('priority and content')
+  expect(prompt).toContain('subject and thread id')
+  expect(prompt).not.toContain('Include the Gmail conversation link')
   expect(prompt).toContain('Do not mark mail read')
   expect(threadMock).not.toHaveBeenCalled()
   expect(markReadMock).not.toHaveBeenCalled()

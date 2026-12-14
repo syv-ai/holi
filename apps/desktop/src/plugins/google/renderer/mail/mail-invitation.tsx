@@ -8,7 +8,7 @@ import { activeRemoteAtom, activeRemoteRevisionValueAtom } from '@/plugin-api'
 import { googleAccountRevisionAtom, useGoogleAccount } from '../account'
 import type { TimeFormat } from '../calendar/calendar-format'
 import { useTimeFormat } from '../calendar/calendar-settings'
-import { googleEventUrl, httpsLink, providerConferenceUrl } from '../../shared/meeting-links'
+import { httpsLink, providerConferenceUrl } from '../../shared/meeting-links'
 import type { ThreadMessage } from '../mail-types'
 import { useErrorToast } from '../use-error-toast'
 import { EventFacts, eventDate } from './event-facts'
@@ -339,14 +339,13 @@ function InvitationLink({
   const hostId = useId()
   const conference =
     providerConferenceUrl(invitation.conferenceUrl) ?? providerConferenceUrl(invitation.htmlLink)
-  const event = googleEventUrl(invitation.htmlLink)
   const email =
     (invitation.conferenceLinkSource === 'mail' ? httpsLink(invitation.conferenceUrl) : null) ??
     (invitation.htmlLinkSource === 'mail' ? httpsLink(invitation.htmlLink) : null)
-  const url = conference ?? event ?? email
+  const url = conference ?? email
   if (!url) return null
   const host = new URL(url).hostname
-  if (!conference && !event) {
+  if (!conference) {
     return (
       <>
         <p id={hostId} className="min-w-0 type-label wrap-anywhere">
@@ -375,7 +374,7 @@ function InvitationLink({
           disabled={blocked}
           onClick={() => open(url)}
         >
-          {conference ? 'Join meeting' : 'Open in Google Calendar'}
+          Join meeting
         </Button>
       </TooltipTrigger>
       <TooltipContent>
