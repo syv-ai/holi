@@ -689,11 +689,12 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         defer { XCUIDevice.shared.orientation = .portrait }
         launchOffline()
-        XCUIDevice.shared.orientation = .landscapeLeft
         openShellBrowser()
         app.buttons["notes-new-note"].tap()
         let name = app.textFields["notes-new-note-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 20))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
         name.tap()
         typeNativeKeyboardText("../invalid")
         let scroll = app.scrollViews.firstMatch
