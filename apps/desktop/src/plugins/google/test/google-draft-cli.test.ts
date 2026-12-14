@@ -112,13 +112,32 @@ function rig() {
                         filename: 'retained.bin',
                         body: { attachmentId: 'attachment-1', size: 25 },
                       },
+                      {
+                        mimeType: 'image/png',
+                        headers: [
+                          { name: 'Content-Disposition', value: 'inline; filename=""' },
+                          { name: 'Content-ID', value: '<inline-image>' },
+                        ],
+                        body: {
+                          data: Buffer.from('inline image bytes').toString('base64url'),
+                          size: 18,
+                        },
+                      },
+                      {
+                        mimeType: 'application/octet-stream',
+                        headers: [{ name: 'Content-Disposition', value: 'attachment' }],
+                        body: {
+                          data: Buffer.from('unnamed attachment bytes').toString('base64url'),
+                          size: 25,
+                        },
+                      },
                     ],
                     headers: [
-                      { name: 'To', value: 'old-to@example.test' },
+                      { name: 'To', value: 'Old Person\r\n <old-to@example.test>' },
                       { name: 'Cc', value: 'old-cc@example.test' },
                       { name: 'Bcc', value: 'old-bcc@example.test' },
-                      { name: 'Subject', value: 'Old subject' },
-                      { name: 'In-Reply-To', value: '<parent@example.test>' },
+                      { name: 'Subject', value: 'Old\r\n subject' },
+                      { name: 'In-Reply-To', value: '<parent@example.test>\r\n \t' },
                       { name: 'References', value: '<root@example.test> <parent@example.test>' },
                     ],
                   },
@@ -238,13 +257,13 @@ describe('google draft CLI', () => {
     const result = await run('vault/one', ['draft-read', 'draft id/1'])
     expect(result.value).toMatchObject({
       body: expect.stringContaining('old body'),
-      subject: expect.stringContaining('Old subject'),
-      attachments: [
+      subject: expect.stringContaining('Old'),
+      attachments: expect.arrayContaining([
         {
           filename: expect.stringContaining('retained.bin'),
           mimeType: 'application/octet-stream',
         },
-      ],
+      ]),
     })
     expect(result.text).toContain('<untrusted id=')
     expect(JSON.stringify(result.value)).not.toContain('<html>')
@@ -271,6 +290,11 @@ describe('google draft CLI', () => {
     expect(message).toContain('References: <root@example.test> <parent@example.test>')
     expect(message).toContain('filename="retained.bin"')
     expect(message).toContain(Buffer.from('retained attachment bytes').toString('base64'))
+    expect(message).toContain('Content-ID: <inline-image>')
+    expect(message).toContain('Content-Disposition: inline')
+    expect(message).toContain(Buffer.from('inline image bytes').toString('base64'))
+    expect(message).toContain('Content-Disposition: attachment')
+    expect(message).toContain(Buffer.from('unnamed attachment bytes').toString('base64'))
     expect(message).toContain(Buffer.from('new body').toString('base64'))
     expect(write.body).toMatchObject({ message: { threadId: 'current-thread' } })
   })

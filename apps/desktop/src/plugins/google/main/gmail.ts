@@ -947,18 +947,29 @@ export async function createDraft(
     existingAttachments = await draftAttachments(api, updateId, current, true)
   }
   const payload = current?.payload
+  const unfold = (value: string | null) => {
+    if (value === null) return null
+    if (/(?<!\r)\n|\r(?!\n)|\r\n(?![\t ])/.test(value)) {
+      throw new Error('draft contains an invalid header newline')
+    }
+    return value.replace(/\r\n[\t ]+/g, ' ')
+  }
+  const unfoldedReferences = unfold(headerOf(payload, 'References'))
+  const normalizedReferences =
+    unfoldedReferences === null ? null : normalizeMessageIds(unfoldedReferences)
+  if (unfoldedReferences !== null && normalizedReferences === null) {
+    throw new Error('draft contains an invalid References header')
+  }
   const existing: OutgoingMail = {
-    to: parseAddresses(headerOf(payload, 'To')).map(({ email }) => email),
-    cc: parseAddresses(headerOf(payload, 'Cc')).map(({ email }) => email),
-    bcc: parseAddresses(headerOf(payload, 'Bcc')).map(({ email }) => email),
-    subject: headerOf(payload, 'Subject') ?? '',
+    to: parseAddresses(unfold(headerOf(payload, 'To'))).map(({ email }) => email),
+    cc: parseAddresses(unfold(headerOf(payload, 'Cc'))).map(({ email }) => email),
+    bcc: parseAddresses(unfold(headerOf(payload, 'Bcc'))).map(({ email }) => email),
+    subject: unfold(headerOf(payload, 'Subject')) ?? '',
     body: bodyTextOf(payload, { trim: false }),
-    ...(headerOf(payload, 'In-Reply-To') === null
+    ...(unfold(headerOf(payload, 'In-Reply-To')) === null
       ? {}
-      : { inReplyTo: headerOf(payload, 'In-Reply-To')! }),
-    ...(headerOf(payload, 'References') === null
-      ? {}
-      : { references: normalizeMessageIds(headerOf(payload, 'References')!) ?? [] }),
+      : { inReplyTo: unfold(headerOf(payload, 'In-Reply-To'))! }),
+    ...(normalizedReferences === null ? {} : { references: normalizedReferences }),
     attachments: existingAttachments,
   }
   const merged = { ...existing, ...mail }
@@ -1290,23 +1301,28 @@ function attachmentRefsOf(part: RawPart | undefined): AttachmentRef[] {
   const refs: AttachmentRef[] = []
   createMimeWalk()(part, (part) => {
     const body = part.body
+    const disposition = headerOf(part, 'Content-Disposition')
+    const contentId = headerOf(part, 'Content-ID')
+    const retainedPart =
+      (part.filename !== undefined && part.filename !== '') ||
+      body?.attachmentId !== undefined ||
+      disposition?.toLowerCase().startsWith('attachment') === true ||
+      disposition?.toLowerCase().startsWith('inline') === true ||
+      contentId !== null
     if (
-      part.filename !== undefined &&
-      part.filename !== '' &&
+      retainedPart &&
       body !== undefined &&
       (body.attachmentId !== undefined || body.data !== undefined || body.size === 0)
     )
       refs.push({
-        filename: part.filename,
+        filename: part.filename ?? '',
         mimeType: part.mimeType ?? 'application/octet-stream',
         ...(body.attachmentId === undefined ? {} : { attachmentId: body.attachmentId }),
         ...(body.data === undefined ? (body.size === 0 ? { data: '' } : {}) : { data: body.data }),
-        ...(headerOf(part, 'Content-Disposition')?.toLowerCase().startsWith('inline')
+        ...(disposition?.toLowerCase().startsWith('inline')
           ? { disposition: 'inline' as const }
           : {}),
-        ...(headerOf(part, 'Content-ID') === null
-          ? {}
-          : { contentId: headerOf(part, 'Content-ID')! }),
+        ...(contentId === null ? {} : { contentId }),
       })
   })
   return refs
