@@ -330,7 +330,7 @@ async function assertNobodyIsInvited(api: GoogleApi, eventId: string): Promise<v
   if (Array.isArray(event.attendees) && event.attendees.length > 0) {
     throw new Error(
       `${eventName(eventId, event.summary)} has attendees, so changing it would email them. ` +
-        'Holi does not let me do that: ask the user to make this change in Google Calendar.',
+        'Holi does not support changing or deleting events with attendees because it could notify them.',
     )
   }
 }
@@ -380,7 +380,7 @@ export async function respondToEvent(
   if (event.organizer?.self === true) {
     throw new Error(
       `${eventName(id, event.summary)} is one the user organises, so there is no invitation ` +
-        'to answer. Ask the user to change it in Google Calendar.',
+        'to answer; Holi cannot change an event the user organizes through this invitation action.',
     )
   }
   const self = (event.attendees ?? []).find((a) => a.self === true)
