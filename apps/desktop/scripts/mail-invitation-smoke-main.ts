@@ -167,6 +167,8 @@ function googleRig() {
         remote,
         state: 'connected',
         account: { ...current, missingScopes: [], otherVaults: 0 },
+        accounts: [{ ...current, missingScopes: [], otherVaults: 0 }],
+        defaultSub: current.sub,
         client,
       }
     },

@@ -327,6 +327,7 @@ async function run() {
         throw new Error('Jobs disabled')
       },
       message: () => {},
+      reply: () => 'Jobs disabled',
       stop: async () => ({ ok: false }) as never,
     },
     fenced: {
