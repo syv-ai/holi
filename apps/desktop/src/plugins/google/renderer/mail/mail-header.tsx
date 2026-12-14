@@ -42,6 +42,7 @@ interface AppHeaderProps {
   singleColumn?: boolean
   onBack?: () => void
   hasStandaloneComposer?: boolean
+  sendActionRef?: (element: HTMLDivElement | null) => void
 }
 
 export function AppHeader({
@@ -51,6 +52,7 @@ export function AppHeader({
   singleColumn = false,
   onBack,
   hasStandaloneComposer = false,
+  sendActionRef,
 }: AppHeaderProps & { visible: boolean }) {
   const reader = mail.reader
   const thread = reader.kind === 'ready' ? reader.thread : null
@@ -145,6 +147,9 @@ export function AppHeader({
           aria-label="Thread actions"
           className="ml-auto flex shrink-0 items-center gap-0.5"
         >
+          {sendActionRef !== undefined && (
+            <div ref={sendActionRef} className="flex items-center gap-1" />
+          )}
           {repliesAll && (
             <>
               <Tooltip>

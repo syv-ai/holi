@@ -22,6 +22,7 @@ const statusMock = vi.fn()
 const threadMock = vi.fn()
 const draftsMock = vi.fn()
 const saveDraftMock = vi.fn()
+const sendMock = vi.fn()
 const draftBodyMock = vi.fn()
 const markReadMock = vi.fn()
 const readAccountsMock = vi.fn<typeof googleCap.allAccounts>()
@@ -106,7 +107,7 @@ const google: Record<string, (params: unknown, remote: string) => unknown> = {
   saveDraft: (p) => saveDraftMock(p),
   draftBody: (p) => draftBodyMock(p),
   discardDraft: () => undefined,
-  send: () => ({ id: 'sent' }),
+  send: (p) => sendMock(p),
   mailCounts: () => ({ unread: 2, total: 40 }),
   categoryCounts: () => ({}),
   contacts: () => [],
@@ -332,6 +333,7 @@ beforeEach(async () => {
   threadMock.mockReset().mockResolvedValue(thread)
   draftsMock.mockReset().mockResolvedValue([])
   saveDraftMock.mockReset().mockResolvedValue({ id: 'd-new' })
+  sendMock.mockReset().mockResolvedValue({ id: 'sent' })
   draftBodyMock.mockReset().mockResolvedValue({
     draftId: 'd-new',
     threadId: null,
@@ -3360,6 +3362,43 @@ test('sender-only Reply excludes other participants while Reply all includes the
   await user.click(screen.getByRole('button', { name: 'Reply all' }))
   await waitFor(() => expect(composer().getByText('Grace Hopper')).toBeVisible())
   expect(composer().getByText('Jane Doe')).toBeVisible()
+})
+
+test('reply Send lives in the thread toolbar and disables while sending', async () => {
+  const user = userEvent.setup()
+  let finishSend!: (value: { id: string }) => void
+  sendMock.mockReturnValue(new Promise((resolve) => (finishSend = resolve)))
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply all' }))
+  const toolbar = screen.getByRole('toolbar', { name: 'Thread actions' })
+  const send = within(toolbar).getByRole('button', { name: 'Send' })
+  expect(send).toBeVisible()
+  expect(toolbar).toContainElement(send)
+  await user.click(send)
+  expect(send).toBeDisabled()
+  await act(async () => finishSend({ id: 'sent' }))
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Compose mail' })).toBeNull())
+  expect(sendMock).toHaveBeenCalledTimes(1)
+})
+
+test('header Send asks in a dialog before sending a reply without a subject', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply' }))
+  await user.clear(screen.getByRole('textbox', { name: 'Subject' }))
+  const toolbar = screen.getByRole('toolbar', { name: 'Thread actions' })
+  await user.click(within(toolbar).getByRole('button', { name: 'Send' }))
+  const confirmation = await screen.findByRole('alertdialog', { name: 'Send without a subject?' })
+  expect(sendMock).not.toHaveBeenCalled()
+  await user.click(within(confirmation).getByRole('button', { name: 'Go back' }))
+  expect(screen.getByRole('region', { name: 'Compose mail' })).toBeVisible()
+  expect(sendMock).not.toHaveBeenCalled()
+  await user.click(within(toolbar).getByRole('button', { name: 'Send' }))
+  await user.click(screen.getByRole('button', { name: 'Send anyway' }))
+  await waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+  expect(sendMock.mock.calls[0]?.[0]).toMatchObject({ mail: { subject: '' } })
 })
 
 test('reply all opens the focused composer before the thread messages', async () => {
