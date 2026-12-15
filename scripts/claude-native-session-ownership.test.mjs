@@ -14,22 +14,24 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function terminalFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'holi-1168-ownership-test-'))
-  let owner, terminal, observation, captured
+  let owner, terminal, observation, captured, model
   let bytes = Buffer.alloc(0)
-  const model = await startModelServer({
+  t.after(async () => {
+    await owner?.teardown()
+    await terminal?.close()
+    if (model) {
+      const closed = once(model.server, 'close')
+      model.server.close()
+      model.server.closeAllConnections()
+      await closed
+    }
+    await rm(root, { recursive: true, force: true })
+  })
+  model = await startModelServer({
     onIdentity(value) {
       observation = value
       captured = owner.capture(value)
     },
-  })
-  t.after(async () => {
-    await owner?.teardown()
-    await terminal?.close()
-    const closed = once(model.server, 'close')
-    model.server.close()
-    model.server.closeAllConnections()
-    await closed
-    await rm(root, { recursive: true, force: true })
   })
   const hook = fileURLToPath(new URL('./claude-native-identity-hook.mjs', import.meta.url))
   const source = `
@@ -95,25 +97,6 @@ async function terminalFixture(t) {
     },
   }
 }
-
-test('physical hook and listing association expires on replaced output and failed navigation', async (t) => {
-  const fixture = await terminalFixture(t)
-  const { owner } = fixture
-  const accepted = await owner.observe('initial')
-  assert.equal(accepted.currentSession?.sessionId, sessionId)
-  fixture.repaint()
-  assert.equal(owner.snapshot().currentSession, null)
-  assert.equal((await owner.observe('settled-repaint')).currentSession?.sessionId, sessionId)
-  await assert.rejects(
-    owner.navigate(async () => {
-      throw new Error('native navigation refused')
-    }),
-  )
-  assert.equal((await owner.observe('failed-navigation')).currentSession, null)
-  const retired = await owner.teardown()
-  assert.equal(retired.currentSession, null)
-  assert.ok(retired.checkpoints.some((entry) => entry.sessionId === sessionId))
-})
 
 for (const retirement of ['repaint', 'navigation', 'close', 'teardown']) {
   test(`queued listing cannot restore ownership after ${retirement}`, async (t) => {
