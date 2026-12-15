@@ -4,10 +4,11 @@ import { expect, test, vi } from 'vitest'
 import type { Task } from '@holi/shared'
 import { DEFAULT_STATUSES, emptyVaultSnapshot, VAULT_SETTING_DEFAULTS } from '@holi/shared'
 import { AppWindowIcon } from 'lucide-react'
-import { fireEvent, render, screen } from '@/test/render'
+import { act, fireEvent, render, screen } from '@/test/render'
 import { nowAtom } from '@/state/clock'
 import { recordStatusesReadAtom } from '@/state/planning'
 import { vaultSettingsAtom } from '@/state/settings'
+import { appsDestinationVisibleAtom, boardDestinationVisibleAtom } from '@/state/navigation-rail'
 import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import {
   activeRemoteAtom,
@@ -36,6 +37,8 @@ const task = (path: string, due?: string, status = 'todo') =>
 
 function setup(tasks: Task[] = [], defaultOpen = true) {
   const store = createStore()
+  store.set(boardDestinationVisibleAtom, true)
+  store.set(appsDestinationVisibleAtom, true)
   store.set(activeRemoteAtom, 'owner/vault')
   store.set(installedPluginsAtom, [
     { info: { id: 'tasks', label: 'Tasks', default: true } },
@@ -153,6 +156,27 @@ test('open tasks without due attention stay in the accessible name without a bad
   render(sidebar())
   expect(screen.getByRole('button', { name: 'Board, 1 open tasks' })).toBeInTheDocument()
   expect(screen.queryByText('1', { selector: '[data-slot="sidebar-menu-badge"]' })).toBeNull()
+})
+
+test('Board and Apps can be hidden and restored independently without losing navigation', async () => {
+  const { store, sidebar, onOpen } = setup()
+  const user = userEvent.setup()
+  render(sidebar(BOARD_KEY))
+  act(() => store.set(boardDestinationVisibleAtom, false))
+  expect(screen.queryByRole('button', { name: 'Board' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Apps' }))
+  expect(onOpen).toHaveBeenLastCalledWith(APPS_KEY)
+  act(() => store.set(appsDestinationVisibleAtom, false))
+  expect(screen.queryByRole('button', { name: 'Apps' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Mail, 4 unread threads' })).toBeInTheDocument()
+  act(() => store.set(boardDestinationVisibleAtom, true))
+  const board = screen.getByRole('button', { name: 'Board' })
+  expect(board).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByRole('button', { name: 'Apps' })).not.toBeInTheDocument()
+  await user.click(board)
+  expect(onOpen).toHaveBeenLastCalledWith(BOARD_KEY)
+  act(() => store.set(appsDestinationVisibleAtom, true))
+  expect(screen.getByRole('button', { name: 'Apps' })).toBeInTheDocument()
 })
 
 test('disabled destinations are omitted', () => {

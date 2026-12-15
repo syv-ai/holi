@@ -56,6 +56,9 @@ navigation-scoped Files override follow [the sidebar hosting decision](../adr/00
   Other plugin destinations follow the standard ones. A sidebar app may declare a keyboard
   shortcut; Holi omits malformed declarations and conflicts, keeping the first accepted plugin
   binding. Accepted keys appear in the app's tooltip and shortcuts dialog while its plugin runs.
+  Appearance has independent, machine-local visibility switches for Board and Apps; hiding
+  either removes only its sidebar and rail entry. Shortcuts, palette commands and an
+  already-open destination remain available.
 - **Type and alignment.** Every row is `text-nav` (13px on an 18px line, medium, muted
   until hovered or current); section labels (Files, Sessions, a settings group) are the
   `type-eyebrow` role. Current is a fill, never
@@ -140,6 +143,8 @@ colours and counts in Files ([not-built](../not-built.md)).
   sidebar and remembered split), `vault-switcher.tsx`, `files-section.tsx` (the
   tree and heading), `sidebar-apps.tsx` (the compact destination bar),
   `account-menu.tsx` (the profile).
+- `apps/desktop/src/renderer/src/state/navigation-rail.ts`: rail ordering and
+  machine-local destination visibility.
 - `apps/desktop/src/plugins/agent/renderer/agents/agents-sidebar.tsx` and
   `sessions/session-list.tsx`: plugin sections and the Sessions heading controls.
 - `apps/desktop/src/renderer/src/features/shell/title-bar.tsx`, `app-shell.tsx`:
