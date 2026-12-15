@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAtomValue, useSetAtom, useStore } from 'jotai'
 import {
   EventCalendar,
+  useEventCalendarView,
+  useEventCalendarVisible,
   type EventCalendarRenderEventProps,
 } from '@/components/ui/event-calendar/event-calendar'
 import { EventCalendarContent } from '@/components/ui/event-calendar/event-calendar-content'
@@ -92,6 +94,44 @@ import {
 import { useWheelSwipe } from './use-wheel-swipe'
 
 type Occurrence = EventCalendarOccurrence<GoogleEventData>
+
+function CalendarViewShortcuts(): null {
+  const { setView } = useEventCalendarView()
+  const visible = useEventCalendarVisible()
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !visible ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return
+      const target = event.target
+      if (
+        target instanceof Element &&
+        (target.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="listbox"], [data-state="open"]',
+        ) ||
+          target.closest('.cm-editor, .xterm'))
+      )
+        return
+      const views = { m: 'month', w: 'week', a: 'agenda', d: 'day' } as const
+      const view = views[event.key.toLowerCase() as keyof typeof views]
+      if (view === undefined) return
+      event.preventDefault()
+      setView(view)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [setView, visible])
+
+  return null
+}
 
 function WheelSwipe(): null {
   useWheelSwipe()
@@ -1131,6 +1171,7 @@ export function CalendarView({ visible = true }: { visible?: boolean }): React.J
               </Button>
             </EventCalendarToolbar>
           </div>
+          <CalendarViewShortcuts />
           <WheelSwipe />
           <EventCalendarContent />
         </EventCalendar>
