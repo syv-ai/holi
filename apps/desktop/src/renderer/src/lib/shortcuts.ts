@@ -297,13 +297,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     whileTyping: true,
   },
   {
-    id: 'session.new',
-    label: 'New agent session',
-    group: 'Files',
-    keys: ['⇧⌘N'],
-    whileTyping: true,
-  },
-  {
     id: 'files.rename',
     label: 'Rename selected file',
     group: 'Files',
