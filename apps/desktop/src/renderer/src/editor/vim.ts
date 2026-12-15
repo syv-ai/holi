@@ -66,12 +66,14 @@ function vimExtensions(onModeChange: ModeChange): Extension[] {
         destroy() {
           this.live = false
           this.pendingReport++
+          delete this.view.dom.dataset.vimMode
           this.cm?.off('vim-mode-change', this.handleModeChange)
         }
 
         private report(mode: VimMode) {
           if (mode === this.reported) return
           this.reported = mode
+          this.view.dom.dataset.vimMode = mode
           const pendingReport = ++this.pendingReport
           queueMicrotask(() => {
             if (this.live && pendingReport === this.pendingReport) onModeChange(mode)
@@ -98,12 +100,20 @@ export function useVimEditor(
 
   useLayoutEffect(() => {
     if (view === null) return
+    let live = true
     view.dispatch({
       effects: editor.compartment.reconfigure(
-        enabled ? vimExtensions((mode) => callbacks.current.onModeChange(mode)) : [],
+        enabled
+          ? vimExtensions((mode) => {
+              if (live) callbacks.current.onModeChange(mode)
+            })
+          : [],
       ),
     })
     callbacks.current.onModeChange(enabled ? modeFor(view) : '')
+    return () => {
+      live = false
+    }
   }, [view, enabled, editor])
 
   const routeKeyDown: KeyboardEventHandler<HTMLDivElement> = (event) => {

@@ -102,6 +102,8 @@ let nativeCommitBranch: string | number
 let commitPending: boolean
 let retainCommitOnRecovery: boolean
 let published: string[]
+let nonFastForwardOnce: boolean
+let integratedMetadata: string | null | undefined
 
 const mergeId = '00000000-0000-4000-8000-000000000001'
 const acknowledgment = {
@@ -156,6 +158,8 @@ beforeEach(async () => {
   commitPending = false
   retainCommitOnRecovery = false
   published = []
+  nonFastForwardOnce = false
+  integratedMetadata = undefined
   nativeAcknowledgment = acknowledgment
   nativeCompletion = completion
   hasRetainedMerge = true
@@ -280,7 +284,7 @@ beforeEach(async () => {
     integrateManagedIdentityMetadataAuthorizeCheckpointError(
       root: string,
       expectedJSON: string,
-      _metadata: string | null,
+      metadata: string | null,
       authorize: Authorize,
       checkpoint: Checkpoint,
       error: ErrorReference,
@@ -298,6 +302,7 @@ beforeEach(async () => {
         error.value = nativeError('Integration authorization denied')
         return null
       }
+      integratedMetadata = metadata
       if (outcome === 'fast-forward') {
         checkpoint?.('integration-write', 'note.md')
         writeFileSync(join(root, 'note.md'), 'integrated')
@@ -380,8 +385,19 @@ beforeEach(async () => {
         ),
       })
     },
-    publishManagedPlanUsernamePasswordError(root: string) {
+    publishManagedPlanUsernamePasswordError(
+      root: string,
+      _plan: unknown,
+      _username: string,
+      _token: string,
+      error: ErrorReference,
+    ) {
       published.push(readFileSync(join(root, 'note.md'), 'utf8'))
+      if (nonFastForwardOnce) {
+        nonFastForwardOnce = false
+        error.value = { ...nativeError('Remote advanced'), code: -11 }
+        return null
+      }
       return dict({ success: true })
     },
   }
@@ -560,7 +576,27 @@ it.each([
   },
 )
 
+it('decodes Foundation non-fast-forward errors and retries managed publication with captured metadata', async () => {
+  hasRetainedMerge = false
+  nonFastForwardOnce = true
+  const metadata = {
+    message: 'Publish recovery',
+    author: { name: 'Author', email: 'author@example.invalid' },
+  }
+  const publishing = copy().publish(metadata)
+  metadata.message = 'Changed'
+  metadata.author.name = 'Changed'
+  await expect(publishing).resolves.toBeUndefined()
+  expect(JSON.parse(integratedMetadata ?? 'null')).toEqual({
+    message: 'Publish recovery',
+    author: { name: 'Author', email: 'author@example.invalid' },
+  })
+  expect(published).toEqual(['before', 'integrated'])
+  expect(hasRetainedMerge).toBe(false)
+})
+
 it('authorizes committed publication history with the same protected-path and alias policy', async () => {
+  hasRetainedMerge = false
   incoming = plan(['note.md'], ['Notes/a.md', 'notes/b.md'])
   await expect(copy().publish()).rejects.toMatchObject({
     refusal: { code: 'protected-content' },
@@ -570,6 +606,7 @@ it('authorizes committed publication history with the same protected-path and al
 })
 
 it('replays an existing integration offline and delivers the synchronous recovery checkpoint before publication', async () => {
+  hasRetainedMerge = false
   pending = plan()
   const checkpoints: string[] = []
   await copy((phase, path) => {
@@ -580,6 +617,7 @@ it('replays an existing integration offline and delivers the synchronous recover
 })
 
 it('retains recovery-needed and underlying ownership details when replay refuses later publication', async () => {
+  hasRetainedMerge = false
   pending = plan()
   recoveryFailure = true
   await expect(copy().publish()).rejects.toMatchObject({
@@ -637,6 +675,7 @@ it('decodes a Foundation commit receipt without coercing a numeric branch', asyn
 })
 
 it('recovers a pending commit before publishing through the managed interface', async () => {
+  hasRetainedMerge = false
   commitPending = true
   await copy().publish()
   expect(published).toEqual(['commit recovered'])
