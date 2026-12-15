@@ -762,6 +762,7 @@ function DocumentEditor({
           throw error
         }
         try {
+          const generation = ++reloadGeneration.current
           const incoming = await trpc.notes.read.query({ remote, path })
           conflictGeneration.current++
           const base = splitDocument(expected)
@@ -771,12 +772,14 @@ function DocumentEditor({
           const merged = merge3WithMarkers(base.body, localBody, fresh.body)
           conflictLocalBody.current = localBody
           conflictMergedBody.current = merged.text
-          if (!metadataDirty.current) {
-            head.current = fresh.head
-            setHeadText(fresh.head)
+          if (generation === reloadGeneration.current) {
+            if (!metadataDirty.current) {
+              head.current = fresh.head
+              setHeadText(fresh.head)
+            }
+            if (editor && !editor.isDestroyed && mounted.current) applyReload(editor, merged.text)
+            lastText.current = incoming
           }
-          if (editor && !editor.isDestroyed && mounted.current) applyReload(editor, merged.text)
-          lastText.current = incoming
           attemptedText = joinDocument(head.current, merged.text)
           expected = incoming
           dirty.current = true
