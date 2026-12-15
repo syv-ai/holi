@@ -60,6 +60,17 @@ describe('managed working copy transport', () => {
     return { native, calls }
   }
 
+  it('integrates an already fetched ref without requiring credentials', async () => {
+    const calls: string[] = []
+    const { native } = transport({
+      integrate: async () => {
+        calls.push('integrate')
+      },
+    })
+    await createManagedWorkingCopy(native, vault).integrateFetched()
+    expect(calls).toEqual(['integrate'])
+  })
+
   it('acquires, reopens, and keeps credentials scoped to this vault operation', async () => {
     const { native, calls } = transport()
     const copy = createManagedWorkingCopy(native, vault, 'short-lived-token')
@@ -200,49 +211,64 @@ describe('managed working copy transport', () => {
     expect(calls).toEqual([])
   })
 
-  it('captures explicit merge metadata before asynchronous work', async () => {
-    const metadata = {
-      message: 'Integrate work',
-      author: { name: 'Author', email: 'author@example.invalid' },
-    }
-    let received: unknown
-    const { native } = transport({
-      fetch: async () => {
-        metadata.message = 'changed'
-        metadata.author.name = 'Changed'
-      },
-      integrate: async (_root, _identity, request) => {
-        received = request
-      },
-    })
-    await createManagedWorkingCopy(native, vault, 'token').fetchAndIntegrate(metadata)
-    expect(received).toEqual({
-      message: 'Integrate work',
-      author: { name: 'Author', email: 'author@example.invalid' },
-    })
-  })
-
-  it('refuses invalid merge metadata before contacting the remote', async () => {
-    const { native, calls } = transport()
-    await expect(
-      createManagedWorkingCopy(native, vault, 'token').fetchAndIntegrate({
-        message: '',
+  it.each(['fetchAndIntegrate', 'integrateFetched'] as const)(
+    'captures explicit merge metadata before asynchronous %s work',
+    async (operation) => {
+      const metadata = {
+        message: 'Integrate work',
         author: { name: 'Author', email: 'author@example.invalid' },
-      }),
-    ).rejects.toThrow()
-    expect(calls).toEqual([])
-  })
+      }
+      let received: unknown
+      const { native } = transport({
+        canonicalRoot: async (root) => {
+          metadata.message = 'changed'
+          metadata.author.name = 'Changed'
+          return root
+        },
+        integrate: async (_root, _identity, request) => {
+          received = request
+        },
+      })
+      await createManagedWorkingCopy(native, vault, 'token')[operation](metadata)
+      expect(received).toEqual({
+        message: 'Integrate work',
+        author: { name: 'Author', email: 'author@example.invalid' },
+      })
+    },
+  )
 
-  it('surfaces a native integration refusal after a successful fetch', async () => {
-    const { native, calls } = transport({
-      integrate: async () => ({ code: 'non-fast-forward', message: 'The histories have diverged' }),
-    })
-    const copy = createManagedWorkingCopy(native, vault, 'token')
-    await expect(copy.fetchAndIntegrate()).rejects.toMatchObject({
-      refusal: { code: 'non-fast-forward' },
-    })
-    expect(calls.map(({ method }) => method)).toEqual(['fetch'])
-  })
+  it.each(['fetchAndIntegrate', 'integrateFetched'] as const)(
+    'refuses invalid merge metadata before %s',
+    async (operation) => {
+      const { native, calls } = transport()
+      await expect(
+        createManagedWorkingCopy(native, vault, 'token')[operation]({
+          message: '',
+          author: { name: 'Author', email: 'author@example.invalid' },
+        }),
+      ).rejects.toThrow()
+      expect(calls).toEqual([])
+    },
+  )
+
+  it.each(['fetchAndIntegrate', 'integrateFetched'] as const)(
+    'surfaces a native integration refusal through %s',
+    async (operation) => {
+      const { native, calls } = transport({
+        integrate: async () => ({
+          code: 'non-fast-forward',
+          message: 'The histories have diverged',
+        }),
+      })
+      const copy = createManagedWorkingCopy(native, vault, 'token')
+      await expect(copy[operation]()).rejects.toMatchObject({
+        refusal: { code: 'non-fast-forward' },
+      })
+      expect(calls.map(({ method }) => method)).toEqual(
+        operation === 'fetchAndIntegrate' ? ['fetch'] : [],
+      )
+    },
+  )
 
   it('rejects a durable checkout rebound to another branch and propagates native refusal', async () => {
     const rebound = transport({
@@ -302,6 +328,7 @@ describe('managed working copy transport', () => {
     nativeId = 'replacement-checkout'
     await expect(copy.fetch()).rejects.toBeInstanceOf(Error)
     await expect(copy.publish()).rejects.toBeInstanceOf(Error)
+    await expect(copy.integrateFetched()).rejects.toBeInstanceOf(Error)
     expect(calls).toEqual([])
   })
 

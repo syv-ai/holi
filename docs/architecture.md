@@ -178,9 +178,12 @@ lowercase; existing selections retain their stored spelling. Native path discove
 resolves a single existing owner/repository spelling and refuses ambiguous aliases,
 symlinks and non-directories. Offline opens never create missing folders, and
 acquisition leaves the checkout leaf absent for native publication. Credentials are
-constructed and read only for network operations. Acquisition activates its selection
-only after native publication; if preference persistence fails, the published clone
-remains available for a later offline open. Roots are derived by the iOS adapter under
+constructed and read only for network operations. `integrateFetched(metadata)` applies
+the already-fetched selected-branch tracking ref offline through the existing integration
+journal; `fetchAndIntegrate(metadata)` remains serialized fetch-and-integrate. Acquisition
+activates its selection only after native publication; if preference persistence fails,
+the published clone remains available for a later offline open. Roots are derived by the
+iOS adapter under
 Documents, not supplied by a screen. Existing diagnostic UI remains unchanged.
 
 Acquisition accepts an optional cancellation signal. Clone transport runs on a native
