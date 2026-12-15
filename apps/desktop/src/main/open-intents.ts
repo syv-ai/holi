@@ -1,5 +1,15 @@
+export type OpenProvenance = 'displayed-only' | 'user'
+
 export type OpenIntent =
-  | { channel: 'vault:open'; remote: string; path: string; heading?: string; focus?: false }
+  | {
+      channel: 'vault:open'
+      remote: string
+      path: string
+      heading?: string
+      focus?: false
+      provenance: OpenProvenance
+      requestId: string
+    }
   | {
       channel: 'vault:navigate'
       remote: string
