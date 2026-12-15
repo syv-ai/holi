@@ -47,7 +47,7 @@ import { Tabs, TabsEntry, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { ContextMenuActions } from '@/composites/menu-actions'
 import { cn } from '@/lib/cn'
-import { isMac } from '@/lib/platform'
+import { useShortcutModifierHeld } from '@/hooks/use-shortcut-modifier'
 import type { IconGlyph } from '@/lib/icon-glyph'
 import {
   canStartConversationAtom,
@@ -166,26 +166,8 @@ export function TabStrip({
     if (displayed === null) stripGeometry.current = null
   }, [displayed, ws, vaultRevision, drag])
   const [menuMember, setMenuMember] = useState<string | null>(null)
-  const [shortcutModifierHeld, setShortcutModifierHeld] = useState(false)
+  const shortcutModifierHeld = useShortcutModifierHeld()
   const keyboardNavigation = useRef(false)
-  useEffect(() => {
-    const modifierHeld = (event: KeyboardEvent) => (isMac() ? event.metaKey : event.ctrlKey)
-    const updateModifier = (event: KeyboardEvent) => setShortcutModifierHeld(modifierHeld(event))
-    const clearModifier = () => setShortcutModifierHeld(false)
-    const visibilityChanged = () => {
-      if (document.visibilityState !== 'visible') clearModifier()
-    }
-    window.addEventListener('keydown', updateModifier, true)
-    window.addEventListener('keyup', updateModifier, true)
-    window.addEventListener('blur', clearModifier)
-    document.addEventListener('visibilitychange', visibilityChanged)
-    return () => {
-      window.removeEventListener('keydown', updateModifier, true)
-      window.removeEventListener('keyup', updateModifier, true)
-      window.removeEventListener('blur', clearModifier)
-      document.removeEventListener('visibilitychange', visibilityChanged)
-    }
-  }, [])
   useEffect(() => {
     const clearKeyboardNavigation = () => {
       keyboardNavigation.current = false
@@ -389,7 +371,7 @@ export function TabStrip({
               onPointerDownCapture={() => {
                 keyboardNavigation.current = false
               }}
-              className="no-scrollbar min-w-0 flex-1 justify-start group-data-horizontal/tabs:h-9"
+              className="no-scrollbar relative z-10 min-w-0 flex-1 justify-start group-data-horizontal/tabs:h-9"
               onDragOver={(event) => {
                 const next = stripDrop(event)
                 setPreview(next)

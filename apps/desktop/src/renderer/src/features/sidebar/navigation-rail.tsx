@@ -11,7 +11,12 @@ import { railOrderAtom } from '@/state/navigation-rail'
 import { AccountMenu } from './account-menu'
 import { FrontPageButton } from './front-page-button'
 import { arrangeRail, moveRailKey, saveRail, stepRailKey } from './rail-order'
-import { useDestinations, type Destination, type DestinationItemProps } from './sidebar-apps'
+import {
+  RailShortcutHint,
+  useDestinations,
+  type Destination,
+  type DestinationItemProps,
+} from './sidebar-apps'
 
 const RAIL_MIME = 'application/x-holi-rail'
 
@@ -36,7 +41,12 @@ export function NavigationRail({
       key: 'front-page',
       label: 'Front page',
       render: (item) => (
-        <FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} item={item} />
+        <FrontPageButton
+          activeId={activeId}
+          onOpen={onOpenFrontPage}
+          item={item}
+          hintSide="right"
+        />
       ),
     },
     ...useDestinations({ activeId, activeApp, onOpen, onOpenApp }),
@@ -94,11 +104,13 @@ export function NavigationRail({
       <SidebarContent className="overflow-hidden">
         <div className="flex h-14 shrink-0 items-center justify-center border-b">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button size="icon" aria-label="Search" onClick={onOpenSearch}>
-                <SearchIcon aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
+            <RailShortcutHint shortcutId="search.open">
+              <TooltipTrigger asChild>
+                <Button size="icon" aria-label="Search" onClick={onOpenSearch}>
+                  <SearchIcon aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+            </RailShortcutHint>
             <TooltipContent
               side="right"
               title="Search"
