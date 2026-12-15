@@ -209,6 +209,7 @@ export interface SidebarApp {
   keepMounted?: boolean
   visible?: Atom<boolean>
   unreadAtom?: Atom<number | null>
+  shortcut?: string
 
   sidebar?: 'own' | 'collapsed'
 }

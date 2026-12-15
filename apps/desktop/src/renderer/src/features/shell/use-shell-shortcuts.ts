@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import type { SidebarApp } from '@/plugin-api'
 import { newAgentSessionAtom, showAgentsOverviewAtom } from '@/state/agents-slots'
 import { ensureTodaysDailyAtom } from '@/state/daily'
-import { runningPluginsAtom, surfacesAtom } from '@/state/plugins'
+import { pluginSidebarShortcutsAtom, runningPluginsAtom, surfacesAtom } from '@/state/plugins'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { shortcutsDialogOpenAtom } from '@/state/shortcuts'
 import { appModeAtom } from '@/state/app-mode'
@@ -61,6 +61,7 @@ export function useShellShortcuts(shell: ShellActions): void {
   )
   const listed = useAtomValue(listedAtom)
   const appsOn = useAtomValue(surfacesAtom).has('app')
+  const pluginShortcuts = useAtomValue(pluginSidebarShortcutsAtom)
 
   const { tabIds, activeTabId } = shell
 
@@ -133,6 +134,9 @@ export function useShellShortcuts(shell: ShellActions): void {
       )
     },
     'session.new': hasAgents ? () => void newAgentSession() : undefined,
+    ...Object.fromEntries(
+      pluginShortcuts.map((shortcut) => [shortcut.id, app(shortcut.id.slice('sidebar.'.length))]),
+    ),
     'app.mail': app('mail'),
     'app.calendar': app('calendar'),
     'app.meetings': app('meetings'),

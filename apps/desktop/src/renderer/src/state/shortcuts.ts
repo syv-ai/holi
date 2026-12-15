@@ -1,10 +1,14 @@
 import { atom } from 'jotai'
+import { SHORTCUTS } from '@/lib/shortcuts'
+import { pluginSidebarShortcutsAtom } from '@/state/plugins'
 
 export type ShortcutHandler = (index: number, key?: KeyboardEvent) => void
 
 export type Slot = { current: ShortcutHandler }
 
 export const handlersAtom = atom<ReadonlyMap<string, readonly Slot[]>>(new Map())
+
+export const shortcutTableAtom = atom((get) => [...SHORTCUTS, ...get(pluginSidebarShortcutsAtom)])
 
 export const liveShortcutIdsAtom = atom<ReadonlySet<string>>(
   (get) => new Set(get(handlersAtom).keys()),
