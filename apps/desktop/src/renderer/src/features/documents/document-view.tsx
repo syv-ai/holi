@@ -366,6 +366,8 @@ function DocumentEditor({
   const metadataDirty = useRef(false)
   const writing = useRef<Promise<void>>(Promise.resolve())
   const conflictGeneration = useRef(0)
+  const conflictLocalBody = useRef<string | null>(null)
+  const conflictMergedBody = useRef<string | null>(null)
   const reloadPending = useRef<Promise<void>>(Promise.resolve())
   const reloadGeneration = useRef(0)
   const reloadFailed = useRef(false)
@@ -649,7 +651,8 @@ function DocumentEditor({
           throw new Error(`Discard of ${path} is still pending`)
         }
         if (!hasPendingWork) return
-        if (cleanup && conflictGeneration.current !== capturedConflictGeneration) return
+        const conflicted = cleanup && conflictGeneration.current !== capturedConflictGeneration
+        if (conflicted && body === conflictLocalBody.current) return
         if (reloadFailed.current) await requestReload()
         let pending: Promise<void>
         do {
@@ -669,12 +672,18 @@ function DocumentEditor({
           metadataDirty.current = true
           dirty.current = true
         }
-        const bodyToWrite =
+        let bodyToWrite =
           editor && !editor.isDestroyed
             ? editor.getMarkdown()
             : capturedBodyDirty
               ? body
               : splitDocument(lastText.current).body
+        if (conflicted && conflictLocalBody.current !== null && conflictMergedBody.current !== null)
+          bodyToWrite = merge3WithMarkers(
+            conflictLocalBody.current,
+            bodyToWrite,
+            conflictMergedBody.current,
+          ).text
         if (dirty.current || metadataDirty.current) {
           await write(joinDocument(head.current, bodyToWrite), true, lastText.current)
           metadataDirty.current = false
@@ -760,6 +769,8 @@ function DocumentEditor({
           const localBody =
             editor && !editor.isDestroyed ? editor.getMarkdown() : splitDocument(attemptedText).body
           const merged = merge3WithMarkers(base.body, localBody, fresh.body)
+          conflictLocalBody.current = localBody
+          conflictMergedBody.current = merged.text
           if (!metadataDirty.current) {
             head.current = fresh.head
             setHeadText(fresh.head)
