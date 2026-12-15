@@ -22,7 +22,7 @@ Holi is one desktop app. There is no server, no database and no hosted service.
 
   ~/Holi/<owner>/<repo>            packages/shared
   the vault: a git clone           pure rules: paths, wiki-links, dates,
-  of markdown files                settings, plugins, themes, 3-way merge
+  of markdown files                settings, plugins, themes, text merge
 ```
 
 **The filesystem is the truth.** The editor, the board, the file tree and the agent all
@@ -199,8 +199,8 @@ not change its success. DNS resolution remains OS-bounded on the worker. See the
 
 ## 2. Build only what Claude Code does not do
 
-The agent is a coding agent's own CLI, unmodified: Claude Code or Codex, one
-**provider** each ([agent-sessions](features/agent-sessions.md), Providers). Holi adds
+The agent is a coding agent's own CLI, unmodified: Claude Code, Codex, Pi or a
+custom CLI harness ([agent-sessions](features/agent-sessions.md), Providers). Holi adds
 no adapter layer and no prompt-building, and fixes forward when a release changes
 something. The terminal is the interface, whichever agent runs in it: Holi draws around
 it (the session list, the tab, links to vault files) and never re-draws it, which is
@@ -308,7 +308,7 @@ list it, a write refuses to pin it, and the writer leaves its id out of the `plu
 block, so a pin an older Holi wrote (`agent: false`) is ignored at once and gone at the
 file's next write, as is a retired part's (`chat`, `RETIRED_PLUGINS`). They stay under
 `src/plugins/` rather than moving into core: the contract is what keeps core free of
-Claude Code, Codex, Pi and custom agents, and what lets plugins build on the agent
+Claude Code, Codex, Pi and custom CLI harnesses, and what lets plugins build on the agent
 (`requires`, `ctx.hear`, its `.claude/` seed) without core knowing them. A built-in part
 may require only other built-in parts, which `checkPluginCatalogue` checks. A plugin
 that only adds to another says so in `PluginInfo.addsTo`: Google, PDF and vault apps add
@@ -344,11 +344,7 @@ Main sends only about a vault that runs the plugin, so the renderer subscribes e
 installed plugin's `events` handlers at boot, and a handler drops an event about a vault
 it does not care about. The other way, `window.holi.plugin.send(id, event)` is ordered
 and unanswered, and `ctx.on(name, handler)` hears only messages about the open vault.
-Main-side plugins started in a vault tell each other one kind of thing, the events that
-start [scheduled agents](features/scheduled-agents.md): `ctx.events.emit` and
-`ctx.events.on` carry a typed `VaultEvent` (`packages/shared/src/triggers.ts`) to every
-plugin started in that vault, and keep nothing, so a speaker says its piece again rather
-than relying on a listener having started first. `ctx.onSnapshot` hears each scan of the
+`ctx.onSnapshot` hears each scan of the
 vault, the latest one at once. A plugin may serve URL schemes (`MainPlugin.schemes`).
 Electron takes schemes only before the app is ready, so every scheme in the build (vault
 apps' `holi-app:`) is registered at boot beside core's `holi-vault:` and `holi-page:`,
@@ -408,8 +404,8 @@ in `packages/shared` and the merge driver and fences in core.
 Enablement has two layers: `.holi/settings/plugins.yaml` declares the vault's plugins
 for everyone, and `plugins.local.yaml` can only turn one off on this machine
 ([settings](features/settings.md)). The same pair holds each plugin's own settings under
-its id (`PluginInfo.settings`). Each vault is its own world: a plugin starts in the open
-vault (`MainPlugin.activate`, with one context bound to that vault: register
+its id (`PluginInfo.settings`). Each vault is its own world: a plugin activates for every registered vault that runs it,
+not only the displayed vault (`MainPlugin.activate`, with one context bound to that vault: register
 capabilities, emit, hold sync, commit, read the head, hear the renderer's focus report,
 hear a pulled comment or task that mentions the person, serve a bridge route, ask before
 quit, raise a native notification while no Holi window has focus) and nothing it starts
@@ -457,7 +453,8 @@ user maintains, because it commits on its own and would trample WIP branches and
 changes. Every usable managed vault stays active: its watcher, snapshot and sync loop
 continue while another vault is displayed. The UI selection chooses which vault is
 shown; it does not open, pause or close a vault. Events and CLI operations are addressed
-by remote so they cannot drift to whichever vault happens to be displayed.
+by remote so they cannot drift to whichever vault happens to be displayed. The CLI
+`docs.open` operation currently may open a file from another active vault.
 
 - **Autosave commits** keep each working tree clean, so a pull can always merge.
 - **Auto-push** sends them within seconds; quit commits and pushes every active vault.
@@ -469,10 +466,11 @@ by remote so they cannot drift to whichever vault happens to be displayed.
 
 The file tree is a walk plus a watcher. Folders are real directories. A file with the
 `.local.` marker is machine-local: it shows under _show hidden files_ and never syncs. A
-file changing under an open editor (the agent, a pull, another window) is one event: a
-clean buffer reloads, a dirty one takes a 3-way merge, and an overlap goes to reconcile.
-The [lossless editor sync decision](adr/0018-lossless-editor-sync.md) explains the
-flush and merge boundary.
+file changing under an open editor (the agent, a pull, another window) is one event. A
+clean buffer reloads; for a dirty rich-text note body, local edits currently win and may
+overwrite the external body when saved. There is no 3-way merge or merge UI for that case.
+The [lossless editor sync decision](adr/0018-lossless-editor-sync.md) explains the flush
+and merge boundary for text buffers.
 
 See [vaults-sync](features/vaults-sync.md), [history](features/history.md),
 [file-tree](features/file-tree.md), [settings](features/settings.md) and
@@ -481,21 +479,19 @@ See [vaults-sync](features/vaults-sync.md), [history](features/history.md),
 ## 5. The agent
 
 The agent is a built-in part written to the plugin contract (`src/plugins/agent/`): a
-host (`main/host/`: PTYs, terminal mirror, turn coordinator, turn review) and a provider
-(`main/claude/`: Claude Code's CLI, session listing, config directory, hook routes and
-seed), with the line between them in `main/provider.ts`. Every session is a Claude Code
-background session: the vault's supervisor runs it, its job id names it, and it keeps
-running with no window open. Main opens terminals onto them in `node-pty` PTYs
-(`claude agents` for the list, `claude attach <id>` for one session) with the vault
-clone as cwd, and the renderer draws each in xterm as an ordinary tab. What a session is
-doing is read from Claude Code itself (its session listing and turn hooks), never
-inferred from terminal output.
+host (`main/host/`: PTYs, terminal mirror, turn coordinator, turn review) and providers
+(`main/claude/`, `main/codex/`, `main/pi/` and custom CLI harnesses), with the line
+between them in `main/provider.ts`. Each provider supplies its own command and capabilities.
+Claude Code sessions are background sessions run by the vault supervisor; Holi attaches
+terminals to them. Codex and Pi sessions run as processes owned by Holi. The renderer draws
+them in xterm as ordinary tabs.
 
-Each vault's agent gets its own `CLAUDE_CONFIG_DIR`, so it inherits the vault's
-committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's global config.
-Claude Code's own permission prompts stay on. There is no MCP server: the agent uses its
-native tools plus one small Holi CLI (`holi`) that talks to main. Holi pauses sync while
-a turn runs and reviews a turn as the commit range it produced.
+Only Claude Code receives a per-vault `CLAUDE_CONFIG_DIR`, so its process inherits the
+vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's global
+configuration. Codex, Pi and custom harnesses use their ordinary provider configuration.
+Each agent retains its native permission prompts. The agent uses its native tools plus one
+small Holi CLI (`holi`) that talks to main. Holi pauses sync while a turn runs and reviews
+a turn as the commit range it produced.
 
 ## 6. The pillars
 

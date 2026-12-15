@@ -19,6 +19,8 @@ pulled and pushed automatically. There is no Holi server or database.
 6. [`AGENTS.md`](AGENTS.md): conventions and checks for anyone (or any agent) changing the code.
 7. [`docs/renderer.md`](docs/renderer.md): renderer layers, names and enforced rules.
 
+The production iOS app includes a native shell for browsing and editing vault notes.
+
 ## Repo layout
 
 ```text
