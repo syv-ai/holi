@@ -12,6 +12,7 @@ import { installHintLayout } from '@/test/host-hint-layout'
 import type { FrameHintsMessage } from '../shared/frame-hints'
 import { communityCap } from '../renderer/community-cap'
 import { PluginFrame } from '../renderer/plugin-frame'
+import { communityRenderer } from '../renderer'
 import {
   followRows,
   refreshRows,
@@ -49,6 +50,12 @@ const row: PluginRow = {
   cli: null,
   commandsNote: null,
   check: null,
+  sidebar: {
+    label: 'News',
+    icon: 'newspaper',
+    serve: ['node', 'server.mjs', '{port}'],
+    shortcut: '⇧⌘N',
+  },
 }
 const deferred = <T,>() => {
   let resolve!: (value: T) => void
@@ -71,6 +78,18 @@ const originalElementFromPointDescriptor = Object.getOwnPropertyDescriptor(
   'elementFromPoint',
 )
 const originalVisualViewportDescriptor = Object.getOwnPropertyDescriptor(window, 'visualViewport')
+
+test('community sidebar contribution preserves its manifest shortcut', () => {
+  const store = createStore()
+  store.set(activeRemoteAtom, 'ada/notes')
+  store.set(rowsAtom, { remote: 'ada/notes', rows: [row] })
+  const sidebarApps = communityRenderer.sidebarApps
+  if (sidebarApps === undefined || !('read' in sidebarApps))
+    throw new Error('sidebar apps atom missing')
+  expect(store.get(sidebarApps)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ id: 'community-dash', shortcut: '⇧⌘N' })]),
+  )
+})
 
 function renderHintLifecycle(path = 'index.dash.md') {
   const layout = installHintLayout()

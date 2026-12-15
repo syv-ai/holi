@@ -131,6 +131,7 @@ const sidebarAppsAtom = atom((get): readonly SidebarApp[] => {
       {
         id: `community-${row.id}`,
         label: row.sidebar.label,
+        shortcut: row.sidebar.shortcut,
         icon: Icon,
         order: 100 + order,
         ...view,
