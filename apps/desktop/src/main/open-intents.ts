@@ -1,4 +1,4 @@
-export type OpenProvenance = 'displayed-only' | 'user'
+type OpenProvenance = 'displayed-only' | 'user'
 
 export type OpenIntent =
   | {
