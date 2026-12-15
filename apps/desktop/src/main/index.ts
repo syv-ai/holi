@@ -737,6 +737,8 @@ async function main(): Promise<void> {
 
   const showInActive = (remote: string, path: string, focus: boolean): BrowserWindow => {
     if (host.get(remote) === null) throw vaultNotOpen()
+    if (host.displayed() !== remote)
+      throw new CapabilityError('FORBIDDEN', 'The requested vault is not displayed.')
     return showPath(remote, path, { focus })
   }
   let screenshots: Promise<unknown> = Promise.resolve()
