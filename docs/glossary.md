@@ -91,9 +91,7 @@ which pauses autosave, re-runs the merge and hands it to an agent session.
 
 ### 3-way reload
 
-What the editor does when its file changes on disk. A clean buffer reloads; a dirty buffer takes a
-text 3-way merge whose **base** is the text the editor last loaded or saved; an overlap goes to
-reconcile.
+Combining the last loaded or saved text (the **base**), local edits and incoming disk text. Text buffers use this rule; an editable rich-text note does not yet: its pending local body wins and a later save may overwrite the incoming body. Clean note bodies reload. See [editor](features/editor.md).
 
 ### Wiki-link
 
