@@ -82,7 +82,6 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
 | Panel      | Show output                   | ⇧⌘U             | Ctrl Shift U              |
 | Files      | New document                  | ⌘N              | Ctrl N                    |
 | Files      | Open today’s note             | ⇧⌘D             | Ctrl Shift D              |
-| Files      | New agent session             | ⇧⌘N             | Ctrl Shift N              |
 | Files      | Rename selected file          | F2              | F2                        |
 | Files      | Collapse all folders          | ⌥⌘←             | Ctrl Alt ←                |
 | Files      | Copy absolute path            | ⌥⌘C             | Ctrl Alt C                |
@@ -113,8 +112,9 @@ screen.
   sidebar would toggle twice.
 - **⌘B in an app only opens the sidebar.** With Mail or Calendar in front, ⌘B shows or hides the
   files sidebar as it does anywhere, and the app stays in front, so there is nothing to confirm.
-- **⌘N is the side's own new.** On the Vault side a document; on the Agents side a session in
-  the default agent (the mode's `newSession`). One binding, so the two never fire together.
+- **⌘N is the side's own new.** On the Vault side it creates a document; on the Agents side it
+  starts a session in the default agent (the mode's `newSession`). One binding, so the two never
+  fire together.
 - **Behind a dialog** only the dialog toggles fire (⌘K, ⌘/, `?`): ⌘N must not make a document
   behind a modal.
 - **⌘W is the menu's.** It is the File menu's accelerator (`main/menu.ts`), which fires before the
