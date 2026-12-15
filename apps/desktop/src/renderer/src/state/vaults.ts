@@ -335,10 +335,11 @@ export function subscribeToVault(
     if (store.get(activeRemoteAtom) === remote) store.set(commitAuthorsEpochAtom, (n) => n + 1)
   })
   const offReminder = window.holi.vault.onOpen(
-    ({ remote: targetRemote, path, heading, kind, requestId, provenance }) => {
+    ({ remote, path, heading, kind, requestId, provenance }) => {
       const ack = (error?: string) => {
         if (requestId !== undefined) window.holi.vault.openDone(requestId, error)
       }
+      const targetRemote = remote || store.get(activeRemoteAtom)
       if (!targetRemote) {
         ack('No vault was specified.')
         return
@@ -356,9 +357,9 @@ export function subscribeToVault(
       const id = store.get(documentOpenIntentAtom) + 1
       store.set(documentOpenIntentAtom, id)
       store.set(advanceNavigationEpochAtom)
-
+      const arrivalNavigationEpoch = store.get(navigationEpochAtom)
       let revision = store.get(activeRemoteRevisionAtom)
-      let expectedNavigationEpoch = store.get(navigationEpochAtom)
+      let expectedNavigationEpoch = arrivalNavigationEpoch
       const valid = () =>
         store.get(documentOpenIntentAtom) === id &&
         store.get(activeRemoteRevisionAtom) === revision &&
@@ -390,36 +391,61 @@ export function subscribeToVault(
           ack(error instanceof Error ? error.message : String(error))
         }
       }
-      if (displayedOnly) {
-        void complete()
-      } else if (
-        targetRemote === store.get(activeRemoteAtom) &&
-        targetRemote === store.get(openedRemoteAtom)
-      ) {
-        void complete()
-      } else {
-        const pending = store.set(openVaultAtom, {
-          remote: targetRemote,
-          documentIntentId: id,
-        })
-        void pending
-          .then((landed) => {
-            if (
-              landed &&
-              store.get(documentOpenIntentAtom) === id &&
-              store.get(activeRemoteAtom) === targetRemote &&
-              store.get(openedRemoteAtom) === targetRemote
-            ) {
-              revision = store.get(activeRemoteRevisionAtom)
-              expectedNavigationEpoch = store.get(navigationEpochAtom)
-              void complete()
-            } else ack('The request became stale before the vault opened.')
-          })
-          .catch((error: unknown) => {
-            reportError(error)
-            ack(error instanceof Error ? error.message : String(error))
-          })
+      if (displayedOnly || targetRemote === store.get(activeRemoteAtom)) {
+        if (!displayedOnly && targetRemote !== store.get(openedRemoteAtom)) {
+          if (kind === 'directory')
+            store.set(revealInFilesAtom, {
+              path,
+              directory: true,
+              remote: targetRemote,
+              navigation: store.get(vaultNavigationKeyAtom),
+            })
+          else store.set(openDocumentAtom, path, heading)
+          const request = store.get(openRequestAtom)
+          void store
+            .set(restoreSelectedVaultAtom, {
+              request,
+              revision,
+              documentIntentId: id,
+            })
+            .then(() => ack())
+            .catch((error: unknown) => {
+              reportError(error)
+              ack(error instanceof Error ? error.message : String(error))
+            })
+        } else void complete()
+        return
       }
+      const pending = store.set(openVaultAtom, {
+        remote: targetRemote,
+        documentIntentId: id,
+        ...(kind === 'directory' ? { navigationEpoch: arrivalNavigationEpoch } : {}),
+      })
+      const request = store.get(openRequestAtom)
+      void pending
+        .then((landed) => {
+          if (
+            landed &&
+            store.get(documentOpenIntentAtom) === id &&
+            store.get(activeRemoteAtom) === targetRemote &&
+            store.get(openedRemoteAtom) === targetRemote
+          ) {
+            revision = store.get(activeRemoteRevisionAtom)
+            expectedNavigationEpoch = store.get(navigationEpochAtom)
+            void complete()
+          } else ack('The request became stale before the vault opened.')
+        })
+        .catch((error: unknown) => {
+          reportError(error)
+          ack(error instanceof Error ? error.message : String(error))
+          void store
+            .set(restoreSelectedVaultAtom, {
+              request,
+              revision,
+              documentIntentId: id,
+            })
+            .catch(reportError)
+        })
     },
   )
   const offNavigation = window.holi.vault.onNavigate((request) => {
@@ -445,6 +471,14 @@ export function subscribeToVault(
         store.get(openedRemoteAtom) !== request.remote
       )
         return
+      const destinationRevision = store.get(activeRemoteRevisionAtom)
+      const destinationEpoch = store.get(navigationEpochAtom)
+      const destinationIsCurrent = () =>
+        store.get(documentOpenIntentAtom) === id &&
+        store.get(activeRemoteRevisionAtom) === destinationRevision &&
+        store.get(navigationEpochAtom) === destinationEpoch &&
+        store.get(activeRemoteAtom) === request.remote &&
+        store.get(openedRemoteAtom) === request.remote
       const knownPlugin = store
         .get(installedPluginsAtom)
         .some((candidate) => candidate.info.id === request.plugin)
@@ -452,15 +486,14 @@ export function subscribeToVault(
         await store.set(loadVaultSettingsAtom)
         const settings = store.get(vaultSettingsAtom)
         if (
-          store.get(documentOpenIntentAtom) !== id ||
-          store.get(activeRemoteAtom) !== request.remote ||
-          store.get(openedRemoteAtom) !== request.remote ||
+          !destinationIsCurrent() ||
           settings?.remote !== request.remote ||
           settings.settings === undefined
         )
           return
       }
       const events = plugins.find((candidate) => candidate.info.id === request.plugin)?.events
+      if (!destinationIsCurrent()) return
       const handler =
         events !== undefined && Object.hasOwn(events, request.name)
           ? events[request.name]
