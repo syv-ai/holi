@@ -44,6 +44,7 @@ import type { SessionSummary } from './claude/listing'
 import { createAgentProbeOwner } from './probe-owner'
 import { hasBackground } from './provider'
 import { versionCapabilities } from './version'
+import { resolveMergeConflicts } from './merge-conflicts'
 
 export const agentMain: MainPlugin = {
   info: AGENT_INFO,
@@ -323,6 +324,22 @@ export const agentMain: MainPlugin = {
       activationOwners.push(() => unproviders())
       assertActive()
       ctx.register(AGENT_NAMESPACES, {
+        'agent.merge': {
+          doors: ['app'],
+          params: (input) => {
+            if (
+              typeof input !== 'object' ||
+              input === null ||
+              Array.isArray(input) ||
+              typeof (input as { text?: unknown }).text !== 'string'
+            )
+              throw new Error('Expected merge text.')
+            if (Buffer.byteLength((input as { text: string }).text, 'utf8') > 256 * 1024)
+              throw new Error('Merge input is too large.')
+            return { text: (input as { text: string }).text }
+          },
+          run: (_capabilityCtx, { text }) => resolveMergeConflicts(ctx, text),
+        },
         ...agentCapabilities({
           sessions: started,
           own: ptySessions,
