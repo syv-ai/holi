@@ -33,6 +33,8 @@ describe('plugin sidebar shortcuts', () => {
       { id: 'alias', label: 'Alias', shortcut: '⌃K' },
       { id: 'window', label: 'Window', shortcut: '⇧⌘W' },
       { id: 'tools', label: 'Tools', shortcut: '⇧⌃I' },
+      { id: 'paste', label: 'Paste', shortcut: '⇧⌘V' },
+      { id: 'zoom', label: 'Zoom', shortcut: '⌘=' },
       { id: 'invalid', label: 'Invalid', shortcut: 'R' },
     ])
     const table = [...SHORTCUTS, ...accepted]
@@ -61,6 +63,8 @@ describe('plugin sidebar shortcuts', () => {
           'plugin.sidebar.alias',
           'plugin.sidebar.window',
           'plugin.sidebar.tools',
+          'plugin.sidebar.paste',
+          'plugin.sidebar.zoom',
           'plugin.sidebar.invalid',
         ]),
         table,
