@@ -16,8 +16,8 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
   `state/shortcuts.ts`). The app shell registers navigation, tabs, apps and help; the file tree
   registers rename and collapse all.
 - **Live rows.** The ids with a handler are an atom. A key fires only a live row, and the dialog
-  lists only live rows: Mail and Calendar appear once their account is connected, Show agents once
-  the agent plugin runs, rename only while the sidebar is open to show the field.
+  lists only live rows: Mail and Calendar appear once their account is connected, Agent sessions
+  once the agent plugin runs, rename only while the sidebar is open to show the field.
 - **One dispatcher, two phases.** The app shell installs `keydown` listeners on the window that
   resolve a key against the table with a pure function (`resolveShortcut`), so a test says exactly
   when a key does and does not fire. The bubbling one runs most rows, so the focused widget goes
@@ -57,11 +57,10 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
 | Navigation | Search                          | ⌘K              | Ctrl K                    |
 | Navigation | Toggle sidebar                  | ⌘B              | Ctrl B                    |
 | Navigation | Show vault                      | ⇧⌘E             | Ctrl Shift E              |
-| Navigation | Show agents                     | ⇧⌘A             | Ctrl Shift A              |
 | Navigation | Agent sessions                  | ⌘J              | Ctrl J                    |
 | Navigation | Open board                      | ⇧⌘B             | Ctrl Shift B              |
-| Navigation | Open front page                 | ⇧⌘O             | Ctrl Shift O              |
-| Navigation | Open apps                       | ⇧⌘P             | Ctrl Shift P              |
+| Navigation | Open front page                 | ⇧⌘F             | Ctrl Shift F              |
+| Navigation | Open apps                       | ⇧⌘A             | Ctrl Shift A              |
 | Tabs       | Next tab / previous tab         | ⌃Tab / ⌃⇧Tab    | Ctrl Tab / Ctrl Shift Tab |
 | Tabs       | Go to tab 1 to 8, or the last   | ⌘1 to ⌘9        | Ctrl 1 to Ctrl 9          |
 | Tabs       | Close tab                       | ⌘W (menu)       | Ctrl W (menu)             |
