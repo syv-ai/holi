@@ -66,12 +66,14 @@ function vimExtensions(onModeChange: ModeChange): Extension[] {
         destroy() {
           this.live = false
           this.pendingReport++
+          delete this.view.dom.dataset.vimMode
           this.cm?.off('vim-mode-change', this.handleModeChange)
         }
 
         private report(mode: VimMode) {
           if (mode === this.reported) return
           this.reported = mode
+          this.view.dom.dataset.vimMode = mode
           const pendingReport = ++this.pendingReport
           queueMicrotask(() => {
             if (this.live && pendingReport === this.pendingReport) onModeChange(mode)
@@ -100,9 +102,16 @@ export function useVimEditor(
     if (view === null) return
     view.dispatch({
       effects: editor.compartment.reconfigure(
-        enabled ? vimExtensions((mode) => callbacks.current.onModeChange(mode)) : [],
+        enabled
+          ? vimExtensions((mode) => {
+              view.dom.dataset.vimMode = mode
+              callbacks.current.onModeChange(mode)
+            })
+          : [],
       ),
     })
+    if (enabled) view.dom.dataset.vimMode = modeFor(view)
+    else delete view.dom.dataset.vimMode
     callbacks.current.onModeChange(enabled ? modeFor(view) : '')
   }, [view, enabled, editor])
 

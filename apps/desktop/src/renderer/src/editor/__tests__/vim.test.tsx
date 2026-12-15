@@ -74,6 +74,7 @@ it('retains real Vim insert mode when the editor becomes inactive', async () => 
     await Promise.resolve()
   })
   expect(getCM(editorView)?.state.vim?.insertMode).toBe(true)
+  expect(editorView.dom).toHaveAttribute('data-vim-mode', 'insert')
   act(() => hook.rerender({ currentView: editorView, active: false }))
   expect(getCM(editorView)?.state.vim?.insertMode).toBe(true)
   expect(hook.result.current.onKeyDownCapture).toBeUndefined()
@@ -92,6 +93,7 @@ it('starts a replacement view with current enablement and suppresses mode report
   const nextView = view!
   expect(nextView.state.facet(EditorState.allowMultipleSelections)).toBe(false)
   expect(callback).toHaveBeenCalledWith('normal')
+  expect(nextView.dom).toHaveAttribute('data-vim-mode', 'normal')
   const reportsBeforeUnmount = callback.mock.calls.length
   hook.unmount()
   await Promise.resolve()
