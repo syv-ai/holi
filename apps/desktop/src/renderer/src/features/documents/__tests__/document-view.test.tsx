@@ -270,6 +270,64 @@ test('flush preserves local and incoming paragraphs when unmounted cleanup saves
   expect(files.get(PATH)).toContain('Incoming')
 })
 
+test('cleanup retains newer typing alongside an incoming change', async () => {
+  const view = open('# Plan\n\nOriginal\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' first edit'))
+  files.set(PATH, '# Incoming\n\nOriginal\n')
+  const pending = flushAllBuffers()
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' second edit'))
+  view.unmount()
+  await act(() => pending)
+  await waitFor(() => expect(files.get(PATH)).toContain('second edit'))
+  expect(files.get(PATH)).toContain('first edit')
+  expect(files.get(PATH)).toContain('Incoming')
+})
+
+test('cleanup preserves a queued undo without removing an incoming change', async () => {
+  const view = open('# Plan\n\nOriginal\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' undo this'))
+  files.set(PATH, '# Incoming\n\nOriginal\n')
+  const pending = flushAllBuffers()
+  act(() => editor.commands.undo())
+  view.unmount()
+  await act(() => pending)
+  await waitFor(() => expect(files.get(PATH)).not.toContain('undo this'))
+  expect(files.get(PATH)).toContain('Incoming')
+  expect(files.get(PATH)).toContain('Original')
+})
+
+test('a later edit does not erase the incoming text from a retried save', async () => {
+  open('# Plan\n\nOriginal\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' first edit'))
+  files.set(PATH, '# Incoming\n\nOriginal\n')
+  await act(() => flushAllBuffers())
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' second edit'))
+  await act(() => flushAllBuffers())
+  expect(files.get(PATH)).toContain('Incoming')
+  expect(files.get(PATH)).toContain('first edit')
+  expect(files.get(PATH)).toContain('second edit')
+})
+
+test('continually conflicting writes fail visibly instead of retrying indefinitely', async () => {
+  open('# Plan\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
+  write.mockRejectedValue(
+    Object.assign(new Error('Document changed'), { data: { code: 'CONFLICT' } }),
+  )
+  await act(async () => {
+    await expect(flushAllBuffers()).rejects.toMatchObject({
+      cause: { message: 'The document kept changing while it was being saved.' },
+    })
+  })
+  expect(await screen.findByRole('alert')).toHaveTextContent('kept changing')
+  expect(files.get(PATH)).toBe('# Plan\n')
+  expect(await editorBox()).toHaveTextContent('local edit')
+})
+
 test('clears resolved persistence errors when undo returns to the saved document', async () => {
   open('# Plan\n')
   const editor = ((await editorBox()) as WithEditor).editor
