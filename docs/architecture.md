@@ -355,7 +355,7 @@ scheme and sends a link out of it to the browser. A plugin's own code sits in `m
 (apps, browser, links, pdf); its renderer imports its main side as types only, for
 `capClient`, and its tests live in its own `test/`. The built-in part is the agent
 ([agent-sessions](features/agent-sessions.md)). The optional plugins are tasks
-([tasks](features/tasks.md)), built-in plugins, PDF
+([tasks](features/tasks.md)), PDF
 ([pdf](features/pdf.md)), Read all the things ([reader](features/reader.md)), links
 ([links](features/links.md)), the browser ([browser](features/browser.md)), Google
 ([google](features/google.md)), vault apps ([vault apps](features/vault-apps.md)) and
@@ -458,7 +458,7 @@ by remote so they cannot drift to whichever vault happens to be displayed. The C
 
 - **Autosave commits** keep each working tree clean, so a pull can always merge.
 - **Auto-push** sends them within seconds; quit commits and pushes every active vault.
-- **Managed sync is restricted to the verified repository default branch.** Unsafe or unknown branch state pauses without rewriting local work; see [ADR 0030](adr/0022-default-branch-sync-safety.md).
+- **Managed sync is restricted to the verified repository default branch.** Unsafe or unknown branch state pauses without rewriting local work; see [ADR 0022](adr/0022-default-branch-sync-safety.md).
 - **Auto-pull merges, never rebases.**
 - **A conflicting merge is aborted** at once, and the user may hand it to that vault's
   agent to reconcile.
@@ -537,7 +537,7 @@ a turn as the commit range it produced.
 - **Browser network filtering is session-local.** The Browser plugin installs its bundled
   EasyList network rules on `persist:holi-browser` before constructing a guest. It does not
   install a core default-session listener or alter MDX filtering. Filtering and its
-  offline list ownership are defined in [decision 0022](adr/0029-browser-ad-blocking.md).
+  offline list ownership are defined in [decision 0029](adr/0029-browser-ad-blocking.md).
 - **Native banner acceptance** uses a private authenticated Xvfb inside the Linux
   worker. Before pointer input, XRes must bind the visible window to the live
   notification daemon in that same PID namespace; see

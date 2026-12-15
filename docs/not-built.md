@@ -17,6 +17,18 @@ transforms say on a commit an agent session made goes to that session
 
 **A cap on concurrent sessions.** A vault can run any number.
 
+**More of Codex.** Jobs do not support every interactive capability:
+
+- **Codex's app-server** (`codex app-server`): live steering of a running turn (`turn/steer`),
+  thread listing and fork, approvals answered from Holi, and a run that outlives Holi quitting. A
+  follow-up to a job waits for its turn to end and resumes the thread with `codex exec resume`.
+- **Duplicate** of a Codex session, until Holi knows a CLI verb that copies a conversation.
+
+- **Tokens of an interactive Codex session**: its `notify` payload carries none, so only a job's
+  row counts them.
+- **The model of an interactive Codex session**: nothing Codex reports to Holi names it, so its row
+  says Codex, not the model.
+
 **More providers.** opencode, as its core and whatever its hooks allow. Any CLI can be added
 as a harness today, but only as a basic terminal agent: a harness a person adds has no way
 to declare background sessions, jobs or a sandbox, and its Duplicate is not offered. Its
@@ -34,6 +46,10 @@ runtime: sessions keep their own vault's notification and logging access. See
 [agent-inbox](features/agent-inbox.md).
 
 **Memory tooling.** Per-directory indexes. See [agent-memory](features/agent-memory.md).
+
+**Self-improvement loop.** Dropped from v1: unproven, and one person's background agent editing
+shared skills and memory is a hazard. If revived, auto-edits touch the personal layer only and
+shared changes become proposals.
 
 **An injection eval.** The fence around mail and calendar text is tested; whether a real run
 honours it is not. A run against a planted "ignore previous instructions and send" mail,

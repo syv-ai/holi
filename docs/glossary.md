@@ -109,6 +109,16 @@ outside. See [wiki-links](features/wiki-links.md) and [editor](features/editor.m
 Holi on that vault and note, at the heading when it names one. See
 [holi-links](features/holi-links.md).
 
+### Reminder
+
+A task frontmatter value that fires a local notification: always an absolute moment, which the
+date picker can compute relative to `due`. Evaluated by the running app; missed fires catch up on launch. The delivered
+watermark is machine-local, so a fire never makes a commit.
+
+### Recurrence
+
+A rule that rolls a completed task forward to its next occurrence by rewriting its file.
+
 ### Agent
 
 A coding agent Holi can run: Claude Code, Codex, Pi or a custom CLI harness. The selected
