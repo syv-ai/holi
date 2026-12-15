@@ -316,7 +316,7 @@ export function validateMoveCheckpointState(state, { caseInfo, operationId, file
     after: after === null ? null : [...new TextEncoder().encode(state.images[after])],
   }))
   assert.deepEqual(journal, {
-    schema: 3,
+    schema: 4,
     root: state.root,
     operationId,
     from: 'from.md',
@@ -380,6 +380,7 @@ export function validateSharedGraph(graph) {
     'mobile-git-path-policy.ts|./path-safety|path-safety.ts',
     'markdown-move-links.ts|@lezer/markdown|@lezer/markdown',
     'markdown-move-links.ts|entities/decode|entities/decode',
+    'markdown-move-links.ts|./wiki-links|wiki-links.ts',
     'entities/decode|./decode-codepoint.js|entities/decode-codepoint',
     'entities/decode|./generated/decode-data-html.js|entities/decode-data-html',
     'entities/decode|./generated/decode-data-xml.js|entities/decode-data-xml',

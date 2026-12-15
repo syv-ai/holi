@@ -465,6 +465,7 @@ test('host rejects absent, incomplete or nonportable shared graph evidence', () 
     edges: [
       { from: 'markdown-body.ts', request: 'fast-diff', to: 'fast-diff' },
       { from: 'markdown-move-links.ts', request: 'entities/decode', to: 'entities/decode' },
+      { from: 'markdown-move-links.ts', request: './wiki-links', to: 'wiki-links.ts' },
       {
         from: 'entities/decode',
         request: './decode-codepoint.js',
@@ -786,7 +787,7 @@ test('native move checkpoint states reject interchangeable pre/post evidence', (
       ]),
     )
   const journal = {
-    schema: 3,
+    schema: 4,
     root,
     operationId,
     from: 'from.md',
