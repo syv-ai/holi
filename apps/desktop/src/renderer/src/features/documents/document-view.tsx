@@ -713,50 +713,68 @@ function DocumentEditor({
       return
     }
     setSaveState('saving')
-    try {
-      await trpc.notes.write.mutate({
-        remote,
-        path,
-        text,
-        mustExist: true,
-        expectedText,
-      })
-      reloadGeneration.current++
-      lastText.current = text
-      setSaveFailure(null)
-      dirty.current =
-        mounted.current && editor !== null && !editor.isDestroyed
-          ? differsBeyondTidy(text, markdown(), path, claimsRef.current)
-          : dirty.current
-      bodyDirty.current =
-        mounted.current && editor !== null && !editor.isDestroyed
-          ? differsBeyondTidy(
-              splitDocument(text).body,
-              editor.getMarkdown(),
-              path,
-              claimsRef.current,
-            )
-          : bodyDirty.current
-      setSaveState(dirty.current ? 'saving' : 'saved')
-      if (mounted.current) placeRef.current()
-    } catch (error) {
-      if ((error as { data?: { code?: string } })?.data?.code === 'CONFLICT') {
+    let attemptedText = text
+    let expected = expectedText
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        await trpc.notes.write.mutate({
+          remote,
+          path,
+          text: attemptedText,
+          mustExist: true,
+          expectedText: expected,
+        })
+        reloadGeneration.current++
+        lastText.current = attemptedText
+        setSaveFailure(null)
+        dirty.current =
+          mounted.current && editor !== null && !editor.isDestroyed
+            ? differsBeyondTidy(attemptedText, markdown(), path, claimsRef.current)
+            : dirty.current
+        bodyDirty.current =
+          mounted.current && editor !== null && !editor.isDestroyed
+            ? differsBeyondTidy(
+                splitDocument(attemptedText).body,
+                editor.getMarkdown(),
+                path,
+                claimsRef.current,
+              )
+            : bodyDirty.current
+        setSaveState(dirty.current ? 'saving' : 'saved')
+        if (mounted.current) placeRef.current()
+        return
+      } catch (error) {
+        if ((error as { data?: { code?: string } })?.data?.code !== 'CONFLICT') {
+          setSaveState('error')
+          setSaveFailure({ operation: 'write', message: errorMessage(error) })
+          throw error
+        }
         try {
-          await requestReload()
-          if (dirty.current) {
-            const bodyToWrite =
-              editor && !editor.isDestroyed
-                ? editor.getMarkdown()
-                : splitDocument(lastText.current).body
-            await write(joinDocument(head.current, bodyToWrite), true, lastText.current)
-          }
-          return
-        } catch {}
+          const incoming = await trpc.notes.read.query({ remote, path })
+          const base = splitDocument(expected)
+          const fresh = splitDocument(incoming)
+          const localBody =
+            editor && !editor.isDestroyed ? editor.getMarkdown() : splitDocument(attemptedText).body
+          const merged = merge3WithMarkers(base.body, localBody, fresh.body)
+          head.current = fresh.head
+          setHeadText(fresh.head)
+          lastText.current = incoming
+          attemptedText = joinDocument(fresh.head, merged.text)
+          expected = incoming
+          dirty.current = true
+          bodyDirty.current = true
+          setSaveState('saving')
+        } catch (readError) {
+          setSaveState('error')
+          setSaveFailure({ operation: 'write', message: errorMessage(readError) })
+          throw readError
+        }
       }
-      setSaveState('error')
-      setSaveFailure({ operation: 'write', message: errorMessage(error) })
-      throw error
     }
+    const error = new Error('The document kept changing while it was being saved.')
+    setSaveState('error')
+    setSaveFailure({ operation: 'write', message: error.message })
+    throw error
   }
 
   function errorMessage(error: unknown): string {
@@ -929,7 +947,11 @@ function DocumentEditor({
       try {
         await saveRef.current()
         const persistedText = lastText.current
-        if (controller.signal.aborted || splitDocument(persistedText).body !== mergeBody) return
+        if (
+          controller.signal.aborted ||
+          joinDocument('', splitDocument(persistedText).body) !== joinDocument('', mergeBody)
+        )
+          return
         const result = await agentCapability<{ text: string }>(remote, 'agent.merge', {
           text: mergeBody,
         })

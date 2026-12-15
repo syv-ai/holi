@@ -89,9 +89,16 @@ vi.mock('@/lib/trpc', () => ({
         },
       },
       write: {
-        mutate: async (input: { path: string; text: string; mustExist?: boolean }) => {
+        mutate: async (input: {
+          path: string
+          text: string
+          mustExist?: boolean
+          expectedText?: string
+        }) => {
           if (input.mustExist && !files.has(input.path))
             throw Object.assign(new Error(`File not found: ${input.path}`), { code: 'NOT_FOUND' })
+          if (input.expectedText !== undefined && files.get(input.path) !== input.expectedText)
+            throw Object.assign(new Error('Document changed'), { data: { code: 'CONFLICT' } })
           await write(input)
           files.set(input.path, input.text)
           return { ok: true }
@@ -2940,7 +2947,7 @@ test('persisted merge markers are automatically resolved through the agent capab
   await waitFor(() =>
     expect(cap).toHaveBeenCalledWith(expect.objectContaining({ name: 'agent.merge' })),
   )
-  await waitFor(() => expect(files.get(PATH)).toBe(resolved))
+  await waitFor(() => expect(normalizeText(files.get(PATH) ?? '')).toBe(resolved))
   expect(await editorBox()).toHaveTextContent(resolved)
 })
 
