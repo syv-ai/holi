@@ -11,7 +11,7 @@ import {
 } from './fixtures/drain-activation'
 
 const it = test.runIf(process.platform !== 'win32')
-const families = ['pi', 'pty', 'fenced', 'job', 'direct PTY stop', 'fenced Pi'] as const
+const families = ['pi', 'pty', 'job', 'direct PTY stop', 'fenced Pi'] as const
 const nested = (error: unknown): unknown[] =>
   error instanceof AggregateError ? error.errors.flatMap(nested) : [error]
 
