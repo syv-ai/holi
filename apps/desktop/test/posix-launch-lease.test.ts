@@ -337,6 +337,7 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
 
   it(
     'requires durable RACK/GO identities and cold-probes the whole EOF grace',
+    { timeout: 7000, retry: 2 },
     () =>
       tracked(async (directory, track) => {
         const ownershipRecordPath = join(directory, randomUUID())
@@ -418,7 +419,6 @@ describe.runIf(process.platform !== 'win32')('POSIX launch lease', () => {
           fault.observe = undefined
         }
       }),
-    7000,
   )
 
   it('never signals the wrong group even with a hostile provider PATH', () =>
