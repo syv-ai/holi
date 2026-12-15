@@ -134,34 +134,6 @@ vault leaves it running. Stop, removal of its vault or quitting stops it, and it
 the agent list. Holi adds a **message** to a running session through its inbox
 socket, never through a terminal. See [agent-sessions](features/agent-sessions.md).
 
-### Schedule
-
-Also **automation**. One person's `.local.md` file in `.holi/schedules/` whose frontmatter says
-when (`cron`, one or more, or `at`, local time, or `on`, its **triggers**), which Holi carries it out
-(`holi`) and what the run may do without asking, and whose body is a prompt. Holi starts it as a
-session at those times, or when one of its triggers hears an event, while the vault is open, on a
-machine that turned it on: **on** approves its current prompt, model, `allow` list and triggers and
-its Holi's soul and rules, and any change to those reads **changed** until approved again. See
-[scheduled-agents](features/scheduled-agents.md).
-
-### Trigger
-
-One entry in a schedule's `on` list: something that starts a run when it happens rather than at a
-time. A `file` added (or changed) under a glob, a `task` due or overdue, a `calendar` event about to
-start, or a `mail` that a query finds. Each source is a plugin's; the automations plugin's trigger
-router dedupes and batches their events into runs. See
-[scheduled-agents](features/scheduled-agents.md).
-
-### Holi
-
-An agent that belongs to the vault: a folder in `.holi/holis/` with a name and a face
-(`holi.yaml`), a **soul** (`SOUL.md`, its standing instructions) and a **memory** (`MEMORY.md`, dated
-facts its runs keep), the documents it takes and what it may do without asking. A person sends it a
-document from the menu beside the document's Agent button, or gives it **habits**: automations that
-name it. The first run on a machine, and the first after its soul or rules changed, asks that
-machine's person to approve it. See
-[holis](features/holis.md).
-
 ### Inbox
 
 Where the agent asks for the person's attention: `.holi/state/inbox.local.json`, machine-local,

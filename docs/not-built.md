@@ -17,7 +17,6 @@ it.
 
 **A cap on concurrent sessions.** A vault can run any number.
 
-**Shared automations in the cloud.** An automation is one person's and runs on their machine. Work
 that should run once for everyone, with every laptop shut, would be Claude Code's scheduled cloud
 runs against the vault's GitHub repository, its outcome read from its commit. Claude Code drives
 those from its `/schedule` skill against claude.ai, which Holi has no interface to yet

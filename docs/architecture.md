@@ -242,7 +242,7 @@ portal hosts; domain state is never copied into navigation. Actual presentation 
 sidebar hosting, focus reports and read badges, while tab inventory drives session
 attachment and file lifetime. Machine-local workspace storage restores the destination
 and regular layout separately. See [tabs and panes](features/tabs-panes.md) and
-[ADR 0022](adr/0022-workspace-destinations.md).
+[ADR 0030](adr/0030-workspace-destinations.md).
 
 What a vault app or the agent's `holi` CLI may ask main for is one capability registry
 (`src/main/capabilities/`). Each entry is named `<namespace>.<verb>`, says which doors
@@ -308,7 +308,7 @@ list it, a write refuses to pin it, and the writer leaves its id out of the `plu
 block, so a pin an older Holi wrote (`agent: false`) is ignored at once and gone at the
 file's next write, as is a retired part's (`chat`, `RETIRED_PLUGINS`). They stay under
 `src/plugins/` rather than moving into core: the contract is what keeps core free of
-Claude Code, and what lets Holis, automations and the rest build on the agent
+Claude Code, Codex, Pi and custom agents, and what lets plugins build on the agent
 (`requires`, `ctx.hear`, its `.claude/` seed) without core knowing them. A built-in part
 may require only other built-in parts, which `checkPluginCatalogue` checks. A plugin
 that only adds to another says so in `PluginInfo.addsTo`: Google, PDF and vault apps add
@@ -359,7 +359,7 @@ scheme and sends a link out of it to the browser. A plugin's own code sits in `m
 (apps, browser, links, pdf); its renderer imports its main side as types only, for
 `capClient`, and its tests live in its own `test/`. The built-in part is the agent
 ([agent-sessions](features/agent-sessions.md)). The optional plugins are tasks
-([tasks](features/tasks.md)), automations and Holis, built on the agent, PDF
+([tasks](features/tasks.md)), built-in plugins, PDF
 ([pdf](features/pdf.md)), Read all the things ([reader](features/reader.md)), links
 ([links](features/links.md)), the browser ([browser](features/browser.md)), Google
 ([google](features/google.md)), vault apps ([vault apps](features/vault-apps.md)) and
@@ -382,7 +382,7 @@ Activation-owned intent cancellation and failure reporting live in
 fingerprint admission and post-port revalidation. The existing supervisor and owner
 server events supply process ownership and exit observations. Ordinary refresh observes
 pending starts without awaiting readiness; disposal fences starts before joining cleanup.
-See [ADR 0019](adr/0019-community-background-sidebar-servers.md). File frames may opt into
+See [ADR 0028](adr/0028-community-background-sidebar-servers.md). File frames may opt into
 render-source reporting through a shipped browser ES module. Community owns authenticated
 frame correlation and exact file-server lease admission; core owns revocable subscription
 display receipts and their only seen-state writer. The host compares captured entry bytes
@@ -461,7 +461,7 @@ by remote so they cannot drift to whichever vault happens to be displayed.
 
 - **Autosave commits** keep each working tree clean, so a pull can always merge.
 - **Auto-push** sends them within seconds; quit commits and pushes every active vault.
-- **Managed sync is restricted to the verified repository default branch.** Unsafe or unknown branch state pauses without rewriting local work; see [ADR 0022](adr/0022-default-branch-sync-safety.md).
+- **Managed sync is restricted to the verified repository default branch.** Unsafe or unknown branch state pauses without rewriting local work; see [ADR 0030](adr/0022-default-branch-sync-safety.md).
 - **Auto-pull merges, never rebases.**
 - **A conflicting merge is aborted** at once, and the user may hand it to that vault's
   agent to reconcile.
@@ -496,31 +496,6 @@ committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's global 
 Claude Code's own permission prompts stay on. There is no MCP server: the agent uses its
 native tools plus one small Holi CLI (`holi`) that talks to main. Holi pauses sync while
 a turn runs and reviews a turn as the commit range it produced.
-
-**Automations** (scheduled agents) are one person's `.local.md` files in
-`.holi/schedules/` that the `automations` plugin starts as background sessions at their
-times, or when one of their triggers hears an event (a file added, a task due, a meeting
-about to start, a mail), once that person approved their content. The events come from
-the plugins that own them over `ctx.events`, and the plugin's trigger router dedupes and
-batches them into runs ([scheduled-agents](features/scheduled-agents.md)). **Holis** are
-agents that belong to the vault, folders in `.holi/holis/` with a soul and a memory,
-that a person sends a document to from its Agent menu or that carry out an automation,
-once this machine approved what they say. Both are plugins built on the agent: they
-start runs (`ctx.call`) on this machine's default agent, Claude Code (a background
-session) or Pi (a Holi-managed RPC run) through `agent.launch`, or Codex (a job in the
-vault) through `agent.job`, hear its session list and turn ends through `ctx.hear` (what
-a plugin's main side `publish`es, heard only by the plugins that require it), and fill
-the Agents view and the Agent menu from slots core knows nothing of
-([holis](features/holis.md)).
-
-**The inbox** is how the agent asks for attention while nobody is watching:
-`holi agent notify` adds an entry and, by quiet rules, a banner, and every run leaves a
-line in the day's work log ([agent-inbox](features/agent-inbox.md)).
-
-See [agent-sessions](features/agent-sessions.md),
-[agent-config](features/agent-config.md), [agent-memory](features/agent-memory.md),
-[scheduled-agents](features/scheduled-agents.md), [holis](features/holis.md) and
-[agent-inbox](features/agent-inbox.md).
 
 ## 6. The pillars
 
@@ -566,7 +541,7 @@ See [agent-sessions](features/agent-sessions.md),
 - **Browser network filtering is session-local.** The Browser plugin installs its bundled
   EasyList network rules on `persist:holi-browser` before constructing a guest. It does not
   install a core default-session listener or alter MDX filtering. Filtering and its
-  offline list ownership are defined in [decision 0022](adr/0022-browser-ad-blocking.md).
+  offline list ownership are defined in [decision 0022](adr/0029-browser-ad-blocking.md).
 - **Native banner acceptance** uses a private authenticated Xvfb inside the Linux
   worker. Before pointer input, XRes must bind the visible window to the live
   notification daemon in that same PID namespace; see
