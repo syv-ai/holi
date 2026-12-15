@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import {
   differsBeyondTidy,
   merge3WithMarkers,
+  readMergeConflicts,
   fileRefreshToken,
   headYaml,
   holiWebLink,
@@ -64,6 +65,7 @@ import { pendingHeadingAtom } from '@/state/open-document'
 import { canStartConversationAtom, startConversationAtom } from '@/state/agents-slots'
 import {
   documentRunsAtom,
+  agentCapability,
   documentUpgradesAtom,
   isRunLive,
   useAgentLabel,
@@ -912,6 +914,47 @@ function DocumentEditor({
 
   const saveRef = useRef(save)
   saveRef.current = save
+  const attemptedMergeBodies = useRef(new Set<string>())
+  const mergeRequest = useRef<AbortController | null>(null)
+  const mergeBody = editor?.getMarkdown() ?? initial.body
+
+  useEffect(() => {
+    const conflicts = readMergeConflicts(mergeBody)
+    if (conflicts.length === 0 || editor === null || attemptedMergeBodies.current.has(mergeBody))
+      return
+    attemptedMergeBodies.current.add(mergeBody)
+    const controller = new AbortController()
+    mergeRequest.current = controller
+    void (async () => {
+      try {
+        await saveRef.current()
+        const persistedText = lastText.current
+        if (controller.signal.aborted || splitDocument(persistedText).body !== mergeBody) return
+        const result = await agentCapability<{ text: string }>(remote, 'agent.merge', {
+          text: mergeBody,
+        })
+        if (
+          controller.signal.aborted ||
+          !mounted.current ||
+          mergeRequest.current !== controller ||
+          editor === null ||
+          editor.isDestroyed ||
+          editor.getMarkdown() !== mergeBody ||
+          lastText.current !== persistedText ||
+          store.get(activeRemoteAtom) !== remote
+        )
+          return
+        applyReload(editor, result.text)
+        dirty.current = true
+        bodyDirty.current = true
+        await saveRef.current()
+      } catch {
+      } finally {
+        if (mergeRequest.current === controller) mergeRequest.current = null
+      }
+    })()
+    return () => controller.abort()
+  }, [mergeBody, remote, path, editor, store])
 
   useEffect(
     () =>

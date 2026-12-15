@@ -2930,6 +2930,20 @@ test('Stop while a vault app is starting stops the session the start returns', a
   expect(screen.getByText('Stopped')).toBeInTheDocument()
 })
 
+test('persisted merge markers are automatically resolved through the agent capability', async () => {
+  const marked = '<<<<<<< local\nours\n=======\ntheirs\n>>>>>>> incoming'
+  const resolved = 'resolved text'
+  cap.mockImplementation(async ({ name }: { name: string }) =>
+    name === 'agent.merge' ? { text: resolved } : { ok: true },
+  )
+  open(marked)
+  await waitFor(() =>
+    expect(cap).toHaveBeenCalledWith(expect.objectContaining({ name: 'agent.merge' })),
+  )
+  await waitFor(() => expect(files.get(PATH)).toBe(resolved))
+  expect(await editorBox()).toHaveTextContent(resolved)
+})
+
 test('Stop on a vault app wins over its app landing after it', async () => {
   cap.mockImplementation(({ name }: { name: string }) =>
     Promise.resolve(
