@@ -74,7 +74,7 @@ type NativeModel = {
 }
 type Helpers = {
   startOwnedPty(options: Record<string, unknown>): Promise<NativeHandle>
-  startModelServer(): Promise<NativeModel>
+  startModelServer(options?: { responseScenario?: string }): Promise<NativeModel>
 }
 
 type ProcessIdentity = { pid: number; started: string; command: string }
@@ -103,6 +103,7 @@ export async function createClaudeTuiContext({
   nodeBin = process.execPath,
   helpers,
   signal,
+  responseScenario = 'default',
 }: {
   root: string
   bin: string
@@ -113,7 +114,10 @@ export async function createClaudeTuiContext({
   nodeBin?: string
   helpers?: Helpers
   signal?: AbortSignal
+  responseScenario?: 'default' | 'native-link-hint' | 'bash-tool-use'
 }) {
+  if (!['default', 'native-link-hint', 'bash-tool-use'].includes(responseScenario))
+    throw new TypeError('Unknown response scenario')
   if (process.platform !== 'darwin' || !remote.startsWith('fixture/'))
     throw new Error('Native Claude context requires macOS and a synthetic vault')
   const throwIfAborted = () => {
@@ -229,6 +233,7 @@ export async function createClaudeTuiContext({
         async () => {
           const result = execFileSync('/bin/ps', ['-Eww', '-axo', 'pid=,lstart=,command='], {
             encoding: 'utf8',
+            maxBuffer: 16 * 1024 * 1024,
             timeout: 2000,
             stdio: ['ignore', 'pipe', 'ignore'],
           })
@@ -296,7 +301,7 @@ export async function createClaudeTuiContext({
     )
     await ensureSeeded(vault, [coreSeed([]), claudeSeed])
     throwIfAborted()
-    model = await nativeHelpers.startModelServer()
+    model = await nativeHelpers.startModelServer({ responseScenario })
     throwIfAborted()
     const port = bridge.port()
     if (!port) throw new Error('Production bridge is not listening')

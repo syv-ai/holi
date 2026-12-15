@@ -27,6 +27,7 @@ export async function createCodexTuiContext({
   bridge,
   remote,
   mode,
+  assistantText,
   onOwned,
   startOwnedPty = defaultStartOwnedPty,
 }: {
@@ -35,6 +36,7 @@ export async function createCodexTuiContext({
   bridge: BridgeServer
   remote: string
   mode: 'success' | 'approval'
+  assistantText?: string
   onOwned(record: { directory: string | null; removed: boolean; nativeDrained: boolean }): void
   startOwnedPty?: (options: Record<string, unknown>) => Promise<NativeHandle>
 }) {
@@ -56,7 +58,7 @@ export async function createCodexTuiContext({
     LANG: 'en_US.UTF-8',
     LC_ALL: 'en_US.UTF-8',
   }
-  const model = startCodexTuiModel({ mode })
+  const model = startCodexTuiModel({ mode, assistantText })
   const bridgeEnv = createBridgeEnv()
   const native: Array<{
     handle: NativeHandle

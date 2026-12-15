@@ -17,7 +17,15 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
   registers rename and collapse all.
 - **Live rows.** The ids with a handler are an atom. A key fires only a live row, and the dialog
   lists only live rows: Mail and Calendar appear once their account is connected, Show agents once
-  the agent plugin runs, rename only while the sidebar is open to show the field.
+  the agent plugin runs, rename only while the sidebar is open to show the field. Sidebar apps may
+  declare a shortcut; malformed declarations and conflicts with any built-in binding or an earlier
+  accepted plugin declaration are ignored. Plugin rows use `plugin.sidebar.<app-id>` ids, distinct
+  from core rows, and the first contribution for a destination id wins. Conflict checks use the
+  dispatcher's platform and physical-key matching, including symbol Shift tolerance and Alt key
+  fallback. Shipped native menu accelerators are reserved even when they have no renderer handler;
+  this includes the platform's redo, reload, and full-screen bindings.
+  The accepted shortcut appears in the dialog and its sidebar tooltip only while its contribution
+  is running.
 - **One dispatcher, two phases.** The app shell installs `keydown` listeners on the window that
   resolve a key against the table with a pure function (`resolveShortcut`), so a test says exactly
   when a key does and does not fire. The bubbling one runs most rows, so the focused widget goes
@@ -52,36 +60,36 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
 
 ## Bindings
 
-| Group      | Action                          | Mac             | Windows / Linux           |
-| ---------- | ------------------------------- | --------------- | ------------------------- |
-| Navigation | Search                          | ⌘K              | Ctrl K                    |
-| Navigation | Toggle sidebar                  | ⌘B              | Ctrl B                    |
-| Navigation | Show vault                      | ⇧⌘E             | Ctrl Shift E              |
-| Navigation | Show agents                     | ⇧⌘A             | Ctrl Shift A              |
-| Navigation | Agent sessions                  | ⌘J              | Ctrl J                    |
-| Navigation | Open board                      | ⇧⌘B             | Ctrl Shift B              |
-| Navigation | Open front page                 | ⇧⌘O             | Ctrl Shift O              |
-| Navigation | Open apps                       | ⇧⌘P             | Ctrl Shift P              |
-| Tabs       | Next tab / previous tab         | ⌃Tab / ⌃⇧Tab    | Ctrl Tab / Ctrl Shift Tab |
-| Tabs       | Go to tab 1 to 8, or the last   | ⌘1 to ⌘9        | Ctrl 1 to Ctrl 9          |
-| Tabs       | Close tab                       | ⌘W (menu)       | Ctrl W (menu)             |
-| Tabs       | New tab                         | ⌘T              | Ctrl T                    |
-| Tabs       | Close all tabs                  | ⌥⌘W             | Ctrl Alt W                |
-| Tabs       | Reopen closed tab               | ⇧⌘T             | Ctrl Shift T              |
-| Split view | Split view                      | ⌘\              | Ctrl \                    |
-| Split view | Separate split view             | ⇧⌘\             | Ctrl Shift \              |
-| Split view | Focus next / previous view      | ⌃⌥→ / ⌃⌥←       | Ctrl Alt → / ←            |
-| Panel      | Toggle terminal                 | ⌃\`             | Ctrl \`                   |
-| Panel      | Show output                     | ⇧⌘U             | Ctrl Shift U              |
-| Files      | New document                    | ⌘N              | Ctrl N                    |
-| Files      | Open today’s note               | ⇧⌘D             | Ctrl Shift D              |
-| Files      | New agent session               | ⇧⌘N             | Ctrl Shift N              |
-| Files      | Rename selected file            | F2              | F2                        |
-| Files      | Collapse all folders            | ⌥⌘←             | Ctrl Alt ←                |
-| Files      | Copy absolute path              | ⌥⌘C             | Ctrl Alt C                |
-| Files      | Copy relative path              | ⌥⇧⌘C            | Ctrl Alt Shift C          |
-| Apps       | Open Mail / Calendar / Meetings | ⇧⌘M / ⇧⌘C / ⇧⌘Y | Ctrl Shift M / C / Y      |
-| Help       | Show keyboard shortcuts         | ? or ⌘/         | ? or Ctrl /               |
+| Group      | Action                        | Mac             | Windows / Linux           |
+| ---------- | ----------------------------- | --------------- | ------------------------- |
+| Navigation | Search                        | ⌘K              | Ctrl K                    |
+| Navigation | Toggle sidebar                | ⌘B              | Ctrl B                    |
+| Navigation | Show vault                    | ⇧⌘E             | Ctrl Shift E              |
+| Navigation | Show agents                   | ⇧⌘A             | Ctrl Shift A              |
+| Navigation | Agent sessions                | ⌘J              | Ctrl J                    |
+| Navigation | Open board                    | ⇧⌘B             | Ctrl Shift B              |
+| Navigation | Open front page               | ⇧⌘O             | Ctrl Shift O              |
+| Navigation | Open apps                     | ⇧⌘P             | Ctrl Shift P              |
+| Tabs       | Next tab / previous tab       | ⌃Tab / ⌃⇧Tab    | Ctrl Tab / Ctrl Shift Tab |
+| Tabs       | Go to tab 1 to 8, or the last | ⌘1 to ⌘9        | Ctrl 1 to Ctrl 9          |
+| Tabs       | Close tab                     | ⌘W (menu)       | Ctrl W (menu)             |
+| Tabs       | New tab                       | ⌘T              | Ctrl T                    |
+| Tabs       | Close all tabs                | ⌥⌘W             | Ctrl Alt W                |
+| Tabs       | Reopen closed tab             | ⇧⌘T             | Ctrl Shift T              |
+| Split view | Split view                    | ⌘\              | Ctrl \                    |
+| Split view | Separate split view           | ⇧⌘\             | Ctrl Shift \              |
+| Split view | Focus next / previous view    | ⌃⌥→ / ⌃⌥←       | Ctrl Alt → / ←            |
+| Panel      | Toggle terminal               | ⌃\`             | Ctrl \`                   |
+| Panel      | Show output                   | ⇧⌘U             | Ctrl Shift U              |
+| Files      | New document                  | ⌘N              | Ctrl N                    |
+| Files      | Open today’s note             | ⇧⌘D             | Ctrl Shift D              |
+| Files      | New agent session             | ⇧⌘N             | Ctrl Shift N              |
+| Files      | Rename selected file          | F2              | F2                        |
+| Files      | Collapse all folders          | ⌥⌘←             | Ctrl Alt ←                |
+| Files      | Copy absolute path            | ⌥⌘C             | Ctrl Alt C                |
+| Files      | Copy relative path            | ⌥⇧⌘C            | Ctrl Alt Shift C          |
+| Apps       | Mail / Calendar / Meetings    | ⇧⌘M / ⇧⌘C / ⇧⌘Y | Ctrl Shift M / C / Y      |
+| Help       | Show keyboard shortcuts       | ? or ⌘/         | ? or Ctrl /               |
 
 The document editor's own keys are not in the table: they need focus in a document and are the
 editor's to handle ([editor](editor.md)). ⌘F (Ctrl F) finds in the focused document, ⌘G / ⇧⌘G

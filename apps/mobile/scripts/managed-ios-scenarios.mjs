@@ -913,6 +913,26 @@ export async function runManagedIOSScenarios({
       'replace directory with file\n',
     )
     passed(await request('nested-completed-readable', 'readonly-status', structuralTarget))
+    passed(await request('fetch-before-offline-integration', 'fetch', target))
+    await fixture.offline()
+    const offlineIntegrationTraffic = fixture.requests.length
+    try {
+      passed(await request('integrate-fetched-offline', 'integrate-fetched', target))
+      assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+      assert.equal(
+        await fixture.git(target.root, 'write-tree'),
+        await fixture.git(fixture.seed, 'rev-parse', `${integratedHead}^{tree}`),
+      )
+      assert.equal(
+        await readFile(join(target.root, 'selected.md'), 'utf8'),
+        'incoming text update\n',
+      )
+      passed(await request('integrate-fetched-offline-repeat', 'integrate-fetched', target))
+      assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
+      assert.equal(fixture.requests.length, offlineIntegrationTraffic)
+    } finally {
+      await fixture.online()
+    }
     passed(await request('integrate-incoming', 'integrate', target))
     assert.equal(await fixture.git(target.root, 'rev-parse', 'HEAD'), integratedHead)
     assert.equal(await fixture.git(target.root, 'symbolic-ref', 'HEAD'), 'refs/heads/review/mobile')
@@ -3172,6 +3192,7 @@ export async function runManagedIOSScenarios({
       hardlinkedReflogRefused: true,
       selectedClone: fixture.selectedHead,
       fetched: advanced,
+      offlineFetchedIntegration: integratedHead,
       published: outgoing,
       collectorRequests: fixture.collectorRequests,
       ownedCleanup: false,

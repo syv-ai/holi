@@ -136,10 +136,13 @@ function attachmentBody(part: MailPart): Body {
   assertNoNewline(part.mimeType, 'attachment mimeType')
   return {
     headers: [
-      ['Content-Type', `${part.mimeType}${filenameParameters('name', part.filename)}`],
+      [
+        'Content-Type',
+        `${part.mimeType}${part.filename === '' ? '' : filenameParameters('name', part.filename)}`,
+      ],
       [
         'Content-Disposition',
-        `${part.disposition ?? 'attachment'}${filenameParameters('filename', part.filename)}`,
+        `${part.disposition ?? 'attachment'}${part.filename === '' ? '' : filenameParameters('filename', part.filename)}`,
       ],
       ...(part.contentId === undefined ? [] : [['Content-ID', part.contentId] as [string, string]]),
       ['Content-Transfer-Encoding', 'base64'],
