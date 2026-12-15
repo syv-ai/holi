@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { EditorState } from '@codemirror/state'
+import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { afterEach, expect, it, vi } from 'vitest'
 import { getCM, Vim } from '@replit/codemirror-vim'
@@ -12,10 +12,10 @@ afterEach(() => {
   view = null
 })
 
-function makeView() {
+function makeView(extensions: Extension = []) {
   const parent = document.createElement('div')
   document.body.append(parent)
-  view = new EditorView({ state: EditorState.create({ doc: 'start' }), parent })
+  view = new EditorView({ state: EditorState.create({ doc: 'start', extensions }), parent })
   return view
 }
 
@@ -89,7 +89,7 @@ it('starts a replacement view with current enablement and suppresses mode report
     ({ currentView, enabled }) => useVimEditor(currentView, enabled, enabled, callback, handler),
     { initialProps: { currentView: null as EditorView | null, enabled: false } },
   )
-  act(() => hook.rerender({ currentView: makeView(), enabled: true }))
+  act(() => hook.rerender({ currentView: makeView(hook.result.current.extension), enabled: true }))
   const nextView = view!
   expect(nextView.state.facet(EditorState.allowMultipleSelections)).toBe(false)
   expect(callback).toHaveBeenCalledWith('normal')

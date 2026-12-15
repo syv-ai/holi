@@ -100,19 +100,20 @@ export function useVimEditor(
 
   useLayoutEffect(() => {
     if (view === null) return
+    let live = true
     view.dispatch({
       effects: editor.compartment.reconfigure(
         enabled
           ? vimExtensions((mode) => {
-              view.dom.dataset.vimMode = mode
-              callbacks.current.onModeChange(mode)
+              if (live) callbacks.current.onModeChange(mode)
             })
           : [],
       ),
     })
-    if (enabled) view.dom.dataset.vimMode = modeFor(view)
-    else delete view.dom.dataset.vimMode
     callbacks.current.onModeChange(enabled ? modeFor(view) : '')
+    return () => {
+      live = false
+    }
   }, [view, enabled, editor])
 
   const routeKeyDown: KeyboardEventHandler<HTMLDivElement> = (event) => {
