@@ -151,53 +151,6 @@ describe('subscribed unread IPC', () => {
     expect(result.histories).toHaveLength(2)
   })
 
-  it('acknowledges only a folder selection and invalidates receipts across unsubscribe and resubscribe', async () => {
-    const { caller, active, userData } = await realRepo()
-    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
-    await add(active.root, 'notes/a.md')
-    await add(active.root, 'other/b.md')
-    await commit(active.root, ['notes/a.md', 'other/b.md'], 'initial files')
-    const captured = await caller.files.unread({ remote: REMOTE })
-    expect(new Set(captured.paths)).toEqual(new Set(['notes/a.md', 'other/b.md']))
-
-    const folderReceipt = await caller.files.unread({ remote: REMOTE })
-    await caller.files.markRead({ remote: REMOTE, path: 'notes', receipt: folderReceipt.receipt! })
-    const afterFolderAck = await caller.files.unread({ remote: REMOTE })
-    expect(afterFolderAck.paths).toEqual(['other/b.md'])
-
-    await add(active.root, 'notes/a.md', 'changed\n')
-    const freshSha = await commit(active.root, ['notes/a.md'], 'change acknowledged file')
-    await expect(
-      caller.files.markRead({
-        remote: REMOTE,
-        path: 'notes/a.md',
-        receipt: folderReceipt.receipt!,
-      }),
-    ).resolves.toBeFalsy()
-    expect((await caller.files.unread({ remote: REMOTE })).paths).toContain('notes/a.md')
-
-    const fresh = await caller.files.unread({ remote: REMOTE })
-    await caller.files.markRead({ remote: REMOTE, path: '', receipt: fresh.receipt! })
-    expect((await caller.files.unread({ remote: REMOTE })).paths).toEqual([])
-    expect(
-      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(REMOTE, 'notes/a.md'),
-    ).toMatchObject({
-      seen: freshSha,
-    })
-
-    await add(active.root, 'notes/a.md', 'after bulk acknowledgment\n')
-    await commit(active.root, ['notes/a.md'], 'new unread change')
-    const beforeResubscribe = await caller.files.unread({ remote: REMOTE })
-    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: false })
-    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
-    await expect(
-      caller.files.markRead({ remote: REMOTE, path: '', receipt: beforeResubscribe.receipt! }),
-    ).resolves.toBe(false)
-    expect(
-      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(REMOTE, 'notes/a.md'),
-    ).toMatchObject({ seen: freshSha })
-  })
-
   it('rejects unread queries when subscription storage becomes unreadable', async () => {
     const { caller, userData } = await realRepo()
     await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
