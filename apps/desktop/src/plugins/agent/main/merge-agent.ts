@@ -5,7 +5,7 @@ import type { PluginCtx } from '../../../main/plugin-api'
 type RunState = 'running' | 'cleanup-unconfirmed'
 const runs = new WeakMap<PluginCtx, RunState>()
 
-export class MergeAgentCleanupError extends Error {
+class MergeAgentCleanupError extends Error {
   readonly cleanupUnconfirmed = true
 }
 
@@ -42,7 +42,7 @@ export async function runMergeAgent({
   signal: AbortSignal
 }): Promise<string> {
   signal.throwIfAborted()
-  if (!['claude', 'pi', 'codex'].includes(provider)) {
+  if (provider !== 'claude' && provider !== 'pi') {
     throw new Error('This provider cannot run a merge agent.')
   }
   if (runs.get(ctx) === 'cleanup-unconfirmed') {
@@ -75,7 +75,7 @@ export async function runMergeAgent({
       prompt,
       ...(provider === 'pi'
         ? { tools: 'none' }
-        : { scope: { read: [], write: [] }, ...(provider === 'claude' ? { tools: 'none' } : {}) }),
+        : { scope: { read: [], write: [] }, tools: 'none' }),
     })
     let started: Record<string, unknown>
     try {
