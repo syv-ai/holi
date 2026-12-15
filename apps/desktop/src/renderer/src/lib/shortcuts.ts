@@ -410,12 +410,14 @@ export function pluginSidebarShortcuts(
   contributions: readonly { id: string; label: string; shortcut?: string }[],
 ): readonly Shortcut[] {
   const accepted: Shortcut[] = []
-  const occupied = [...SHORTCUTS]
+  const occupied = [...SHORTCUTS, ...NATIVE_MENU_SHORTCUTS]
+  const destinations = new Set<string>()
   for (const app of contributions) {
     const spec = app.shortcut
     if (spec === undefined || !validPluginShortcut(spec)) continue
+    if (destinations.has(app.id)) continue
     const candidate: Shortcut = {
-      id: `sidebar.${app.id}`,
+      id: `plugin.sidebar.${app.id}`,
       label: `Open ${app.label}`,
       group: 'Apps',
       keys: [spec],
@@ -425,6 +427,7 @@ export function pluginSidebarShortcuts(
       continue
     occupied.push(candidate)
     accepted.push(candidate)
+    destinations.add(app.id)
   }
   return accepted
 }
@@ -440,35 +443,83 @@ function validPluginShortcut(spec: string): boolean {
   )
 }
 
+const NATIVE_MENU_SHORTCUTS: readonly Shortcut[] = [
+  ...[
+    '⌘Q',
+    '⌘H',
+    '⌥⌘H',
+    '⌘M',
+    '⌘,',
+    '⌘Z',
+    '⇧⌘Z',
+    '⌘X',
+    '⌘C',
+    '⌘V',
+    '⌘A',
+    '⌘F',
+    '⌘G',
+    '⇧⌘G',
+    '⌘+',
+    '⌘-',
+    '⌘0',
+    '⌘R',
+    '⌥⌘I',
+    '⌘W',
+    '⇧⌘W',
+  ].map((key): Shortcut => ({ id: `native.${key}`, label: '', group: 'Navigation', keys: [key] })),
+  ...['⌃Q', '⌃W', '⌃R', '⌃⇧R', '⌃⇧I'].map((key): Shortcut => ({
+    id: `native.${key}`,
+    label: '',
+    group: 'Navigation',
+    keys: [key],
+  })),
+]
+
 function shortcutsConflict(left: string, right: string): boolean {
-  const parts = (spec: string) => {
-    const key = [...spec]
-      .filter((part) => !'⌘⌃⇧⌥'.includes(part))
-      .join('')
-      .toLowerCase()
-    return {
-      key:
-        (
-          { '←': 'arrowleft', '→': 'arrowright', '↑': 'arrowup', '↓': 'arrowdown' } as Record<
-            string,
-            string
-          >
-        )[key] ?? key,
-      shift: spec.includes('⇧') && /^[a-z0-9]$/i.test(key),
-      alt: spec.includes('⌥'),
-      command: spec.includes('⌘'),
-      control: spec.includes('⌃'),
+  const keys = new Set<string>()
+  for (const spec of [left, right]) {
+    const key = [...spec].filter((part) => !'⌘⌃⇧⌥'.includes(part)).join('')
+    keys.add(key)
+    if (/^[A-Za-z]$/.test(key) && spec.includes('⌥')) keys.add(key.toLowerCase())
+  }
+  for (const key of keys) {
+    const codes = [
+      /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : '',
+      ...(key.length === 1 && !/[a-z0-9]/i.test(key)
+        ? [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((letter) => `Key${letter}`)
+        : []),
+      ...(key.length === 1 && !/[a-z0-9]/i.test(key)
+        ? [...'0123456789'].map((digit) => `Digit${digit}`)
+        : []),
+    ]
+    for (const code of codes) {
+      for (const mac of [true, false]) {
+        for (const shiftKey of [false, true]) {
+          for (const altKey of [false, true]) {
+            for (const command of [false, true]) {
+              for (const control of [false, true]) {
+                const event = new KeyboardEvent('keydown', {
+                  key,
+                  code,
+                  shiftKey,
+                  altKey,
+                  metaKey: command,
+                  ctrlKey: control,
+                })
+                if (
+                  matchShortcutKey(event, left, mac) &&
+                  matchShortcutKey(event, right, mac) &&
+                  !(left.includes('⇧') === shiftKey && right.includes('⇧') !== shiftKey)
+                )
+                  return true
+              }
+            }
+          }
+        }
+      }
     }
   }
-  const a = parts(left)
-  const b = parts(right)
-  return (
-    a.key === b.key &&
-    a.shift === b.shift &&
-    a.alt === b.alt &&
-    ((a.command === b.command && a.control === b.control) ||
-      (a.command || a.control) === (b.command || b.control))
-  )
+  return false
 }
 
 export interface ShortcutLine {

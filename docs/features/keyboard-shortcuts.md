@@ -19,8 +19,12 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
   lists only live rows: Mail and Calendar appear once their account is connected, Show agents once
   the agent plugin runs, rename only while the sidebar is open to show the field. Sidebar apps may
   declare a shortcut; malformed declarations and conflicts with any built-in binding or an earlier
-  accepted plugin declaration are ignored. The accepted shortcut appears in the dialog and its
-  sidebar tooltip only while its contribution is running.
+  accepted plugin declaration are ignored. Plugin rows use `plugin.sidebar.<app-id>` ids, distinct
+  from core rows, and the first contribution for a destination id wins. Conflict checks use the
+  dispatcher's platform and physical-key matching, including symbol Shift tolerance and Alt key
+  fallback. Shipped native menu accelerators are reserved even when they have no renderer handler.
+  The accepted shortcut appears in the dialog and its sidebar tooltip only while its contribution
+  is running.
 - **One dispatcher, two phases.** The app shell installs `keydown` listeners on the window that
   resolve a key against the table with a pure function (`resolveShortcut`), so a test says exactly
   when a key does and does not fire. The bubbling one runs most rows, so the focused widget goes
