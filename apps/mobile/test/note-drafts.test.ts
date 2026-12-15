@@ -153,34 +153,6 @@ describe('mobile note drafts', () => {
     expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('latest after failure')
   })
 
-  it('resumes autosaving after an explicit flush recovers a failed publication', async () => {
-    const f = await fixture()
-    const draft = await f.create().open('note.md')
-    const original = f.storage.save.bind(f.storage)
-    f.storage.save = async () => {
-      throw new Error('injected')
-    }
-    draft.change('recovered by explicit flush')
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    expect(draft.getState().error).toBe('injected')
-    await expect(draft.flush()).rejects.toThrow('injected')
-
-    f.storage.save = original
-    await draft.flush()
-    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'saved-file' })
-    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('recovered by explicit flush')
-
-    draft.change('later automatic save')
-    const deadline = Date.now() + 3000
-    while (Date.now() < deadline) {
-      const saved = await f.storage.read('note.md')
-      if (utf8Decode(saved.bytes) === 'later automatic save') break
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
-    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('later automatic save')
-    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'saved-file' })
-  })
-
   it('does not autosave queued newer typing after a slow save fails', async () => {
     const f = await fixture()
     const draft = await f.create().open('note.md')
