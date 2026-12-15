@@ -21,10 +21,16 @@ import { hotkeyLabels } from '@/lib/hotkey'
 import {
   liveShortcuts,
   SHORTCUT_GROUPS,
+  SHORTCUTS,
   type ShortcutGroup,
   type ShortcutLine,
 } from '@/lib/shortcuts'
-import { liveShortcutIdsAtom, runShortcutAtom, shortcutsDialogOpenAtom } from '@/state/shortcuts'
+import {
+  liveShortcutIdsAtom,
+  runShortcutAtom,
+  shortcutTableAtom,
+  shortcutsDialogOpenAtom,
+} from '@/state/shortcuts'
 import { isMac } from '@/lib/platform'
 import { EmptyState } from '@/composites/empty-state'
 import { useVimField } from '@/hooks/use-vim-field'
@@ -34,9 +40,10 @@ function shortcutSections(
   live: ReadonlySet<string>,
   query: string,
   mac: boolean,
+  table: typeof SHORTCUTS,
 ): { group: ShortcutGroup; lines: ShortcutLine[] }[] {
   const term = query.trim().toLowerCase()
-  const lines = liveShortcuts(live)
+  const lines = liveShortcuts(live, table)
   return SHORTCUT_GROUPS.flatMap((group) => {
     const inGroup = lines.filter((line) => {
       if (line.group !== group) return false
@@ -78,6 +85,7 @@ function Keys({ specs, mac }: { specs: string[]; mac: boolean }) {
 export function ShortcutsDialog() {
   const [open, setOpen] = useAtom(shortcutsDialogOpenAtom)
   const live = useAtomValue(liveShortcutIdsAtom)
+  const table = useAtomValue(shortcutTableAtom)
   const runShortcut = useSetAtom(runShortcutAtom)
   const [query, setQuery] = useState('')
   const vim = useVimField('shortcuts-search', query)
@@ -86,7 +94,10 @@ export function ShortcutsDialog() {
   const pending = useRef<string | null>(null)
   const mac = isMac()
 
-  const sections = useMemo(() => shortcutSections(live, query, mac), [live, query, mac])
+  const sections = useMemo(
+    () => shortcutSections(live, query, mac, table),
+    [live, query, mac, table],
+  )
 
   function handleOpenChange(next: boolean) {
     if (!next) setQuery('')

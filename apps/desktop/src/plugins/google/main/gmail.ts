@@ -924,17 +924,63 @@ export async function sendMessage(
 
 export async function createDraft(
   api: GoogleApi,
-  mail: OutgoingMail,
+  mail: OutgoingMail | Partial<OutgoingMail>,
   threadId?: string,
   updateId?: string,
+  preserveExisting = false,
 ): Promise<{ id: string | null }> {
   if (updateId !== undefined && (!updateId.trim() || /[\r\n]/.test(updateId))) {
     throw new Error('invalid draft id')
   }
-  const threading = threadId === undefined ? {} : await replyHeaders(api, threadId)
+  let current: RawMessage | undefined
+  let existingAttachments: MailPart[] = []
+  if (
+    updateId !== undefined &&
+    (preserveExisting || mail.to === undefined || mail.subject === undefined)
+  ) {
+    current = (
+      await api.get<{ message?: RawMessage }>(`${BASE}/drafts/${encodeURIComponent(updateId)}`, {
+        format: 'full',
+      })
+    ).message
+    if (!current?.payload) throw new GoogleApiError('not-found', 404, 'Draft not found')
+    existingAttachments = await draftAttachments(api, updateId, current, true)
+  }
+  const payload = current?.payload
+  const unfold = (value: string | null) => {
+    if (value === null) return null
+    if (/(?<!\r)\n|\r(?!\n)|\r\n(?![\t ])/.test(value)) {
+      throw new Error('draft contains an invalid header newline')
+    }
+    return value.replace(/\r\n[\t ]+/g, ' ')
+  }
+  const unfoldedReferences = unfold(headerOf(payload, 'References'))
+  const normalizedReferences =
+    unfoldedReferences === null ? null : normalizeMessageIds(unfoldedReferences)
+  if (unfoldedReferences !== null && normalizedReferences === null) {
+    throw new Error('draft contains an invalid References header')
+  }
+  const existing: OutgoingMail = {
+    to: parseAddresses(unfold(headerOf(payload, 'To'))).map(({ email }) => email),
+    cc: parseAddresses(unfold(headerOf(payload, 'Cc'))).map(({ email }) => email),
+    bcc: parseAddresses(unfold(headerOf(payload, 'Bcc'))).map(({ email }) => email),
+    subject: unfold(headerOf(payload, 'Subject')) ?? '',
+    body: bodyTextOf(payload, { trim: false }),
+    ...(unfold(headerOf(payload, 'In-Reply-To')) === null
+      ? {}
+      : { inReplyTo: unfold(headerOf(payload, 'In-Reply-To'))! }),
+    ...(normalizedReferences === null ? {} : { references: normalizedReferences }),
+    attachments: existingAttachments,
+  }
+  const merged = { ...existing, ...mail }
+  const currentThread = threadIdOf(current)
+  const threading =
+    threadId === undefined || (updateId !== undefined && threadId === currentThread)
+      ? {}
+      : await replyHeaders(api, threadId)
   const message = {
-    raw: toBase64Url(buildRfc822({ ...mail, ...threading })),
-    ...(threadId === undefined ? {} : { threadId }),
+    raw: toBase64Url(buildRfc822({ ...merged, ...threading })),
+    ...(threadId === undefined ? (currentThread ? { threadId: currentThread } : {}) : { threadId }),
   }
   const draft =
     updateId === undefined
@@ -1113,37 +1159,63 @@ export async function deleteDraft(api: GoogleApi, draftId: string): Promise<void
   await api.del(`${BASE}/drafts/${encodeURIComponent(draftId)}`)
 }
 
-const DRAFT_LIST_CAP = 50
+const DRAFT_LIST_PAGE_SIZE = 50
+const DRAFT_METADATA_CONCURRENCY = 50
 
 export async function listDrafts(api: GoogleApi): Promise<DraftSummary[]> {
-  const page = await api.get<{ drafts?: { id?: string }[] }>(`${BASE}/drafts`, {
-    maxResults: String(DRAFT_LIST_CAP),
-  })
-  const ids = (page.drafts ?? [])
-    .map((draft) => draft.id)
-    .filter((id): id is string => id !== undefined)
+  const ids: string[] = []
+  let pageToken: string | undefined
+  const seenPageTokens = new Set<string>()
 
-  const summaries = await Promise.all(
-    ids.map(async (id) => {
-      const draft = await api.get<{ id?: string; message?: RawMessage }>(
-        `${BASE}/drafts/${encodeURIComponent(id)}`,
-        { format: 'metadata', metadataHeaders: ['To', 'Subject'] },
-      )
-      const message = draft.message
-      return {
-        draftId: id,
-        threadId: threadIdOf(message),
-        to: parseAddresses(headerOf(message?.payload, 'To')),
-        subject: headerOf(message?.payload, 'Subject') ?? '',
-        snippet: message?.snippet ?? '',
-        date: message === undefined ? '' : isoDate(message),
-      }
-    }),
-  )
+  do {
+    const page = await api.get<{
+      drafts?: { id?: string }[]
+      nextPageToken?: string
+    }>(`${BASE}/drafts`, {
+      maxResults: String(DRAFT_LIST_PAGE_SIZE),
+      ...(pageToken === undefined ? {} : { pageToken }),
+    })
+    ids.push(
+      ...(page.drafts ?? [])
+        .map((draft) => draft.id)
+        .filter((id): id is string => id !== undefined),
+    )
+    pageToken = page.nextPageToken
+    if (pageToken !== undefined && seenPageTokens.has(pageToken))
+      throw new Error('Gmail returned a repeated draft page token.')
+    if (pageToken !== undefined) seenPageTokens.add(pageToken)
+  } while (pageToken !== undefined)
+
+  const summaries: DraftSummary[] = []
+  for (let offset = 0; offset < ids.length; offset += DRAFT_METADATA_CONCURRENCY) {
+    summaries.push(
+      ...(await Promise.all(
+        ids.slice(offset, offset + DRAFT_METADATA_CONCURRENCY).map(async (id) => {
+          const draft = await api.get<{ id?: string; message?: RawMessage }>(
+            `${BASE}/drafts/${encodeURIComponent(id)}`,
+            { format: 'metadata', metadataHeaders: ['To', 'Subject'] },
+          )
+          const message = draft.message
+          return {
+            draftId: id,
+            threadId: threadIdOf(message),
+            to: parseAddresses(headerOf(message?.payload, 'To')),
+            subject: headerOf(message?.payload, 'Subject') ?? '',
+            snippet: message?.snippet ?? '',
+            date: message === undefined ? '' : isoDate(message),
+          }
+        }),
+      )),
+    )
+  }
   return summaries
 }
 
-export async function readDraft(api: GoogleApi, draftId: string): Promise<DraftBody> {
+export async function readDraft(
+  api: GoogleApi,
+  draftId: string,
+  { includeAttachmentBytes = true }: { includeAttachmentBytes?: boolean } = {},
+): Promise<DraftBody> {
   const draft = await api.get<{ id?: string; message?: RawMessage }>(
     `${BASE}/drafts/${encodeURIComponent(draftId)}`,
     { format: 'full' },
@@ -1163,7 +1235,15 @@ export async function readDraft(api: GoogleApi, draftId: string): Promise<DraftB
     html: bodyHtmlOf(payload),
     text: bodyTextOf(payload, { trim: false }),
     foreign,
-    attachments: await draftAttachments(api, draftId, message, true),
+    attachments: includeAttachmentBytes
+      ? await draftAttachments(api, draftId, message, true)
+      : attachmentRefsOf(payload).map((part) => ({
+          filename: part.filename,
+          mimeType: part.mimeType,
+          data: '',
+          ...(part.disposition === undefined ? {} : { disposition: part.disposition }),
+          ...(part.contentId === undefined ? {} : { contentId: part.contentId }),
+        })),
   }
 }
 
@@ -1243,23 +1323,28 @@ function attachmentRefsOf(part: RawPart | undefined): AttachmentRef[] {
   const refs: AttachmentRef[] = []
   createMimeWalk()(part, (part) => {
     const body = part.body
+    const disposition = headerOf(part, 'Content-Disposition')
+    const contentId = headerOf(part, 'Content-ID')
+    const retainedPart =
+      (part.filename !== undefined && part.filename !== '') ||
+      body?.attachmentId !== undefined ||
+      disposition?.toLowerCase().startsWith('attachment') === true ||
+      disposition?.toLowerCase().startsWith('inline') === true ||
+      contentId !== null
     if (
-      part.filename !== undefined &&
-      part.filename !== '' &&
+      retainedPart &&
       body !== undefined &&
       (body.attachmentId !== undefined || body.data !== undefined || body.size === 0)
     )
       refs.push({
-        filename: part.filename,
+        filename: part.filename ?? '',
         mimeType: part.mimeType ?? 'application/octet-stream',
         ...(body.attachmentId === undefined ? {} : { attachmentId: body.attachmentId }),
         ...(body.data === undefined ? (body.size === 0 ? { data: '' } : {}) : { data: body.data }),
-        ...(headerOf(part, 'Content-Disposition')?.toLowerCase().startsWith('inline')
+        ...(disposition?.toLowerCase().startsWith('inline')
           ? { disposition: 'inline' as const }
           : {}),
-        ...(headerOf(part, 'Content-ID') === null
-          ? {}
-          : { contentId: headerOf(part, 'Content-ID')! }),
+        ...(contentId === null ? {} : { contentId }),
       })
   })
   return refs

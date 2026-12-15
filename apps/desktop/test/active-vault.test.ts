@@ -2174,8 +2174,10 @@ describe('ActiveVault — sync', () => {
     const { active, dir } = await withTeammate({ pullIntervalMs: 60_000, healIntervalMs: 80 })
 
     await userGit(dir, ['checkout', '-b', 'spike/idea'])
-    await sleep(SETTLE)
-    expect(active.syncState().kind).toBe('paused')
+    await waitFor(
+      'managed sync to observe the new branch',
+      () => active.syncState().kind === 'paused',
+    )
   })
 
   it('survives overlapping pull ticks', async () => {

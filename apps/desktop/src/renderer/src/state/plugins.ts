@@ -16,6 +16,7 @@ import type {
   Surface,
 } from '@/state/plugin-types'
 import type { FolderSurface } from './shell-workspace'
+import { pluginSidebarShortcuts } from '@/lib/shortcuts'
 import { vaultSettingsAtom } from './settings'
 import { activeRemoteAtom, openedRemoteAtom } from './vaults'
 
@@ -85,6 +86,19 @@ export const sidebarAppsAtom = atom((get) =>
         : get(apps as Atom<readonly import('./plugin-types').SidebarApp[]>)
     })
     .sort((a, b) => a.order - b.order),
+)
+
+export const pluginSidebarShortcutsAtom = atom((get) =>
+  pluginSidebarShortcuts(
+    get(runningPluginsAtom).flatMap((plugin) => {
+      const apps = plugin.sidebarApps
+      if (apps === undefined) return []
+      const values = Array.isArray(apps)
+        ? apps
+        : get(apps as Atom<readonly import('./plugin-types').SidebarApp[]>)
+      return values
+    }),
+  ),
 )
 
 export const pluginSlashCommandsAtom = atom((get): readonly SlashCommand[] =>

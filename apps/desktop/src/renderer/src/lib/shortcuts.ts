@@ -1,4 +1,4 @@
-import { hotkeyLabels, matchShortcutKey } from './hotkey'
+import { hotkeyLabels, matchShortcutKey, parseHotkey } from './hotkey'
 
 export type ShortcutGroup =
   'Navigation' | 'Tabs' | 'Split view' | 'Panel' | 'Files' | 'Apps' | 'Help'
@@ -327,33 +327,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: 'Files',
     keys: ['⌥⌘←'],
   },
-
-  {
-    id: 'app.mail',
-    label: 'Open Mail',
-    group: 'Apps',
-    keys: ['⇧⌘M'],
-    whileTyping: true,
-  },
-  {
-    id: 'app.calendar',
-    label: 'Open Calendar',
-    group: 'Apps',
-    keys: ['⇧⌘C'],
-    whileTyping: true,
-  },
-
-  {
-    id: 'app.meetings',
-    label: 'Open Meetings',
-    group: 'Apps',
-    keys: ['⇧⌘Y'],
-    whileTyping: true,
-  },
 ]
 
-export function shortcutCaps(id: string, mac: boolean): string[] | undefined {
-  const spec = SHORTCUTS.find((shortcut) => shortcut.id === id)?.keys[0]
+export function shortcutCaps(
+  id: string,
+  mac: boolean,
+  table: readonly Shortcut[] = SHORTCUTS,
+): string[] | undefined {
+  const spec = table.find((shortcut) => shortcut.id === id)?.keys[0]
   return spec === undefined ? undefined : hotkeyLabels(spec, mac)
 }
 
@@ -423,6 +404,137 @@ export function resolveShortcut(
     return { shortcut, index }
   }
   return null
+}
+
+export function pluginSidebarShortcuts(
+  contributions: readonly { id: string; label: string; shortcut?: string }[],
+): readonly Shortcut[] {
+  const accepted: Shortcut[] = []
+  const occupied = [...SHORTCUTS, ...NATIVE_MENU_SHORTCUTS]
+  const destinations = new Set<string>()
+  for (const app of contributions) {
+    const spec = app.shortcut
+    if (spec === undefined || !validPluginShortcut(spec)) continue
+    if (destinations.has(app.id)) continue
+    const candidate: Shortcut = {
+      id: `plugin.sidebar.${app.id}`,
+      label: `Open ${app.label}`,
+      group: 'Apps',
+      keys: [spec],
+      whileTyping: true,
+    }
+    if (occupied.some((shortcut) => shortcut.keys.some((key) => shortcutsConflict(key, spec))))
+      continue
+    occupied.push(candidate)
+    accepted.push(candidate)
+    destinations.add(app.id)
+  }
+  return accepted
+}
+
+function validPluginShortcut(spec: string): boolean {
+  if (spec.length > 16 || !/[⌘⌃⌥]/u.test(spec)) return false
+  const modifiers = [...spec].filter((key) => '⌘⌃⇧⌥'.includes(key))
+  const key = [...spec].filter((part) => !'⌘⌃⇧⌥'.includes(part)).join('')
+  return (
+    new Set(modifiers).size === modifiers.length &&
+    key.length > 0 &&
+    /^[a-z0-9]$|^[`~!@#$%^&*()_+\-=\[\]{};':",./<>?\\|]$|^Arrow(?:Left|Right|Up|Down)$/i.test(key)
+  )
+}
+
+const NATIVE_MENU_SHORTCUTS: readonly Shortcut[] = [
+  ...[
+    '⌘Q',
+    '⌘H',
+    '⌥⌘H',
+    '⌃⌘F',
+    '⌘M',
+    '⌘,',
+    '⌘Z',
+    '⇧⌘Z',
+    '⌘X',
+    '⌘C',
+    '⌘V',
+    '⇧⌘V',
+    '⌘A',
+    '⌘F',
+    '⌘G',
+    '⇧⌘G',
+    '⌘+',
+    '⌘=',
+    '⌘-',
+    '⌘0',
+    '⌘R',
+    '⌥⌘I',
+    '⌘W',
+    '⇧⌘W',
+  ].map((key): Shortcut => ({ id: `native.${key}`, label: '', group: 'Navigation', keys: [key] })),
+  ...['⌃Q', '⌃W', '⌃M', '⌃R', '⌃⇧R', '⌃⇧I', '⌃⌘F', '⌃Y', '⌃⇧Z'].map((key): Shortcut => ({
+    id: `native.${key}`,
+    label: '',
+    group: 'Navigation',
+    keys: [key],
+  })),
+]
+
+function shortcutsConflict(left: string, right: string): boolean {
+  const keyOf = (spec: string): string =>
+    [...spec].filter((part) => !'⌘⌃⇧⌥'.includes(part)).join('')
+  const normalize = (key: string): string =>
+    ({ '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown' })[key] ?? key
+  const keys = new Set([normalize(keyOf(left)), normalize(keyOf(right))])
+  const codes = new Set<string>([''])
+  for (const key of keys) {
+    if (/^[a-z0-9]$/i.test(key)) {
+      codes.add(/^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : `Digit${key}`)
+    }
+  }
+  const keyCandidates = new Set([...keys])
+  for (const code of codes) {
+    if (code.startsWith('Key')) keyCandidates.add(code.slice(3).toLowerCase())
+    if (code.startsWith('Digit')) keyCandidates.add(code.slice(5))
+  }
+  const specs = [left, right].map((spec) => ({
+    spec,
+    parsed: parseHotkey(spec),
+    glyph: normalize(keyOf(spec)),
+  }))
+  for (const key of keyCandidates) {
+    for (const code of codes) {
+      if (/^Arrow(?:Left|Right|Up|Down)$/i.test(key) && code !== '') continue
+      for (const mac of [true, false]) {
+        const shiftValues = new Set([false, true])
+        for (const { parsed, glyph } of specs) {
+          if (glyph.length !== 1 || /[a-z0-9]/i.test(glyph) || parsed.shift) {
+            for (const value of [...shiftValues])
+              if (value !== parsed.shift) shiftValues.delete(value)
+          }
+        }
+        const [first, second] = specs
+        const metaKey = mac ? first!.spec.includes('⌘') : false
+        const ctrlKey = mac ? first!.spec.includes('⌃') : first!.parsed.mod
+        if (
+          (mac ? second!.spec.includes('⌘') !== metaKey : second!.parsed.mod !== ctrlKey) ||
+          (mac && second!.spec.includes('⌃') !== ctrlKey) ||
+          first!.parsed.alt !== second!.parsed.alt
+        )
+          continue
+        for (const shiftKey of shiftValues) {
+          const event = {
+            key,
+            code,
+            shiftKey,
+            altKey: first!.parsed.alt,
+            metaKey,
+            ctrlKey,
+          }
+          if (matchShortcutKey(event, left, mac) && matchShortcutKey(event, right, mac)) return true
+        }
+      }
+    }
+  }
+  return false
 }
 
 export interface ShortcutLine {

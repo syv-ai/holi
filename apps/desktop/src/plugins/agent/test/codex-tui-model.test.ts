@@ -6,8 +6,8 @@ const models: ReturnType<typeof startCodexTuiModel>[] = []
 afterEach(async () => {
   await Promise.all(models.splice(0).map((model) => model.close()))
 })
-async function start(mode: 'success' | 'approval' = 'success') {
-  const model = startCodexTuiModel({ mode })
+async function start(mode: 'success' | 'approval' = 'success', assistantText?: string) {
+  const model = startCodexTuiModel({ mode, assistantText })
   models.push(model)
   await model.ready
   return model
@@ -33,6 +33,24 @@ describe('loopback Codex Responses model', () => {
     expect(stream).toContain('native fixture answer')
     expect(stream).toContain('response.completed')
     expect(model.requests[0]?.modelRequest).toEqual({ input: [{ role: 'user', content: 'hello' }] })
+  })
+
+  it('streams the selected fixture response consistently through completion', async () => {
+    const answer = 'https://example.invalid/fixture\nAllow this tool? Yes No.'
+    const model = await start('success', answer)
+    const response = await post(
+      model.port,
+      JSON.stringify({ input: [{ role: 'user', content: 'links' }] }),
+    )
+    const events = (await response.text())
+      .split('\n')
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => JSON.parse(line.slice(6)))
+    expect(events.find((event) => event.type === 'response.output_text.delta')?.delta).toBe(answer)
+    expect(
+      events.find((event) => event.type === 'response.completed')?.response.output[0].content[0]
+        .text,
+    ).toBe(answer)
   })
 
   it('accepts gzip requests and emits one approval call before subsequent answers', async () => {

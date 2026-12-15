@@ -411,6 +411,34 @@ function MailAccountShell({
   }
   const startCompose = (draftId?: string) => beginComposition({ kind: 'new' }, draftId)
   const openDraft = (draft: DraftSummary) => startCompose(draft.draftId)
+  const continueDraft = (id: string) => {
+    const request = ++continueRef.current
+    const expectedRemote = remote
+    const expectedAccount = currentSub
+    void mail
+      .call((r) => googleCap.drafts(r, { expectedAccountSub: currentSub ?? undefined }))
+      .then((drafts) => {
+        if (
+          request !== continueRef.current ||
+          liveContext.current.selectedThread !== id ||
+          !contextIsCurrent(expectedRemote, expectedAccount)
+        )
+          return
+        const newest = drafts
+          .filter((draft) => draft.threadId === id)
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .pop()
+        if (newest !== undefined) openDraft(newest)
+      })
+      .catch(() => {
+        if (
+          request === continueRef.current &&
+          liveContext.current.selectedThread === id &&
+          contextIsCurrent(expectedRemote, expectedAccount)
+        )
+          mail.reportError('Could not open that draft.')
+      })
+  }
   const previousContext = useRef({ remote, account: currentSub })
   useEffect(() => {
     if (
@@ -441,7 +469,10 @@ function MailAccountShell({
   const guardedMail = {
     ...mail,
     openThread: (row: Parameters<typeof mail.openThread>[0]) => {
-      void navigate(() => mail.openThread(row))
+      void navigate(() => {
+        mail.openThread(row)
+        if (row.hasDraft) continueDraft(row.id)
+      })
     },
     setLabel: (value: Parameters<typeof mail.setLabel>[0]) => {
       void navigate(() => mail.setLabel(value))
@@ -485,33 +516,7 @@ function MailAccountShell({
 
     continueDraft: () => {
       const id = mail.openId
-      if (id === null) return
-      const request = ++continueRef.current
-      const expectedRemote = remote
-      const expectedAccount = currentSub
-      void mail
-        .call((r) => googleCap.drafts(r, { expectedAccountSub: currentSub ?? undefined }))
-        .then((drafts) => {
-          if (
-            request !== continueRef.current ||
-            liveContext.current.selectedThread !== id ||
-            !contextIsCurrent(expectedRemote, expectedAccount)
-          )
-            return
-          const newest = drafts
-            .filter((draft) => draft.threadId === id)
-            .sort((a, b) => a.date.localeCompare(b.date))
-            .pop()
-          if (newest !== undefined) openDraft(newest)
-        })
-        .catch(() => {
-          if (
-            request === continueRef.current &&
-            liveContext.current.selectedThread === id &&
-            contextIsCurrent(expectedRemote, expectedAccount)
-          )
-            mail.reportError('Could not open that draft.')
-        })
+      if (id !== null) continueDraft(id)
     },
     summarize:
       agent === null

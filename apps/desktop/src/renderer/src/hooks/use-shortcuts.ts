@@ -8,6 +8,7 @@ import {
   handlersAtom,
   hostHintKeyAtom,
   liveShortcutIdsAtom,
+  shortcutTableAtom,
   type ShortcutHandler,
   type Slot,
 } from '@/state/shortcuts'
@@ -65,13 +66,17 @@ export function useShortcutDispatcher(): void {
           e.stopPropagation()
           return
         }
-        const match = resolveShortcut(e, {
-          mac: isMac(),
-          target: keyTargetOf(e.composedPath()[0] ?? e.target),
-          dialogOpen: dialogOpen(),
-          live: store.get(liveShortcutIdsAtom),
-          capture,
-        })
+        const match = resolveShortcut(
+          e,
+          {
+            mac: isMac(),
+            target: keyTargetOf(e.composedPath()[0] ?? e.target),
+            dialogOpen: dialogOpen(),
+            live: store.get(liveShortcutIdsAtom),
+            capture,
+          },
+          store.get(shortcutTableAtom),
+        )
         if (match === null) return
         e.preventDefault()
         if (capture) e.stopPropagation()

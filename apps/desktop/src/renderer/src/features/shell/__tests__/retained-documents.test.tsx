@@ -532,8 +532,9 @@ test('confirmed discard removes a sticky deleted note without resurrecting it af
       docs: snapshot.docs.filter((doc) => doc.path !== ONE),
     })),
   )
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Discard changes and close' }))
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Discard changes and close' }))
+  await user.click(await screen.findByRole('button', { name: 'Discard changes and close' }))
   await waitFor(() => expect(host(ONE)?.querySelector('.tiptap')).toBeFalsy())
   await act(() => flushAllBuffers())
   await act(async () => {

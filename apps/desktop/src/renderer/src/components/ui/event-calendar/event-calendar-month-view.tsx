@@ -473,7 +473,7 @@ function EventCalendarMonthWeek({
         <div
           data-slot="event-calendar-month-bar-overlay"
           className={cn(
-            "pointer-events-none absolute inset-x-0 top-0 z-10 grid pt-1.5",
+            "pointer-events-none absolute inset-x-0 top-6 z-10 grid pt-1.5",
             viewConfig.classNames?.monthBarOverlay
           )}
           style={{
@@ -771,6 +771,23 @@ function EventCalendarMonthCell({
 
   const defaultContent = (
     <>
+      <div className="flex h-6 shrink-0 items-center justify-center">
+        <span
+          data-slot="event-calendar-month-day-number"
+          className={cn(
+            "flex size-5 items-center justify-center rounded-full",
+            isOutside && "text-muted-foreground",
+            isToday && "bg-primary text-primary-foreground font-light",
+            viewConfig.classNames?.monthDayNumber
+          )}
+        >
+          {format(
+            toZoned(day, settings.timeZone),
+            settings.i18n.formats.monthCellDay,
+            { locale: settings.locale }
+          )}
+        </span>
+      </div>
       <div
         ref={contentRef}
         className={cn(
@@ -850,21 +867,6 @@ function EventCalendarMonthCell({
             <PlusIcon className="size-3.5" aria-hidden="true" />
           </button>
         )}
-        <span
-          data-slot="event-calendar-month-day-number"
-          className={cn(
-            "flex size-5 items-center justify-center rounded-full",
-            isOutside && "text-muted-foreground",
-            isToday && "bg-primary text-primary-foreground font-light",
-            viewConfig.classNames?.monthDayNumber
-          )}
-        >
-          {format(
-            toZoned(day, settings.timeZone),
-            settings.i18n.formats.monthCellDay,
-            { locale: settings.locale }
-          )}
-        </span>
       </div>
     </>
   )

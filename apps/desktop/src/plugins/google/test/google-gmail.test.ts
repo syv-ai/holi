@@ -2340,13 +2340,19 @@ describe('the composer surface', () => {
   function composer(
     options: {
       drafts?: DraftRecord[]
+      draftPages?: DraftRecord[][]
       thread?: Record<string, unknown>
       sendAs?: { sendAsEmail: string; isDefault?: boolean }[]
       sendAsScope?: boolean
       attachment?: { data: string; size: number }
     } = {},
   ) {
-    const drafts = new Map((options.drafts ?? []).map((d) => [d.id, { ...d }]))
+    const drafts = new Map(
+      [...(options.drafts ?? []), ...(options.draftPages ?? []).flat()].map((d) => [
+        d.id,
+        { ...d },
+      ]),
+    )
     const calls: { method: string; url: string; body?: unknown }[] = []
     let nextId = drafts.size + 1
 
@@ -2387,11 +2393,14 @@ describe('the composer surface', () => {
       }
 
       if (path.endsWith('/drafts') && method === 'GET') {
+        const pageToken = new URL(url).searchParams.get('pageToken')
+        const pageIndex = pageToken === null ? 0 : Number(pageToken)
+        const pageDrafts = options.draftPages?.[pageIndex] ?? [...drafts.values()]
         return ok({
-          drafts: [...drafts.values()].map((d) => ({
-            id: d.id,
-            message: { id: `m-${d.id}`, threadId: d.threadId },
-          })),
+          drafts: pageDrafts.map((d) => ({ id: d.id })),
+          ...(options.draftPages !== undefined && pageIndex + 1 < options.draftPages.length
+            ? { nextPageToken: String(pageIndex + 1) }
+            : {}),
         })
       }
 
@@ -2805,6 +2814,36 @@ describe('the composer surface', () => {
       expect(draft!.threadId).toBe('t1')
       expect(draft!.subject).toBe('Q2 budget')
       expect(draft!.to.map((a) => a.email)).toEqual(['bo@example.com'])
+    })
+
+    it('paginates through drafts and reads metadata for drafts on later pages', async () => {
+      const firstPage = Array.from({ length: 50 }, (_, index) => ({
+        id: `d-${index}`,
+        raw: toBase64Url(buildRfc822(MAIL)),
+      }))
+      const last = {
+        id: 'd-older',
+        threadId: 't-older',
+        raw: toBase64Url(
+          buildRfc822({ to: ['older@example.com'], subject: 'Older draft', body: 'Keep this' }),
+        ),
+      }
+      const { api, calls } = composer({ draftPages: [firstPage, [last]] })
+
+      const drafts = await listDrafts(api)
+      const older = drafts.find((draft) => draft.draftId === 'd-older')
+
+      expect(older).toMatchObject({
+        draftId: 'd-older',
+        threadId: 't-older',
+        subject: 'Older draft',
+        snippet: '',
+      })
+      expect(older?.to.map((recipient) => recipient.email)).toEqual(['older@example.com'])
+      const pageRequests = calls.filter((call) => new URL(call.url).pathname.endsWith('/drafts'))
+      expect(pageRequests).toHaveLength(2)
+      expect(new URL(pageRequests[0]!.url).searchParams.get('pageToken')).toBeNull()
+      expect(new URL(pageRequests[1]!.url).searchParams.get('pageToken')).toBe('1')
     })
 
     it('reports a draft with no recipient as an empty list, not a fabricated one', async () => {

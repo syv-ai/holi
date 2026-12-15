@@ -65,6 +65,127 @@ test('opt-in native hint response includes a URL and inert permission prose', as
   assert.doesNotMatch(text, /Allow this command\?|rm -rf/)
 })
 
+test('tool scenario streams ordered Bash input deltas and accepts only a valid last-user result', async (t) => {
+  const model = await startModelServer({ responseScenario: 'bash-tool-use' })
+  t.after(() => close(model))
+  const url = 'http://127.0.0.1:' + model.port + '/v1/messages'
+  const events = async (payload) => {
+    const response = await fetch(url, { method: 'POST', body: JSON.stringify(payload) })
+    const text = await response.text()
+    return text
+      .trim()
+      .split(/\n\n/)
+      .map((frame) => {
+        const event = frame.match(/^event: (.+)$/m)?.[1]
+        const data = frame.match(/^data: (.+)$/m)?.[1]
+        return { event, data: data ? JSON.parse(data) : null }
+      })
+  }
+  const first = await events(JSON.parse(body))
+  const toolStart = first.findIndex(
+    (frame) =>
+      frame.event === 'content_block_start' && frame.data.content_block?.type === 'tool_use',
+  )
+  const delta = first.findIndex(
+    (frame) =>
+      frame.event === 'content_block_delta' && frame.data.delta?.type === 'input_json_delta',
+  )
+  const toolStop = first.findIndex(
+    (frame) => frame.event === 'content_block_stop' && frame.data.index === 0,
+  )
+  assert.ok(toolStart >= 0 && delta > toolStart && toolStop > delta)
+  assert.deepEqual(first[toolStart].data.content_block.input, {})
+  assert.deepEqual(JSON.parse(first[delta].data.delta.partial_json), {
+    command: 'printf holi-fixture',
+  })
+  assert.equal(
+    first.find((frame) => frame.event === 'message_delta').data.delta.stop_reason,
+    'tool_use',
+  )
+  const invalid = await fetch(url, { method: 'POST', body: JSON.stringify({ model: 'fixture' }) })
+  assert.equal(invalid.status, 404)
+  const unrelated = await events({
+    model: 'fixture',
+    messages: [
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'other', content: 'ok' }] },
+    ],
+  })
+  assert.equal(
+    unrelated.some((frame) => frame.data.content_block?.type === 'tool_use'),
+    true,
+  )
+  const invalidHistory = await events({
+    model: 'fixture',
+    messages: [
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'fixture_bash_1', content: 'ok' }],
+      },
+      { role: 'assistant', content: 'continue' },
+      { role: 'user', content: 'follow up' },
+    ],
+  })
+  assert.equal(
+    invalidHistory.some((frame) => frame.data.content_block?.type === 'tool_use'),
+    true,
+  )
+  const invalidContent = await events({
+    model: 'fixture',
+    messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'fixture_bash_1' }] }],
+  })
+  assert.equal(
+    invalidContent.some((frame) => frame.data.content_block?.type === 'tool_use'),
+    true,
+  )
+  const wrongRole = await events({
+    model: 'fixture',
+    messages: [
+      {
+        role: 'assistant',
+        content: [{ type: 'tool_result', tool_use_id: 'fixture_bash_1', content: 'ok' }],
+      },
+    ],
+  })
+  assert.equal(
+    wrongRole.some((frame) => frame.data.content_block?.type === 'tool_use'),
+    true,
+  )
+  const matching = await events({
+    model: 'fixture',
+    messages: [
+      { role: 'assistant', content: [{ type: 'tool_use', id: 'fixture_bash_1', name: 'Bash' }] },
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'fixture_bash_1', content: 'holi-fixture' }],
+      },
+    ],
+  })
+  assert.equal(
+    matching.some((frame) => frame.data.delta?.text === 'Fixture tool completed.'),
+    true,
+  )
+  const completed = await events({
+    model: 'fixture',
+    messages: [
+      {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'fixture_bash_1', content: 'ok' }],
+      },
+    ],
+  })
+  assert.equal(
+    completed.some((frame) => frame.data.content_block?.type === 'tool_use'),
+    false,
+  )
+  for (const frames of [matching, completed]) {
+    assert.equal(
+      frames.find((frame) => frame.event === 'message_delta').data.delta.stop_reason,
+      'end_turn',
+    )
+    assert.equal(frames.at(-1).event, 'message_stop')
+  }
+})
+
 test('aggregate body and request bounds fail without producing model success', async (t) => {
   const oversized = await startModelServer()
   t.after(() => close(oversized))

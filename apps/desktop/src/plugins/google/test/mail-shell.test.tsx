@@ -2644,6 +2644,51 @@ test.each(['reply', 'forward'] as const)(
   },
 )
 
+test('opening a thread with a draft reopens and saves that same editable draft', async () => {
+  const user = userEvent.setup()
+  searchMock.mockResolvedValue(page([summary({ hasDraft: true })]))
+  draftsMock.mockResolvedValue([
+    {
+      draftId: 'd-thread',
+      threadId: 't1',
+      date: '2026-08-04',
+      to: [{ name: 'Jane', email: 'jane@example.com' }],
+      subject: 'Working subject',
+    },
+  ])
+  saveDraftMock.mockImplementation(async ({ draftId }) => ({ id: draftId ?? 'd-new' }))
+  draftBodyMock.mockResolvedValue({
+    draftId: 'd-thread',
+    threadId: 't1',
+    to: [{ name: 'Jane', email: 'jane@example.com' }],
+    cc: [],
+    subject: 'Working subject',
+    markdown: 'Working body',
+    html: null,
+    foreign: false,
+  })
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  const subject = await screen.findByRole('textbox', { name: 'Subject' })
+  expect(subject).toHaveValue('Working subject')
+  const message = await screen.findByRole('textbox', { name: 'Message' })
+  expect(message).toHaveTextContent('Working body')
+  await user.clear(subject)
+  await user.type(subject, 'Updated subject')
+  await user.type(message, ' edited')
+  await waitFor(() => {
+    expect(
+      saveDraftMock.mock.calls.some(
+        ([params]) =>
+          params.draftId === 'd-thread' &&
+          params.mail.subject === 'Updated subject' &&
+          params.mail.body.includes('edited'),
+      ),
+    ).toBe(true)
+  })
+  expect(draftsMock).toHaveBeenCalled()
+})
+
 test('a deferred Continue draft is ignored after the selected thread changes', async () => {
   const user = userEvent.setup()
   let finishDrafts: ((value: unknown[]) => void) | undefined
