@@ -42,6 +42,7 @@ document.elementFromPoint ??= () => null
 const files = new Map<string, string>()
 let readOverride: (() => Promise<string>) | null = null
 const write = vi.fn()
+const writeAttempt = vi.fn()
 const readForDisplay = vi.fn()
 const acknowledgeDisplay = vi.fn()
 const cap = vi.fn()
@@ -95,6 +96,7 @@ vi.mock('@/lib/trpc', () => ({
           mustExist?: boolean
           expectedText?: string
         }) => {
+          await writeAttempt(input)
           if (input.mustExist && !files.has(input.path))
             throw Object.assign(new Error(`File not found: ${input.path}`), { code: 'NOT_FOUND' })
           if (input.expectedText !== undefined && files.get(input.path) !== input.expectedText)
@@ -198,6 +200,7 @@ beforeEach(() => {
   readOverride = null
   renderMermaid.mockReset().mockImplementation(async (source: string) => renderedMermaid(source))
   write.mockReset()
+  writeAttempt.mockReset()
   cap.mockReset()
   providers.mockReset().mockResolvedValue([])
   cap.mockImplementation(({ name }: { name: string }) =>
@@ -309,6 +312,50 @@ test('a later edit does not erase the incoming text from a retried save', async 
   expect(files.get(PATH)).toContain('Incoming')
   expect(files.get(PATH)).toContain('first edit')
   expect(files.get(PATH)).toContain('second edit')
+})
+
+test('a stale watcher read cannot replace a conflict merge before retry persistence', async () => {
+  const initial = '# Plan\n\nOriginal\n'
+  const oldWatcher = deferred<string>()
+  const firstWrite = deferred<void>()
+  const retryWrite = deferred<void>()
+  let reads = 0
+  readOverride = () => {
+    reads++
+    return reads === 3 ? oldWatcher.promise : Promise.resolve('# Plan\n\nIncoming\n')
+  }
+  open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  await waitFor(() => expect(reads).toBe(2))
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
+  writeAttempt.mockImplementationOnce(() => firstWrite.promise)
+  write.mockImplementationOnce(() => retryWrite.promise)
+  files.set(PATH, '# Plan\n\nIncoming\n')
+  const pending = flushAllBuffers()
+  await waitFor(() => expect(writeAttempt).toHaveBeenCalledTimes(1))
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom),
+      docs: [{ path: PATH, kind: 'note', updatedAt: '2026-10-24T10:00:00Z' }],
+    } as never),
+  )
+  await waitFor(() => expect(reads).toBe(3))
+  await act(async () => firstWrite.resolve())
+  await waitFor(() => expect(reads).toBe(4))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+  await act(async () => {
+    oldWatcher.resolve('# Plan\n\nOriginal\n')
+    await Promise.resolve()
+  })
+  await act(async () => {
+    retryWrite.resolve()
+    await pending
+  })
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' later edit'))
+  await act(() => flushAllBuffers())
+  expect(files.get(PATH)).toContain('Incoming')
+  expect(files.get(PATH)).toContain('local edit')
+  expect(files.get(PATH)).toContain('later edit')
 })
 
 test('continually conflicting writes fail visibly instead of retrying indefinitely', async () => {
