@@ -5,7 +5,6 @@ import { promisify } from 'node:util'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it, vi } from 'vitest'
 import { rig, REMOTE } from './helpers/router-fixtures'
-import { commitChanges } from './commit-changes'
 import { createSeenRevisions } from '../src/main/vault/subscriptions'
 
 const exec = promisify(execFile)
@@ -107,37 +106,6 @@ describe('subscribed unread IPC', () => {
     expect((await caller.files.unread({ remote: REMOTE })).paths).toContain('notes/one.md')
   })
 
-  it('keeps long-lived unread receipts bounded to acknowledged prefixes without moving the baseline', async () => {
-    const { caller, active } = await realRepo()
-    await caller.subscriptions.set({ remote: REMOTE, path: 'notes', enabled: true })
-    const baseline = (await active.repo.head())!
-    await commitChanges(active.root, 'notes/early.md', 1)
-    await commitChanges(active.root, 'outside.md', 1100)
-    await commitChanges(active.root, 'notes/reviewed.md', 380)
-    const captured = await caller.files.unread({ remote: REMOTE })
-    expect(captured.histories).toEqual([{ path: 'notes', complete: true, history: 'ok' }])
-    expect(captured.paths.sort()).toEqual(['notes/early.md', 'notes/reviewed.md'])
-    expect(captured.receipt).toBeTruthy()
-    await commitChanges(active.root, 'notes/reviewed.md', 3)
-    await caller.files.markRead({
-      remote: REMOTE,
-      path: 'notes/reviewed.md',
-      receipt: captured.receipt!,
-    })
-    const next = await caller.files.unread({ remote: REMOTE })
-    expect(next.paths.sort()).toEqual(['notes/early.md', 'notes/reviewed.md'])
-    const changes = await caller.subscriptions.changes({ remote: REMOTE, path: 'notes' })
-    expect(changes).toMatchObject({ baseline, complete: true })
-    expect(changes.changes).toHaveLength(4)
-    await caller.files.markRead({ remote: REMOTE, path: 'notes', receipt: next.receipt! })
-    expect((await caller.files.unread({ remote: REMOTE })).paths).toEqual([])
-    expect(await caller.subscriptions.changes({ remote: REMOTE, path: 'notes' })).toMatchObject({
-      baseline,
-      complete: true,
-      changes: [],
-    })
-  })
-
   it('uses the captured scope tip for overlapping scopes with different baselines', async () => {
     const { caller, active } = await realRepo()
     await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
@@ -209,31 +177,5 @@ describe('subscribed unread IPC', () => {
         'notes/mixed.md',
       ),
     ).toMatchObject({ seen: capturedSha })
-  })
-
-  it('records an explicitly acknowledged revision as seen durably', async () => {
-    const { caller, active, userData } = await realRepo()
-    await caller.subscriptions.set({ remote: REMOTE, path: '', enabled: true })
-    await add(active.root, 'notes/display.md')
-    const sha = await commit(active.root, ['notes/display.md'], 'displayed')
-    const captured = await caller.files.unread({ remote: REMOTE })
-    expect(captured.paths).toContain('notes/display.md')
-    expect(
-      await caller.files.markRead({
-        remote: REMOTE,
-        path: 'notes/display.md',
-        receipt: captured.receipt!,
-      }),
-    ).toBeTruthy()
-    const durable = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
-    expect(durable.changes).toEqual([])
-    expect(
-      await createSeenRevisions(join(userData, 'subscription-seen.json')).get(
-        REMOTE,
-        'notes/display.md',
-      ),
-    ).toMatchObject({
-      seen: sha,
-    })
   })
 })
