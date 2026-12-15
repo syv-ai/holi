@@ -28,10 +28,10 @@ vault store and sync. `src/preload` is the narrow
 Node access or GitHub credentials. `router.ts` is main's typed API seam; keep
 Electron dependencies out of code that should remain testable under plain Node.
 
-Optional parts of Holi are plugins under `src/plugins/<id>/` (tasks, automations,
-Holis, saved links, the browser, PDF, Read all the things, Google, vault apps and
-community plugins so far), each with its own `main/`, `renderer/` and `test/` (and a `shared/` where it
-has rules of its own), reaching core only through `src/main/plugin-api.ts` and
+Optional parts of Holi are plugins under `src/plugins/<id>/` (tasks, saved links, the
+browser, PDF, Read all the things, Google, vault apps and community plugins so far), each
+with its own `main/`, `renderer/` and `test/` (and a `shared/` where it has rules of its
+own), reaching core only through `src/main/plugin-api.ts` and
 `@/plugin-api`. The agent lives there too, written to the same contract,
 but is built in (`PluginInfo.builtIn`): it always runs, Settings does not list
 it, and a stale `agent:` pin in `plugins.yaml` is ignored, as is a `chat:` pin
@@ -66,6 +66,8 @@ legal notices. Put design rationale in ADRs, not code comments.
 GitHub issues are backlog/history and are non-authoritative unless current code
 and the docs support them.
 
+The production iOS app includes a native shell for browsing and editing vault notes.
+
 ## Install, develop, and build
 
 From the repository root:
@@ -93,8 +95,9 @@ pnpm rulecast
 pnpm exec prettier --check <the files you touched>
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of them on every push and pull request, plus
-`pnpm knip:production`, the rulecast validation and the commit-message range. A rule that
+CI (`.github/workflows/ci.yml`) runs these checks on pushes to `main` and on pull
+requests, plus `pnpm knip:production`, rulecast validation and the commit-message range. A
+rule that
 is not in CI does not exist. When one fails, read its id in the output and look it up in
 [`.agents/skills/holi-rules/SKILL.md`](.agents/skills/holi-rules/SKILL.md): it says what
 the rule forbids, the fix, and how to change a rule. Run `pnpm rulecast:install` once per
@@ -107,7 +110,8 @@ pre-commit hook and CI check it. `.prettierignore` keeps out the stock
 matched by content hash) and the ReUI installer's `.agents/skills/reui/`. The one
 formatting commit is listed in `.git-blame-ignore-revs`.
 
-`pnpm test` runs both workspace test scripts. The desktop Node project matches
+`pnpm test` runs the root test script and the three workspace test scripts. The desktop
+Node project matches
 `apps/desktop/test/**/*.test.ts` and `src/plugins/*/test/**/*.test.ts`; the jsdom
 project matches renderer tests (`src/renderer/**/*.test.ts(x)`) and plugin
 component tests (`src/plugins/**/*.test.tsx`). Where a new test goes is in
@@ -118,11 +122,9 @@ file at a time. Do not “fix” flakes by parallelising that project or merely
 increasing event waits. Shared-package tests run from its own Vitest script.
 
 `pnpm typecheck` runs each package's `tsc --noEmit`. `pnpm lint` runs ESLint with the
-layer boundaries and `@shadcn/lint` over `apps/desktop/src/renderer/src/**` and
-`apps/desktop/src/plugins/**` (`--max-warnings 0`), and applies only the test-to-test
-import policy to desktop Node tests under `apps/desktop/test/`. Main and preload are not
-ESLint-covered, so use typecheck, tests, and the Electron build for those areas.
-There is no `lint:gate`.
+layer boundaries and `@shadcn/lint` over desktop renderer and plugin code, and the mobile
+app; it also applies the test-to-test import policy to desktop Node tests. Main and preload
+are not ESLint-covered, so use typecheck, tests, and the Electron build for those areas.
 
 ## Commits
 
@@ -193,20 +195,13 @@ are no barrels; check `components/ui` and `composites/` before writing a compone
 - The agent is a coding agent's own CLI in a main-process `node-pty` PTY, with
   the managed vault clone as cwd. It is the built-in part `src/plugins/agent/`: a
   host (`main/host/`, the PTY in `pty.ts`) and its providers, Claude Code
-  (`main/claude/`) and Codex (`main/codex/`), each a core (the command it runs)
+  (`main/claude/`), Codex (`main/codex/`), Pi (`main/pi/`) and custom CLI harnesses,
+  each a core (the command it runs)
   and the capabilities it has (`main/provider.ts`). The session UI is the
   terminal, whatever the agent: Holi draws around it and never re-draws it.
   Keep each agent's native permission prompts; do not add
-  `--dangerously-skip-permissions` or a parallel prompt system.
-  Automations (`src/plugins/automations/`) run prompts on a clock on this
-  machine; Holis (`src/plugins/holis/`, `docs/features/holis.md`) are agents
-  with a soul and a memory that a person sends a document to, or that carry
-  out an automation, once this machine approved what the Holi says. Both are
-  plugins built on the agent: they start runs on this machine's default
-  agent, which their approval is bound to (Claude Code as a background
-  session and Pi as a Holi-managed RPC run, through `agent.launch`; Codex as
-  a job in the vault, through `agent.job`), and hear it through `ctx.hear`;
-  core reaches them only through plugin slots.
+  `--dangerously-skip-permissions` or a parallel prompt system. The agent provider is
+  selected from ordinary machine-local settings, with an optional vault default.
 - Use system `git` and parse plumbing/porcelain output, not human-readable git
   output. Holi-managed clones autosave, pull, merge, and push; do not assume a
   user-maintained checkout or a dirty working tree.
