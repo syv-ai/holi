@@ -6,6 +6,7 @@ import {
   readMarkdownCaptionEnvelopes,
   readMarkdownCodeCaptions,
   readMarkdownTableCaptions,
+  readMergeConflicts,
 } from '@holi/shared'
 
 export const AGENT_MARKER = '<!-- holi:agent -->'
@@ -325,7 +326,36 @@ export const DocumentMarkdown = Markdown.extend({
       source = source.replace(/\r\n?/g, '\n')
       references = sourceMarkdown.lexer(source).links
       try {
-        return withDocumentFigures({ parse }, source)
+        const conflicts = readMergeConflicts(source)
+        if (!conflicts.length) return withDocumentFigures({ parse }, source)
+        const placeholders = conflicts.map((_, index) => {
+          let token = `<!-- holi-private-merge-conflict-${index} -->`
+          let suffix = 0
+          while (source.includes(token))
+            token = `<!-- holi-private-merge-conflict-${index}-${++suffix} -->`
+          return token
+        })
+        let masked = source
+        for (let index = conflicts.length - 1; index >= 0; index--) {
+          const range = conflicts[index]!
+          masked = masked.slice(0, range.from) + placeholders[index] + masked.slice(range.to)
+        }
+        const parsed = withDocumentFigures({ parse }, masked)
+        const replacements = new Map(
+          placeholders.map((placeholder, index) => [
+            placeholder,
+            source.slice(conflicts[index]!.from, conflicts[index]!.to),
+          ]),
+        )
+        parsed.content = (parsed.content ?? []).flatMap((node: any) => {
+          if (node.type !== 'htmlBlock') return [node]
+          const html = String(node.attrs?.html ?? '').trim()
+          const text = replacements.get(html)
+          return text === undefined
+            ? [node]
+            : [{ type: 'mergeConflict', content: [{ type: 'text', text }] }]
+        })
+        return parsed
       } finally {
         references = previous
       }
@@ -336,7 +366,8 @@ export const DocumentMarkdown = Markdown.extend({
       initialType === 'markdown' &&
       (readMarkdownCaptionEnvelopes(initial).length ||
         standaloneImageBlocks(initial, []).length ||
-        Object.keys(sourceMarkdown.lexer(initial).links).length)
+        Object.keys(sourceMarkdown.lexer(initial).links).length ||
+        readMergeConflicts(initial).length)
     ) {
       this.editor.options.content = parseDocument(initial)
       this.editor.options.contentType = 'json'
