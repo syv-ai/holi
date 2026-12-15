@@ -1,80 +1,91 @@
 import { describe, expect, it } from 'vitest'
 import { pluginSidebarShortcuts, resolveShortcut, liveShortcuts, SHORTCUTS } from '@/lib/shortcuts'
 
-const contributions = (items: readonly { id: string; label: string; shortcut?: string }[]) => items
-
 describe('plugin sidebar shortcuts', () => {
-  it('accepts a free declaration and dispatches it to its destination id', () => {
+  it.each([true, false])('opens an accepted destination on platform mac=%s', (mac) => {
     const table = [
       ...SHORTCUTS,
-      ...pluginSidebarShortcuts(
-        contributions([{ id: 'reports', label: 'Reports', shortcut: '⌘⌥R' }]),
-      ),
+      ...pluginSidebarShortcuts([{ id: 'reports', label: 'Reports', shortcut: '⇧⌘L' }]),
     ]
-    const event = new KeyboardEvent('keydown', { key: 'r', metaKey: true, altKey: true })
-    const match = resolveShortcut(
-      event,
-      {
-        mac: true,
-        target: 'page',
-        dialogOpen: false,
-        live: new Set(['plugin.sidebar.reports']),
-      },
-      table,
-    )
-    expect(match?.shortcut.id).toBe('plugin.sidebar.reports')
+    const event = new KeyboardEvent('keydown', {
+      key: 'l',
+      code: 'KeyL',
+      metaKey: mac,
+      ctrlKey: !mac,
+      shiftKey: true,
+    })
+    const context = {
+      mac,
+      target: 'page' as const,
+      dialogOpen: false,
+      live: new Set(['plugin.sidebar.reports']),
+    }
+    expect(resolveShortcut(event, context, table)?.shortcut.id).toBe('plugin.sidebar.reports')
+    expect(liveShortcuts(context.live, table).some((line) => line.specs.includes('⇧⌘L'))).toBe(true)
+    expect(resolveShortcut(event, { ...context, live: new Set<string>() }, table)).toBeNull()
+  })
+
+  it('keeps built-in and earlier plugin bindings when later declarations conflict', () => {
+    const accepted = pluginSidebarShortcuts([
+      { id: 'documents', label: 'Documents', shortcut: '⇧⌘L' },
+      { id: 'second', label: 'Second', shortcut: '⌘⇧L' },
+      { id: 'search', label: 'Search', shortcut: '⌘K' },
+      { id: 'alias', label: 'Alias', shortcut: '⌃K' },
+      { id: 'window', label: 'Window', shortcut: '⇧⌘W' },
+      { id: 'tools', label: 'Tools', shortcut: '⇧⌃I' },
+      { id: 'invalid', label: 'Invalid', shortcut: 'R' },
+    ])
+    const table = [...SHORTCUTS, ...accepted]
+    const context = {
+      mac: true,
+      target: 'page' as const,
+      dialogOpen: false,
+      live: new Set([...SHORTCUTS, ...accepted].map((row) => row.id)),
+    }
     expect(
-      liveShortcuts(new Set(['plugin.sidebar.reports']), table).some((line) =>
-        line.specs.includes('⌘⌥R'),
+      resolveShortcut(
+        new KeyboardEvent('keydown', { key: 'l', shiftKey: true, metaKey: true }),
+        context,
+        table,
+      )?.shortcut.id,
+    ).toBe('plugin.sidebar.documents')
+    expect(
+      resolveShortcut(new KeyboardEvent('keydown', { key: 'k', metaKey: true }), context, table)
+        ?.shortcut.id,
+    ).toBe('search.open')
+    expect(
+      liveShortcuts(
+        new Set([
+          'plugin.sidebar.second',
+          'plugin.sidebar.search',
+          'plugin.sidebar.alias',
+          'plugin.sidebar.window',
+          'plugin.sidebar.tools',
+          'plugin.sidebar.invalid',
+        ]),
+        table,
       ),
-    ).toBe(true)
+    ).toEqual([])
   })
 
-  it('reserves native menu chords, preserves core ids, and rejects duplicate destinations', () => {
-    const shortcuts = pluginSidebarShortcuts(
-      contributions([
-        { id: 'documents', label: 'Documents', shortcut: '⌘⌥E' },
-        { id: 'one', label: 'One', shortcut: '⌘⇧Q' },
-        { id: 'two', label: 'Two', shortcut: '⌘⇧Q' },
-        { id: 'duplicate', label: 'First', shortcut: '⌘⇧X' },
-        { id: 'duplicate', label: 'Second', shortcut: '⌘⇧Y' },
-        { id: 'native', label: 'Native', shortcut: '⌘⇧W' },
-      ]),
-    )
-    expect(shortcuts.map((shortcut) => shortcut.id)).toEqual([
-      'plugin.sidebar.documents',
-      'plugin.sidebar.one',
-      'plugin.sidebar.duplicate',
+  it('allows a free shifted arrow without taking the unshifted split action', () => {
+    const accepted = pluginSidebarShortcuts([
+      { id: 'next', label: 'Next', shortcut: '⇧⌃⌥ArrowRight' },
     ])
-  })
-
-  it('uses matcher aliases and allows shifted arrows when the chord is free', () => {
-    const shortcuts = pluginSidebarShortcuts(
-      contributions([
-        { id: 'symbol', label: 'Symbol', shortcut: '⌥⌘$' },
-        { id: 'alias', label: 'Alias', shortcut: '⇧⌥⌘Q' },
-        { id: 'arrow', label: 'Arrow', shortcut: '⇧⌃⌥ArrowRight' },
-      ]),
-    )
-    expect(shortcuts.map((shortcut) => shortcut.id)).toEqual([
-      'plugin.sidebar.alias',
-      'plugin.sidebar.arrow',
-    ])
-  })
-
-  it('rejects built-in, earlier plugin, and malformed declarations without replacing them', () => {
-    const shortcuts = pluginSidebarShortcuts(
-      contributions([
-        { id: 'reserved', label: 'Reserved', shortcut: '⌘K' },
-        { id: 'platform', label: 'Platform alias', shortcut: '⌘Tab' },
-        { id: 'first', label: 'First', shortcut: '⌘⌥R' },
-        { id: 'second', label: 'Second', shortcut: '⌥⌘R' },
-        { id: 'invalid', label: 'Invalid', shortcut: 'R' },
-      ]),
-    )
-    expect(shortcuts.map((shortcut) => shortcut.id)).toEqual(['plugin.sidebar.first'])
-    expect(liveShortcuts(new Set(['plugin.sidebar.second']), [...SHORTCUTS, ...shortcuts])).toEqual(
-      [],
+    const table = [...SHORTCUTS, ...accepted]
+    const context = {
+      mac: true,
+      target: 'page' as const,
+      dialogOpen: false,
+      live: new Set(['split.next', 'plugin.sidebar.next']),
+    }
+    const key = { key: 'ArrowRight', code: 'ArrowRight', ctrlKey: true, altKey: true }
+    expect(
+      resolveShortcut(new KeyboardEvent('keydown', { ...key, shiftKey: true }), context, table)
+        ?.shortcut.id,
+    ).toBe('plugin.sidebar.next')
+    expect(resolveShortcut(new KeyboardEvent('keydown', key), context, table)?.shortcut.id).toBe(
+      'split.next',
     )
   })
 })

@@ -5,7 +5,12 @@ import { toast } from 'sonner'
 import type { SidebarApp } from '@/plugin-api'
 import { newAgentSessionAtom, showAgentsOverviewAtom } from '@/state/agents-slots'
 import { ensureTodaysDailyAtom } from '@/state/daily'
-import { pluginSidebarShortcutsAtom, runningPluginsAtom, surfacesAtom } from '@/state/plugins'
+import {
+  pluginSidebarShortcutsAtom,
+  runningPluginsAtom,
+  sidebarAppsAtom,
+  surfacesAtom,
+} from '@/state/plugins'
 import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { shortcutsDialogOpenAtom } from '@/state/shortcuts'
 import { appModeAtom } from '@/state/app-mode'
@@ -53,7 +58,7 @@ export function useShellShortcuts(shell: ShellActions): void {
   const listedAtom = useMemo(
     () =>
       atom((get) =>
-        shell.apps
+        [...shell.apps, ...get(sidebarAppsAtom)]
           .filter((app) => app.visible === undefined || get(app.visible))
           .map((app) => app.id),
       ),
