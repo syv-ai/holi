@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import {
   differsBeyondTidy,
+  merge3WithMarkers,
   fileRefreshToken,
   headYaml,
   holiWebLink,
@@ -631,6 +632,7 @@ function DocumentEditor({
     window.clearTimeout(saveTimer.current)
     saveTimer.current = undefined
     const capturedBodyDirty = bodyDirty.current
+    const expectedText = lastText.current
     const body = editor ? editor.getMarkdown() : splitDocument(lastText.current).body
     const hasPendingWork = dirty.current || metadataDirty.current || editHead !== undefined
     const done = writing.current
@@ -669,7 +671,7 @@ function DocumentEditor({
             ? editor.getMarkdown()
             : splitDocument(lastText.current).body
         if (dirty.current || metadataDirty.current) {
-          await write(joinDocument(head.current, bodyToWrite), true)
+          await write(joinDocument(head.current, bodyToWrite), true, expectedText)
           metadataDirty.current = false
         }
       })
@@ -681,7 +683,11 @@ function DocumentEditor({
     return done
   }
 
-  async function write(text: string, captured = false): Promise<void> {
+  async function write(
+    text: string,
+    captured = false,
+    expectedText = lastText.current,
+  ): Promise<void> {
     if (
       (!dirty.current && !captured) ||
       !differsBeyondTidy(lastText.current, text, path, claimsRef.current)
@@ -706,7 +712,13 @@ function DocumentEditor({
     }
     setSaveState('saving')
     try {
-      await trpc.notes.write.mutate({ remote, path, text, mustExist: true })
+      await trpc.notes.write.mutate({
+        remote,
+        path,
+        text,
+        mustExist: true,
+        expectedText,
+      })
       reloadGeneration.current++
       lastText.current = text
       setSaveFailure(null)
@@ -726,6 +738,17 @@ function DocumentEditor({
       setSaveState(dirty.current ? 'saving' : 'saved')
       if (mounted.current) placeRef.current()
     } catch (error) {
+      if ((error as { data?: { code?: string } })?.data?.code === 'CONFLICT') {
+        try {
+          await requestReload()
+          if (dirty.current && mounted.current)
+            saveTimer.current = window.setTimeout(
+              () => void saveRef.current().catch(() => undefined),
+              SAVE_DELAY_MS,
+            )
+          return
+        } catch {}
+      }
       setSaveState('error')
       setSaveFailure({ operation: 'write', message: errorMessage(error) })
       throw error
@@ -765,12 +788,18 @@ function DocumentEditor({
     }
     const next = splitDocument(text)
     if (bodyDirty.current && !lockedRef.current) {
+      const base = splitDocument(lastText.current)
+      const localBody = editor.getMarkdown()
+      const merged = merge3WithMarkers(base.body, localBody, next.body)
+      applyReload(editor, merged.text)
       if (!metadataDirty.current) {
         head.current = next.head
         setHeadText(next.head)
       }
       lastText.current = text
       dirty.current = true
+      bodyDirty.current = true
+      setSaveState('saving')
       return
     }
     const changed = applyReload(editor, next.body)

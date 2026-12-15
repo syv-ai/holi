@@ -1685,6 +1685,28 @@ function changeOnDisk(text: string, updatedAt: string, contentVersion?: string) 
   )
 }
 
+test('merges disjoint edits from disk into a dirty note before saving', async () => {
+  open('First line\n\nSecond line\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(textPos(editor, 'First line'), 'Local '))
+  changeOnDisk('First line\n\nIncoming line\n', '2026-10-23T10:00:05Z')
+  await waitFor(() => expect(editor.getMarkdown()).toContain('Incoming line'))
+  expect(editor.getMarkdown()).toContain('Local First line')
+  await act(() => flushAllBuffers())
+  expect(files.get(PATH)).toContain('Local First line')
+  expect(files.get(PATH)).toContain('Incoming line')
+})
+
+test('marks overlapping dirty note edits when disk changes the same passage', async () => {
+  open('Original line\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(textPos(editor, 'Original'), 'Local'))
+  changeOnDisk('Incoming line\n', '2026-10-23T10:00:05Z')
+  await waitFor(() => expect(editor.getMarkdown()).toContain('<<<<<<<'))
+  expect(editor.getMarkdown()).toContain('Incoming line')
+  expect(editor.getMarkdown()).toContain('LocalOriginal line')
+})
+
 function taskSnapshot(text: string, path = 'task.plan.md') {
   return {
     ...emptyVaultSnapshot(),
