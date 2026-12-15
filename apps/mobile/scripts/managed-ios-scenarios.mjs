@@ -1333,6 +1333,12 @@ export async function runManagedIOSScenarios({
     await fixture.git(publicationTarget.root, 'add', 'mobile-tip.md')
     await fixture.git(publicationTarget.root, 'commit', '-m', 'mobile publication contribution')
     const mobileTip = await fixture.git(publicationTarget.root, 'rev-parse', 'HEAD')
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      `refs/heads/${divergence.branch}`,
+      divergence.peerTip,
+    )
     const publishBefore = fixture.requests.length
     passed(
       await request('publish-clean-divergence', 'publish', publicationTarget, {
@@ -1377,7 +1383,9 @@ export async function runManagedIOSScenarios({
     const publicationRequests = fixture.requests.slice(publishBefore)
     assert.ok(publicationRequests.some(({ path }) => path.endsWith('/git-upload-pack')))
     assert.ok(
-      publicationRequests.filter(({ path }) => path.endsWith('/git-receive-pack')).length >= 2,
+      publicationRequests.filter(
+        ({ path, service }) => path.endsWith('/info/refs') && service === 'git-receive-pack',
+      ).length >= 2,
     )
 
     const publishConflictHistory = await fixture.retainedHistory()
@@ -1526,6 +1534,12 @@ export async function runManagedIOSScenarios({
     )
     assert.equal(await fixture.git(offlineTarget.root, 'status', '--porcelain'), '')
 
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      `refs/heads/${divergence.branch}`,
+      divergence.base,
+    )
     const crashTarget = targetFor('divergent-crash', divergence.branch)
     passed(await request('divergent-crash-clone', 'acquire', crashTarget))
     await fixture.git(crashTarget.root, 'config', 'user.name', 'Local iOS author')
