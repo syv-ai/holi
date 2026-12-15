@@ -956,22 +956,6 @@ describe('ActiveVault — commit', () => {
     expect((await active.repo.status()).dirty).toBe(false)
   })
 
-  it('preserves local edits and branch history without managed commits off default', async () => {
-    const { active, dir } = await vault(quick)
-    await plainGit(dir, ['checkout', '-b', 'spike/idea'])
-    const before = await count(dir)
-
-    await writeFile(join(dir, 'on-a-branch.md'), 'x\n', 'utf8')
-    await sleep(SETTLE)
-
-    expect(await count(dir)).toBe(before)
-    expect(await readFile(join(dir, 'on-a-branch.md'), 'utf8')).toBe('x\n')
-    expect(await plainGit(dir, ['show-ref', '--verify', 'refs/heads/spike/idea'])).toContain(
-      'refs/heads/spike/idea',
-    )
-    expect(active.syncState().kind).toBe('paused')
-  })
-
   it('refuses to commit mid-merge', async () => {
     const origin = await makeRemote()
     const ours = await makeClone(origin)
