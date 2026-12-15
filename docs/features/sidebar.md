@@ -53,10 +53,12 @@ navigation-scoped Files override follow [the sidebar hosting decision](../adr/00
   and, under the pointer, grow a little and brighten, settling back on leave. Board's badge counts due tasks and its tooltip
   and accessible name include overdue, due-today and open totals. Board, Apps and sidebar apps open full-width destinations without adding strip
   entries or closing files. Individual vault apps remain tabs.
-  Other plugin destinations follow the standard ones. Appearance has independent,
-  machine-local visibility switches for Board and Apps; hiding either removes only its
-  sidebar and rail entry. Shortcuts, palette commands and an already-open destination
-  remain available.
+  Other plugin destinations follow the standard ones. A sidebar app may declare a keyboard
+  shortcut; Holi omits malformed declarations and conflicts, keeping the first accepted plugin
+  binding. Accepted keys appear in the app's tooltip and shortcuts dialog while its plugin runs.
+  Appearance has independent, machine-local visibility switches for Board and Apps; hiding
+  either removes only its sidebar and rail entry. Shortcuts, palette commands and an
+  already-open destination remain available.
 - **Type and alignment.** Every row is `text-nav` (13px on an 18px line, medium, muted
   until hovered or current); section labels (Files, Sessions, a settings group) are the
   `type-eyebrow` role. Current is a fill, never

@@ -10,6 +10,7 @@ import {
   liveShortcuts,
   resolveShortcut,
   runsFromList,
+  pluginSidebarShortcuts,
   SHORTCUTS,
   type KeyContext,
 } from '@/lib/shortcuts'
@@ -77,6 +78,28 @@ describe('matching keys', () => {
   test('⌥ falls back to the physical key', () => {
     const e = ev({ metaKey: true, altKey: true, key: '∑', code: 'KeyW' })
     expect(matchShortcutKey(e, '⌥⌘W', true)).toBe(true)
+  })
+})
+
+describe('plugin shortcut reservations', () => {
+  test('physical Alt fallback keeps the first binding and built-ins cannot be claimed', () => {
+    const accepted = pluginSidebarShortcuts([
+      { id: 'first', label: 'First', shortcut: '⌘D' },
+      { id: 'documents', label: 'Documents', shortcut: '⇧⌘E' },
+    ])
+    expect(accepted.map((shortcut) => shortcut.id)).toEqual(['plugin.sidebar.first'])
+    const overlapping = [
+      { ...accepted[0]!, keys: ['⌥⌘R'] },
+      { ...accepted[0]!, id: 'plugin.sidebar.second', keys: ['⌥⌘Q'] },
+    ]
+    expect(
+      resolveShortcut(
+        ev({ metaKey: true, altKey: true, key: 'r', code: 'KeyQ' }),
+        ctx({ live: new Set(overlapping.map((shortcut) => shortcut.id)) }),
+        overlapping,
+      )?.shortcut.id,
+    ).toBe('plugin.sidebar.first')
+    expect(pluginSidebarShortcuts([{ id: 'first', label: 'First', shortcut: '⌥⌘1' }])).toEqual([])
   })
 })
 
