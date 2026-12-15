@@ -846,7 +846,14 @@ async function main(): Promise<void> {
     },
     screenshot: (remote, path) => {
       const lease = plugins.presentationLease(remote)
-      const current = (): boolean => lease() && host.get(remote) !== null
+      const sourceWindow = mainWindow
+      const current =
+        sourceWindow !== null && !sourceWindow.isDestroyed()
+          ? captureOpenPresentation(
+              sourceWindow,
+              () => mainWindow === sourceWindow && lease() && host.get(remote) !== null,
+            )
+          : () => false
       const run = async () => {
         if (!current())
           throw new CapabilityError('FORBIDDEN', 'The requested vault is no longer displayed.')
