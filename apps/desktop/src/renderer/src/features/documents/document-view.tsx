@@ -632,7 +632,6 @@ function DocumentEditor({
     window.clearTimeout(saveTimer.current)
     saveTimer.current = undefined
     const capturedBodyDirty = bodyDirty.current
-    const expectedText = lastText.current
     const body = editor ? editor.getMarkdown() : splitDocument(lastText.current).body
     const hasPendingWork = dirty.current || metadataDirty.current || editHead !== undefined
     const done = writing.current
@@ -665,13 +664,14 @@ function DocumentEditor({
           metadataDirty.current = true
           dirty.current = true
         }
-        const bodyToWrite = capturedBodyDirty
-          ? body
-          : editor && !editor.isDestroyed
+        const bodyToWrite =
+          editor && !editor.isDestroyed
             ? editor.getMarkdown()
-            : splitDocument(lastText.current).body
+            : capturedBodyDirty
+              ? body
+              : splitDocument(lastText.current).body
         if (dirty.current || metadataDirty.current) {
-          await write(joinDocument(head.current, bodyToWrite), true, expectedText)
+          await write(joinDocument(head.current, bodyToWrite), true, lastText.current)
           metadataDirty.current = false
         }
       })
@@ -741,11 +741,13 @@ function DocumentEditor({
       if ((error as { data?: { code?: string } })?.data?.code === 'CONFLICT') {
         try {
           await requestReload()
-          if (dirty.current && mounted.current)
-            saveTimer.current = window.setTimeout(
-              () => void saveRef.current().catch(() => undefined),
-              SAVE_DELAY_MS,
-            )
+          if (dirty.current) {
+            const bodyToWrite =
+              editor && !editor.isDestroyed
+                ? editor.getMarkdown()
+                : splitDocument(lastText.current).body
+            await write(joinDocument(head.current, bodyToWrite), true, lastText.current)
+          }
           return
         } catch {}
       }

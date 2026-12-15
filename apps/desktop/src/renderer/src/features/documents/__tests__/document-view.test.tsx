@@ -334,7 +334,7 @@ test.each(['fulfills', 'rejects'])(
     changeOnDisk(latest, '2026-10-23T10:00:10Z')
     await waitFor(() => expect(calls).toBe(2))
     await act(async () => newWatcher.resolve(latest))
-    expect(editor.getMarkdown()).toContain('Original body')
+    expect(editor.getMarkdown()).toContain('New body')
     expect(editor.getMarkdown()).toContain('local draft')
     if (outcome === 'fulfills') await act(async () => oldRetry.resolve('# Stale\n'))
     else await act(async () => oldRetry.reject(new Error('stale failure')))
@@ -342,7 +342,7 @@ test.each(['fulfills', 'rejects'])(
     await waitFor(() => expect(files.get(PATH)).toContain('local draft'))
     expect(files.get(PATH)).toContain('title: Newest')
     expect(files.get(PATH)).not.toContain('stale failure')
-    expect(editor.getMarkdown()).toContain('Original body')
+    expect(editor.getMarkdown()).toContain('New body')
   },
 )
 
@@ -764,7 +764,7 @@ test('image captions autosave, flush, and reopen reference syntax with byte-stab
   reopenedView.unmount()
 })
 
-test('a clean captioned note adopts external reloads while dirty caption edits win', async () => {
+test('a dirty caption edit merges with disjoint external code changes', async () => {
   const initial = '---\ntitle: External reload\n---\n\n~~~typescript custom\nconst value = 1\n~~~\n'
   const view = open(initial)
   const box = await editorBox()
@@ -790,8 +790,8 @@ test('a clean captioned note adopts external reloads while dirty caption edits w
   await act(() => flushAllBuffers())
   const merged = files.get(PATH)!
   expect(merged).toContain('Reloaded caption local edit')
-  expect(merged).toContain('const value = 1')
-  expect(merged).not.toContain('const value = 2')
+  expect(merged).toContain('const value = 2')
+  expect(merged).not.toContain('const value = 1')
   expect(merged).toContain('---\ntitle: External reload\n---')
   view.unmount()
 })
@@ -1795,9 +1795,8 @@ test.each([false, true])(
       read.resolve(latest)
       await act(() => flushed)
       expect(files.get(taskPath)).toContain('status: in-progress')
-      expect(files.get(taskPath)).toContain('Original')
+      expect(files.get(taskPath)).toContain(unmount ? 'Original' : 'Changed externally')
       expect(files.get(taskPath)).toContain('local')
-      expect(files.get(taskPath)).not.toContain('Changed externally')
     } finally {
       getMarkdown?.mockRestore()
     }
@@ -2078,7 +2077,7 @@ test.each(['mtime', 'content'])(
 )
 
 test.each(['mtime', 'content'])(
-  'Vim-enabled dirty text wins an external reload and remains undoable (%s)',
+  'Vim-enabled dirty text preserves overlapping external edits as conflicts (%s)',
   async (evidence) => {
     store.set(vimCodeEditingAtom, true)
     open('# Plan\\n\\nOriginal\\n')
@@ -2099,10 +2098,11 @@ test.each(['mtime', 'content'])(
     )
     await act(async () => Promise.resolve())
     expect(editor.getMarkdown()).toContain('local')
-    expect(editor.getMarkdown()).not.toContain('External body')
+    expect(editor.getMarkdown()).toContain('External body')
+    expect(editor.getMarkdown()).toContain('<<<<<<< local')
     expect((await editorBox()) as WithEditor).toBe(box)
     act(() => editor.commands.undo())
-    expect(editor.getMarkdown()).not.toContain('local')
+    expect(editor.getMarkdown()).toContain('<<<<<<< local')
   },
 )
 
@@ -3143,7 +3143,7 @@ test('a displayed note acknowledges installed text, not a dirty skipped reload',
   })
   await act(async () => {})
   expect(box).toHaveTextContent('unsaved local draft')
-  expect(box).not.toHaveTextContent('Remote arrival')
+  expect(box).toHaveTextContent('Remote arrival')
   expect(acknowledgeDisplay).not.toHaveBeenCalled()
 })
 
@@ -3236,7 +3236,7 @@ test('a hidden failed leave-save reconciles newer metadata before a later flush'
   await act(() => flushAllBuffers())
   expect(files.get(taskPath)).toContain('status: in-progress')
   expect(files.get(taskPath)).toContain('local draft')
-  expect(files.get(taskPath)).not.toContain('External body')
+  expect(files.get(taskPath)).toContain('External body')
 })
 
 test('a displayed document keeps its close-agent robot when the agent pane has focus', async () => {
