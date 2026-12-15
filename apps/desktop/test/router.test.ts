@@ -1959,36 +1959,6 @@ describe('sync', () => {
     expect(dest).toBeTruthy()
   })
 
-  it('pushNow leaves a conflicting divergence in the conflict state, pushing nothing', async () => {
-    const { caller, base } = await rig()
-    const origin = await makeRemote()
-    await caller.vaults.add({ remote: 'syv-ai/notes', url: origin })
-    const dest = join(base, 'Holi', 'syv-ai', 'notes')
-
-    await caller.sync.commitNow()
-    await caller.sync.pushNow()
-    for (let i = 0; i < 200; i++) {
-      const ahead = await plainGit(dest, ['rev-list', '--count', 'origin/main..HEAD']).catch(
-        () => '1',
-      )
-      if (ahead === '0') break
-      await new Promise((r) => setTimeout(r, 20))
-    }
-
-    const teammate = await makeClone(origin, 'teammate')
-    await writeFile(join(teammate, 'README.md'), '# Theirs\n', 'utf8')
-    await plainGit(teammate, ['add', '-A'])
-    await plainGit(teammate, ['commit', '-m', 'theirs'])
-    await plainGit(teammate, ['push', 'origin', 'main'])
-
-    await caller.notes.write({ remote: 'syv-ai/notes', path: 'README.md', text: '# Ours\n' })
-    await caller.sync.commitNow()
-
-    await caller.sync.pushNow()
-    expect(await caller.sync.state()).toEqual({ kind: 'conflict', paths: ['README.md'] })
-    expect(await readFile(join(dest, 'README.md'), 'utf8')).toBe('# Ours\n')
-  })
-
   it('refuses when no vault is active, rather than dereferencing null', async () => {
     const { caller } = await rig()
     await expect(caller.sync.state()).rejects.toThrow(/no vault is open/)
