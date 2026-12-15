@@ -256,6 +256,19 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+test('flush preserves local and incoming paragraphs when unmounted cleanup saves again', async () => {
+  const initial = '# First\n\n# Second\n\nOriginal\n'
+  const view = open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
+  const incoming = '# First\n\n# Second\n\nIncoming\n'
+  files.set(PATH, incoming)
+  await act(() => flushAllBuffers())
+  view.unmount()
+  await waitFor(() => expect(files.get(PATH)).toContain('local edit'))
+  expect(files.get(PATH)).toContain('Incoming')
+})
+
 test('clears resolved persistence errors when undo returns to the saved document', async () => {
   open('# Plan\n')
   const editor = ((await editorBox()) as WithEditor).editor
