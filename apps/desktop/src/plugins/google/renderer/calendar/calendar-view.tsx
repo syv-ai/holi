@@ -115,7 +115,7 @@ function CalendarViewShortcuts(): null {
       if (
         target instanceof Element &&
         (target.closest(
-          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="listbox"], [data-state="open"]',
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"], [role="listbox"]',
         ) ||
           target.closest('.cm-editor, .xterm'))
       )

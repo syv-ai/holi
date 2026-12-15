@@ -576,6 +576,24 @@ describe('the calendar view', () => {
     )
   })
 
+  test('view shortcut works after selecting a date in an expanded calendar rail', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <div data-state="open">
+        <CalendarView />
+      </div>,
+    )
+    await screen.findByRole('button', { name: 'Select view' })
+    const rail = within(container.querySelector('aside')!)
+    await user.click(rail.getByRole('button', { name: /today/i }))
+    const selectedDay = rail.getByRole('button', { name: /today/i })
+    selectedDay.focus()
+    expect(selectedDay).toHaveFocus()
+    await user.keyboard('m')
+    await user.click(screen.getByRole('button', { name: 'Select view' }))
+    expect(screen.getByRole('menuitem', { name: /Month/ })).toHaveAttribute('data-active', 'true')
+  })
+
   test('view shortcut changes the calendar view without taking keys from inputs or hidden calendars', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<CalendarView />)
@@ -599,9 +617,12 @@ describe('the calendar view', () => {
     await user.keyboard('w')
     expect(input).toHaveValue('w')
     input.remove()
+    await user.click(screen.getByRole('button', { name: 'Select view' }))
+    expect(screen.getByRole('menuitem', { name: /Day/ })).toHaveAttribute('data-active', 'true')
+    await user.keyboard('{Escape}')
 
     rerender(<CalendarView visible={false} />)
-    await user.keyboard('d')
+    await user.keyboard('m')
     rerender(<CalendarView />)
     await user.click(screen.getByRole('button', { name: 'Select view' }))
     expect(screen.getByRole('menuitem', { name: /Day/ })).toHaveAttribute('data-active', 'true')
