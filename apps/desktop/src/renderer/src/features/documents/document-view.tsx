@@ -365,6 +365,7 @@ function DocumentEditor({
   const bodyDirty = useRef(false)
   const metadataDirty = useRef(false)
   const writing = useRef<Promise<void>>(Promise.resolve())
+  const conflictGeneration = useRef(0)
   const reloadPending = useRef<Promise<void>>(Promise.resolve())
   const reloadGeneration = useRef(0)
   const reloadFailed = useRef(false)
@@ -622,7 +623,7 @@ function DocumentEditor({
     return editor ? joinDocument(head.current, editor.getMarkdown()) : lastText.current
   }
 
-  function save(editHead?: (head: string) => string): Promise<void> {
+  function save(editHead?: (head: string) => string, cleanup = false): Promise<void> {
     if (discardRequested.current) {
       if (
         discardCommitted.current &&
@@ -634,6 +635,7 @@ function DocumentEditor({
     window.clearTimeout(saveTimer.current)
     saveTimer.current = undefined
     const capturedBodyDirty = bodyDirty.current
+    const capturedConflictGeneration = conflictGeneration.current
     const body = editor ? editor.getMarkdown() : splitDocument(lastText.current).body
     const hasPendingWork = dirty.current || metadataDirty.current || editHead !== undefined
     const done = writing.current
@@ -647,6 +649,7 @@ function DocumentEditor({
           throw new Error(`Discard of ${path} is still pending`)
         }
         if (!hasPendingWork) return
+        if (cleanup && conflictGeneration.current !== capturedConflictGeneration) return
         if (reloadFailed.current) await requestReload()
         let pending: Promise<void>
         do {
@@ -751,6 +754,7 @@ function DocumentEditor({
         }
         try {
           const incoming = await trpc.notes.read.query({ remote, path })
+          conflictGeneration.current++
           const base = splitDocument(expected)
           const fresh = splitDocument(incoming)
           const localBody =
@@ -1016,7 +1020,7 @@ function DocumentEditor({
       const pending = dirty.current
       const live = editor !== null && !editor.isDestroyed
       sawText(remote, path, pending && live ? markdown() : lastText.current)
-      if (pending) void save().catch(() => undefined)
+      if (pending) void save(undefined, true).catch(() => undefined)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [editor],
