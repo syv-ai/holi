@@ -305,7 +305,7 @@ failed identity. Check again, a changed identity, a new activation or a successf
 start can recover it. The consent dialog shows the sidebar command and background
 lifetime; Settings retains that disclosure for trusted development folders too and
 explains that disabling the plugin stops it. Agent approval remains separate. See
-[ADR 0019](../adr/0019-community-background-sidebar-servers.md).
+[ADR 0028](../adr/0028-community-background-sidebar-servers.md).
 
 Icons are bundled names, not URLs or supplied SVG: `plug` (the default), `rss`, `newspaper`,
 `book-open`, `layout-dashboard`, `globe`, `inbox`, `calendar`, `mail`, `bookmark`, `music`,

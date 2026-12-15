@@ -30,7 +30,7 @@ to once stays signed in, across vaults and restarts. The user agent leaves out E
 **Network ad blocking.** Before creating the first guest, main parses the bundled EasyList
 snapshot and installs its network filters on this session only. Filtering is network-only:
 there is no cosmetic hiding or element removal. The list is local, so browser startup and
-requests never fetch rules; see [decision 0022](../adr/0022-browser-ad-blocking.md).
+requests never fetch rules; see [decision 0022](../adr/0029-browser-ad-blocking.md).
 
 **Cookie banners, without opting in.** Pages opened by the person or through `holi browser`
 use bundled DuckDuckGo AutoConsent rules by default, offline. Compatible maintained

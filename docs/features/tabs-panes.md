@@ -9,7 +9,7 @@ Board, the Apps launcher and sidebar apps such as Mail, Calendar and Meetings ar
 regular strip stays visible with no selected entry. Visiting it preserves the saved
 workspace, including its active entry, split widths and focus, order, sticky state
 and history. Selecting even the previously active entry returns to that workspace.
-See [ADR 0022](../adr/0022-workspace-destinations.md).
+See [ADR 0030](../adr/0030-workspace-destinations.md).
 
 ## How it works
 

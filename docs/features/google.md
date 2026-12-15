@@ -386,4 +386,4 @@ paused. Reenabling reconciles current annotations and task completion without
 duplicates. This switch is independent of automatic classification approval and
 **Link to task**. Legacy named-provider approvals become general consent without
 changing the saved automatic opt-in. See [Tasks](tasks.md) and
-[ADR 0024](../adr/0024-personal-mail-labels.md).
+[ADR 0031](../adr/0031-personal-mail-labels.md).

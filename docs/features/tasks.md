@@ -252,4 +252,4 @@ annotations and completed tasks without duplicates. Board sync is independent of
 automatic classification and **Link to task**. Nothing here changes Gmail.
 
 See [Google](google.md#personal-mail-labels) and
-[ADR 0024](../adr/0024-personal-mail-labels.md).
+[ADR 0031](../adr/0031-personal-mail-labels.md).
