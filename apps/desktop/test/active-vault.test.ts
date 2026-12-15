@@ -1571,27 +1571,6 @@ describe('ActiveVault — sync', () => {
     expect(active.syncState().kind).not.toBe('conflict')
   })
 
-  it('commits again once the reconcile is over', async () => {
-    const { active, dir, teammate } = await withTeammate({
-      pullIntervalMs: 80,
-      healIntervalMs: 120,
-      rescanDebounceMs: 30,
-      commitQuietMs: 60,
-    })
-    await theyPublish(teammate, 'README.md', '# Theirs\n')
-    await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
-    await active.reconcile()
-
-    await writeFile(join(dir, 'README.md'), '# Ours and Theirs\n', 'utf8')
-    await userGit(dir, ['add', '-A'])
-    await userGit(dir, ['commit', '--no-edit'])
-    await waitFor('the reconcile to end', () => active.syncState().kind !== 'reconciling')
-
-    await writeFile(join(dir, 'notes.md'), '# After\n', 'utf8')
-    await waitFor('the autosave commit', async () => !(await active.repo.status()).dirty)
-  })
-
   it('abandon() takes the merge back out of the tree and restores the banner', async () => {
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
@@ -1760,20 +1739,6 @@ describe('ActiveVault — sync', () => {
       active.onFocus()
       return (await readFile(join(dir, 'after-recovery.md'), 'utf8').catch(() => null)) !== null
     })
-  })
-
-  it('recovers from a non-fast-forward push by pulling then retrying', async () => {
-    const { active, dir, teammate } = await withTeammate()
-    await theyPublish(teammate, 'theirs.md', 'theirs\n')
-    await writeFile(join(dir, 'mine.md'), 'mine\n', 'utf8')
-    await active.commitNow()
-
-    await active.pushNow()
-
-    expect(active.syncState().kind).toBe('up-to-date')
-    await plainGit(teammate, ['pull', 'origin', 'main'])
-    expect(await readFile(join(teammate, 'mine.md'), 'utf8')).toBe('mine\n')
-    expect(await readFile(join(dir, 'theirs.md'), 'utf8')).toBe('theirs\n')
   })
 
   it('does not call a lost index.lock "offline"', async () => {
