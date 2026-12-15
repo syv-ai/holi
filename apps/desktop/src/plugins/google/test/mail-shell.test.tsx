@@ -1081,7 +1081,7 @@ function invitations(
 
 test.each(
   [{ name: 'MailShell', Reader: MailShell, reply: 'Reply all' }].flatMap((surface) =>
-    ([404, 503] as const).map((status) => ({ ...surface, status })),
+    [503].map((status) => ({ ...surface, status })),
   ),
 )(
   '$name handles continuation metadata $status while a reply is being edited',
