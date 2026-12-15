@@ -1,4 +1,4 @@
-import { hotkeyLabels, matchShortcutKey } from './hotkey'
+import { hotkeyLabels, matchShortcutKey, parseHotkey } from './hotkey'
 
 export type ShortcutGroup =
   'Navigation' | 'Tabs' | 'Split view' | 'Panel' | 'Files' | 'Apps' | 'Help'
@@ -448,6 +448,7 @@ const NATIVE_MENU_SHORTCUTS: readonly Shortcut[] = [
     '⌘Q',
     '⌘H',
     '⌥⌘H',
+    '⌃⌘F',
     '⌘M',
     '⌘,',
     '⌘Z',
@@ -467,7 +468,7 @@ const NATIVE_MENU_SHORTCUTS: readonly Shortcut[] = [
     '⌘W',
     '⇧⌘W',
   ].map((key): Shortcut => ({ id: `native.${key}`, label: '', group: 'Navigation', keys: [key] })),
-  ...['⌃Q', '⌃W', '⌃R', '⌃⇧R', '⌃⇧I'].map((key): Shortcut => ({
+  ...['⌃Q', '⌃W', '⌃M', '⌃R', '⌃⇧R', '⌃⇧I', '⌃⌘F', '⌃Y', '⌃⇧Z'].map((key): Shortcut => ({
     id: `native.${key}`,
     label: '',
     group: 'Navigation',
@@ -476,45 +477,56 @@ const NATIVE_MENU_SHORTCUTS: readonly Shortcut[] = [
 ]
 
 function shortcutsConflict(left: string, right: string): boolean {
-  const keys = new Set<string>()
-  for (const spec of [left, right]) {
-    const key = [...spec].filter((part) => !'⌘⌃⇧⌥'.includes(part)).join('')
-    keys.add(key)
-    if (/^[A-Za-z]$/.test(key) && spec.includes('⌥')) keys.add(key.toLowerCase())
-  }
+  const keyOf = (spec: string): string =>
+    [...spec].filter((part) => !'⌘⌃⇧⌥'.includes(part)).join('')
+  const normalize = (key: string): string =>
+    ({ '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown' })[key] ?? key
+  const keys = new Set([normalize(keyOf(left)), normalize(keyOf(right))])
+  const codes = new Set<string>([''])
   for (const key of keys) {
-    const codes = [
-      /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : '',
-      ...(key.length === 1 && !/[a-z0-9]/i.test(key)
-        ? [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((letter) => `Key${letter}`)
-        : []),
-      ...(key.length === 1 && !/[a-z0-9]/i.test(key)
-        ? [...'0123456789'].map((digit) => `Digit${digit}`)
-        : []),
-    ]
+    if (/^[a-z0-9]$/i.test(key)) {
+      codes.add(/^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : `Digit${key}`)
+    }
+  }
+  const keyCandidates = new Set([...keys])
+  for (const code of codes) {
+    if (code.startsWith('Key')) keyCandidates.add(code.slice(3).toLowerCase())
+    if (code.startsWith('Digit')) keyCandidates.add(code.slice(5))
+  }
+  const specs = [left, right].map((spec) => ({
+    spec,
+    parsed: parseHotkey(spec),
+    glyph: normalize(keyOf(spec)),
+  }))
+  for (const key of keyCandidates) {
     for (const code of codes) {
       for (const mac of [true, false]) {
-        for (const shiftKey of [false, true]) {
-          for (const altKey of [false, true]) {
-            for (const command of [false, true]) {
-              for (const control of [false, true]) {
-                const event = new KeyboardEvent('keydown', {
-                  key,
-                  code,
-                  shiftKey,
-                  altKey,
-                  metaKey: command,
-                  ctrlKey: control,
-                })
-                if (
-                  matchShortcutKey(event, left, mac) &&
-                  matchShortcutKey(event, right, mac) &&
-                  !(left.includes('⇧') === shiftKey && right.includes('⇧') !== shiftKey)
-                )
-                  return true
-              }
-            }
+        const shiftValues = new Set([false, true])
+        for (const { parsed, glyph } of specs) {
+          if (glyph.length !== 1 || /[a-z0-9]/i.test(glyph) || parsed.shift) {
+            for (const value of [...shiftValues])
+              if (value !== parsed.shift) shiftValues.delete(value)
           }
+        }
+        const [first, second] = specs
+        const metaKey = mac ? first!.spec.includes('⌘') : false
+        const ctrlKey = mac ? first!.spec.includes('⌃') : first!.parsed.mod
+        if (
+          (mac ? second!.spec.includes('⌘') !== metaKey : second!.parsed.mod !== ctrlKey) ||
+          (mac && second!.spec.includes('⌃') !== ctrlKey) ||
+          first!.parsed.alt !== second!.parsed.alt
+        )
+          continue
+        for (const shiftKey of shiftValues) {
+          const event = {
+            key,
+            code,
+            shiftKey,
+            altKey: first!.parsed.alt,
+            metaKey,
+            ctrlKey,
+          }
+          if (matchShortcutKey(event, left, mac) && matchShortcutKey(event, right, mac)) return true
         }
       }
     }
