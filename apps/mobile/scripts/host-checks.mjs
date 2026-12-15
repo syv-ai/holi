@@ -316,7 +316,7 @@ export function validateMoveCheckpointState(state, { caseInfo, operationId, file
     after: after === null ? null : [...new TextEncoder().encode(state.images[after])],
   }))
   assert.deepEqual(journal, {
-    schema: 3,
+    schema: 4,
     root: state.root,
     operationId,
     from: 'from.md',

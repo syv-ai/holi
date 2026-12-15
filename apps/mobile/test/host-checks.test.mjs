@@ -787,7 +787,7 @@ test('native move checkpoint states reject interchangeable pre/post evidence', (
       ]),
     )
   const journal = {
-    schema: 3,
+    schema: 4,
     root,
     operationId,
     from: 'from.md',
