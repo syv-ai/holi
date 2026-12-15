@@ -335,7 +335,7 @@ export function subscribeToVault(
     if (store.get(activeRemoteAtom) === remote) store.set(commitAuthorsEpochAtom, (n) => n + 1)
   })
   const offReminder = window.holi.vault.onOpen(
-    ({ remote, path, heading, kind, requestId, provenance }) => {
+    async ({ remote, path, heading, kind, requestId, provenance }) => {
       const ack = (error?: string) => {
         if (requestId !== undefined) window.holi.vault.openDone(requestId, error)
       }
@@ -348,10 +348,35 @@ export function subscribeToVault(
       if (
         displayedOnly &&
         (targetRemote !== store.get(activeRemoteAtom) ||
-          targetRemote !== store.get(openedRemoteAtom))
+          targetRemote !== store.get(openedRemoteAtom) ||
+          requestId === undefined)
       ) {
         ack('The requested vault is not currently displayed.')
         return
+      }
+      if (displayedOnly) {
+        const revision = store.get(activeRemoteRevisionAtom)
+        const navigationEpoch = store.get(navigationEpochAtom)
+        const admittedRemote = store.get(activeRemoteAtom)
+        const openedRemote = store.get(openedRemoteAtom)
+        let admitted = false
+        try {
+          admitted = await window.holi.vault.canOpen(requestId!)
+        } catch {
+          admitted = false
+        }
+        if (
+          !admitted ||
+          revision !== store.get(activeRemoteRevisionAtom) ||
+          navigationEpoch !== store.get(navigationEpochAtom) ||
+          admittedRemote !== store.get(activeRemoteAtom) ||
+          openedRemote !== store.get(openedRemoteAtom) ||
+          targetRemote !== admittedRemote ||
+          targetRemote !== openedRemote
+        ) {
+          ack('The request became stale before it could be displayed.')
+          return
+        }
       }
       if (kind === 'directory') store.set(pendingHeadingAtom, null)
       const id = store.get(documentOpenIntentAtom) + 1

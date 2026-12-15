@@ -31,6 +31,10 @@ export function createOpenReceipts() {
         pending.set(id, { owner, current, finish })
       })
     },
+    admit(id: string, owner: object): boolean {
+      const entry = pending.get(id)
+      return entry !== undefined && entry.owner === owner && entry.current()
+    },
     acknowledge(owner: object, answer: unknown): void {
       if (answer === null || typeof answer !== 'object') return
       const { id, error } = answer as { id?: unknown; error?: unknown }

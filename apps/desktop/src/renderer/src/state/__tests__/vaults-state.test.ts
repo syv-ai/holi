@@ -12,6 +12,7 @@ import {
   pendingHeadingAtom,
 } from '@/state/open-document'
 import { revealInFilesRequestAtom } from '@/state/reveal-in-files'
+import { navigationEpochAtom, advanceNavigationEpochAtom } from '@/state/navigation'
 import { documentRunsAtom } from '@/state/document-runs'
 import type { RendererPlugin } from '@/plugin-api'
 import { installedPluginsAtom } from '@/state/plugins'
@@ -110,6 +111,50 @@ describe('vaults', () => {
     expect(holi.opened).toEqual([
       { id: 'request-1', error: 'The requested vault is not currently displayed.' },
     ])
+  })
+
+  it('does not mutate navigation when main rejects a displayed-only admission', async () => {
+    holi = installFakeHoli()
+    holi.setOpenAdmission(async () => false)
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    unsubscribe = subscribeToVault(store)
+    const epoch = store.get(navigationEpochAtom)
+    holi.pushOpen({
+      remote: 'syv-ai/alpha',
+      path: 'stale.md',
+      heading: 'stale heading',
+      requestId: 'expired',
+      provenance: 'displayed-only',
+    })
+    await vi.waitFor(() => expect(holi!.opened).toHaveLength(1))
+    expect(store.get(openDocumentRequestAtom)).toBeNull()
+    expect(store.get(navigationEpochAtom)).toBe(epoch)
+    expect(store.get(pendingHeadingAtom)).toBeNull()
+    expect(holi.opened[0]).toMatchObject({ id: 'expired', error: expect.any(String) })
+  })
+
+  it('discards displayed-only admission that resolves after local navigation', async () => {
+    let resolveAdmission!: (valid: boolean) => void
+    holi = installFakeHoli()
+    holi.setOpenAdmission(() => new Promise((resolve) => (resolveAdmission = resolve)))
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    unsubscribe = subscribeToVault(store)
+    holi.pushOpen({
+      remote: 'syv-ai/alpha',
+      path: 'stale.md',
+      requestId: 'pending',
+      provenance: 'displayed-only',
+    })
+    await vi.waitFor(() => expect(resolveAdmission).toBeTypeOf('function'))
+    store.set(advanceNavigationEpochAtom)
+    resolveAdmission(true)
+    await vi.waitFor(() => expect(holi!.opened).toHaveLength(1))
+    expect(store.get(openDocumentRequestAtom)).toBeNull()
+    expect(holi.opened[0]).toMatchObject({ id: 'pending', error: expect.any(String) })
   })
 
   it('routes a directory arrival to its vault browser without issuing a document open', async () => {
