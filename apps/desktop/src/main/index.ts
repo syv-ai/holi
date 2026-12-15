@@ -1,6 +1,7 @@
 import { applyLiquidGlass, wantsLiquidGlass } from './liquid-glass'
 import { createOpenIntentQueue, type OpenIntent } from './open-intents'
 import { realpath } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import {
   configureSnapshotProfile,
@@ -167,6 +168,7 @@ interface OpenRequest {
   heading?: string
   kind?: 'directory'
   focus?: false
+  provenance?: 'displayed-only' | 'user'
 }
 
 let openTarget: Electron.WebContents | null = null
@@ -668,7 +670,7 @@ async function main(): Promise<void> {
     path: string,
     { heading, focus = true, kind }: { heading?: string; focus?: boolean; kind?: 'directory' } = {},
   ): BrowserWindow => {
-    const request: OpenRequest = { remote, path }
+    const request: OpenRequest = { remote, path, provenance: 'displayed-only' }
     if (kind !== undefined) request.kind = kind
     if (heading !== undefined) request.heading = heading
     if (!focus) request.focus = false
@@ -684,7 +686,7 @@ async function main(): Promise<void> {
       win.showInactive()
     }
     heldOpenIntents.send(
-      { channel: 'vault:open', ...request },
+      { channel: 'vault:open', ...request, requestId: randomUUID() },
       openTarget !== null && !openTarget.isDestroyed(),
       (intent) => {
         if (openTarget !== null) sendOpenIntent(openTarget, intent)
