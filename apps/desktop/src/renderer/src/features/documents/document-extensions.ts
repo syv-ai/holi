@@ -13,6 +13,7 @@ import { MultiCursor } from './multi-cursor'
 import { WikiLink } from './wiki-link'
 import { MemberMention } from './member-mention'
 import { MermaidCodeBlock } from './rich-text/mermaid-code-block'
+import { MergeConflict } from './rich-text/merge-conflict'
 import { FootnoteDefinition, FootnoteList, FootnoteReference } from './footnotes'
 import { DocumentCaption, DocumentFigure, renderImageMarkdown } from './rich-text/document-figure'
 
@@ -199,6 +200,7 @@ export function createDocumentExtensions({
         : extension,
     ),
     MermaidCodeBlock,
+    MergeConflict,
     FootnoteReference,
     FootnoteDefinition,
     FootnoteList,
