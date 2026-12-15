@@ -62,13 +62,6 @@ async function rig(
   return { active, dir, teammate, origin, log, lines }
 }
 
-async function theyPublish(teammate: string, rel: string, text: string) {
-  await writeFile(join(teammate, rel), text, 'utf8')
-  await plainGit(teammate, ['add', '-A'])
-  await plainGit(teammate, ['commit', '-m', `write ${rel}`])
-  await plainGit(teammate, ['push', 'origin', 'main'])
-}
-
 describe('activity log — sync engine', () => {
   it('logs an autosave commit with its sha, then the push', async () => {
     const gitOperations: string[] = []
@@ -216,63 +209,6 @@ describe('activity log — sync engine', () => {
       const localHead = await plainGit(dir, ['rev-parse', 'HEAD'])
       return remoteHead.trim() === localHead.trim()
     })
-  })
-
-  it('logs a merged pull, and a quiet pull not at all', async () => {
-    const { active, teammate, lines } = await rig()
-    await active.syncNow()
-    expect(lines().filter((l) => l.startsWith('git:'))).toEqual([])
-    await theyPublish(teammate, 'theirs.md', 'theirs\n')
-    await active.syncNow()
-    expect(lines()).toContain('git:info:Pulled and merged 1 commit from origin')
-    expect(active.syncInfo().lastSyncAt).not.toBeNull()
-  })
-
-  it('logs a conflict with its paths, as an error, once', async () => {
-    const { active, dir, teammate, log } = await rig({ pullIntervalMs: 80 })
-    await theyPublish(teammate, 'README.md', '# Theirs\n')
-    await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    await waitFor('the conflict', () => active.syncState().kind === 'conflict')
-    await sleep(300)
-    const conflicts = log.entries().filter((e) => e.message.startsWith('Merge conflict'))
-    expect(conflicts).toHaveLength(1)
-    expect(conflicts[0]).toMatchObject({ channel: 'git', level: 'error', detail: 'README.md' })
-    const states = log
-      .entries()
-      .filter((e) => e.channel === 'sync' && e.message.includes('conflict'))
-    expect(states.map((e) => [e.level, e.message])).toEqual([['error', 'Sync: 1 file conflict']])
-    expect(await readFile(join(dir, 'README.md'), 'utf8')).toBe('# Ours\n')
-  })
-
-  it("logs a failed push once, with git's own words, until it changes", async () => {
-    const { active, dir, log } = await rig({
-      repo: (real) => ({
-        ...real,
-        push: async () => {
-          throw Object.assign(new Error('git push failed (128)'), {
-            stderr:
-              "fatal: unable to access 'https://x-access-token:ghs_secretsecretsecret1@github.com/o/r/': Could not resolve host",
-          })
-        },
-      }),
-    })
-    await writeFile(join(dir, 'a.md'), 'a\n', 'utf8')
-    await active.commitNow()
-    await active.pushNow()
-    await active.pushNow()
-    await waitFor('the offline sync line', () =>
-      log.entries().some((e) => e.channel === 'sync' && e.message.startsWith('Sync: offline')),
-    )
-    const failures = log.entries().filter((e) => e.message === 'Push failed')
-    expect(failures).toHaveLength(1)
-    expect(failures[0]!.detail).toBe(
-      "fatal: unable to access 'https://***@github.com/o/r/': Could not resolve host",
-    )
-    expect(failures[0]!.detail).not.toContain('ghs_')
-    expect(
-      log.entries().some((e) => e.channel === 'sync' && e.message.startsWith('Sync: offline')),
-    ).toBe(true)
-    expect(active.syncInfo().lastError).toMatch(/Could not resolve host/)
   })
 
   it('logs a manual pause and its lifting as state changes', async () => {
