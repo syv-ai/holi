@@ -25,6 +25,30 @@ describe('plugin sidebar shortcuts', () => {
     expect(resolveShortcut(event, { ...context, live: new Set<string>() }, table)).toBeNull()
   })
 
+  it.each([true, false])('allows News to use ⇧⌘N on platform mac=%s', (mac) => {
+    const accepted = pluginSidebarShortcuts([{ id: 'news', label: 'News', shortcut: '⇧⌘N' }])
+    const table = [...SHORTCUTS, ...accepted]
+    const context = {
+      mac,
+      target: 'page' as const,
+      dialogOpen: false,
+      live: new Set(['plugin.sidebar.news']),
+    }
+    expect(accepted).toHaveLength(1)
+    expect(
+      resolveShortcut(
+        new KeyboardEvent('keydown', {
+          key: 'n',
+          metaKey: mac,
+          ctrlKey: !mac,
+          shiftKey: true,
+        }),
+        context,
+        table,
+      )?.shortcut.id,
+    ).toBe('plugin.sidebar.news')
+  })
+
   it('keeps built-in and earlier plugin bindings when later declarations conflict', () => {
     const accepted = pluginSidebarShortcuts([
       { id: 'documents', label: 'Documents', shortcut: '⇧⌘L' },

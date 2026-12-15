@@ -262,11 +262,16 @@ A manifest may contribute one destination alongside Mail and Calendar without cl
   "sidebar": {
     "label": "Daily reader",
     "icon": "newspaper",
+    "shortcut": "⇧⌘N",
     "serve": ["node", "server.mjs", "--vault", "{vault}", "--port", "{port}"]
   },
   "agent": { "allow": [] }
 }
 ```
+
+The optional `shortcut` is a keyboard shortcut offered for opening the destination. It follows
+Holi's plugin shortcut syntax and collision policy: conflicting shortcuts are omitted rather than
+overriding a built-in or another destination.
 
 The sidebar command accepts only `{vault}` and `{port}` placeholders and must pass the port.
 Its process receives `HOLI_VAULT_ROOT` and `HOLI_PORT`, not `HOLI_FILE`. It uses the same server
