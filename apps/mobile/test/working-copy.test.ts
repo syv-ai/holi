@@ -60,6 +60,282 @@ describe('managed working copy transport', () => {
     return { native, calls }
   }
 
+  it('validates publication metadata before accessing the checkout', async () => {
+    let accessed = false
+    const { native } = transport({
+      canonicalRoot: async (root) => {
+        accessed = true
+        return root
+      },
+    })
+    await expect(
+      createManagedWorkingCopy(native, vault, 'token').publish({
+        message: 'Publish',
+        author: { name: 'Invalid\nAuthor', email: 'author@example.invalid' },
+      }),
+    ).rejects.toThrow()
+    expect(accessed).toBe(false)
+  })
+
+  it('holds storage behind publication recovery across aliases and releases it after failure', async () => {
+    const { mkdtemp, readFile, realpath, rm, symlink } = await import('node:fs/promises')
+    const { join } = await import('node:path')
+    const parent = await mkdtemp('/tmp/holi-publication-lock-')
+    const root = join(parent, 'vault')
+    const alias = join(parent, 'alias')
+    const { mkdir } = await import('node:fs/promises')
+    await mkdir(root)
+    await symlink(root, alias)
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => (release = resolve))
+    let enter!: () => void
+    const entered = new Promise<void>((resolve) => (enter = resolve))
+    try {
+      const storage = createVaultStorage(createNodeFiles(), { remote: vault.remote, root })
+      const initial = await storage.create('note.md', new TextEncoder().encode('before'))
+      const { native } = transport({
+        canonicalRoot: async (path) => (path === '/independent-root' ? path : realpath(path)),
+        publish: async () => ({ code: 'non-fast-forward', message: 'Remote advanced' }),
+        fetch: async () => {
+          enter()
+          await blocked
+          return { code: 'offline', message: 'Connection lost' }
+        },
+      })
+      const publishing = expect(
+        createManagedWorkingCopy(native, { ...vault, root: alias }, 'token').publish(),
+      ).rejects.toMatchObject({ refusal: { code: 'offline' } })
+      await entered
+      const saving = storage.save('note.md', new TextEncoder().encode('after'), initial.revision)
+      await expect(
+        createWorkingCopy(native, { ...vault, root: '/independent-root' }).status(),
+      ).resolves.toEqual({ changes: [], merge: null })
+      expect(await readFile(join(root, 'note.md'), 'utf8')).toBe('before')
+      release()
+      await publishing
+      await saving
+      expect((await storage.read('note.md')).bytes).toEqual(new TextEncoder().encode('after'))
+    } finally {
+      release()
+      await rm(parent, { recursive: true, force: true })
+    }
+  })
+
+  it('recovers one non-fast-forward publication under frozen metadata', async () => {
+    const calls: string[] = []
+    const metadata = {
+      message: 'Publish recovery',
+      author: { name: 'Author', email: 'author@example.invalid' },
+    }
+    let received: unknown
+    const { native } = transport({
+      publish: async () => {
+        calls.push('publish')
+        if (calls.filter((call) => call === 'publish').length === 1)
+          return { code: 'non-fast-forward', message: 'Remote advanced' }
+      },
+      fetch: async () => {
+        calls.push('fetch')
+      },
+      integrate: async (_root, _identity, request) => {
+        calls.push('integrate')
+        received = request
+      },
+    })
+    const publishing = createManagedWorkingCopy(native, vault, 'token').publish(metadata)
+    metadata.message = 'Changed'
+    metadata.author.name = 'Changed'
+    await publishing
+    expect(received).toEqual({
+      message: 'Publish recovery',
+      author: { name: 'Author', email: 'author@example.invalid' },
+    })
+    expect(calls).toEqual(['publish', 'fetch', 'integrate', 'publish'])
+  })
+
+  it.each(['fetch', 'integrate'] as const)(
+    'refuses a replacement checkout after non-fast-forward recovery reaches %s',
+    async (replaceAt) => {
+      let nativeId = 'checkout-1'
+      const calls: string[] = []
+      const { native } = transport({
+        reopen: async () => ({ remote: vault.remote, branch: vault.branch, nativeId }),
+        publish: async () => {
+          calls.push('publish')
+          return { code: 'non-fast-forward', message: 'Remote advanced' }
+        },
+        fetch: async () => {
+          calls.push('fetch')
+          if (replaceAt === 'fetch') nativeId = 'replacement-checkout'
+        },
+        integrate: async () => {
+          calls.push('integrate')
+          if (replaceAt === 'integrate') nativeId = 'replacement-checkout'
+        },
+      })
+      const copy = createManagedWorkingCopy(native, vault, 'token')
+      await copy.reopen()
+      await expect(copy.publish()).rejects.toThrow('Working copy identity does not match vault')
+      expect(calls).toEqual(
+        replaceAt === 'fetch' ? ['publish', 'fetch'] : ['publish', 'fetch', 'integrate'],
+      )
+    },
+  )
+
+  it('retries a thrown non-fast-forward once and preserves the second refusal', async () => {
+    const calls: string[] = []
+    const { native } = transport({
+      publish: async () => {
+        calls.push('publish')
+        throw Object.assign(new Error('Remote advanced'), {
+          refusal: { code: 'non-fast-forward', message: 'Remote advanced' },
+        })
+      },
+      fetch: async () => {
+        calls.push('fetch')
+      },
+      integrate: async () => {
+        calls.push('integrate')
+      },
+    })
+    await expect(createManagedWorkingCopy(native, vault, 'token').publish()).rejects.toMatchObject({
+      refusal: { code: 'non-fast-forward' },
+    })
+    expect(calls).toEqual(['publish', 'fetch', 'integrate', 'publish'])
+  })
+
+  it('does not publish when a retained merge is active', async () => {
+    const calls: string[] = []
+    const { native } = transport({
+      mergeStatus: async () => ({
+        id: '00000000-0000-4000-8000-000000000001',
+        headOID: 'a'.repeat(40),
+        incomingOID: 'b'.repeat(40),
+        baseOID: 'c'.repeat(40),
+      }),
+      publish: async () => {
+        calls.push('publish')
+      },
+    })
+    await expect(createManagedWorkingCopy(native, vault, 'token').publish()).rejects.toMatchObject({
+      refusal: { code: 'retained-merge' },
+    })
+    expect(calls).toEqual([])
+  })
+
+  it('does not recover other refusals and stops after a retained merge', async () => {
+    const refusedCalls: string[] = []
+    const refused = transport({
+      publish: async () => {
+        refusedCalls.push('publish')
+        return { code: 'auth', message: 'Denied' }
+      },
+    })
+    await expect(
+      createManagedWorkingCopy(refused.native, vault, 'token').publish(),
+    ).rejects.toMatchObject({
+      refusal: { code: 'auth' },
+    })
+    expect(refusedCalls).toEqual(['publish'])
+
+    const calls: string[] = []
+    const conflict = transport({
+      publish: async () => {
+        calls.push('publish')
+        return { code: 'non-fast-forward', message: 'Remote advanced' }
+      },
+      fetch: async () => {
+        calls.push('fetch')
+      },
+      integrate: async () => {
+        calls.push('integrate')
+        return { code: 'conflict', message: 'Conflict retained' }
+      },
+    })
+    await expect(
+      createManagedWorkingCopy(conflict.native, vault, 'token').publish(),
+    ).rejects.toMatchObject({
+      refusal: { code: 'conflict' },
+    })
+    expect(calls).toEqual(['publish', 'fetch', 'integrate'])
+  })
+
+  it('does not retry after successful integration retains a merge', async () => {
+    const calls: string[] = []
+    let statusCalls = 0
+    const { native } = transport({
+      publish: async () => {
+        calls.push('publish')
+        return { code: 'non-fast-forward', message: 'Remote advanced' }
+      },
+      fetch: async () => {
+        calls.push('fetch')
+      },
+      integrate: async () => {
+        calls.push('integrate')
+      },
+      mergeStatus: async () => {
+        if (++statusCalls === 1) return null
+        return {
+          id: '00000000-0000-4000-8000-000000000001',
+          headOID: 'a'.repeat(40),
+          incomingOID: 'b'.repeat(40),
+          baseOID: 'c'.repeat(40),
+        }
+      },
+    })
+    await expect(createManagedWorkingCopy(native, vault, 'token').publish()).rejects.toMatchObject({
+      refusal: { code: 'retained-merge' },
+    })
+    expect(calls).toEqual(['publish', 'fetch', 'integrate'])
+  })
+
+  it('does not recover failed fetch or integration', async () => {
+    const attempts: string[][] = []
+    for (const failed of ['fetch', 'integrate'] as const) {
+      const calls: string[] = []
+      const { native } = transport({
+        publish: async () => {
+          calls.push('publish')
+          return { code: 'non-fast-forward', message: 'Remote advanced' }
+        },
+        fetch: async () => {
+          calls.push('fetch')
+          if (failed === 'fetch') return { code: 'offline', message: 'Offline' }
+        },
+        integrate: async () => {
+          calls.push('integrate')
+          if (failed === 'integrate') return { code: 'conflict', message: 'Conflict' }
+        },
+      })
+      await expect(
+        createManagedWorkingCopy(native, vault, 'token').publish(),
+      ).rejects.toBeInstanceOf(Error)
+      attempts.push(calls)
+    }
+    expect(attempts).toEqual([
+      ['publish', 'fetch'],
+      ['publish', 'fetch', 'integrate'],
+    ])
+  })
+
+  it('publishes directly when the first attempt succeeds', async () => {
+    const calls: string[] = []
+    const { native } = transport({
+      publish: async () => {
+        calls.push('publish')
+      },
+      fetch: async () => {
+        calls.push('fetch')
+      },
+      integrate: async () => {
+        calls.push('integrate')
+      },
+    })
+    await createManagedWorkingCopy(native, vault, 'token').publish()
+    expect(calls).toEqual(['publish'])
+  })
+
   it('integrates an already fetched ref without requiring credentials', async () => {
     const calls: string[] = []
     const { native } = transport({
