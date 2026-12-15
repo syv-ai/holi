@@ -319,14 +319,14 @@ test('a stale watcher read cannot replace a conflict merge before retry persiste
   const oldWatcher = deferred<string>()
   const firstWrite = deferred<void>()
   const retryWrite = deferred<void>()
+  open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  await act(async () => {})
   let reads = 0
   readOverride = () => {
     reads++
-    return reads === 3 ? oldWatcher.promise : Promise.resolve('# Plan\n\nIncoming\n')
+    return reads === 1 ? oldWatcher.promise : Promise.resolve('# Plan\n\nIncoming\n')
   }
-  open(initial)
-  const editor = ((await editorBox()) as WithEditor).editor
-  await waitFor(() => expect(reads).toBe(2))
   act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
   writeAttempt.mockImplementationOnce(() => firstWrite.promise)
   write.mockImplementationOnce(() => retryWrite.promise)
@@ -339,9 +339,9 @@ test('a stale watcher read cannot replace a conflict merge before retry persiste
       docs: [{ path: PATH, kind: 'note', updatedAt: '2026-10-24T10:00:00Z' }],
     } as never),
   )
-  await waitFor(() => expect(reads).toBe(3))
+  await waitFor(() => expect(reads).toBe(1))
   await act(async () => firstWrite.resolve())
-  await waitFor(() => expect(reads).toBe(4))
+  await waitFor(() => expect(reads).toBe(2))
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
   await act(async () => {
     oldWatcher.resolve('# Plan\n\nOriginal\n')

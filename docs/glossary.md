@@ -91,9 +91,7 @@ which pauses autosave, re-runs the merge and hands it to an agent session.
 
 ### 3-way reload
 
-What the editor does when its file changes on disk. A clean buffer reloads; a dirty buffer takes a
-text 3-way merge whose **base** is the text the editor last loaded or saved; an overlap goes to
-reconcile.
+Combining the last loaded or saved text (the **base**), local edits and incoming disk text. Non-overlapping rich-text note edits combine automatically. Overlaps stay in the same saved note with conflict markers until an optional tools-disabled agent answer or a person resolves them. See [editor](features/editor.md).
 
 ### Wiki-link
 

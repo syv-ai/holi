@@ -469,10 +469,7 @@ by remote so they cannot drift to whichever vault happens to be displayed.
 
 The file tree is a walk plus a watcher. Folders are real directories. A file with the
 `.local.` marker is machine-local: it shows under _show hidden files_ and never syncs. A
-file changing under an open editor (the agent, a pull, another window) is one event: a
-clean buffer reloads, a dirty one takes a 3-way merge, and an overlap goes to reconcile.
-The [lossless editor sync decision](adr/0018-lossless-editor-sync.md) explains the
-flush and merge boundary.
+file changing under an open editor is a reload or merge. Rich-text notes combine non-overlapping local and incoming body edits against their last accepted baseline. Overlaps remain editable markers in the same saved note; an optional tools-disabled agent answer can resolve them without blocking persistence or sync. CAS saves and reload revisions fence stale results, including during close. See [concurrent note merging](adr/0032-concurrent-note-merging.md). Required flushes still precede settlement; managed Git conflicts retain their separate reconcile flow.
 
 See [vaults-sync](features/vaults-sync.md), [history](features/history.md),
 [file-tree](features/file-tree.md), [settings](features/settings.md) and
