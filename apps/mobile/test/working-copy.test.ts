@@ -92,6 +92,35 @@ describe('managed working copy transport', () => {
     expect(calls).toEqual(['publish', 'fetch', 'integrate', 'publish'])
   })
 
+  it.each(['fetch', 'integrate'] as const)(
+    'refuses a replacement checkout after non-fast-forward recovery reaches %s',
+    async (replaceAt) => {
+      let nativeId = 'checkout-1'
+      const calls: string[] = []
+      const { native } = transport({
+        reopen: async () => ({ remote: vault.remote, branch: vault.branch, nativeId }),
+        publish: async () => {
+          calls.push('publish')
+          return { code: 'non-fast-forward', message: 'Remote advanced' }
+        },
+        fetch: async () => {
+          calls.push('fetch')
+          if (replaceAt === 'fetch') nativeId = 'replacement-checkout'
+        },
+        integrate: async () => {
+          calls.push('integrate')
+          if (replaceAt === 'integrate') nativeId = 'replacement-checkout'
+        },
+      })
+      const copy = createManagedWorkingCopy(native, vault, 'token')
+      await copy.reopen()
+      await expect(copy.publish()).rejects.toThrow('Working copy identity does not match vault')
+      expect(calls).toEqual(
+        replaceAt === 'fetch' ? ['publish', 'fetch'] : ['publish', 'fetch', 'integrate'],
+      )
+    },
+  )
+
   it('retries a thrown non-fast-forward once and preserves the second refusal', async () => {
     const calls: string[] = []
     const { native } = transport({
