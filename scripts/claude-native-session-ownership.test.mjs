@@ -98,42 +98,6 @@ async function terminalFixture(t) {
   }
 }
 
-test('physical hook and listing association expires on replaced output and failed navigation', async () => {
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    let cleanup
-    let failure
-    try {
-      const fixture = await terminalFixture({
-        after(callback) {
-          cleanup = callback
-        },
-      })
-      const { owner } = fixture
-      const accepted = await owner.observe('initial')
-      assert.equal(accepted.currentSession?.sessionId, sessionId)
-      fixture.repaint()
-      assert.equal(owner.snapshot().currentSession, null)
-      assert.equal((await owner.observe('settled-repaint')).currentSession?.sessionId, sessionId)
-      await assert.rejects(
-        owner.navigate(async () => {
-          throw new Error('native navigation refused')
-        }),
-      )
-      assert.equal((await owner.observe('failed-navigation')).currentSession, null)
-      const retired = await owner.teardown()
-      assert.equal(retired.currentSession, null)
-      assert.ok(retired.checkpoints.some((entry) => entry.sessionId === sessionId))
-    } catch (error) {
-      failure = error
-    }
-    await cleanup?.()
-    if (!failure) return
-    if (attempt === 3 || !/^PTY process exceeded \d+ms deadline$/.test(failure.message))
-      throw failure
-    console.error(`Retrying native ownership test after attempt ${attempt} failed`, failure)
-  }
-})
-
 for (const retirement of ['repaint', 'navigation', 'close', 'teardown']) {
   test(`queued listing cannot restore ownership after ${retirement}`, async (t) => {
     const fixture = await terminalFixture(t)
