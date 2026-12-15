@@ -328,7 +328,27 @@ export const DocumentMarkdown = Markdown.extend({
       try {
         const conflicts = readMergeConflicts(source)
         if (!conflicts.length) return withDocumentFigures({ parse }, source)
-        const placeholders = conflicts.map((_, index) => {
+        const blocks: Array<{ from: number; to: number }> = []
+        let offset = 0
+        for (const token of sourceMarkdown.lexer(source)) {
+          const from = offset
+          offset += token.raw.length
+          if (
+            ['code', 'list', 'blockquote', 'html'].includes(token.type) &&
+            conflicts.some((range) => range.from >= from && range.to <= offset)
+          )
+            blocks.push({ from, to: offset })
+        }
+        const opaque = [
+          ...blocks.map((range) => ({ ...range, conflict: false as const })),
+          ...conflicts
+            .filter(
+              (conflict) =>
+                !blocks.some((range) => conflict.from >= range.from && conflict.to <= range.to),
+            )
+            .map((range) => ({ ...range, conflict: true as const })),
+        ].sort((left, right) => left.from - right.from)
+        const placeholders = opaque.map((_, index) => {
           let token = `<!-- holi-private-merge-conflict-${index} -->`
           let suffix = 0
           while (source.includes(token))
@@ -336,24 +356,29 @@ export const DocumentMarkdown = Markdown.extend({
           return token
         })
         let masked = source
-        for (let index = conflicts.length - 1; index >= 0; index--) {
-          const range = conflicts[index]!
+        for (let index = opaque.length - 1; index >= 0; index--) {
+          const range = opaque[index]!
           masked = masked.slice(0, range.from) + placeholders[index] + masked.slice(range.to)
         }
         const parsed = withDocumentFigures({ parse }, masked)
         const replacements = new Map(
           placeholders.map((placeholder, index) => [
             placeholder,
-            source.slice(conflicts[index]!.from, conflicts[index]!.to),
+            {
+              text: source.slice(opaque[index]!.from, opaque[index]!.to),
+              conflict: opaque[index]!.conflict,
+            },
           ]),
         )
         parsed.content = (parsed.content ?? []).flatMap((node: any) => {
           if (node.type !== 'htmlBlock') return [node]
           const html = String(node.attrs?.html ?? '').trim()
-          const text = replacements.get(html)
-          return text === undefined
+          const replacement = replacements.get(html)
+          return replacement === undefined
             ? [node]
-            : [{ type: 'mergeConflict', content: [{ type: 'text', text }] }]
+            : replacement.conflict
+              ? [{ type: 'mergeConflict', content: [{ type: 'text', text: replacement.text }] }]
+              : [{ type: 'htmlBlock', attrs: { html: replacement.text } }]
         })
         return parsed
       } finally {
