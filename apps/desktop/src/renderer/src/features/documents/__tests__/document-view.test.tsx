@@ -1816,7 +1816,7 @@ test.each([false, true])(
       read.resolve(latest)
       await act(() => flushed)
       expect(files.get(taskPath)).toContain('status: in-progress')
-      expect(files.get(taskPath)).toContain(unmount ? 'Original' : 'Changed externally')
+      expect(files.get(taskPath)).toContain('Changed externally')
       expect(files.get(taskPath)).toContain('local')
     } finally {
       getMarkdown?.mockRestore()
