@@ -135,7 +135,10 @@ export function useShellShortcuts(shell: ShellActions): void {
     },
     'session.new': hasAgents ? () => void newAgentSession() : undefined,
     ...Object.fromEntries(
-      pluginShortcuts.map((shortcut) => [shortcut.id, app(shortcut.id.slice('sidebar.'.length))]),
+      pluginShortcuts.map((shortcut) => [
+        shortcut.id,
+        app(shortcut.id.slice('plugin.sidebar.'.length)),
+      ]),
     ),
     'app.mail': app('mail'),
     'app.calendar': app('calendar'),
