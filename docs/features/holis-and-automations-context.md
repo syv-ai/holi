@@ -1101,6 +1101,10 @@ this page keeps the code's words (a task is a `Card`).
 ```
 
 ```text
+again from the task as it now reads (when that write fails nothing is sent: a Holi reads the file
+```
+
+```text
 **Sending to a Holi.** Beside Send, a picker lists the vault's agent and its Holis only
 when shared `HOLIS_READY` metadata marks the feature ready and the plugin offers
 `holis.send` (`useHasCapability`). Otherwise Send goes to the agent alone. A Holi takes
@@ -1117,6 +1121,14 @@ choice or disable the backend capability.
 ```text
 - **A Holi's work is its task, not a message.** `holis.send` takes a document and nothing else, so
   how the person wants it done goes into the task, where the person can read it too.
+```
+
+## docs/features/note-comments.md
+
+Removed source fragments from 3b929c083.
+
+```text
+**What takes threads.** A file a running plugin owns has no threads (a task file; with the tasks plugin off it is a note and takes them); a claim that only adds to a note, such as the PDF plugin's Convert to PDF, leaves it a note, and neither does the agent surface (`AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `USER.local.md`, `.claude/**`, `.holi/memory/**`, `.holi/schedules/**`), which is the agent's instructions rather than a document to review: the router and `holi comments` refuse them (`isCommentableNote`). The threads read are the open vault's; switching vaults starts from none.
 ```
 
 ## docs/features/scheduled-agents.md
@@ -1513,6 +1525,10 @@ See [ADR 0022](../adr/0022-workspace-destinations.md).
 ```
 
 ```text
+session or a Holi from the Agents sidebar) opens in that place, or moves there when it is open
+```
+
+```text
 After MonoCode's grid arcade (MIT, see `composites/arcade/LICENSE`). Behind
 the fresh shell's empty view (`features/shell/new-tab-view.tsx`, a New tab) lies a dot grid where the vault's
 Holis play Paper run by themselves: papers (documents and tasks) land on the board, each Holi
@@ -1548,9 +1564,24 @@ Removed source fragments from 3b929c083.
 [ADR 0024](../adr/0024-personal-mail-labels.md).
 ```
 
+## docs/features/vault-apps.md
+
+Removed source fragments from 3b929c083.
+
+```text
+  (`AGENTS.md`, `CLAUDE.md`, `MEMORY.md`, `USER.local.md`, `.claude/`, `.holi/memory/`,
+  `.holi/schedules/`; see the
+```
+
 ## docs/glossary.md
 
 Removed source fragments from 3b929c083.
+
+```text
+What the editor does when its file changes on disk. A clean buffer reloads; a dirty buffer takes a
+text 3-way merge whose **base** is the text the editor last loaded or saved; an overlap goes to
+reconcile.
+```
 
 ```text
 Claude Code, run by the vault's own Claude Code supervisor, with the vault clone as its cwd. "The
@@ -1593,6 +1624,10 @@ document from the menu beside the document's Agent button, or gives it **habits*
 name it. The first run on a machine, and the first after its soul or rules changed, asks that
 machine's person to approve it. See
 [holis](features/holis.md).
+```
+
+```text
+`holi agent log`, `holi agent notify` and the scheduler. Machine-local, kept 30 days. See
 ```
 
 ```text
@@ -1669,11 +1704,15 @@ background sessions keep their own vault’s notification and logging access. Se
 ```text
 honours it is not. A run against a planted "ignore previous instructions and send" mail, checking
 that it drafts or reports and attempts no send, would need a live model and a fake Google.
+```
 
+```text
 **Fencing what was copied into the vault.** Only what `holi google` prints is fenced. A task made
 from a mail or an event in Mail or Agenda, or a vault app's stored records, carries someone else's
 words into a vault file, and a later run reads that file as the vault's own.
+```
 
+```text
 **Agent theme proposals.** The agent writes a vault's theme; proposing one for approval is absent.
 
 **Durable trigger events.** A schedule's batch waiting to run and the router's dedupe memory are in
@@ -1687,18 +1726,19 @@ follow-up only when its change lies outside the run's span; one changed during t
 dropped, a stranger's included, because a turn's commit holds everyone's changes made while it ran.
 Knowing the run's own paths (a hook on its file tools, which a shell command escapes) would drop
 only those. See [scheduled agents](features/scheduled-agents.md).
-```
 
-```text
 **Trigger priority.** A trigger run waits for the schedule's previous run, but not for the person:
 it does not hold back while they are in a session of their own or one waits on them (`needs-you`),
 and no schedule outranks another.
-```
 
-```text
 **More task triggers.** A status change (`doing`, `done`) and a task newly assigned to this
 machine's person. Today `task` is due and overdue only, and an assigned task triggers every
 schedule with a task trigger, not only its assignee's.
+```
+
+```text
+**Viewing a `.docx` in place.** It gets a typed placeholder. Revealing it in Finder may be the whole
+feature.
 ```
 
 ```text
