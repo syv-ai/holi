@@ -334,89 +334,94 @@ export function subscribeToVault(
   const offCommitAuthors = window.holi.vault.onCommitAuthors(({ remote }) => {
     if (store.get(activeRemoteAtom) === remote) store.set(commitAuthorsEpochAtom, (n) => n + 1)
   })
-  const offReminder = window.holi.vault.onOpen(({
-    remote: targetRemote,
-    path,
-    heading,
-    kind,
-    requestId,
-    provenance,
-  }) => {
-    const ack = (error?: string) => {
-      if (requestId !== undefined) window.holi.vault.openDone(requestId, error)
-    }
-    if (!targetRemote) {
-      ack('No vault was specified.')
-      return
-    }
-    const displayedOnly = provenance !== 'user'
-    if (
-      displayedOnly &&
-      (targetRemote !== store.get(activeRemoteAtom) ||
-        targetRemote !== store.get(openedRemoteAtom))
-    ) {
-      ack('The requested vault is not currently displayed.')
-      return
-    }
-    if (kind === 'directory') store.set(pendingHeadingAtom, null)
-    const id = store.get(documentOpenIntentAtom) + 1
-    store.set(documentOpenIntentAtom, id)
-    store.set(advanceNavigationEpochAtom)
-
-    const revision = store.get(activeRemoteRevisionAtom)
-    let expectedNavigationEpoch = store.get(navigationEpochAtom)
-    const valid = () =>
-      store.get(documentOpenIntentAtom) === id &&
-      store.get(activeRemoteRevisionAtom) === revision &&
-      store.get(navigationEpochAtom) === expectedNavigationEpoch &&
-      store.get(activeRemoteAtom) === targetRemote &&
-      store.get(openedRemoteAtom) === targetRemote
-    const reportError = (error: unknown) =>
-      toast.error('Couldn’t open the document.', {
-        description: error instanceof Error ? error.message : String(error),
-      })
-    const restoreSelection = (request: number) =>
-      store
-        .set(restoreSelectedVaultAtom, { request, revision, documentIntentId: id })
-        .catch(reportError)
-
-    const complete = async (): Promise<void> => {
-      try {
-        if (kind === 'directory') {
-          await store.set(revealInFilesAtom, {
-            path,
-            directory: true,
-            remote: targetRemote,
-            navigation: store.get(vaultNavigationKeyAtom),
-          })
-        } else {
-          const opening = store.set(openDocumentAtom, path, heading)
-          expectedNavigationEpoch = store.get(navigationEpochAtom)
-          await opening
-        }
-        if (valid()) ack()
-        else ack('The request became stale before it could be displayed.')
-      } catch (error) {
-        reportError(error)
-        ack(error instanceof Error ? error.message : String(error))
+  const offReminder = window.holi.vault.onOpen(
+    ({ remote: targetRemote, path, heading, kind, requestId, provenance }) => {
+      const ack = (error?: string) => {
+        if (requestId !== undefined) window.holi.vault.openDone(requestId, error)
       }
-    }
-    if (displayedOnly) {
-      void complete()
-    } else {
-      const pending = store.set(openVaultAtom, {
-        remote: targetRemote,
-        documentIntentId: id,
-      })
-      void pending.then((landed) => {
-        if (landed && valid()) void complete()
-        else ack('The request became stale before the vault opened.')
-      }).catch((error: unknown) => {
-        reportError(error)
-        ack(error instanceof Error ? error.message : String(error))
-      })
-    }
-  })
+      if (!targetRemote) {
+        ack('No vault was specified.')
+        return
+      }
+      const displayedOnly = provenance !== 'user'
+      if (
+        displayedOnly &&
+        (targetRemote !== store.get(activeRemoteAtom) ||
+          targetRemote !== store.get(openedRemoteAtom))
+      ) {
+        ack('The requested vault is not currently displayed.')
+        return
+      }
+      if (kind === 'directory') store.set(pendingHeadingAtom, null)
+      const id = store.get(documentOpenIntentAtom) + 1
+      store.set(documentOpenIntentAtom, id)
+      store.set(advanceNavigationEpochAtom)
+
+      let revision = store.get(activeRemoteRevisionAtom)
+      let expectedNavigationEpoch = store.get(navigationEpochAtom)
+      const valid = () =>
+        store.get(documentOpenIntentAtom) === id &&
+        store.get(activeRemoteRevisionAtom) === revision &&
+        store.get(navigationEpochAtom) === expectedNavigationEpoch &&
+        store.get(activeRemoteAtom) === targetRemote &&
+        store.get(openedRemoteAtom) === targetRemote
+      const reportError = (error: unknown) =>
+        toast.error('Couldn’t open the document.', {
+          description: error instanceof Error ? error.message : String(error),
+        })
+      const complete = async (): Promise<void> => {
+        try {
+          if (kind === 'directory') {
+            await store.set(revealInFilesAtom, {
+              path,
+              directory: true,
+              remote: targetRemote,
+              navigation: store.get(vaultNavigationKeyAtom),
+            })
+          } else {
+            const opening = store.set(openDocumentAtom, path, heading)
+            expectedNavigationEpoch = store.get(navigationEpochAtom)
+            await opening
+          }
+          if (valid()) ack()
+          else ack('The request became stale before it could be displayed.')
+        } catch (error) {
+          reportError(error)
+          ack(error instanceof Error ? error.message : String(error))
+        }
+      }
+      if (displayedOnly) {
+        void complete()
+      } else if (
+        targetRemote === store.get(activeRemoteAtom) &&
+        targetRemote === store.get(openedRemoteAtom)
+      ) {
+        void complete()
+      } else {
+        const pending = store.set(openVaultAtom, {
+          remote: targetRemote,
+          documentIntentId: id,
+        })
+        void pending
+          .then((landed) => {
+            if (
+              landed &&
+              store.get(documentOpenIntentAtom) === id &&
+              store.get(activeRemoteAtom) === targetRemote &&
+              store.get(openedRemoteAtom) === targetRemote
+            ) {
+              revision = store.get(activeRemoteRevisionAtom)
+              expectedNavigationEpoch = store.get(navigationEpochAtom)
+              void complete()
+            } else ack('The request became stale before the vault opened.')
+          })
+          .catch((error: unknown) => {
+            reportError(error)
+            ack(error instanceof Error ? error.message : String(error))
+          })
+      }
+    },
+  )
   const offNavigation = window.holi.vault.onNavigate((request) => {
     if (request.provenance !== 'user') return
     const id = store.get(documentOpenIntentAtom) + 1
@@ -503,8 +508,7 @@ export function subscribeToVault(
         window.holi.vault.located(
           valid() ? { id, rect } : { id, error: 'The request became stale before it was located.' },
         ),
-      (err: unknown) =>
-        window.holi.vault.located({ id, error: (err as Error).message }),
+      (err: unknown) => window.holi.vault.located({ id, error: (err as Error).message }),
     )
   })
   const offEvents = plugins.flatMap((plugin) => {

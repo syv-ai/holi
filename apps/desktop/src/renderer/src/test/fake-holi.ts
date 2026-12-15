@@ -3,14 +3,35 @@ import type { SyncState } from '../../../main/vault/active-vault'
 import type { HeldBackFile } from '../../../main/vault/large-files'
 import type { TrpcEnvelope, TrpcOpWire } from '@/lib/ipc-link'
 
+type OpenRequest = {
+  remote: string
+  path: string
+  heading?: string
+  kind?: 'directory'
+  focus?: boolean
+  requestId?: string
+  provenance?: 'displayed-only' | 'user'
+}
+
+type NavigationRequest = {
+  remote: string
+  plugin: string
+  name: string
+  payload: unknown
+  provenance?: 'displayed-only' | 'user'
+}
+
 export interface FakeHoli {
   calls: { path: string; input: unknown }[]
   pushSnapshot(remote: string, snapshot: VaultSnapshot): void
   pushSyncState(remote: string, state: SyncState): void
   pushHeldBack(remote: string, files: HeldBackFile[]): void
   pushCommitted(remote: string, paths: string[] | null): void
-  pushOpen(request: { remote: string; path: string; heading?: string; kind?: 'directory' }): void
-  pushNavigate(request: { remote: string; plugin: string; name: string; payload: unknown }): void
+  pushOpen(request: OpenRequest): void
+  pushNavigate(request: NavigationRequest): void
+  pushLocate(request: { id: string; remote: string; path: string }): void
+  opened: { id: string; error?: string }[]
+  located: { id: string; error?: string; rect?: unknown }[]
   pushPluginEvent(id: string, event: { remote: string; name: string; payload: unknown }): void
   pluginSent: { id: string; event: unknown }[]
   requestFlush(): Promise<void>
@@ -24,18 +45,11 @@ export function installFakeHoli(handle: (op: TrpcOpWire) => unknown = () => unde
   const heldBackSubs = new Set<(f: { remote: string; files: HeldBackFile[] }) => void>()
   const committedSubs = new Set<(p: { remote: string; paths: string[] | null }) => void>()
   const flushSubs = new Set<(request: { id: string }) => void>()
-  const openSubs = new Set<
-    (p: {
-      remote: string
-      path: string
-      heading?: string
-      focus?: boolean
-      kind?: 'directory'
-    }) => void
-  >()
-  const navigateSubs = new Set<
-    (p: { remote: string; plugin: string; name: string; payload: unknown }) => void
-  >()
+  const openSubs = new Set<(p: OpenRequest) => void>()
+  const navigateSubs = new Set<(p: NavigationRequest) => void>()
+  const locateSubs = new Set<(p: { id: string; remote: string; path: string }) => void>()
+  const opened: { id: string; error?: string }[] = []
+  const located: { id: string; error?: string; rect?: unknown }[] = []
   const pluginSubs = new Map<string, Set<(e: unknown) => void>>()
   const pluginSent: { id: string; event: unknown }[] = []
   const testOnboardingSubs = new Set<() => void>()
@@ -72,8 +86,10 @@ export function installFakeHoli(handle: (op: TrpcOpWire) => unknown = () => unde
       onOpen: subscribe(openSubs),
       onNavigate: subscribe(navigateSubs),
       openReady: () => {},
-      onLocate: subscribe(new Set<(r: { id: string; path: string }) => void>()),
-      located: () => {},
+      openDone: (id: string, error?: string) => void opened.push({ id, error }),
+      onLocate: subscribe(locateSubs),
+      located: (answer: { id: string; error?: string; rect?: unknown }) =>
+        void located.push(answer),
     },
     plugin: {
       on: (id: string, cb: (e: unknown) => void) => {
@@ -104,6 +120,11 @@ export function installFakeHoli(handle: (op: TrpcOpWire) => unknown = () => unde
 
   return {
     calls,
+    opened,
+    located,
+    pushLocate: (request) => {
+      for (const cb of locateSubs) cb(request)
+    },
     pushSnapshot: (remote, snapshot) => {
       for (const cb of snapshotSubs) cb({ remote, snapshot })
     },

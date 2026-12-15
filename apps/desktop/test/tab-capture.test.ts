@@ -15,16 +15,21 @@ vi.mock('electron', () => ({ ipcMain }))
 import { captureTab } from '../src/main/tab-capture'
 
 function fixture() {
-  const sent: unknown[] = []
+  let reportRequest!: (request: { id: string; remote: string; path: string }) => void
+  const request = new Promise<{ id: string; remote: string; path: string }>((resolve) => {
+    reportRequest = resolve
+  })
   const image = { isEmpty: () => false, toPNG: () => new Uint8Array([1, 2, 3]) }
   const contents = {
-    send: vi.fn((_channel: string, message: unknown) => sent.push(message)),
+    send: vi.fn((_channel: string, message: { id: string; remote: string; path: string }) =>
+      reportRequest(message),
+    ),
     getZoomFactor: () => 1,
     capturePage: vi.fn(async () => image),
   }
   const win = { webContents: contents } as never
   const authorize = (event: { sender: object }) => event.sender === contents
-  return { contents, sent, win, authorize }
+  return { contents, request, win, authorize }
 }
 
 const rectangle = { x: 1, y: 2, width: 30, height: 40 }
@@ -42,8 +47,7 @@ describe('captureTab', () => {
       f.authorize,
       () => true,
     )
-    await Promise.resolve()
-    const request = f.sent[0] as { id: string; remote: string; path: string }
+    const request = await f.request
     expect(request).toMatchObject({ remote: 'ada/notes', path: 'note.md' })
     const answer = { id: request.id, rect: rectangle }
     handlers.get('vault:located')?.({ sender: {} }, answer)
@@ -55,11 +59,14 @@ describe('captureTab', () => {
   it('refuses a stale capture after the page capture settles', async () => {
     const f = fixture()
     let displayed = true
-    let release!: () => void
+    let beganCapture!: (release: () => void) => void
+    const captureStarted = new Promise<() => void>((resolve) => {
+      beganCapture = resolve
+    })
     f.contents.capturePage.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          release = () => resolve({ isEmpty: () => false, toPNG: () => new Uint8Array([1]) })
+          beganCapture(() => resolve({ isEmpty: () => false, toPNG: () => new Uint8Array([1]) }))
         }),
     )
     const capture = captureTab(
@@ -70,14 +77,11 @@ describe('captureTab', () => {
       f.authorize,
       () => displayed,
     )
-    const rejected = expect(capture).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    await Promise.resolve()
-    const request = f.sent[0] as { id: string }
+    const request = await f.request
     handlers.get('vault:located')?.({ sender: f.contents }, { id: request.id, rect: rectangle })
-    await Promise.resolve()
-    await Promise.resolve()
+    const release = await captureStarted
     displayed = false
     release()
-    await rejected
+    await expect(capture).rejects.toMatchObject({ code: 'FORBIDDEN' })
   })
 })

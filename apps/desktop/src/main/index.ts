@@ -1,5 +1,6 @@
 import { applyLiquidGlass, wantsLiquidGlass } from './liquid-glass'
 import { createOpenIntentQueue, type OpenIntent } from './open-intents'
+import { createOpenReceipts } from './open-receipts'
 import { realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -439,7 +440,7 @@ async function main(): Promise<void> {
     window: () => (mainWindow === null || mainWindow.isDestroyed() ? null : mainWindow),
     notify: notifyUnfocused,
     navigate: (plugin, remote, name, payload) => {
-      const request = { remote, plugin, name, payload }
+      const request = { remote, plugin, name, payload, provenance: 'user' as const }
       const win = openWindow()
       heldOpenIntents.send(
         { channel: 'vault:navigate', ...request },
@@ -453,7 +454,7 @@ async function main(): Promise<void> {
       registered: async () =>
         (await registry.list()).map((e) => ({ remote: e.remote, root: e.path })),
       scan: async (root) => scanVault(root, await plugins.scanClaimsFor(root)),
-      open: (remote, path) => showPath(remote, path),
+      open: (remote, path) => showPath(remote, path, { provenance: 'user' }),
       viewerLogin: () => session.viewer?.login ?? null,
       notify: (notice) => showNotification(notice),
       onChange: (whys) => {
@@ -665,6 +666,12 @@ async function main(): Promise<void> {
     )
   }
 
+  const openReceipts = createOpenReceipts()
+  plugins.onDisplayChange(() => openReceipts.invalidate())
+  ipcMain.on('vault:opened', (event, answer: unknown) => {
+    if (authorizeApplicationSender(event)) openReceipts.acknowledge(event.sender, answer)
+  })
+
   const showPath = (
     remote: string,
     path: string,
@@ -679,7 +686,7 @@ async function main(): Promise<void> {
       kind?: 'directory'
       provenance?: 'displayed-only' | 'user'
     } = {},
-  ): BrowserWindow => {
+  ): { window: BrowserWindow; opened: Promise<void> } => {
     const valid = plugins.presentationLease(remote)
     if (!valid() && provenance !== 'user')
       throw new CapabilityError('FORBIDDEN', 'The requested vault is not displayed.')
@@ -698,16 +705,32 @@ async function main(): Promise<void> {
       if (win.isMinimized()) win.restore()
       win.showInactive()
     }
+    const requestId = randomUUID()
+    const contents = win.webContents
+    let pending = true
+    const current = provenance === 'user' ? () => true : () => pending && valid()
+    const opened =
+      provenance === 'user' ? Promise.resolve() : openReceipts.request(requestId, contents, current)
+    void opened
+      .finally(() => {
+        pending = false
+      })
+      .catch(() => {})
+    if (provenance !== 'user') {
+      const closed = () => openReceipts.close(contents)
+      contents.once('destroyed', closed)
+      void opened.finally(() => contents.removeListener('destroyed', closed)).catch(() => {})
+    }
     heldOpenIntents.send(
-      { channel: 'vault:open', ...request, requestId: randomUUID() },
+      { channel: 'vault:open', ...request, requestId },
       openTarget !== null && !openTarget.isDestroyed(),
       (intent) => {
         if (openTarget !== null) sendOpenIntent(openTarget, intent)
       },
-      provenance === 'user' ? () => true : valid,
-      () => {},
+      current,
+      () => openReceipts.invalidate(),
     )
-    return win
+    return { window: win, opened }
   }
   const readyWaiters: { contents: Electron.WebContents; resolve: () => void }[] = []
   ipcMain.on('vault:open-ready', (event) => {
@@ -753,7 +776,7 @@ async function main(): Promise<void> {
   }
   const openPastedHoliLink = (url: string) => checkAndOpenHoliLink(url)
 
-  const showInActive = (remote: string, path: string, focus: boolean): BrowserWindow => {
+  const showInActive = (remote: string, path: string, focus: boolean) => {
     if (host.get(remote) === null) throw vaultNotOpen()
     if (plugins.displayed() !== remote)
       throw new CapabilityError('FORBIDDEN', 'The requested vault is not displayed.')
@@ -803,17 +826,25 @@ async function main(): Promise<void> {
   }
 
   const vaultCaps = vaultCapabilities({
-    open: (remote, path) => {
-      showInActive(remote, path, true)
+    open: async (remote, path) => {
+      await showInActive(remote, path, true).opened
     },
     screenshot: (remote, path) => {
       const lease = plugins.presentationLease(remote)
       const current = (): boolean => lease() && host.get(remote) !== null
-      const run = () => {
+      const run = async () => {
         if (!current())
           throw new CapabilityError('FORBIDDEN', 'The requested vault is no longer displayed.')
-        const win = showInActive(remote, path, false)
-        return captureTab(win, remote, path, openReadyIn(win), authorizeApplicationSender, current)
+        const delivery = showInActive(remote, path, false)
+        await delivery.opened
+        return captureTab(
+          delivery.window,
+          remote,
+          path,
+          openReadyIn(delivery.window),
+          authorizeApplicationSender,
+          current,
+        )
       }
       const shot = screenshots.then(run, run)
       screenshots = shot.catch(() => {})

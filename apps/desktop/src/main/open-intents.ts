@@ -12,6 +12,7 @@ export type OpenIntent =
     }
   | {
       channel: 'vault:navigate'
+      provenance?: OpenProvenance
       remote: string
       plugin: string
       name: string
