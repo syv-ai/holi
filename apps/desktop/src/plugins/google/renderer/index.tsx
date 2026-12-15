@@ -71,6 +71,7 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
       visible: googleConnectedAtom,
       unreadAtom: mailUnreadAtom,
       sidebar: 'own',
+      shortcut: '⇧⌘M',
     },
     {
       id: 'calendar',
@@ -81,6 +82,7 @@ export const googleRenderer: RendererPlugin & { sidebarApps: readonly SidebarApp
       keepMounted: true,
       visible: googleConnectedAtom,
       sidebar: 'own',
+      shortcut: '⇧⌘C',
     },
   ],
   settingsSections: [
