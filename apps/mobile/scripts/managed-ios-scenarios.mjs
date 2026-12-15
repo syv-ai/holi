@@ -1444,7 +1444,9 @@ export async function runManagedIOSScenarios({
     assert.ok(
       (await fixture.git(publishConflictTarget.root, 'ls-files', '--unmerged')).includes('note.md'),
     )
-    await assert.rejects(lstat(join(publishConflictTarget.root, '.git/holi-integration')))
+    assert.ok(
+      (await lstat(join(publishConflictTarget.root, '.git/holi-integration'))).isDirectory(),
+    )
     const conflictStatus = await request(
       'publish-retained-conflict-status',
       'readonly-status',
@@ -1535,6 +1537,24 @@ export async function runManagedIOSScenarios({
       offlineMerge,
     )
     assert.equal(await fixture.git(offlineTarget.root, 'status', '--porcelain'), '')
+    await writeFile(
+      join(artifacts, 'managed-publication-recovery.json'),
+      JSON.stringify(
+        {
+          runId,
+          clean: { mobileTip, peerTip: divergence.peerTip, publishedMerge },
+          conflict: {
+            head: conflictMobileTip,
+            incoming: publishConflictHistory.incoming,
+            merge: conflictStatus.status.merge,
+            refusal: conflictPublish.refusal.code,
+          },
+          offline: { localTip: offlineMobileTip, publishedMerge: offlineMerge },
+        },
+        null,
+        2,
+      ),
+    )
 
     await fixture.git(
       fixture.bare,
@@ -1724,7 +1744,7 @@ export async function runManagedIOSScenarios({
           !path.startsWith('.git/holi-integration/') &&
           path !== '.git/holi-integration-reclaim.json',
       )
-    const retainedHistory = await fixture.retainedHistory()
+    const retainedHistory = publishConflictHistory
     const mergeMetadata = {
       message: 'Retain independent conflicts',
       author: { name: 'Acceptance Author', email: 'acceptance@example.invalid' },
