@@ -60,6 +60,67 @@ describe('managed working copy transport', () => {
     return { native, calls }
   }
 
+  it('validates publication metadata before accessing the checkout', async () => {
+    let accessed = false
+    const { native } = transport({
+      canonicalRoot: async (root) => {
+        accessed = true
+        return root
+      },
+    })
+    await expect(
+      createManagedWorkingCopy(native, vault, 'token').publish({
+        message: 'Publish',
+        author: { name: 'Invalid\nAuthor', email: 'author@example.invalid' },
+      }),
+    ).rejects.toThrow()
+    expect(accessed).toBe(false)
+  })
+
+  it('holds storage behind publication recovery across aliases and releases it after failure', async () => {
+    const { mkdtemp, readFile, realpath, rm, symlink } = await import('node:fs/promises')
+    const { join } = await import('node:path')
+    const parent = await mkdtemp('/tmp/holi-publication-lock-')
+    const root = join(parent, 'vault')
+    const alias = join(parent, 'alias')
+    const { mkdir } = await import('node:fs/promises')
+    await mkdir(root)
+    await symlink(root, alias)
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => (release = resolve))
+    let enter!: () => void
+    const entered = new Promise<void>((resolve) => (enter = resolve))
+    try {
+      const storage = createVaultStorage(createNodeFiles(), { remote: vault.remote, root })
+      const initial = await storage.create('note.md', new TextEncoder().encode('before'))
+      const { native } = transport({
+        canonicalRoot: async (path) => (path === '/independent-root' ? path : realpath(path)),
+        publish: async () => ({ code: 'non-fast-forward', message: 'Remote advanced' }),
+        fetch: async () => {
+          enter()
+          await blocked
+          return { code: 'offline', message: 'Connection lost' }
+        },
+      })
+      const publishing = expect(
+        createManagedWorkingCopy(native, { ...vault, root: alias }, 'token').publish(),
+      ).rejects.toMatchObject({ refusal: { code: 'offline' } })
+      await entered
+      const saving = storage.save('note.md', new TextEncoder().encode('after'), initial.revision)
+      await expect(
+        createWorkingCopy(native, { ...vault, root: '/independent-root' }).status(),
+      ).resolves.toEqual({ changes: [], merge: null })
+      expect(await readFile(join(root, 'note.md'), 'utf8')).toBe('before')
+      release()
+      await publishing
+      await saving
+      expect((await storage.read('note.md')).bytes).toEqual(new TextEncoder().encode('after'))
+    } finally {
+      release()
+      await rm(parent, { recursive: true, force: true })
+    }
+  })
+
   it('recovers one non-fast-forward publication under frozen metadata', async () => {
     const calls: string[] = []
     const metadata = {
