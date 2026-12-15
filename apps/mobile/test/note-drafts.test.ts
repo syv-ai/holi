@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createNoteMetadata } from '../app/note-metadata'
 import { createNoteDrafts } from '../app/note-drafts'
 import { createVaultStorage } from '../app/vault-storage'
@@ -618,7 +618,11 @@ describe('mobile note relocation', () => {
     )
   })
 
-  it('flushes dirty source and retained unopened backlinks, rekeys existing handles, and leaves unrelated drafts unsaved', async () => {
+  it('flushes dirty source and retained unopened backlinks, rekeys existing handles, and leaves unrelated drafts unsaved', async ({
+    onTestFinished,
+  }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => vi.useRealTimers())
     const f = await fixture('---\ntitle: Note\n---\noriginal\n')
     await mkdir(join(f.root, 'folder'))
     await f.storage.create('back.md', utf8Encode('[[note.md]]\n'))
@@ -641,6 +645,10 @@ describe('mobile note relocation', () => {
       'dirty [[folder/renamed.md|Note]]\n[ref][n]\n\n[n]: folder/renamed.md#heading\n',
     )
     expect(utf8Decode((await f.storage.read('unrelated.md')).bytes)).toBe('saved unrelated')
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.waitFor(async () => {
+      expect(utf8Decode((await f.storage.read('unrelated.md')).bytes)).toBe('unrelated typing')
+    })
     source.change('after relocation')
     await source.flush()
     expect(utf8Decode((await f.storage.read('folder/renamed.md')).bytes)).toBe(
