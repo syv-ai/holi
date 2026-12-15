@@ -511,6 +511,22 @@ it.each([
   },
 )
 
+it('integrates fetched content through a fresh credential-free native handle', async () => {
+  const offline = createManagedWorkingCopyIOS({ ...identity(), root: base })
+  await offline.integrateFetched()
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('integrated')
+})
+
+it('preserves files and native recovery evidence when offline integration refuses', async () => {
+  pending = plan()
+  recoveryFailure = true
+  const offline = createManagedWorkingCopyIOS({ ...identity(), root: base })
+  await expect(offline.integrateFetched()).rejects.toMatchObject({
+    refusal: { code: 'recovery-needed', recoveryNeeded: true },
+  })
+  expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
+})
+
 it.each(['noop', 'already-contained', 'fast-forward', 'merged'] as const)(
   'accepts the native %s receipt through fetch-and-integrate',
   async (selected) => {

@@ -414,6 +414,37 @@ export function createManagedWorkingCopy(
     if (!credential) throw new Error('GitHub credential is required')
     return credential
   }
+  const captureMetadata = (metadata?: WorkingCopyCommitMetadata) => {
+    const request =
+      metadata === undefined
+        ? undefined
+        : {
+            message: metadata.message,
+            author: { name: metadata.author?.name, email: metadata.author?.email },
+          }
+    if (
+      request &&
+      (!nonemptyText(request.message) ||
+        !validGitActor(request.author.name) ||
+        !validGitActor(request.author.email))
+    )
+      throw new Error('Invalid working-copy commit request')
+    return (
+      request &&
+      Object.freeze({ message: request.message, author: Object.freeze({ ...request.author }) })
+    )
+  }
+  const integrateFetched = async (metadata?: WorkingCopyCommitMetadata) => {
+    const request = captureMetadata(metadata)
+    const root = await rootPath()
+    return withVaultLock(root, async () => {
+      await recover(root)
+      const identity = await native.reopen(root)
+      assertIdentity(identity)
+      const integrated = await native.integrate(root, identity, request)
+      if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
+    })
+  }
   const operate = async (action: 'fetch' | 'publish') => {
     const token = requireCredential()
     const root = await rootPath()
@@ -452,23 +483,7 @@ export function createManagedWorkingCopy(
     },
     fetch: () => operate('fetch'),
     fetchAndIntegrate: async (metadata?: WorkingCopyCommitMetadata) => {
-      const request =
-        metadata === undefined
-          ? undefined
-          : {
-              message: metadata.message,
-              author: { name: metadata.author?.name, email: metadata.author?.email },
-            }
-      if (
-        request &&
-        (!nonemptyText(request.message) ||
-          !validGitActor(request.author.name) ||
-          !validGitActor(request.author.email))
-      )
-        throw new Error('Invalid working-copy commit request')
-      const frozenRequest =
-        request &&
-        Object.freeze({ message: request.message, author: Object.freeze({ ...request.author }) })
+      const request = captureMetadata(metadata)
       const token = requireCredential()
       const root = await rootPath()
       return withVaultLock(root, async () => {
@@ -477,10 +492,11 @@ export function createManagedWorkingCopy(
         assertIdentity(identity)
         const fetched = await native.fetch(root, identity, token)
         if (fetched) throw Object.assign(new Error(fetched.message), { refusal: fetched })
-        const integrated = await native.integrate(root, identity, frozenRequest)
+        const integrated = await native.integrate(root, identity, request)
         if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
       })
     },
+    integrateFetched,
     async acknowledgeMerge(mergeId: string, resultEntries: MergeResultEntries) {
       if (!exactMatch(mergeId, mergeUUID, 36)) throw new Error('Invalid merge identity')
       const entries = captureMergeResult(resultEntries)
