@@ -31,6 +31,7 @@ export interface FakeHoli {
   pushNavigate(request: NavigationRequest): void
   pushLocate(request: { id: string; remote: string; path: string }): void
   opened: { id: string; error?: string }[]
+  setOpenAdmission(handler: (id: string) => Promise<boolean>): void
   located: { id: string; error?: string; rect?: unknown }[]
   pushPluginEvent(id: string, event: { remote: string; name: string; payload: unknown }): void
   pluginSent: { id: string; event: unknown }[]
@@ -56,6 +57,7 @@ export function installFakeHoli(handle: (op: TrpcOpWire) => unknown = () => unde
   const menuCommandSubs = new Set<(id: string) => void>()
   let onFlushed: ((id: string, error?: string) => void) | null = null
   let flushSequence = 0
+  let openAdmission = async (_id: string) => true
 
   const subscribe =
     <T>(subs: Set<(v: T) => void>) =>
@@ -86,6 +88,7 @@ export function installFakeHoli(handle: (op: TrpcOpWire) => unknown = () => unde
       onOpen: subscribe(openSubs),
       onNavigate: subscribe(navigateSubs),
       openReady: () => {},
+      canOpen: (id: string) => openAdmission(id),
       openDone: (id: string, error?: string) => void opened.push({ id, error }),
       onLocate: subscribe(locateSubs),
       located: (answer: { id: string; error?: string; rect?: unknown }) =>
@@ -121,6 +124,9 @@ export function installFakeHoli(handle: (op: TrpcOpWire) => unknown = () => unde
   return {
     calls,
     opened,
+    setOpenAdmission: (handler) => {
+      openAdmission = handler
+    },
     located,
     pushLocate: (request) => {
       for (const cb of locateSubs) cb(request)

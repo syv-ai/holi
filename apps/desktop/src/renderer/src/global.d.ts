@@ -44,6 +44,7 @@ declare global {
           }) => void,
         ): () => void
         openReady(): void
+        canOpen(id: string): Promise<boolean>
         openDone(id: string, error?: string): void
         onLocate(cb: (request: { id: string; remote: string; path: string }) => void): () => void
         located(

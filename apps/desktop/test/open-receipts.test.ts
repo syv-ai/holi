@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import { createOpenReceipts } from '../src/main/open-receipts'
+import { captureOpenPresentation } from '../src/main/open-presentation'
 
 afterEach(() => vi.useRealTimers())
 
@@ -22,6 +24,48 @@ describe('open delivery receipts', () => {
     revision = 3
     receipts.acknowledge(owner, { id: 'open' })
     await rejected
+  })
+
+  it('admits only a current receipt owned by the requesting renderer', async () => {
+    const receipts = createOpenReceipts()
+    const owner = {}
+    let current = true
+    const done = receipts.request('open', owner, () => current)
+    expect(receipts.admit('open', {})).toBe(false)
+    expect(receipts.admit('missing', owner)).toBe(false)
+    expect(receipts.admit('open', owner)).toBe(true)
+    current = false
+    expect(receipts.admit('open', owner)).toBe(false)
+    receipts.acknowledge(owner, { id: 'open', error: 'expired' })
+    await expect(done).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  })
+
+  it('retires a displayed source when its window closes or its document reloads', () => {
+    class Contents extends EventEmitter {
+      destroyed = false
+      isDestroyed() {
+        return this.destroyed
+      }
+    }
+    class Window extends EventEmitter {
+      destroyed = false
+      webContents = new Contents()
+      isDestroyed() {
+        return this.destroyed
+      }
+    }
+    const first = new Window()
+    let displayed = true
+    const current = captureOpenPresentation(first as never, () => displayed)
+    expect(current()).toBe(true)
+    first.webContents.emit('did-navigate')
+    expect(current()).toBe(false)
+    const replacement = new Window()
+    first.destroyed = true
+    expect(current()).toBe(false)
+    expect(captureOpenPresentation(replacement as never, () => displayed)()).toBe(true)
+    replacement.destroyed = true
+    expect(captureOpenPresentation(replacement as never, () => displayed)()).toBe(false)
   })
 
   it('refuses missing acknowledgements and renderer failures', async () => {

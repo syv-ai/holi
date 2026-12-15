@@ -86,6 +86,7 @@ contextBridge.exposeInMainWorld('holi', {
     onOpen,
     onNavigate,
     openReady: () => ipcRenderer.send('vault:open-ready'),
+    canOpen: (id: string): Promise<boolean> => ipcRenderer.invoke('vault:open-admit', id),
     openDone: (id: string, error?: string) => ipcRenderer.send('vault:opened', { id, error }),
     onLocate,
     located: (answer: unknown) => ipcRenderer.send('vault:located', answer),

@@ -1,6 +1,7 @@
 import { applyLiquidGlass, wantsLiquidGlass } from './liquid-glass'
 import { createOpenIntentQueue, type OpenIntent } from './open-intents'
 import { createOpenReceipts } from './open-receipts'
+import { captureOpenPresentation } from './open-presentation'
 import { realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -671,6 +672,11 @@ async function main(): Promise<void> {
   ipcMain.on('vault:opened', (event, answer: unknown) => {
     if (authorizeApplicationSender(event)) openReceipts.acknowledge(event.sender, answer)
   })
+  ipcMain.handle('vault:open-admit', (event, id: unknown) => {
+    return authorizeApplicationSender(event) && typeof id === 'string'
+      ? openReceipts.admit(id, event.sender)
+      : false
+  })
 
   const showPath = (
     remote: string,
@@ -687,18 +693,27 @@ async function main(): Promise<void> {
       provenance?: 'displayed-only' | 'user'
     } = {},
   ): { window: BrowserWindow; opened: Promise<void> } => {
-    const valid = plugins.presentationLease(remote)
+    const lease = plugins.presentationLease(remote)
+    const sourceWindow = mainWindow
+    const valid =
+      provenance === 'user'
+        ? () => true
+        : sourceWindow !== null && !sourceWindow.isDestroyed()
+          ? captureOpenPresentation(sourceWindow, () => mainWindow === sourceWindow && lease())
+          : () => false
     if (!valid() && provenance !== 'user')
       throw new CapabilityError('FORBIDDEN', 'The requested vault is not displayed.')
     const request: OpenRequest = { remote, path, provenance }
     if (kind !== undefined) request.kind = kind
     if (heading !== undefined) request.heading = heading
     if (!focus) request.focus = false
-    let win = mainWindow
-    if (win === null || win.isDestroyed()) {
+    let win = provenance === 'user' ? mainWindow : sourceWindow
+    if (provenance === 'user' && (win === null || win.isDestroyed())) {
       win = createWindow({ show: focus })
       win.on('focus', () => host.active()?.onFocus())
       if (!focus) win.showInactive()
+    } else if (win === null || win.isDestroyed()) {
+      throw new CapabilityError('FORBIDDEN', 'The requested vault is no longer displayed.')
     } else if (focus) {
       bringForward(win)
     } else {
