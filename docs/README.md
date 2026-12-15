@@ -66,3 +66,7 @@ other rather than repeating each other.
 - **A decision goes straight into the page that owns it**, with its reason. Code comments say
   what they mean in words, or name the page, and never cite a decision number.
 - **There is no server.** A page that implies one is stale.
+
+## Preserved feature context
+
+[Holis and automations](features/holis-and-automations-context.md): source material retained from the current-system documentation cleanup, for integration on this unfinished branch.
