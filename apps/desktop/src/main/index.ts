@@ -807,9 +807,13 @@ async function main(): Promise<void> {
       showInActive(remote, path, true)
     },
     screenshot: (remote, path) => {
+      const lease = plugins.presentationLease(remote)
+      const current = (): boolean => lease() && host.get(remote) !== null
       const run = () => {
+        if (!current())
+          throw new CapabilityError('FORBIDDEN', 'The requested vault is no longer displayed.')
         const win = showInActive(remote, path, false)
-        return captureTab(win, path, openReadyIn(win), authorizeApplicationSender)
+        return captureTab(win, remote, path, openReadyIn(win), authorizeApplicationSender, current)
       }
       const shot = screenshots.then(run, run)
       screenshots = shot.catch(() => {})
