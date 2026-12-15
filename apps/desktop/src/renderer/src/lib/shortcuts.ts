@@ -327,33 +327,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     group: 'Files',
     keys: ['⌥⌘←'],
   },
-
-  {
-    id: 'app.mail',
-    label: 'Open Mail',
-    group: 'Apps',
-    keys: ['⇧⌘M'],
-    whileTyping: true,
-  },
-  {
-    id: 'app.calendar',
-    label: 'Open Calendar',
-    group: 'Apps',
-    keys: ['⇧⌘C'],
-    whileTyping: true,
-  },
-
-  {
-    id: 'app.meetings',
-    label: 'Open Meetings',
-    group: 'Apps',
-    keys: ['⇧⌘Y'],
-    whileTyping: true,
-  },
 ]
 
-export function shortcutCaps(id: string, mac: boolean): string[] | undefined {
-  const spec = SHORTCUTS.find((shortcut) => shortcut.id === id)?.keys[0]
+export function shortcutCaps(
+  id: string,
+  mac: boolean,
+  table: readonly Shortcut[] = SHORTCUTS,
+): string[] | undefined {
+  const spec = table.find((shortcut) => shortcut.id === id)?.keys[0]
   return spec === undefined ? undefined : hotkeyLabels(spec, mac)
 }
 
@@ -423,6 +404,71 @@ export function resolveShortcut(
     return { shortcut, index }
   }
   return null
+}
+
+export function pluginSidebarShortcuts(
+  contributions: readonly { id: string; label: string; shortcut?: string }[],
+): readonly Shortcut[] {
+  const accepted: Shortcut[] = []
+  const occupied = [...SHORTCUTS]
+  for (const app of contributions) {
+    const spec = app.shortcut
+    if (spec === undefined || !validPluginShortcut(spec)) continue
+    const candidate: Shortcut = {
+      id: `sidebar.${app.id}`,
+      label: `Open ${app.label}`,
+      group: 'Apps',
+      keys: [spec],
+      whileTyping: true,
+    }
+    if (occupied.some((shortcut) => shortcut.keys.some((key) => shortcutsConflict(key, spec))))
+      continue
+    occupied.push(candidate)
+    accepted.push(candidate)
+  }
+  return accepted
+}
+
+function validPluginShortcut(spec: string): boolean {
+  if (spec.length > 16 || !/[⌘⌃⌥]/u.test(spec)) return false
+  const modifiers = [...spec].filter((key) => '⌘⌃⇧⌥'.includes(key))
+  const key = [...spec].filter((part) => !'⌘⌃⇧⌥'.includes(part)).join('')
+  return (
+    new Set(modifiers).size === modifiers.length &&
+    key.length > 0 &&
+    /^[a-z0-9]$|^[`~!@#$%^&*()_+\-=\[\]{};':",./<>?\\|]$|^Arrow(?:Left|Right|Up|Down)$/i.test(key)
+  )
+}
+
+function shortcutsConflict(left: string, right: string): boolean {
+  const parts = (spec: string) => {
+    const key = [...spec]
+      .filter((part) => !'⌘⌃⇧⌥'.includes(part))
+      .join('')
+      .toLowerCase()
+    return {
+      key:
+        (
+          { '←': 'arrowleft', '→': 'arrowright', '↑': 'arrowup', '↓': 'arrowdown' } as Record<
+            string,
+            string
+          >
+        )[key] ?? key,
+      shift: spec.includes('⇧') && /^[a-z0-9]$/i.test(key),
+      alt: spec.includes('⌥'),
+      command: spec.includes('⌘'),
+      control: spec.includes('⌃'),
+    }
+  }
+  const a = parts(left)
+  const b = parts(right)
+  return (
+    a.key === b.key &&
+    a.shift === b.shift &&
+    a.alt === b.alt &&
+    ((a.command === b.command && a.control === b.control) ||
+      (a.command || a.control) === (b.command || b.control))
+  )
 }
 
 export interface ShortcutLine {
