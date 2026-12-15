@@ -263,8 +263,9 @@ test('flush preserves local and incoming paragraphs when unmounted cleanup saves
   act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
   const incoming = '# First\n\n# Second\n\nIncoming\n'
   files.set(PATH, incoming)
-  await act(() => flushAllBuffers())
+  const pending = flushAllBuffers()
   view.unmount()
+  await act(() => pending)
   await waitFor(() => expect(files.get(PATH)).toContain('local edit'))
   expect(files.get(PATH)).toContain('Incoming')
 })
