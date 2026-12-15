@@ -134,6 +134,14 @@
 [data-theme='dark'] {
   --find-match-current: color-mix(in oklab, var(--warning) 45%, transparent);
 }
+.cm-editor[data-vim-mode]:not([data-vim-mode='insert']),
+.tiptap[data-vim-mode]:not([data-vim-mode='insert']) {
+  caret-shape: block;
+}
+.cm-editor[data-vim-mode='insert'],
+.tiptap[data-vim-mode='insert'] {
+  caret-shape: auto;
+}
 .cm-editor .cm-searchMatch {
   background-color: var(--find-match);
 }

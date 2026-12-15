@@ -191,6 +191,17 @@ describe('rich-text Vim extension', () => {
     expect(ed.getHTML()).toBe('<p>👩‍💻éB</p>')
   })
 
+  it('reports the active cursor shape mode as Vim switches between normal and insert', () => {
+    const ed = open('<p>hello</p>')
+    expect(ed.view.dom).toHaveAttribute('data-vim-mode', 'normal')
+
+    key(ed, 'i')
+    expect(ed.view.dom).toHaveAttribute('data-vim-mode', 'insert')
+
+    key(ed, 'Escape')
+    expect(ed.view.dom).toHaveAttribute('data-vim-mode', 'normal')
+  })
+
   it('routes real ProseMirror motions without document transactions and deletes one grapheme', () => {
     const ed = open('<p>café 👩‍💻</p>')
     ed.commands.setTextSelection(1)
