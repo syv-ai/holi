@@ -1319,6 +1319,213 @@ export async function runManagedIOSScenarios({
       'refs/heads/' + divergence.branch,
       divergence.base,
     )
+    const publicationTarget = targetFor('publish-clean-divergence', divergence.branch)
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      `refs/heads/${divergence.branch}`,
+      divergence.base,
+    )
+    passed(await request('publish-divergence-clone', 'acquire', publicationTarget))
+    await fixture.git(publicationTarget.root, 'config', 'user.name', 'Local iOS author')
+    await fixture.git(publicationTarget.root, 'config', 'user.email', 'ios@example.invalid')
+    await writeFile(join(publicationTarget.root, 'mobile-tip.md'), 'mobile tip bytes\n')
+    await fixture.git(publicationTarget.root, 'add', 'mobile-tip.md')
+    await fixture.git(publicationTarget.root, 'commit', '-m', 'mobile publication contribution')
+    const mobileTip = await fixture.git(publicationTarget.root, 'rev-parse', 'HEAD')
+    const publishBefore = fixture.requests.length
+    passed(
+      await request('publish-clean-divergence', 'publish', publicationTarget, {
+        metadata: {
+          message: 'Integrate and publish independent work',
+          author: { name: 'Acceptance Author', email: 'acceptance@example.invalid' },
+        },
+      }),
+    )
+    const publishedMerge = await fixture.git(publicationTarget.root, 'rev-parse', 'HEAD')
+    assert.deepEqual(
+      (
+        await fixture.git(publicationTarget.root, 'show', '-s', '--format=%P', publishedMerge)
+      ).split(' '),
+      [mobileTip, divergence.peerTip],
+    )
+    assert.equal(
+      await fixture.git(fixture.bare, 'rev-parse', `refs/heads/${divergence.branch}`),
+      publishedMerge,
+    )
+    assert.equal(
+      await fixture.git(fixture.bare, 'show', `${publishedMerge}:mobile-tip.md`),
+      'mobile tip bytes',
+    )
+    assert.equal(
+      await fixture.git(fixture.bare, 'show', `${publishedMerge}:peer.md`),
+      'peer contribution',
+    )
+    assert.equal(
+      await readFile(join(publicationTarget.root, 'mobile-tip.md'), 'utf8'),
+      'mobile tip bytes\n',
+    )
+    assert.equal(
+      await readFile(join(publicationTarget.root, 'peer.md'), 'utf8'),
+      'peer contribution\n',
+    )
+    assert.equal(
+      await fixture.git(publicationTarget.root, 'write-tree'),
+      await fixture.git(publicationTarget.root, 'rev-parse', 'HEAD^{tree}'),
+    )
+    assert.equal(await fixture.git(publicationTarget.root, 'status', '--porcelain'), '')
+    const publicationRequests = fixture.requests.slice(publishBefore)
+    assert.ok(publicationRequests.some(({ path }) => path.endsWith('/git-upload-pack')))
+    assert.ok(
+      publicationRequests.filter(({ path }) => path.endsWith('/git-receive-pack')).length >= 2,
+    )
+
+    const publishConflictHistory = await fixture.retainedHistory()
+    const publishConflictRef = `refs/heads/${publishConflictHistory.branch}`
+    const publishConflictTarget = targetFor(
+      'publish-retained-conflict',
+      publishConflictHistory.branch,
+    )
+    passed(await request('publish-conflict-clone', 'acquire', publishConflictTarget))
+    await fixture.git(publishConflictTarget.root, 'config', 'user.name', 'Local iOS author')
+    await fixture.git(publishConflictTarget.root, 'config', 'user.email', 'ios@example.invalid')
+    await writeFile(join(publishConflictTarget.root, 'note.md'), 'mobile conflict bytes\n')
+    await fixture.git(publishConflictTarget.root, 'add', 'note.md')
+    await fixture.git(publishConflictTarget.root, 'commit', '-m', 'mobile conflicting contribution')
+    const conflictMobileTip = await fixture.git(publishConflictTarget.root, 'rev-parse', 'HEAD')
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      publishConflictRef,
+      publishConflictHistory.incoming,
+    )
+    const conflictIndexBefore = await readFile(join(publishConflictTarget.root, '.git/index'))
+    const conflictBytesBefore = await readFile(join(publishConflictTarget.root, 'note.md'))
+    const conflictRequestsBefore = fixture.requests.length
+    const conflictPublish = await request(
+      'publish-retained-conflict',
+      'publish',
+      publishConflictTarget,
+      {
+        metadata: {
+          message: 'Must not resolve conflict',
+          author: { name: 'Acceptance Author', email: 'acceptance@example.invalid' },
+        },
+      },
+    )
+    refused(conflictPublish)
+    assert.equal(conflictPublish.refusal?.code, 'retained-merge')
+    assert.equal(
+      await fixture.git(publishConflictTarget.root, 'rev-parse', 'HEAD'),
+      conflictMobileTip,
+    )
+    assert.equal(
+      await fixture.git(fixture.bare, 'rev-parse', publishConflictRef),
+      publishConflictHistory.incoming,
+    )
+    assert.notDeepEqual(
+      await readFile(join(publishConflictTarget.root, '.git/index')),
+      conflictIndexBefore,
+    )
+    assert.deepEqual(
+      await readFile(join(publishConflictTarget.root, 'note.md')),
+      conflictBytesBefore,
+    )
+    assert.ok(
+      (await fixture.git(publishConflictTarget.root, 'ls-files', '--unmerged')).includes('note.md'),
+    )
+    await assert.rejects(lstat(join(publishConflictTarget.root, '.git/holi-integration')))
+    const conflictStatus = await request(
+      'publish-retained-conflict-status',
+      'readonly-status',
+      publishConflictTarget,
+    )
+    passed(conflictStatus)
+    assert.equal(conflictStatus.status.merge.headOID, conflictMobileTip)
+    assert.equal(conflictStatus.status.merge.incomingOID, publishConflictHistory.incoming)
+    assert.equal(conflictStatus.status.merge.baseOID, publishConflictHistory.base)
+    assert.match(conflictStatus.status.merge.id, /^[0-9a-f-]{36}$/)
+    const conflictIndex = (
+      await fixture.gitBytes(publishConflictTarget.root, 'ls-files', '--stage', '-z')
+    ).toString()
+    for (const stage of [1, 2, 3])
+      assert.match(conflictIndex, new RegExp(`\\s${stage}\\tnote\\.md(?:\\0|$)`))
+    assert.equal(
+      fixture.requests
+        .slice(conflictRequestsBefore)
+        .filter(({ path }) => path.endsWith('/git-receive-pack')).length,
+      0,
+    )
+
+    const offlineTarget = targetFor('publish-offline-reopen', divergence.branch)
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      `refs/heads/${divergence.branch}`,
+      divergence.base,
+    )
+    passed(await request('publish-offline-clone', 'acquire', offlineTarget))
+    await fixture.git(offlineTarget.root, 'config', 'user.name', 'Local iOS author')
+    await fixture.git(offlineTarget.root, 'config', 'user.email', 'ios@example.invalid')
+    await writeFile(join(offlineTarget.root, 'offline-mobile.md'), 'offline local bytes\n')
+    await fixture.git(offlineTarget.root, 'add', 'offline-mobile.md')
+    await fixture.git(offlineTarget.root, 'commit', '-m', 'offline retry contribution')
+    const offlineMobileTip = await fixture.git(offlineTarget.root, 'rev-parse', 'HEAD')
+    await fixture.git(
+      fixture.bare,
+      'update-ref',
+      `refs/heads/${divergence.branch}`,
+      divergence.peerTip,
+    )
+    const offlineIndex = await readFile(join(offlineTarget.root, '.git/index'))
+    const offlineBytes = await readFile(join(offlineTarget.root, 'offline-mobile.md'))
+    const offlineRemoteTip = await fixture.git(
+      fixture.bare,
+      'rev-parse',
+      `refs/heads/${divergence.branch}`,
+    )
+    await fixture.offline()
+    const offlineTraffic = fixture.requests.length
+    try {
+      refused(await request('publish-offline-attempt', 'publish', offlineTarget))
+      assert.equal(await fixture.git(offlineTarget.root, 'rev-parse', 'HEAD'), offlineMobileTip)
+      assert.deepEqual(await readFile(join(offlineTarget.root, '.git/index')), offlineIndex)
+      assert.deepEqual(await readFile(join(offlineTarget.root, 'offline-mobile.md')), offlineBytes)
+      assert.equal(
+        await fixture.git(fixture.bare, 'rev-parse', `refs/heads/${divergence.branch}`),
+        offlineRemoteTip,
+      )
+      passed(
+        await request('publish-offline-reopen', 'reopen', offlineTarget, {
+          offlineCredential: true,
+        }),
+      )
+      assert.equal(fixture.requests.length, offlineTraffic)
+      assert.equal(await fixture.git(offlineTarget.root, 'rev-parse', 'HEAD'), offlineMobileTip)
+      assert.deepEqual(await readFile(join(offlineTarget.root, '.git/index')), offlineIndex)
+      assert.deepEqual(await readFile(join(offlineTarget.root, 'offline-mobile.md')), offlineBytes)
+    } finally {
+      await fixture.online()
+    }
+    passed(
+      await request('publish-offline-retry', 'publish', offlineTarget, {
+        metadata: {
+          message: 'Retry publication after reopen',
+          author: { name: 'Acceptance Author', email: 'acceptance@example.invalid' },
+        },
+      }),
+    )
+    const offlineMerge = await fixture.git(offlineTarget.root, 'rev-parse', 'HEAD')
+    assert.deepEqual(
+      (await fixture.git(offlineTarget.root, 'show', '-s', '--format=%P', offlineMerge)).split(' '),
+      [offlineMobileTip, divergence.peerTip],
+    )
+    assert.equal(
+      await fixture.git(fixture.bare, 'rev-parse', `refs/heads/${divergence.branch}`),
+      offlineMerge,
+    )
+    assert.equal(await fixture.git(offlineTarget.root, 'status', '--porcelain'), '')
+
     const crashTarget = targetFor('divergent-crash', divergence.branch)
     passed(await request('divergent-crash-clone', 'acquire', crashTarget))
     await fixture.git(crashTarget.root, 'config', 'user.name', 'Local iOS author')
