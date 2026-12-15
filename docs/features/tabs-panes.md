@@ -311,27 +311,6 @@ cleanup waits for an authoritative session list before removing missing sessions
 
 ## The arcade
 
-After MonoCode's grid arcade (MIT, see `composites/arcade/LICENSE`). Behind
-the fresh shell's empty view (`features/shell/new-tab-view.tsx`, a New tab) lies a dot grid where the vault's
-Holis play Paper run by themselves: papers (documents and tasks) land on the board, each Holi
-picks them up into a stack that trails behind it and files them in the outbox, saying so in a
-speech bubble in its own voice, and merge conflicts wander about and scatter a stack they touch.
-The cast is the vault's Holis by persona and colour, which the holis plugin contributes through
-the `arcadeCast` plugin slot; with none (or the plugin off) a default cast plays. Content wins: idle, the
-board melts into the pane (dimmed, slightly blurred, holding only the pane's top two-fifths and
-fading out at their foot as the files sidebar's rows do, so the content below is never on the game,
-and masked away at the sides),
-takes no pointer, dims to a whisper under the logo (anything marked `data-arcade-keepout`) and puts
-nothing there, and is gone below a 48rem pane, before the logo goes. MonoCode's take-control pill
-(`Take control · Paper run`) sits in the band under the content, never over a row, and shows
-while the pointer is on the board's free ground or on keyboard focus. Taking control hands the
-first Holi to the arrow keys or WASD, and the board covers the pane (the sidebar and title stay)
-at full brightness, with a thin HUD along its top: the score, the speed and Release (Esc); the
-content goes `inert`. A bigger stack filed at once scores more (1 + 2 + … + n). Only Escape or
-Release ends a game, and focus goes back to the pill. It never moves on its own under reduced
-motion, and its loop parks while the view is hidden or off screen. `gridArcade` (Settings,
-Appearance; machine-local, on by default) turns it off.
-
 **The scoreboard.** A run that ends on a new personal best at its speed is committed to
 `.holi/arcade/scores/<login>.json`, so the team plays against each other. Each player has a file of
 their own, written only by their machines, so two records set at once never conflict and never

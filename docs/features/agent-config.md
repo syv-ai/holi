@@ -1,8 +1,8 @@
 # Agent config
 
-What a vault agent knows and can reach. Holi builds no prompt and no tool server: the agent is plain
-Claude Code, configured by files in the vault and by a config directory Holi keeps for that vault.
-Holi's job is to seed those files, keep them current, and keep the machine's own config out.
+What an agent can read and do in a vault. The built-in agent supports several providers; each
+runs with its own tools and permission model. The vault's shared instructions and skills define
+what the agent can learn, while provider-specific configuration stays isolated per vault.
 
 ## How it works
 
@@ -130,11 +130,11 @@ agent stays in view. It refuses a secret file and `.holi/state/` (checked lower-
 since macOS opens `.holi/State/x` as `.holi/state/x`), so a prompt-injected agent cannot put a
 token on screen. The rule is one shared predicate, `shownPathOrNull` in `@holi/shared`, and every
 other way something asks Holi to show a path is held to it too: an app's `holi.open`, an app
-command's `{open}` result, `holi agent notify --path`, and a click on an inbox entry. It is the CLI door only (an app has `holi.open`), it opens only into the vault Holi has open (an agent
-session outlives a vault switch, and its open must not switch the person away), and it brings the
-window forward. Outside that vault it is refused as `UNAVAILABLE: vault-not-open`, the one refusal
-every command that shows or writes the open vault gives, core's and the plugins' alike (`requireOpen`
-in `capabilities/fences.ts`, through `plugin-api.ts`). Main asks the renderer over one push, `vault:open`, the same one a clicked
+command's `{open}` result, `holi agent notify --path`, and a click on an inbox entry. It is the CLI door only (an app has `holi.open`), and it brings the window forward. The target
+path is resolved in the calling session's vault and can open a different vault than the one
+currently displayed. A call whose vault is not open is refused as `UNAVAILABLE: vault-not-open`,
+the one refusal every command that shows or writes an open vault gives, core's and the plugins'
+alike (`requireOpen` in `capabilities/fences.ts`, through `plugin-api.ts`). Main asks the renderer over one push, `vault:open`, the same one a clicked
 reminder uses; the renderer switches vault when the path lives elsewhere and opens it through
 `openPathAtom`.
 
@@ -231,74 +231,6 @@ write).
 
 **Tool surface.** Native `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`. No MCP server. Holi's
 additions are commands in a directory prepended to `PATH`, plus skills that document them:
-
-- `holi <namespace> <verb>`: generic. It posts its argv to the bridge's `/cli`, and main reads
-  it against the capabilities open at the CLI door ([vault apps](vault-apps.md)), each of which
-  declares its positional arguments and a one-line summary; bare `holi` and `--help` print them
-  all and exit 0 (`--help` after a command prints its line alone). An
-  argument can also be given as `--name value` (not `google api`'s method and path, which a gate
-  reads by position), `--json` prints the value, and nothing may come before the verb. Exit 0 prints the answer, 1 a refusal (its code and a `next:` step), 2 a usage
-  error. An answer over 16 KiB is written to `.holi/state/out/` and the command prints its path and
-  shape instead ([architecture](../architecture.md) §3). A command that reads a
-  body from stdin and was not given one is answered 428 without running, and the script sends
-  stdin once (`send --draft <id>` reads none, and `google api` reads it only for `--body -`). A command that is its namespace (`rest`) reads every word after it itself, `--help` too, and may return a program for the script to run in its place (`cliRun`), so that program's stdin, output and exit code are the caller's: `holi plugin <id> <verb>`, a community plugin's verbs ([community-plugins.md](community-plugins.md)). Today: `apps open|init|console`, `skills update|status`,
-  `comments list|add|reply|resolve|reopen`, `community path`, `plugin`, `pdf comments|typst`, `google accounts|agenda|search|read|mark-read|star|archive|trash|draft|send|reply|respond|schedule|reschedule|unschedule|api`, `tasks list|complete`,
-  `store list|get|put|delete|check`,
-  `docs list|read|inspect|render|open|screenshot|create|update|delete|settle`, `sync status`,
-  `agent sessions|notify|log|message|version`, `schedules list|disable|run` (turning one on is the
-  Automations editor's alone), `holis list|report`, `meeting group|context` (a meeting scribe's
-  alone: refused for any other session),
-  `vault members|recents`. The registry's reads the agent already has as Grep, Read and git
-  (search, history, settings) stay app-only rather than grow a second way in. The script is
-  generated at `<Electron userData>/bin/holi` for the person's terminal. Holi-launched
-  unfenced interactive and background agents receive a separate `holi` executable
-  as `HOLI_BIN`, bound to their vault's private endpoint descriptor. Its vault-local
-  credential rejects another `--vault` selector, including after changing directory;
-  missing, malformed or stale credentials fail without using the machine credential.
-  Fenced PTY sessions and scratch jobs receive no Holi CLI: their writes must pass
-  through checked copy-back, rather than mutate the vault directly through HTTP
-  outside the fence. Claude's regenerated settings also supply the owning vault's
-  CLI path to background sessions. Tokens travel
-  in a private curl configuration, not URLs or process arguments. The person's
-  terminal keeps the machine-wide executable, including inside a vault. These CLI
-  credentials do not sandbox native processes' filesystem access or replace native
-  permission prompts. A CLI document write exits 0 only when
-  pushed; exit 1 preserves a pending receipt (or reports a refusal), and exit 2 is a CLI usage error. All reversible
-  or read-only (a record write is a file change in git history) except `google send`,
-  `google reply`, `google respond` and a `google api` call that is not a `GET`, which the send
-  gate asks about.
-- `holi google <verb>`: mail and calendar through main, which holds the tokens ([google.md](google.md)).
-- `holi pdf render` for PDF export, the same render as Convert to PDF, and `holi pdf typst`, which prints the Typst binary's path ([pdf.md](pdf.md)).
-- Shipped skills: the agent's `memory`, `notify`, `note-comments`, `show-the-user`
-  (`holi docs open` and `holi docs screenshot`), `theme` and `holi-feedback` (a GitHub issue on syv-ai/holi,
-  labelled `vault-assistant`, through `.github/ISSUE_TEMPLATE/vault-assistant.yml`, left
-  unassigned for the team to triage, its context from `holi agent version`); the Tasks
-  plugin's `using-tasks`, the automations plugin's `scheduled-agents`, the Holis plugin's `holis`,
-  the apps plugin's `vault-apps`, the links plugin's `using-links`, Google's `gmail-calendar`, and
-  PDF's `md-to-pdf` and `pdf-comments`.
-
-**What is taken away.** Claude Code tools and bundled skills with no job in a vault are off, from
-`settings.json`: `permissions.deny` holds `NotebookEdit`, plan mode, worktrees, `ReportFindings`,
-`EndConversation`, `SendFeedback` (which reaches Anthropic, not Holi) and the todo tools
-(`TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`, whose tasks are not the vault's `task.*.md`); `skillOverrides` turns
-off the code-work and Claude Code configuration skills (`code-review`, `simplify`, `init`, `run`,
-`update-config` and the like), `import-memory`, and `schedule`, whose cloud routines cannot reach
-the vault's machine (a vault's schedules are Holi's, [scheduled-agents](scheduled-agents.md)).
-`loop` and `dataviz` stay. A deny
-outranks an allow in every scope, so getting a tool back means removing it from the vault's
-`settings.json`; a skill comes back by setting it to `"on"`, which the merge leaves alone.
-
-**Permissions.** Each agent's native prompts are the permission UX, answered in its terminal.
-The seeded rules ask for `curl`, `wget`, `holi schedules run` and
-`holi google send|reply|respond` (one rule per verb) and
-`holi google api POST|PUT|PATCH|DELETE` (one rule per method), and allow `holi apps`,
-`holi store`, `holi pdf comments`, `holi pdf typst`, `holi community path`, `holi comments list`,
-`holi schedules list`, the read-only memory lint (`node .claude/skills/memory/lint.mjs`),
-`holi agent notify` and `holi agent log` (asking would stop an unattended run at a prompt nobody
-sees, [agent-inbox](agent-inbox.md)). Turning a schedule on is no command at all
-([scheduled-agents](scheduled-agents.md)), nor is approving a Holi ([holis](holis.md)). Sending mail is
-behind a seeded `PreToolUse` hook that always asks ([google.md](google.md)). The agent's commits pass
-the vault's pre-commit transforms like anyone's ([vaults-sync.md](vaults-sync.md)).
 
 Vault path fences and seed ownership follow [canonical path authority](../adr/0017-canonical-path-authority.md) and [the user-owned seed lifecycle](../adr/0010-user-owned-vault-seeds.md).
 

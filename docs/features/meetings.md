@@ -6,11 +6,11 @@ subject, each with a title, a short summary, keywords, its decisions and open qu
 **suggestions** (features and to-dos that came up in it). A background agent session, the
 **scribe**, draws the groups and writes them every few minutes; the minutes are rendered from the
 groups by code. A person presses **Send** on a group or a suggestion, says what should be done,
-ticks what else in the meeting belongs with it, and Holi starts an agent run (the vault's chosen
-agent, or one of the vault's [Holis](holis.md)) with every one of those lines as its brief, while
-the meeting is still going. Everything on screen is the person's to correct: a caption's words, where a group
-starts, every field of a group. The view calls the scribe **the assistant**, whichever agent runs it, and the work sent **Tasks**;
-this page keeps the code's words (a task is a `Card`).
+ticks what else in the meeting belongs with it, and Holi starts an agent run on the vault's chosen
+agent with every one of those lines as its brief, while the meeting is still going. Everything on
+screen is the person's to correct: a caption's words, where a group starts, every field of a group.
+The view calls the scribe **the assistant**, and the work sent **Tasks**; this page keeps the
+code's words (a task is a `Card`).
 
 Meetings are the plugin `transcribe` (`src/plugins/transcribe/`), off until a vault turns it on.
 They require the `agent` and `tasks` plugins. Speech goes to the speech service this machine chose,
@@ -57,7 +57,6 @@ edits ─ segment.edit, group.* ────► corrections, locks, stale ──
 Summarise now ── summarise ───────► the next batch, as soon as it is idle ────► scribe session
 Ask the assistant ─ tell (minutes) ► at once ─────────────────────────────────► scribe session
 Send ── related (BM25), task.create, build ► tasks.create + the vault's agent ► build session
-                                     or holis.send (the task) ──────────────► a Holi's run
 ```
 
 **Capture** runs in the renderer (`renderer/audio/`): the microphone on the left channel and the
@@ -295,18 +294,6 @@ gather the material) and to ask before sending anything, not to build software. 
 becomes `building`, and the UI shows its run from the agent's sessions: **Sent**, **Running**,
 **Needs you** or **Done**, with **Open session**.
 
-**Sending to a Holi.** Beside Send, a picker lists the vault's agent and its Holis only
-when shared `HOLIS_READY` metadata marks the feature ready and the plugin offers
-`holis.send` (`useHasCapability`). Otherwise Send goes to the agent alone. A Holi takes
-work as a document, so main writes how the person wants it done into the task and calls
-`holis.send` with the task's path; the Holi's own soul, rules, model and approval apply, and the
-task records the session that answers. A Holi this machine has not approved, or approved before it
-changed, is listed but cannot be picked: approving is the Holis view's, a UI door of its own. A Holi
-whose `accepts` globs leave out the meeting's folder refuses the task, and the panel says so. The
-pick is remembered. When the picker is unavailable, a saved Holi choice is kept but
-sending falls back to the agent; hiding an unfinished entry point does not erase the
-choice or disable the backend capability.
-
 **Corrections.** A caption's words open for editing at a click: Enter saves, Escape puts it back,
 and a corrected line is marked `edited` (`meeting.segment.edit`, at most 2000 characters). Main
 stores the words, quotes them on every task citing the line (a quote is still copied from the
@@ -512,8 +499,6 @@ sends it as a change to the groups (above).
   the boundaries, and groups stay contiguous.
 - **Quotes are never the model's text.** Suggestions and tasks cite segment numbers; main supplies
   the words, a person's correction included.
-- **A Holi's work is its task, not a message.** `holis.send` takes a document and nothing else, so
-  how the person wants it done goes into the task, where the person can read it too.
 
 ## Quality
 
