@@ -371,7 +371,7 @@ export function TabStrip({
               onPointerDownCapture={() => {
                 keyboardNavigation.current = false
               }}
-              className="no-scrollbar min-w-0 flex-1 justify-start group-data-horizontal/tabs:h-9"
+              className="no-scrollbar relative z-10 min-w-0 flex-1 justify-start group-data-horizontal/tabs:h-9"
               onDragOver={(event) => {
                 const next = stripDrop(event)
                 setPreview(next)
