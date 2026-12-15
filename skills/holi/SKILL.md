@@ -121,6 +121,6 @@ the reported condition before deciding what to do next. Exit 2 means the CLI
 syntax was invalid, not a pending write. A command can also refuse invalid
 content with exit 1.
 
-Holi's editor may also be changing the same note. If an editor buffer conflicts
-with external changes, use Holi's editor merge workflow to reconcile it rather
-than overwriting the buffer or treating a CLI refusal as permission to retry.
+An editor buffer may also be changing the same note. The CLI writes the whole
+note body and can overwrite newer editor content; check the current note before
+updating it, and do not treat a CLI refusal as permission to retry.
