@@ -561,6 +561,7 @@ it.each([
 )
 
 it('authorizes committed publication history with the same protected-path and alias policy', async () => {
+  hasRetainedMerge = false
   incoming = plan(['note.md'], ['Notes/a.md', 'notes/b.md'])
   await expect(copy().publish()).rejects.toMatchObject({
     refusal: { code: 'protected-content' },
@@ -570,6 +571,7 @@ it('authorizes committed publication history with the same protected-path and al
 })
 
 it('replays an existing integration offline and delivers the synchronous recovery checkpoint before publication', async () => {
+  hasRetainedMerge = false
   pending = plan()
   const checkpoints: string[] = []
   await copy((phase, path) => {
@@ -580,6 +582,7 @@ it('replays an existing integration offline and delivers the synchronous recover
 })
 
 it('retains recovery-needed and underlying ownership details when replay refuses later publication', async () => {
+  hasRetainedMerge = false
   pending = plan()
   recoveryFailure = true
   await expect(copy().publish()).rejects.toMatchObject({
@@ -637,6 +640,7 @@ it('decodes a Foundation commit receipt without coercing a numeric branch', asyn
 })
 
 it('recovers a pending commit before publishing through the managed interface', async () => {
+  hasRetainedMerge = false
   commitPending = true
   await copy().publish()
   expect(published).toEqual(['commit recovered'])

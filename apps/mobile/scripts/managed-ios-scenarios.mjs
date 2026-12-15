@@ -553,7 +553,6 @@ export async function runManagedIOSScenarios({
     )
     return result
   }
-  const refs = async () => fixture.git(fixture.bare, 'show-ref', '--heads')
   const passed = (result) => assert.equal(result.ok, true, JSON.stringify(result))
   const refused = (result) => assert.equal(result.ok, false, JSON.stringify(result))
   const requestOrdinary = (name, action, target, options) =>
@@ -835,9 +834,20 @@ export async function runManagedIOSScenarios({
       advanced,
     )
     await assert.rejects(readFile(join(target.root, 'remote.md')), { code: 'ENOENT' })
-    const beforeRejection = await refs()
-    refused(await request('reject-behind', 'publish', target))
-    assert.equal(await refs(), beforeRejection)
+    const recovered = await request('publish-recovers-behind', 'publish', target, {
+      metadata: {
+        message: 'Recover publication',
+        author: { name: 'Holi fixture', email: 'fixture@example.invalid' },
+      },
+    })
+    passed(recovered)
+    const recoveredHead = await fixture.git(target.root, 'rev-parse', 'HEAD')
+    assert.equal(recoveredHead, advanced)
+    assert.equal(
+      await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/review/mobile'),
+      recoveredHead,
+    )
+    assert.equal(await readFile(join(target.root, 'remote.md'), 'utf8'), 'server update\n')
 
     const structuralTarget = targetFor('nested-structural-obstruction')
     passed(await request('nested-structural-clone', 'acquire', structuralTarget))

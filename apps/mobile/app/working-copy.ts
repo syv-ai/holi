@@ -445,7 +445,7 @@ export function createManagedWorkingCopy(
       if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
     })
   }
-  const operate = async (action: 'fetch' | 'publish') => {
+  const operate = async (action: 'fetch') => {
     const token = requireCredential()
     const root = await rootPath()
     return withVaultLock(root, async () => {
@@ -558,7 +558,49 @@ export function createManagedWorkingCopy(
         if (result) throw Object.assign(new Error(result.message), { refusal: result })
       })
     },
-    publish: () => operate('publish'),
+    publish: async (metadata?: WorkingCopyCommitMetadata) => {
+      const request = captureMetadata(metadata)
+      const token = requireCredential()
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        await recover(root)
+        const identity = await native.reopen(root)
+        assertIdentity(identity)
+        const activeMerge = await native.mergeStatus(root)
+        if (activeMerge)
+          throw Object.assign(new Error('A retained merge is active'), {
+            refusal: { code: 'retained-merge', message: 'A retained merge is active' },
+          })
+        const attemptPublish = async (binding: ManagedWorkingCopyIdentity) => {
+          const result = await native.publish(root, binding, token)
+          if (result) throw Object.assign(new Error(result.message), { refusal: result })
+        }
+        try {
+          await attemptPublish(identity)
+        } catch (error) {
+          const refusal =
+            typeof error === 'object' && error !== null && 'refusal' in error
+              ? (error as { refusal?: WorkingCopyRefusal }).refusal
+              : undefined
+          if (refusal?.code !== 'non-fast-forward') throw error
+          const fetched = await native.fetch(root, identity, token)
+          if (fetched) throw Object.assign(new Error(fetched.message), { refusal: fetched })
+          const current = await native.reopen(root)
+          assertIdentity(current)
+          const integrated = await native.integrate(root, current, request)
+          if (integrated)
+            throw Object.assign(new Error(integrated.message), { refusal: integrated })
+          const retainedMerge = await native.mergeStatus(root)
+          if (retainedMerge)
+            throw Object.assign(new Error('Integration retained a merge'), {
+              refusal: { code: 'retained-merge', message: 'Integration retained a merge' },
+            })
+          const retryIdentity = await native.reopen(root)
+          assertIdentity(retryIdentity)
+          await attemptPublish(retryIdentity)
+        }
+      })
+    },
   }
 }
 
