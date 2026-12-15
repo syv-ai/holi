@@ -325,7 +325,7 @@ export const agentMain: MainPlugin = {
       assertActive()
       ctx.register(AGENT_NAMESPACES, {
         'agent.merge': {
-          doors: ['app'],
+          doors: ['ui'],
           params: (input) => {
             if (
               typeof input !== 'object' ||

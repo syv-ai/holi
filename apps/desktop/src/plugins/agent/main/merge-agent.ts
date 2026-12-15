@@ -52,10 +52,7 @@ export async function runMergeAgent({
   runs.set(ctx, 'running')
   const deadline = Date.now() + 120_000
   const timeout = new AbortController()
-  const timer = setTimeout(
-    () => timeout.abort(new Error('Merge agent timed out.')),
-    115_000,
-  )
+  const timer = setTimeout(() => timeout.abort(new Error('Merge agent timed out.')), 115_000)
   timer.unref?.()
   const workSignal = AbortSignal.any([signal, timeout.signal])
   let session: string | undefined

@@ -2947,7 +2947,7 @@ test('persisted merge markers are automatically resolved through the agent capab
   await waitFor(() =>
     expect(cap).toHaveBeenCalledWith(expect.objectContaining({ name: 'agent.merge' })),
   )
-  await waitFor(() => expect(normalizeText(files.get(PATH) ?? '')).toBe(resolved))
+  await waitFor(() => expect(files.get(PATH)?.trimEnd()).toBe(resolved))
   expect(await editorBox()).toHaveTextContent(resolved)
 })
 

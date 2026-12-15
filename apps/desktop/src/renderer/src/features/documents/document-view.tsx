@@ -756,10 +756,13 @@ function DocumentEditor({
           const localBody =
             editor && !editor.isDestroyed ? editor.getMarkdown() : splitDocument(attemptedText).body
           const merged = merge3WithMarkers(base.body, localBody, fresh.body)
-          head.current = fresh.head
-          setHeadText(fresh.head)
+          if (!metadataDirty.current) {
+            head.current = fresh.head
+            setHeadText(fresh.head)
+          }
+          if (editor && !editor.isDestroyed && mounted.current) applyReload(editor, merged.text)
           lastText.current = incoming
-          attemptedText = joinDocument(fresh.head, merged.text)
+          attemptedText = joinDocument(head.current, merged.text)
           expected = incoming
           dirty.current = true
           bodyDirty.current = true
