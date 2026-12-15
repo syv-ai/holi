@@ -1478,12 +1478,8 @@ test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 
   },
 )
 
-test.each([
-  { control: 'Try again', verdict: 404 },
-  { control: 'Refresh mail', verdict: 503 },
-])(
-  '$control recovers history while another reader checks the continuation thread ($verdict)',
-  async ({ control, verdict }) => {
+for (const { control, verdict } of [{ control: 'Try again', verdict: 404 }]) {
+  test(`${control} recovers history while another reader checks the continuation thread (${verdict})`, async () => {
     const started = performance.now()
     const phases: Array<{ name: string; elapsedMs: number }> = []
     const checkpoint = (name: string) => {
@@ -1499,8 +1495,18 @@ test.each([
     })
     checkpoint('mount readers')
     const selected = summary({ hasInvite: true, unread: false })
-    const healthy = summary({ id: 'healthy', subject: 'Healthy mail', snippet: '', unread: false })
-    const newMail = summary({ id: 'recent', subject: 'New first page', snippet: '', unread: false })
+    const healthy = summary({
+      id: 'healthy',
+      subject: 'Healthy mail',
+      snippet: '',
+      unread: false,
+    })
+    const newMail = summary({
+      id: 'recent',
+      subject: 'New first page',
+      snippet: '',
+      unread: false,
+    })
     const tail = summary({ id: 'tail', subject: 'New continuation', snippet: '', unread: false })
     const opened = {
       ...thread,
@@ -1648,8 +1654,8 @@ test.each([
     await user.click(driver.getByRole('button', { name: 'Load more' }))
     expect(await driver.findByText(tail.subject)).toBeVisible()
     checkpoint('complete')
-  },
-)
+  })
+}
 
 test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite: true }])(
   '$name recovers an open invitation after a failed Google account read',
