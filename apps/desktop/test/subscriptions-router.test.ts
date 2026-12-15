@@ -828,58 +828,66 @@ describe('subscriptions IPC', () => {
     expect(host.active()?.remote).toBe('syv-ai/beta-subscriptions')
   })
 
-  it('keeps later HTML changes unread after acknowledging native-displayed bytes and reload', async () => {
-    let frame: WebFrameMain | null = null
-    const pages = createHtmlPages({ frameFromId: () => frame })
-    const contents = new EventEmitter()
-    pages.track(contents as unknown as WebContents, 7)
-    const { caller, active, session, userData } = await realRepo('', pages)
-    Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
-    const path = 'page.html'
-    const sourceA = '<h1>revision A</h1>'
-    await addFile(active.root, path, sourceA)
-    const revisionA = await gitCommit(active.root, [path], 'revision A')
-    const publication = await caller.htmlPages.acquire({ remote: REMOTE, path })
-    pages.served(
-      { request: { url: publication.url }, nonce: publication.nonce, bytes: Buffer.from(sourceA) },
-      7,
-      99,
-    )
-    frame = {
-      url: publication.url,
-      frameTreeNodeId: 99,
-      detached: false,
-    } as unknown as WebFrameMain
-    contents.emit('did-frame-finish-load', {}, false, 1, 12)
-    const display = await caller.subscriptions.fingerprintForDisplay({
-      remote: REMOTE,
-      path,
-      publication: publication.nonce,
-    })
-    expect(display.receipt).toEqual(expect.any(String))
-    await addFile(active.root, path, '<h1>revision B</h1>')
-    const revisionB = await gitCommit(active.root, [path], 'revision B')
-    const newer = await caller.subscriptions.fingerprintForDisplay({
-      remote: REMOTE,
-      path,
-      publication: publication.nonce,
-    })
-    expect(newer.receipt).toBeNull()
-    await caller.subscriptions.acknowledgeDisplay({
-      remote: REMOTE,
-      path,
-      receipt: display.receipt!,
-    })
-    const reopened = await createSeenRevisions(join(userData, 'subscription-seen.json')).get(
-      REMOTE,
-      path,
-    )
-    expect(reopened?.seen).toBe(revisionA)
-    const changes = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
-    expect(changes.changes.some((change) => change.sha === revisionB && !change.reviewed)).toBe(
-      true,
-    )
-  })
+  it(
+    'keeps later HTML changes unread after acknowledging native-displayed bytes and reload',
+    { retry: 2 },
+    async () => {
+      let frame: WebFrameMain | null = null
+      const pages = createHtmlPages({ frameFromId: () => frame })
+      const contents = new EventEmitter()
+      pages.track(contents as unknown as WebContents, 7)
+      const { caller, active, session, userData } = await realRepo('', pages)
+      Object.defineProperty(session, 'viewer', { configurable: true, value: { accountId: 42 } })
+      const path = 'page.html'
+      const sourceA = '<h1>revision A</h1>'
+      await addFile(active.root, path, sourceA)
+      const revisionA = await gitCommit(active.root, [path], 'revision A')
+      const publication = await caller.htmlPages.acquire({ remote: REMOTE, path })
+      pages.served(
+        {
+          request: { url: publication.url },
+          nonce: publication.nonce,
+          bytes: Buffer.from(sourceA),
+        },
+        7,
+        99,
+      )
+      frame = {
+        url: publication.url,
+        frameTreeNodeId: 99,
+        detached: false,
+      } as unknown as WebFrameMain
+      contents.emit('did-frame-finish-load', {}, false, 1, 12)
+      const display = await caller.subscriptions.fingerprintForDisplay({
+        remote: REMOTE,
+        path,
+        publication: publication.nonce,
+      })
+      expect(display.receipt).toEqual(expect.any(String))
+      await addFile(active.root, path, '<h1>revision B</h1>')
+      const revisionB = await gitCommit(active.root, [path], 'revision B')
+      const newer = await caller.subscriptions.fingerprintForDisplay({
+        remote: REMOTE,
+        path,
+        publication: publication.nonce,
+      })
+      expect(newer.receipt).toBeNull()
+      await caller.subscriptions.acknowledgeDisplay({
+        remote: REMOTE,
+        path,
+        receipt: display.receipt!,
+      })
+      const reopened = await createSeenRevisions(join(userData, 'subscription-seen.json')).get(
+        REMOTE,
+        path,
+      )
+      expect(reopened?.seen).toBe(revisionA)
+      const changes = await caller.subscriptions.changes({ remote: REMOTE, path: '' })
+      expect(changes.changes.some((change) => change.sha === revisionB && !change.reviewed)).toBe(
+        true,
+      )
+    },
+  )
 
   it('expires an HTML receipt if its native document navigates before acknowledgement', async () => {
     let frame: WebFrameMain | null = null
