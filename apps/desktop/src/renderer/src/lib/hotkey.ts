@@ -39,7 +39,11 @@ const KEY_ALIASES: Record<string, string> = {
   '↓': 'arrowdown',
 }
 
-export function matchShortcutKey(e: KeyboardEvent, spec: string, mac: boolean): boolean {
+export function matchShortcutKey(
+  e: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'key' | 'code'>,
+  spec: string,
+  mac: boolean,
+): boolean {
   const p = parseHotkey(spec)
   const key = KEY_ALIASES[p.key] ?? p.key
   if (mac) {

@@ -43,6 +43,7 @@ export const transcribeRenderer: RendererPlugin = {
       render: MeetingsSurface,
       keepMounted: true,
       sidebar: 'own',
+      shortcut: '⇧⌘Y',
     },
   ],
   commandMenu: { entries: meetingMenuEntriesAtom, run: runMeetingMenuEntryAtom },

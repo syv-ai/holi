@@ -10,7 +10,9 @@ import {
 } from '@/components/ui/sidebar'
 import type { SidebarApp } from '@/plugin-api'
 import { sidebarAppsAtom, enabledPluginsAtom, surfacesAtom } from '@/state/plugins'
+import { shortcutTableAtom } from '@/state/shortcuts'
 import { taskDueAttentionAtom } from '@/state/tasks'
+import { appsDestinationVisibleAtom, boardDestinationVisibleAtom } from '@/state/navigation-rail'
 import { APPS_KEY, BOARD_KEY } from '@/state/tab-descriptor'
 import { railLabel, railTooltip } from './rail-tooltip'
 
@@ -48,6 +50,7 @@ function SidebarAppItem({
 }) {
   const visible = useAtomValue(app.visible ?? LISTED)
   const unread = useAtomValue(app.unreadAtom ?? NO_UNREAD)
+  const shortcuts = useAtomValue(shortcutTableAtom)
   if (!visible) return null
   const Icon = app.icon
   const status = unreadStatus(unread)
@@ -55,7 +58,7 @@ function SidebarAppItem({
   return (
     <SidebarMenuItem {...item}>
       <SidebarMenuButton
-        tooltip={railTooltip(app.label, status, `app.${app.id}`)}
+        tooltip={railTooltip(app.label, status, `plugin.sidebar.${app.id}`, shortcuts)}
         isActive={active}
         aria-current={active ? 'page' : undefined}
         aria-label={label}
@@ -92,6 +95,8 @@ export function useDestinations({
   const enabled = useAtomValue(enabledPluginsAtom)
   const attention = useAtomValue(taskDueAttentionAtom)
   const appsOn = useAtomValue(surfacesAtom).has('app')
+  const showBoard = useAtomValue(boardDestinationVisibleAtom)
+  const showApps = useAtomValue(appsDestinationVisibleAtom)
   const boardStatus = attention?.due
     ? `${attention.overdue} overdue, ${attention.dueToday} due today, ${attention.open} open tasks`
     : attention?.open
@@ -100,7 +105,7 @@ export function useDestinations({
   const boardLabel = railLabel('Board', boardStatus)
 
   const destinations: Destination[] = []
-  if (enabled.has('tasks')) {
+  if (enabled.has('tasks') && showBoard) {
     destinations.push({
       key: 'board',
       label: 'Board',
@@ -127,7 +132,7 @@ export function useDestinations({
       ),
     })
   }
-  if (appsOn) {
+  if (appsOn && showApps) {
     destinations.push({
       key: 'apps',
       label: 'Apps',

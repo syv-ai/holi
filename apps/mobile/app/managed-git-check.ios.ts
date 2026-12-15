@@ -42,6 +42,7 @@ export async function runManagedGitCheck(
       | 'reopen'
       | 'fetch'
       | 'integrate'
+      | 'integrate-fetched'
       | 'publish'
       | 'readonly-status'
       | 'offline-storage-recovery'
@@ -89,6 +90,7 @@ export async function runManagedGitCheck(
       'reopen',
       'fetch',
       'integrate',
+      'integrate-fetched',
       'publish',
       'readonly-status',
       'offline-storage-recovery',
@@ -121,7 +123,8 @@ export async function runManagedGitCheck(
   )
     throw new Error('Invalid managed Git request identity')
   const credential = suppliedCredential ?? environment.objectForKey('HOLI_MANAGED_GIT_CREDENTIAL')
-  if (typeof credential !== 'string' || !credential) throw new Error('Missing fixture credential')
+  if (request.action !== 'integrate-fetched' && (typeof credential !== 'string' || !credential))
+    throw new Error('Missing fixture credential')
   const generation = environment.objectForKey('HOLI_ACCEPTANCE_GENERATION')
   const context = {
     runId,
@@ -299,19 +302,24 @@ export async function runManagedGitCheck(
       )
       return { ...context, ok: true, result }
     }
-    const copy = createManagedWorkingCopyIOS(request.target, credential, {
-      endpoint: request.endpoint,
-      username: request.username,
-      runId,
-      async onCheckpoint(phase, paths) {
-        checkpoint(phase, '', paths)
+    const copy = createManagedWorkingCopyIOS(
+      request.target,
+      request.action === 'integrate-fetched' ? undefined : credential,
+      {
+        endpoint: request.endpoint,
+        username: request.username,
+        runId,
+        async onCheckpoint(phase, paths) {
+          checkpoint(phase, '', paths)
+        },
+        onNativeIntegrationCheckpoint(phase: string, path: string) {
+          nativeCheckpoints.push({ phase, path })
+          checkpoint(phase, path)
+        },
       },
-      onNativeIntegrationCheckpoint(phase: string, path: string) {
-        nativeCheckpoints.push({ phase, path })
-        checkpoint(phase, path)
-      },
-    })
+    )
     if (request.action === 'integrate') await copy.fetchAndIntegrate(request.metadata)
+    else if (request.action === 'integrate-fetched') await copy.integrateFetched(request.metadata)
     else if (request.action === 'abort-merge') {
       if (typeof request.mergeId !== 'string') throw new Error('Missing merge identity')
       await copy.abortMerge(request.mergeId)
