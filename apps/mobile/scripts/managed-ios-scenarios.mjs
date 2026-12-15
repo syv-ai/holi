@@ -1382,10 +1382,12 @@ export async function runManagedIOSScenarios({
     assert.equal(await fixture.git(publicationTarget.root, 'status', '--porcelain'), '')
     const publicationRequests = fixture.requests.slice(publishBefore)
     assert.ok(publicationRequests.some(({ path }) => path.endsWith('/git-upload-pack')))
-    assert.ok(
+    assert.equal(
       publicationRequests.filter(
-        ({ path, service }) => path.endsWith('/info/refs') && service === 'git-receive-pack',
-      ).length >= 2,
+        ({ path, service, authenticated }) =>
+          authenticated && path.endsWith('/info/refs') && service === 'git-receive-pack',
+      ).length,
+      2,
     )
 
     const publishConflictHistory = await fixture.retainedHistory()
