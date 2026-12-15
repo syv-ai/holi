@@ -6,13 +6,16 @@ import { SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar'
 import { useTabLook } from '@/features/shell/tab-look'
 import { frontPageAtom } from '@/state/front-page'
 import { railTooltip } from './rail-tooltip'
+import { RailShortcutHint } from './sidebar-apps'
 import type { DestinationItemProps } from './sidebar-apps'
 
 export function FrontPageButton({
   activeId,
   onOpen,
   item,
+  hintSide = 'top',
 }: {
+  hintSide?: 'right' | 'top'
   activeId: string | null
   onOpen: (beside: boolean) => void
 
@@ -29,18 +32,20 @@ export function FrontPageButton({
   const active = frontPage !== null && activeId === frontPage
   return (
     <SidebarMenuItem {...item}>
-      <SidebarMenuButton
-        tooltip={railTooltip('Front page', what, 'frontPage.open')}
-        isActive={active}
-        aria-current={active ? 'page' : undefined}
-        aria-label={`Front page, ${what}`}
-        onClick={(event) => onOpen(event.metaKey || event.ctrlKey)}
-        variant="fill"
-        size="rail"
-      >
-        <HouseIcon aria-hidden="true" />
-        <span>Front page</span>
-      </SidebarMenuButton>
+      <RailShortcutHint shortcutId="frontPage.open" side={hintSide}>
+        <SidebarMenuButton
+          tooltip={railTooltip('Front page', what, 'frontPage.open')}
+          isActive={active}
+          aria-current={active ? 'page' : undefined}
+          aria-label={`Front page, ${what}`}
+          onClick={(event) => onOpen(event.metaKey || event.ctrlKey)}
+          variant="fill"
+          size="rail"
+        >
+          <HouseIcon aria-hidden="true" />
+          <span>Front page</span>
+        </SidebarMenuButton>
+      </RailShortcutHint>
     </SidebarMenuItem>
   )
 }
