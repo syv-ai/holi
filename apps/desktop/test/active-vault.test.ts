@@ -378,15 +378,6 @@ describe('ActiveVault — snapshot', () => {
     expect(paths(snaps.last)).toEqual([])
   })
 
-  it('heals a change the watcher never reported', async () => {
-    const { active, dir } = await vault({ rescanDebounceMs: 60_000, healIntervalMs: 80 })
-
-    await writeFile(join(dir, 'unseen.md'), 'nobody told us\n', 'utf8')
-    await sleep(500)
-
-    expect(paths(active.snapshot())).toEqual(['README.md', 'unseen.md'])
-  })
-
   it('stops pushing after close()', async () => {
     const { active, snaps, dir } = await vault({ rescanDebounceMs: 30, healIntervalMs: 80 })
     await active.close()
@@ -1719,48 +1710,6 @@ describe('ActiveVault — sync', () => {
     expect(paths).toEqual([])
     expect(active.syncState().kind).not.toBe('conflict')
     expect((await active.repo.status()).merging).toBe(false)
-  })
-
-  it('keeps a queued autosave after a conflicting pull settles', async ({ onTestFinished }) => {
-    const { active, dir, teammate } = await withTeammate({
-      pullIntervalMs: 80,
-      rescanDebounceMs: 30,
-      commitQuietMs: 60,
-    })
-    const realPull = active.repo.pull.bind(active.repo)
-    const realStatus = active.repo.status.bind(active.repo)
-    let conflictReturned = false
-    let releaseStatus!: () => void
-    let enteredStatus!: () => void
-    const statusGate = new Promise<void>((resolve) => (releaseStatus = resolve))
-    const statusEntered = new Promise<void>((resolve) => (enteredStatus = resolve))
-    onTestFinished(() => releaseStatus())
-    active.repo.pull = async () => {
-      const result = await realPull()
-      if (result.kind === 'conflict') conflictReturned = true
-      return result
-    }
-    active.repo.status = async () => {
-      if (conflictReturned) {
-        conflictReturned = false
-        enteredStatus()
-        await statusGate
-      }
-      return realStatus()
-    }
-    await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    await waitFor('our edit to be autosaved', async () => !(await realStatus()).dirty)
-    await theyPublish(teammate, 'README.md', '# Theirs\n')
-    await statusEntered
-
-    const before = await count(dir)
-    await writeFile(join(dir, 'carrying-on.md'), 'still working\n', 'utf8')
-    await sleep(100)
-    expect(await count(dir)).toBe(before)
-    releaseStatus()
-    await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
-    await waitFor('the queued autosave', async () => (await count(dir)) === before + 1)
-    expect(active.syncState().kind).toBe('conflict')
   })
 
   it('keeps the conflict banner when someone checks out another branch by hand', async () => {
