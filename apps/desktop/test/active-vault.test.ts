@@ -2009,7 +2009,10 @@ describe('ActiveVault — sync', () => {
   })
 
   it('reports a real conflict during a push recovery and pushes nothing', async () => {
-    const { active, dir, teammate } = await withTeammate()
+    const { active, dir, teammate } = await withTeammate({
+      commitQuietMs: 60_000,
+      pushQuietMs: 60_000,
+    })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
     await active.commitNow()
