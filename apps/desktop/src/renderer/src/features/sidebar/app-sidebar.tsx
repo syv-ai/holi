@@ -14,7 +14,7 @@ import { runningPluginsAtom } from '@/state/plugins'
 import { activeRemoteAtom } from '@/state/vaults'
 import { activeSurfaceIdAtom } from '@/state/surfaces'
 import type { Move } from '@/lib/tree-actions'
-import { SidebarApps } from './sidebar-apps'
+import { RailShortcutHint, SidebarApps } from './sidebar-apps'
 import { FrontPageButton } from './front-page-button'
 import { railTooltip } from './rail-tooltip'
 import { FilesSection } from './files-section'
@@ -82,39 +82,46 @@ export function AppSidebar({
           <div className="px-1 pt-2">
             <SidebarMenu className="mt-2">
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip={railTooltip(
-                    'New document',
-                    undefined,
-                    activeAgentTabId !== null ? undefined : 'document.new',
-                  )}
-                  onClick={onNewDocument}
-                  aria-label="New document"
-                  variant="fill"
-                  size="rail"
+                <RailShortcutHint
+                  shortcutId={activeAgentTabId === null ? 'document.new' : undefined}
                 >
-                  <PlusIcon aria-hidden="true" />
-                  <span>New document</span>
-                </SidebarMenuButton>
+                  <SidebarMenuButton
+                    tooltip={railTooltip(
+                      'New document',
+                      undefined,
+                      activeAgentTabId !== null ? undefined : 'document.new',
+                    )}
+                    onClick={onNewDocument}
+                    aria-label="New document"
+                    variant="fill"
+                    size="rail"
+                  >
+                    <PlusIcon aria-hidden="true" />
+                    <span>New document</span>
+                  </SidebarMenuButton>
+                </RailShortcutHint>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip={railTooltip('Search', undefined, 'search.open')}
-                  onClick={onOpenSearch}
-                  aria-label="Search"
-                  variant="fill"
-                  size="rail"
-                >
-                  <SearchIcon aria-hidden="true" />
-                  <span>Search</span>
-                </SidebarMenuButton>
+                <RailShortcutHint shortcutId="search.open">
+                  <SidebarMenuButton
+                    tooltip={railTooltip('Search', undefined, 'search.open')}
+                    onClick={onOpenSearch}
+                    aria-label="Search"
+                    variant="fill"
+                    size="rail"
+                  >
+                    <SearchIcon aria-hidden="true" />
+                    <span>Search</span>
+                  </SidebarMenuButton>
+                </RailShortcutHint>
               </SidebarMenuItem>
             </SidebarMenu>
           </div>
         </SidebarContent>
         <SidebarFooter>
           <SidebarApps
-            lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} />}
+            hintSide="right"
+            lead={<FrontPageButton activeId={activeId} onOpen={onOpenFrontPage} hintSide="right" />}
             activeId={activeId}
             activeApp={activeApp}
             onOpen={onOpen}
