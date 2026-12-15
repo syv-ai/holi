@@ -95,6 +95,7 @@ export interface PluginHost {
   stopAll(): Promise<void>
   preventActivation(): void
   displayed(): string | null
+  presentationLease(remote: string): () => boolean
   setDisplayed(remote: string | null): void
   onDisplayChange(cb: (remote: string | null) => void): () => void
   failures(remote: string): Record<string, string>
@@ -1221,6 +1222,10 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       activationPrevented = true
     },
     displayed: () => displayed,
+    presentationLease(remote) {
+      const epoch = displayEpoch
+      return () => displayed === remote && displayEpoch === epoch
+    },
     setDisplayed(remote) {
       if (displayed === remote) return
       if (displayed !== null) appFrames.revokeRemote(displayed)

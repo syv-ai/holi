@@ -668,9 +668,22 @@ async function main(): Promise<void> {
   const showPath = (
     remote: string,
     path: string,
-    { heading, focus = true, kind }: { heading?: string; focus?: boolean; kind?: 'directory' } = {},
+    {
+      heading,
+      focus = true,
+      kind,
+      provenance = 'displayed-only',
+    }: {
+      heading?: string
+      focus?: boolean
+      kind?: 'directory'
+      provenance?: 'displayed-only' | 'user'
+    } = {},
   ): BrowserWindow => {
-    const request: OpenRequest = { remote, path, provenance: 'displayed-only' }
+    const valid = plugins.presentationLease(remote)
+    if (!valid() && provenance !== 'user')
+      throw new CapabilityError('FORBIDDEN', 'The requested vault is not displayed.')
+    const request: OpenRequest = { remote, path, provenance }
     if (kind !== undefined) request.kind = kind
     if (heading !== undefined) request.heading = heading
     if (!focus) request.focus = false
@@ -691,6 +704,8 @@ async function main(): Promise<void> {
       (intent) => {
         if (openTarget !== null) sendOpenIntent(openTarget, intent)
       },
+      provenance === 'user' ? () => true : valid,
+      () => {},
     )
     return win
   }
@@ -719,7 +734,8 @@ async function main(): Promise<void> {
   const checkAndOpenHoliLink = (url: string) =>
     openCheckedHoliLink(url, {
       vaults: () => registry.list(),
-      showPath: (remote, path, options) => showPath(remote, path, options),
+      showPath: (remote, path, options) =>
+        showPath(remote, path, { ...options, provenance: 'user' }),
     })
   const openHoliLink = async (url: string): Promise<void> => {
     const result = await checkAndOpenHoliLink(url)
@@ -739,7 +755,7 @@ async function main(): Promise<void> {
 
   const showInActive = (remote: string, path: string, focus: boolean): BrowserWindow => {
     if (host.get(remote) === null) throw vaultNotOpen()
-    if (host.displayed() !== remote)
+    if (plugins.displayed() !== remote)
       throw new CapabilityError('FORBIDDEN', 'The requested vault is not displayed.')
     return showPath(remote, path, { focus })
   }
@@ -787,7 +803,9 @@ async function main(): Promise<void> {
   }
 
   const vaultCaps = vaultCapabilities({
-    open: (remote, path) => void showInActive(remote, path, true),
+    open: (remote, path) => {
+      showInActive(remote, path, true)
+    },
     screenshot: (remote, path) => {
       const run = () => {
         const win = showInActive(remote, path, false)

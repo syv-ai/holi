@@ -5,6 +5,8 @@ const open = (remote: string, path: string, focus?: false): OpenIntent => ({
   channel: 'vault:open',
   remote,
   path,
+  provenance: 'displayed-only',
+  requestId: `${remote}:${path}`,
   ...(focus === undefined ? {} : { focus }),
 })
 const navigate = (remote: string, name: string): OpenIntent => ({
@@ -50,6 +52,26 @@ describe('open intent queue', () => {
       navigate('ada/new', 'new-notification'),
       open('ada/newest', 'newest.md'),
     ])
+  })
+
+  it('expires a held intent when its presentation lease ends, without revival', () => {
+    const { queue, sent, dispatch } = setup()
+    let displayed = true
+    let expired = 0
+    queue.send(
+      open('ada/old', 'old.md'),
+      false,
+      dispatch,
+      () => displayed,
+      () => expired++,
+    )
+    displayed = false
+    queue.drain(dispatch)
+    displayed = true
+    queue.drain(dispatch)
+
+    expect(sent).toEqual([])
+    expect(expired).toBe(1)
   })
 
   it('sends ready intents immediately and does not redeliver them when draining held intents', () => {
