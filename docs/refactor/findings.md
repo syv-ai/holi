@@ -1,6 +1,5 @@
 # Branch review findings — agent-first refactor
 
-
 Tally: 132 done, 13 gone, 12 declined, 7 reported, 5 open, 22 todo.
 
 ## Bugs (behaviour is wrong today)

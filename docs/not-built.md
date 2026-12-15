@@ -97,9 +97,6 @@ a vault-rooted `[[path]]` does not. Undesigned.
 **A binary with an unknown extension opens as text.** A `.ttf` shows as replacement characters and
 looks like corruption. Probably a byte sniff rather than a longer extension list.
 
-**Viewing a `.docx` in place.** It gets a typed placeholder. Revealing it in Finder may be the whole
-feature.
-
 **Importing a folder** from Finder is refused; recursing means deciding collisions for a whole tree.
 
 **Dragging a tree row out to Finder.** `webContents.startDrag` starts, but Finder refuses the drop.

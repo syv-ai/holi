@@ -281,7 +281,7 @@ was made but sending it failed, a retry makes it again in place from the form as
 (`cardId`), so edits to the ask, the kind or the ticked lines are what goes.
 
 `meeting.build` (the name is kept) creates the task's file in the meeting's folder, or writes it
-again from the task as it now reads (when that write fails nothing is sent: a Holi reads the file
+again from the task as it now reads (when that write fails nothing is sent: the agent reads the file
 as its instructions, and would carry out what it said before), and starts a session named
 `Build · <title>` (`Action ·` for a to-do) on the vault's chosen agent: Claude Code as a background
 session with the profile's model and MCP config, Pi as its background run, any other in a session

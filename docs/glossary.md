@@ -140,7 +140,7 @@ sidebar's Agents mode. See
 ### Work log
 
 `.holi/state/log/<YYYY-MM-DD>.local.md`: one line per thing the agent did that day, written by
-`holi agent log`, `holi agent notify` and the scheduler. Machine-local, kept 30 days. See
+`holi agent log` and `holi agent notify`. Machine-local, kept 30 days. See
 [agent-inbox](features/agent-inbox.md).
 
 ### Expiring memory

@@ -289,7 +289,7 @@ The tab in front dragged onto its own view opens the gap on that side and shows 
 neighbour filling the rest, which is where it splits. A member dragged inside its own split moves:
 a line marks where it would go, its own place dimmed, and its middle third swaps it with another.
 A view dragged from the sidebar (a document or a vault app from the files sidebar, a
-session or a Holi from the Agents sidebar) opens in that place, or moves there when it is open
+session from the Agents sidebar) opens in that place, or moves there when it is open
 already; dropped on the strip it opens as a tab at that place. A file row keeps its own drag into
 folders: the tab's type joins the tree's data in the same dragstart. A drop that would change
 nothing is refused. The menus and ⌥-click are the keyboard's way to the same places.
