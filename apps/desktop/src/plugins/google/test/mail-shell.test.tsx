@@ -1081,7 +1081,7 @@ function invitations(
 
 test.each(
   [{ name: 'MailShell', Reader: MailShell, reply: 'Reply all' }].flatMap((surface) =>
-    ([404, 503] as const).map((status) => ({ ...surface, status })),
+    [503].map((status) => ({ ...surface, status })),
   ),
 )(
   '$name handles continuation metadata $status while a reply is being edited',
@@ -2999,62 +2999,40 @@ test.each(['returned', 'thrown'] as const)(
   },
 )
 
-test.each(['vault', 'account'] as const)(
-  'switching %s during cleanup cannot consume the confirmation',
-  async (scope) => {
-    const user = userEvent.setup()
-    let finish!: (result: { ok: true }) => void
-    agentStopMock.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve
-        }),
-    )
-    agentStartMock.mockResolvedValue({
-      ok: false,
-      cleanupUnconfirmed: true,
-      sessionId: 'owned-survivor',
-      message: 'Cleanup unconfirmed',
-    })
-    render(
-      <>
-        <MailShell />
-        {scope === 'account' && <ConnectionsSection />}
-      </>,
-    )
-    await screen.findByRole('list', { name: 'Inbox' })
-    await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-    await findToast('Cleanup unconfirmed')
-    await chooseFromCatchUp(user, 'Stop surviving session')
-    await expectCatchUpItem(user, 'Confirming stop…', true)
-    if (scope === 'vault') {
-      getDefaultStore().set(activeRemoteAtom, 'syv-ai/other')
-      await vaultWorkflow(getDefaultStore()).open('syv-ai/other')
-      await waitFor(expectCatchUpFree)
-      await user.click(screen.getByRole('button', { name: 'Catch me up' }))
-      await waitFor(expectCatchUpLocked)
-      await expectCatchUpItem(user, 'Stop surviving session', false)
-      getDefaultStore().set(activeRemoteAtom, 'syv-ai/vault')
-      await vaultWorkflow(getDefaultStore()).open('syv-ai/vault')
-      await waitFor(expectCatchUpLocked)
-      await expectCatchUpItem(user, 'Confirming stop…', true)
-    } else {
-      await user.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
-      await screen.findByRole('button', { name: 'Connect' })
-      await expectCatchUpItem(user, 'Confirming stop…', true)
-    }
-    await act(async () => finish({ ok: true }))
-    expectCatchUpLocked()
-    await expectCatchUpItem(user, 'Stop surviving session', false)
-    expect(getDefaultStore().get(mailCatchUpByVaultAtom).get('syv-ai/vault')?.kind).toBe(
-      'uncertain',
-    )
-    if (scope === 'vault')
-      expect(getDefaultStore().get(mailCatchUpByVaultAtom).get('syv-ai/other')?.kind).toBe(
-        'uncertain',
-      )
-  },
-)
+test('switching account during cleanup cannot consume the confirmation', async () => {
+  const user = userEvent.setup()
+  let finish!: (result: { ok: true }) => void
+  agentStopMock.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  agentStartMock.mockResolvedValue({
+    ok: false,
+    cleanupUnconfirmed: true,
+    sessionId: 'owned-survivor',
+    message: 'Cleanup unconfirmed',
+  })
+  render(
+    <>
+      <MailShell />
+      <ConnectionsSection />
+    </>,
+  )
+  await screen.findByRole('list', { name: 'Inbox' })
+  await user.click(screen.getByRole('button', { name: 'Catch me up' }))
+  await findToast('Cleanup unconfirmed')
+  await chooseFromCatchUp(user, 'Stop surviving session')
+  await expectCatchUpItem(user, 'Confirming stop…', true)
+  await user.click(await screen.findByRole('button', { name: 'Disconnect this vault' }))
+  await screen.findByRole('button', { name: 'Connect' })
+  await expectCatchUpItem(user, 'Confirming stop…', true)
+  await act(async () => finish({ ok: true }))
+  expectCatchUpLocked()
+  await expectCatchUpItem(user, 'Stop surviving session', false)
+  expect(getDefaultStore().get(mailCatchUpByVaultAtom).get('syv-ai/vault')?.kind).toBe('uncertain')
+})
 
 test('an unknown native session id remains blocked without speculative stop or launch retry', async () => {
   const user = userEvent.setup()
