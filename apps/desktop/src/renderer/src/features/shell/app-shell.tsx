@@ -403,12 +403,35 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   useDocChangeMarks()
   useClaudeFirstRun(openTabKey)
+  function stepSplitMember(step: number) {
+    const next = stepMember(store.get(shellWorkspaceAtom), step)
+    const key = focusedView(next)
+    setWs(next)
+    requestAnimationFrame(() => {
+      if (
+        store.get(activeRemoteAtom) !== remote ||
+        focusedView(store.get(shellWorkspaceAtom)) !== key
+      )
+        return
+      const pane = document.querySelector<HTMLElement>('[data-pane-focused]')
+      if (pane?.getAttribute('data-pane') !== key) return
+      const target =
+        pane.querySelector<HTMLElement>('.cm-content, .tiptap, .xterm-helper-textarea') ??
+        pane.querySelector<HTMLElement>(
+          'input:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex="0"], iframe',
+        ) ??
+        pane
+      target.focus({ preventScroll: true })
+      if (!pane.contains(document.activeElement)) pane.focus({ preventScroll: true })
+    })
+  }
+
   useShellShortcuts({
     tabIds: entryIds(ws),
     activeTabId: focusedKey,
     newTab: openNewTab,
     separate: split === null ? undefined : () => setWs((w) => separate(w, split.id)),
-    stepMember: split === null ? undefined : (step) => setWs((w) => stepMember(w, step)),
+    stepMember: split === null ? undefined : stepSplitMember,
     app,
     apps,
     open: openTabKey,
@@ -485,6 +508,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       <section
         aria-label={multi ? `View ${members.findIndex((m) => m.key === key) + 1}` : undefined}
         data-pane={key}
+        tabIndex={-1}
         data-pane-focused={(multi && isFocused) || undefined}
         onPointerDownCapture={focus}
         onFocusCapture={focus}

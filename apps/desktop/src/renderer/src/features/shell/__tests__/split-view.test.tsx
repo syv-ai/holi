@@ -362,8 +362,9 @@ test('two-key split focus moves from a CodeMirror editor in both directions', as
     ),
   )
   const second = focusedTab(store.get(shellWorkspaceAtom))
-  fireEvent.keyDown(editor, { key: 'ArrowLeft', altKey: true })
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft', altKey: true })
   await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).not.toBe(second))
+  await waitFor(() => expect(document.activeElement).toBe(editor))
   expect(store.get(shellWorkspaceAtom).entries).toHaveLength(1)
 })
 

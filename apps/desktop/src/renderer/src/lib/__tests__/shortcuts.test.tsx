@@ -17,6 +17,7 @@ import {
 import { useShortcutDispatcher, useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { dialogOpen } from '@/lib/dialog-open'
 import { shortcutsDialogOpenAtom, type ShortcutHandler } from '@/state/shortcuts'
+import { vimCodeEditingAtom } from '@/state/preferences'
 
 const ev = (init: Partial<KeyboardEvent>): KeyboardEvent =>
   ({
@@ -204,6 +205,43 @@ describe('the dispatcher', () => {
     for (const key of ['O', 'P']) fireEvent.keyDown(document.body, { key, ...modifiers })
     expect(frontPage).toHaveBeenCalledOnce()
     expect(apps).toHaveBeenCalledOnce()
+  })
+
+  test('two-key split focus follows Vim mode and respects ordinary input and dialogs', async () => {
+    const store = createStore()
+    store.set(vimCodeEditingAtom, false)
+    const next = vi.fn()
+    const previous = vi.fn()
+    render(
+      <Provider store={store}>
+        <Host handlers={{ 'split.next': next, 'split.previous': previous }} />
+        <ShortcutsDialog />
+      </Provider>,
+    )
+    const field = screen.getByRole('textbox', { name: 'field' })
+    fireEvent.keyDown(field, { key: 'l', code: 'KeyL', altKey: true })
+    expect(next).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'ArrowRight', altKey: true })
+    expect(next).toHaveBeenCalledOnce()
+    act(() => store.set(vimCodeEditingAtom, true))
+    fireEvent.keyDown(field, { key: 'ArrowRight', altKey: true })
+    fireEvent.keyDown(field, { key: 'l', code: 'KeyL' })
+    fireEvent.keyDown(field, { key: 'l', code: 'KeyL', altKey: true, isComposing: true })
+    expect(next).toHaveBeenCalledOnce()
+    fireEvent.keyDown(field, { key: '¬', code: 'KeyL', altKey: true })
+    expect(next).toHaveBeenCalledTimes(2)
+    fireEvent.keyDown(field, { key: '˙', code: 'KeyH', altKey: true })
+    expect(previous).toHaveBeenCalledOnce()
+    act(() => store.set(shortcutsDialogOpenAtom, true))
+    expect(
+      await screen.findByRole('option', { name: 'Focus next view in split, ⌥ L' }),
+    ).toBeVisible()
+    fireEvent.keyDown(screen.getByPlaceholderText('Search shortcuts'), {
+      key: 'h',
+      code: 'KeyH',
+      altKey: true,
+    })
+    expect(previous).toHaveBeenCalledOnce()
   })
 
   test('the scratchpad key invokes the registered shell action', () => {
