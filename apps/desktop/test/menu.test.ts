@@ -1,3 +1,4 @@
+import type { BrowserWindow } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const menu = vi.hoisted(() => ({
@@ -24,16 +25,17 @@ describe('application menu', () => {
     menu.setApplicationMenu.mockClear()
   })
 
-  it('keeps whole-window reload separate from document refresh', () => {
-    installAppMenu(() => null)
-    const developer = menu.template.find((item) => item.label === 'Developer')
-    const view = menu.template.find((item) => item.label === 'View')
-    const developerItems = developer?.submenu as Array<Record<string, unknown>>
-    const viewItems = view?.submenu as Array<Record<string, unknown>>
-    const reload = developerItems.find((item) => item.role === 'reload')
-    const refreshDocument = viewItems.find((item) => item.label === 'Refresh document')
+  it('delivers document refresh through the menu accelerator', () => {
+    const send = vi.fn()
+    const window = { webContents: { send } } as unknown as BrowserWindow
+    installAppMenu(() => window)
+    const items = menu.template.flatMap(
+      (item) => (item.submenu ?? []) as Array<Record<string, unknown>>,
+    )
+    const refresh = items.find((item) => item.accelerator === 'CmdOrCtrl+R')
 
-    expect(reload).toMatchObject({ role: 'reload', accelerator: 'CmdOrCtrl+Shift+R' })
-    expect(refreshDocument).toMatchObject({ accelerator: 'CmdOrCtrl+R' })
+    ;(refresh?.click as (() => void) | undefined)?.()
+
+    expect(send).toHaveBeenCalledWith('menu:command', 'document.reload')
   })
 })
