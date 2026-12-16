@@ -6,6 +6,8 @@ import { nativeWorkingCopy } from './native-working-copy.ios'
 import { withVaultOperation } from './operation-gate'
 import { createVaultStorage } from './vault-storage'
 import { commitWorkingCopy } from './working-copy'
+import { createNoteDrafts } from './note-drafts'
+import { noteMetadataSettings } from './note-metadata-settings.ios'
 
 export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
   const { runId, generation, sequence, caseId, expectedPid: pid } = request
@@ -75,7 +77,26 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
       await withVaultOperation(files, vault.root, async () => undefined)
       result = await store.list()
     } else if (action === 'read') result = await store.list()
-    else if (action === 'revision') result = (await store.read('note.md')).revision
+    else if (action === 'draft-retain' || action === 'draft-checkpoint') {
+      const drafts = createNoteDrafts({
+        remote: vault.remote,
+        branch: vault.branch,
+        storage: store,
+        settings: noteMetadataSettings,
+        commitWorkingCopy: (commitMetadata) =>
+          commitWorkingCopy(nativeFiles, nativeCommit, vault, commitMetadata),
+      })
+      const draftKey = `holi.mobile.note-draft.v2:${encodeURIComponent(vault.remote)}:${encodeURIComponent(vault.branch)}:note.md`
+      if (action === 'draft-retain') {
+        noteMetadataSettings.remove(draftKey)
+        const draft = await drafts.open('note.md')
+        draft.change(parameters.draftBody ?? 'checkpointed')
+        result = { retained: draft.getState().currentLFBody }
+      } else {
+        result = await drafts.checkpoint(metadata)
+        noteMetadataSettings.remove(draftKey)
+      }
+    } else if (action === 'revision') result = (await store.read('note.md')).revision
     else if (action === 'move') {
       if (!parameters.revision) throw new Error('Missing pre-interruption note revision')
       const { path, revision } = await store.move('note.md', 'moved.md', parameters.revision)

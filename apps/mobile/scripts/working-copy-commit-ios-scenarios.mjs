@@ -62,7 +62,7 @@ export async function runWorkingCopyCommitIOSScenarios({
     current = await createWorkingCopyCommitFixture(documents, runId, { full: true, managed })
     return current
   }
-  const request = async (name, action, fixture, { hold, otherRoot, revision } = {}) => {
+  const request = async (name, action, fixture, { hold, otherRoot, revision, draftBody } = {}) => {
     signal.throwIfAborted()
     const caseId = `commit-${name}`
     const { root } = fixture
@@ -76,6 +76,7 @@ export async function runWorkingCopyCommitIOSScenarios({
         authorEmail: metadata.author.email,
         ...(otherRoot ? { otherRoot } : {}),
         ...(revision ? { revision } : {}),
+        ...(draftBody ? { draftBody } : {}),
         ...(hold
           ? {
               holdAt: hold.phase,
@@ -372,6 +373,21 @@ export async function runWorkingCopyCommitIOSScenarios({
       assert.ok(result.refusal.nativeError, 'Expected a native publication refusal')
       assert.deepEqual(await snapshotCommitFixture(fixture.root), before)
     }
+    const draftFixture = await next()
+    passed(
+      await request('draft-retain', 'draft-retain', draftFixture, { draftBody: 'checkpointed' }),
+    )
+    const draftResult = passed(await request('draft-checkpoint', 'draft-checkpoint', draftFixture))
+    assert.equal(draftResult.pending, false)
+    const draftImage = await image('draft-checkpoint', draftFixture, {
+      noteBytes: 'checkpointed',
+    })
+    assert.deepEqual(draftResult.commit, {
+      outcome: 'committed',
+      branch: draftFixture.branch,
+      parentOID: draftFixture.base,
+      ...draftImage,
+    })
     assert.equal(evidence.deaths.length, IOS_COMMIT_DEATHS)
     assert.ok(evidence.deaths.every(({ relaunched }) => relaunched))
     await persist()
