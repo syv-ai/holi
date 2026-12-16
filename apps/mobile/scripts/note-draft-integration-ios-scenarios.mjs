@@ -9,7 +9,6 @@ export async function runNoteDraftIntegrationIOSScenarios({
   bare,
   targetFor,
   request,
-  ordinaryRequest,
   passed,
   refused,
   artifacts,
@@ -22,9 +21,13 @@ export async function runNoteDraftIntegrationIOSScenarios({
   const evidence = { prepared: [], scenarios: [], offlineRequests: 0 }
   const persist = () =>
     writeFile(join(artifacts, 'note-draft-integration-ios.json'), JSON.stringify(evidence, null, 2))
+  const ordinaryRequest = (name, action, target, options) =>
+    fixture.withCanonicalOrigin(target, () => request(name, action, target, options), {
+      managedIdentity: true,
+    })
   const prepare = async (name, target, body, retainedRemote) => {
     const source = await readFile(join(target.root, 'note.md'))
-    const result = await request(name, 'coordinator-prepare-draft', target, {
+    const result = await ordinaryRequest(name, 'coordinator-prepare-draft', target, {
       path: 'note.md',
       draftBody: body,
       offlineCredential: true,
