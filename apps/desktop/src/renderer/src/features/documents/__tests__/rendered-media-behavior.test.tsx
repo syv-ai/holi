@@ -339,6 +339,27 @@ describe('rendered media inspection through the document editor', () => {
     },
   )
 
+  it('preserves the query and SVG fragment when refreshing a vault URL', async () => {
+    const meta = { path: 'assets/map.svg', updatedAt: 'first' }
+    store.set(snapshotAtom, { ...store.get(snapshotAtom), files: [meta] })
+    mount('![Map](holi-vault://vault/assets/map.svg?theme=light#icon)')
+    const source = new URL((await screen.findByRole('img', { name: 'Map' })).getAttribute('src')!)
+    expect(source.hash).toBe('#icon')
+    expect(source.searchParams.get('theme')).toBe('light')
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom),
+        files: [{ ...meta, updatedAt: 'second' }],
+      }),
+    )
+    await waitFor(() => {
+      const refreshed = new URL(screen.getByRole('img', { name: 'Map' }).getAttribute('src')!)
+      expect(refreshed.hash).toBe('#icon')
+      expect(refreshed.searchParams.get('theme')).toBe('light')
+      expect(refreshed.search).not.toBe(source.search)
+    })
+  })
+
   it('opens an image on double-click without changing note content', async () => {
     const e = mount(picture)
     const before = e.getMarkdown()

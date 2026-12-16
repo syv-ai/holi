@@ -28,14 +28,12 @@ export function DocumentImageView({
   const snapshot = useAtomValue(snapshotAtom)
   const source = String(node.attrs.src ?? '')
   const baseSrc = displaySrc(source, folder)
+  let assetUrl: URL | null = null
   let resolvedPath: string | null = null
   if (baseSrc.startsWith('holi-vault:')) {
     try {
-      resolvedPath = new URL(baseSrc).pathname
-        .split('/')
-        .filter(Boolean)
-        .map(decodeURIComponent)
-        .join('/')
+      assetUrl = new URL(baseSrc)
+      resolvedPath = assetUrl.pathname.split('/').filter(Boolean).map(decodeURIComponent).join('/')
     } catch {
       resolvedPath = null
     }
@@ -43,10 +41,11 @@ export function DocumentImageView({
   const refreshToken = fileRefreshToken(
     resolvedPath ? snapshot.files.find((file) => file.path === resolvedPath) : undefined,
   )
-  const src =
-    refreshToken && baseSrc.startsWith('holi-vault:')
-      ? `${baseSrc}?v=${encodeURIComponent(refreshToken)}`
-      : baseSrc
+  let src = baseSrc
+  if (refreshToken && assetUrl) {
+    assetUrl.searchParams.set('v', refreshToken)
+    src = assetUrl.href
+  }
   const alt = String(node.attrs.alt ?? '')
   const title = alt.trim() || 'Image'
   const failed = failedSrc === src
