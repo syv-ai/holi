@@ -27,20 +27,26 @@ export function DocumentImageView({
   const openButton = useRef<HTMLButtonElement>(null)
   const snapshot = useAtomValue(snapshotAtom)
   const source = String(node.attrs.src ?? '')
-  const localPath = source.startsWith('/')
-    ? source.slice(1)
-    : `${folder}/${source}`
-  const resolvedPath = localPath.split('/').reduce<string[]>((parts, part) => {
-    if (!part || part === '.') return parts
-    if (part === '..') parts.pop()
-    else parts.push(decodeURIComponent(part))
-    return parts
-  }, []).join('/')
-  const refreshToken = fileRefreshToken(snapshot.files.find((file) => file.path === resolvedPath))
   const baseSrc = displaySrc(source, folder)
-  const src = refreshToken && baseSrc.startsWith('holi-vault:')
-    ? `${baseSrc}?v=${encodeURIComponent(refreshToken)}`
-    : baseSrc
+  let resolvedPath: string | null = null
+  if (baseSrc.startsWith('holi-vault:')) {
+    try {
+      resolvedPath = new URL(baseSrc).pathname
+        .split('/')
+        .filter(Boolean)
+        .map(decodeURIComponent)
+        .join('/')
+    } catch {
+      resolvedPath = null
+    }
+  }
+  const refreshToken = fileRefreshToken(
+    resolvedPath ? snapshot.files.find((file) => file.path === resolvedPath) : undefined,
+  )
+  const src =
+    refreshToken && baseSrc.startsWith('holi-vault:')
+      ? `${baseSrc}?v=${encodeURIComponent(refreshToken)}`
+      : baseSrc
   const alt = String(node.attrs.alt ?? '')
   const title = alt.trim() || 'Image'
   const failed = failedSrc === src

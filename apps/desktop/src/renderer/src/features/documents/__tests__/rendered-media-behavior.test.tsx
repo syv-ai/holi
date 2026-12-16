@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createDocumentExtensions } from '../document-extensions'
 import { colorSchemeAtom } from '@/state/color-scheme'
+import { snapshotAtom } from '@/state/vaults'
 
 const draw = vi.hoisted(() => vi.fn())
 vi.mock('mermaid', () => ({ default: { initialize: vi.fn(), render: draw } }))
@@ -25,6 +26,13 @@ let store: ReturnType<typeof createStore>
 beforeEach(() => {
   store = createStore()
   store.set(colorSchemeAtom, 'light')
+  store.set(snapshotAtom, {
+    files: [],
+    docs: [],
+    ignored: [],
+    folders: [],
+    claimed: {},
+  })
   draw.mockReset().mockResolvedValue(svg('ready'))
 })
 afterEach(() => {
@@ -264,6 +272,25 @@ describe('rendered media inspection through the document editor', () => {
     expect(e.getMarkdown()).not.toContain('![Map]')
     act(() => e.commands.undo())
     expect(e.getMarkdown()).toContain('![Map]')
+  })
+
+  it('reloads a failed inline image when its source is recreated or changed', async () => {
+    const e = mount('![Map](../assets/map.png)')
+    const image = await screen.findByRole('img', { name: 'Map' })
+    fireEvent.error(image)
+    expect(await screen.findByText(/Couldn.t load image/)).toBeTruthy()
+    act(() =>
+      store.set(snapshotAtom, {
+        files: [{ path: 'assets/map.png', updatedAt: '2026-01-01T00:00:00.000Z' }],
+        docs: [],
+        ignored: [],
+        folders: [],
+        claimed: {},
+      }),
+    )
+    expect(await screen.findByRole('img', { name: 'Map' })).toBeTruthy()
+    expect(e.getMarkdown()).toContain('![Map]')
+    expect(e.can().undo()).toBe(false)
   })
 
   it('opens an image on double-click without changing note content', async () => {
