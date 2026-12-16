@@ -410,6 +410,12 @@ afterEach(() => {
 })
 
 test('Vim hints open email rows while keeping star actions separate', async () => {
+  let marker: string | null = null
+  setMailMarkerMock.mockImplementation(async (params: { marker: string | null }) => {
+    marker = params.marker
+    return { ok: true }
+  })
+  mailMarkersMock.mockImplementation(async () => ({ t1: marker }))
   const view = render(
     <section data-pane="mail">
       <MailShell />
