@@ -8,6 +8,8 @@ import { nativeFiles } from './native-files.ios'
 import { withVaultOperation } from './operation-gate'
 import { createNativeWorkingCopyCommit } from './native-recovery.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
+import { noteMetadataSettings } from './note-metadata-settings.ios'
+import { createNoteDrafts } from './note-drafts'
 import {
   commitWorkingCopy,
   prepareWorkingCopyTree,
@@ -43,6 +45,8 @@ export async function runManagedGitCheck(
       | 'fetch'
       | 'integrate'
       | 'integrate-fetched'
+      | 'coordinator-integrate-fetched'
+      | 'coordinator-draft-state'
       | 'publish'
       | 'readonly-status'
       | 'offline-storage-recovery'
@@ -91,6 +95,8 @@ export async function runManagedGitCheck(
       'fetch',
       'integrate',
       'integrate-fetched',
+      'coordinator-integrate-fetched',
+      'coordinator-draft-state',
       'publish',
       'readonly-status',
       'offline-storage-recovery',
@@ -123,7 +129,7 @@ export async function runManagedGitCheck(
   )
     throw new Error('Invalid managed Git request identity')
   const credential = suppliedCredential ?? environment.objectForKey('HOLI_MANAGED_GIT_CREDENTIAL')
-  if (request.action !== 'integrate-fetched' && (typeof credential !== 'string' || !credential))
+  if (!['integrate-fetched', 'coordinator-integrate-fetched', 'coordinator-draft-state'].includes(request.action) && (typeof credential !== 'string' || !credential))
     throw new Error('Missing fixture credential')
   const generation = environment.objectForKey('HOLI_ACCEPTANCE_GENERATION')
   const context = {
@@ -304,7 +310,7 @@ export async function runManagedGitCheck(
     }
     const copy = createManagedWorkingCopyIOS(
       request.target,
-      request.action === 'integrate-fetched' ? undefined : credential,
+      ['integrate-fetched', 'coordinator-integrate-fetched', 'coordinator-draft-state'].includes(request.action) ? undefined : credential,
       {
         endpoint: request.endpoint,
         username: request.username,
@@ -318,8 +324,28 @@ export async function runManagedGitCheck(
         },
       },
     )
+    if (request.action === 'coordinator-draft-state') {
+      const status = await copy.status()
+      return { ...context, ok: true, status }
+    }
     if (request.action === 'integrate') await copy.fetchAndIntegrate(request.metadata)
     else if (request.action === 'integrate-fetched') await copy.integrateFetched(request.metadata)
+    else if (request.action === 'coordinator-integrate-fetched') {
+      if (!request.metadata || typeof request.path !== 'string') throw new Error('Missing draft integration input')
+      const drafts = createNoteDrafts({
+        remote: request.target.remote,
+        branch: request.target.branch,
+        storage: createVaultStorage(nativeFiles, request.target),
+        settings: noteMetadataSettings,
+        recoverBeforeCheckpoint: async () => { await copy.reopen() },
+        commitWorkingCopy: (metadata) => copy.commitLocal(metadata),
+        integrateFetched: (metadata) => copy.integrateFetched(metadata),
+      })
+      const draft = await drafts.open(request.path)
+      if (typeof request.draftBody === 'string') draft.change(request.draftBody)
+      const result = await drafts.integrateFetched(request.metadata)
+      return { ...context, ok: true, result, nativeCheckpoints }
+    }
     else if (request.action === 'abort-merge') {
       if (typeof request.mergeId !== 'string') throw new Error('Missing merge identity')
       await copy.abortMerge(request.mergeId)

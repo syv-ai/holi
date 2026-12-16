@@ -24,6 +24,7 @@ import { readOwnedFile } from './ios-acceptance-session.mjs'
 import { validateManagedCheckpoint } from './ios-phase-receipts.mjs'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
 import { runAcquisitionCancellationIOSScenarios } from './acquisition-cancellation-ios-scenarios.mjs'
+import { runNoteDraftIntegrationIOSScenarios } from './note-draft-integration-ios-scenarios.mjs'
 import {
   selectIOSIntegrationCases,
   selectIOSReclamationCases,
@@ -564,6 +565,15 @@ export async function runManagedIOSScenarios({
   try {
     fixture = await createManagedGitFixture(artifacts)
     await simctl('keychain', simulator, 'add-root-cert', fixture.cert)
+    await runNoteDraftIntegrationIOSScenarios({
+      fixture,
+      targetFor,
+      request,
+      passed,
+      refused,
+      artifacts,
+      capture: (name) => simctl('io', simulator, 'screenshot', join(artifacts, `${name}.png`)),
+    })
     const coordinatorOne = coordinatorTarget('one')
     const coordinatorTwo = coordinatorTarget('two', 'main')
     const selectionOf = ({ remote, branch }) => ({ remote, branch })
