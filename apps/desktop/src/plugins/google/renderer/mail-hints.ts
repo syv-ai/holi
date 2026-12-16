@@ -57,7 +57,7 @@ export function createMailHintAdapter({
     )
   }
   const visibleElements = (document: Document) =>
-    [...document.querySelectorAll('a[href], summary, [role="listitem"]')].filter((element) => {
+    [...document.querySelectorAll('a[href], summary')].filter((element) => {
       if (!hostHintElementEligible(element)) return false
       if (element.tagName === 'SUMMARY' && element.closest('details') === null) return false
       if (element.tagName === 'A' && element.getAttribute('href') === null) return false
@@ -230,11 +230,7 @@ export function createMailHintAdapter({
         return false
       if (live.element.tagName === 'A') {
         if (live.element.getAttribute('href') === null) return false
-      } else if (
-        live.element.tagName !== 'SUMMARY' &&
-        live.element.getAttribute('role') !== 'listitem'
-      )
-        return false
+      } else if (live.element.tagName !== 'SUMMARY') return false
       ;(live.element as HTMLElement).click()
       return true
     },
