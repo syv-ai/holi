@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { agentCapabilities } from '../main/host/capabilities'
 import type { CapabilityContext } from '../../../main/plugin-api'
 
-function setup(enabled: boolean) {
+function setup(enabled: boolean, afterPiCheck?: () => void) {
   const background = new Set(['background-tab', 'background-only'])
   const own = new Set(['own-tab', 'own-only'])
   const jobs = new Set(['job-only'])
@@ -10,6 +10,7 @@ function setup(enabled: boolean) {
   const attached = new Map([['terminal', 'background-tab']])
   const rows = (items: Set<string>) => [...items].map((id) => ({ id }))
   const stop = (items: Set<string>) => async (id: string) => {
+    if (!items.has(id)) return { ok: false as const, message: 'Unknown session' }
     items.delete(id)
     return { ok: true as const }
   }
@@ -32,7 +33,11 @@ function setup(enabled: boolean) {
     } as never,
     pi: {
       sessions: () => rows(pi),
-      stopOwned: async (id: string) => (pi.has(id) ? stop(pi)(id) : null),
+      stopOwned: async (id: string) => {
+        if (pi.has(id)) return stop(pi)(id)
+        afterPiCheck?.()
+        return null
+      },
     } as never,
     terminals: {
       list: () =>
@@ -54,6 +59,14 @@ function setup(enabled: boolean) {
     capability.run({ remote: 'owner/vault' } as CapabilityContext, capability.params({ targets }))
   return { close, background, own, jobs, pi, attached }
 }
+
+it('does not fall through to a background stop after confirmed retirement during owner routing', async () => {
+  const rig = setup(true, () => {
+    rig.background.delete('background-tab')
+  })
+  expect(await rig.close([{ kind: 'session', id: 'background-tab' }])).toEqual({ ok: true })
+  expect([...rig.background]).toEqual(['background-only'])
+})
 
 it('defaults to detaching a terminal without ending its session when disabled', async () => {
   const rig = setup(false)

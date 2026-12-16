@@ -44,6 +44,7 @@ export function createAgentTabClose(deps: AgentTabCloseDeps) {
 
     if (await deps.enabled()) {
       for (const id of sessionIds) {
+        if (!deps.sessions().some((session) => session.id === id)) continue
         const result = await stopOnce(id)
         if (!result.ok) return result
       }

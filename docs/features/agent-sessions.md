@@ -18,8 +18,9 @@ Quit retains its all-vault shutdown contract.
 
 A failed tab-close stop reports that the session may still run; Sessions provides Stop
 for recovery. Failed or timed-out window preparation keeps the window open. On platforms
-that normally quit after the last window closes, running sessions retain Holi and its
-tray while this preference is enabled. Provider termination remains with the existing
+that normally quit after the last window closes, enabling this preference keeps Holi
+and its tray available, even if this vault has no live sessions, so work in other vaults
+is not stopped by an indirect quit. Provider termination remains with the existing
 lifecycle owners. See [ADR 0034](../adr/0034-opt-in-agent-tab-lifetimes.md).
 
 ## Providers

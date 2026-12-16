@@ -21,6 +21,8 @@ import { readSeedState } from '../src/main/vault/seed/state'
 import { readVaultSettings, writeVaultSettings } from '../src/main/vault/settings'
 import { createPtySessions } from '../src/plugins/agent/main/host/pty-sessions'
 import { createAgentTerminals } from '../src/plugins/agent/main/host/terminals'
+import { createAgentClosePreference } from '../src/plugins/agent/main/host/close-preference'
+import { prepareWindowClose } from '../src/main/window-close'
 import {
   createManagedTurnBrackets,
   createTurnCoordinator,
@@ -214,6 +216,69 @@ const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
 
 describe('runtime keep-alive ownership', () => {
+  it('keeps untabbed work in a default-off vault alive when an empty opted-in vault closes its window', async () => {
+    const rootA = await tempDir()
+    const rootB = await tempDir()
+    await writeVaultSettings(rootA, { local: { killAgentSessionWhenClosing: true } })
+    let reasons: readonly string[] = []
+    let backgroundSessionAlive = false
+    const preferences = new Map<string, () => Promise<boolean>>()
+    const plugin: MainPlugin = {
+      info: { id: 'fake', label: 'Fake', default: true },
+      async activate(ctx) {
+        if (ctx.remote === 'o/b') backgroundSessionAlive = true
+        const preference = createAgentClosePreference({
+          enabled: async () => (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing,
+          active: () => !ctx.activationSignal.aborted,
+          keepAlive: () => ctx.keepAlive('Preserve untabbed work'),
+        })
+        preferences.set(ctx.remote, preference)
+        await preference()
+        return () => {
+          if (ctx.remote === 'o/b') backgroundSessionAlive = false
+        }
+      },
+    }
+    const { host } = rig({
+      plugins: [plugin],
+      background: {
+        registered: async () => [],
+        scan: async () => ({}) as never,
+        open: () => {},
+        viewerLogin: () => null,
+        notify: () => {},
+        onChange: (next) => {
+          reasons = next
+        },
+      },
+    })
+    await host.reconcile(openVault('o/a', rootA), 'open')
+    await host.reconcile(openVault('o/b', rootB), 'open')
+    expect(await preferences.get('o/b')!()).toBe(false)
+    let closed = false
+    const close = prepareWindowClose({
+      isQuitting: () => false,
+      isDestroyed: () => false,
+      request: async () => {
+        await preferences.get('o/a')!()
+        return 'flushed'
+      },
+      close: () => {
+        closed = true
+        if (reasons.length === 0) void host.stopAll()
+      },
+      showFailure: () => {
+        throw new Error('Close should succeed')
+      },
+    })
+    close({ preventDefault: () => {} })
+    await vi.waitFor(() => expect(closed).toBe(true))
+    expect(backgroundSessionAlive).toBe(true)
+    await host.stopAll()
+    expect(backgroundSessionAlive).toBe(false)
+    expect(reasons).toEqual([])
+  })
+
   it.each([false, true])(
     'preserves active leases through background reconciliation and cleanup failure=%s',
     async (fail) => {

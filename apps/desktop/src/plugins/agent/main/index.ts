@@ -20,6 +20,7 @@ import { isIntegration, parseHarnessFile } from './harness/record'
 import { acquireHarnessRegistry, withPreset } from './harness/registry'
 import { installSignalCommand, registerSignalRoute } from './harness/signal'
 import { agentCapabilities, AGENT_NAMESPACES } from './host/capabilities'
+import { createAgentClosePreference } from './host/close-preference'
 import { bounded } from './host/bounded'
 import { createPtySessions, parsePastFile, PTY_SESSION_ID } from './host/pty-sessions'
 import { createFencedSessions, recoverFencedScratch } from './host/fenced'
@@ -195,36 +196,24 @@ export const agentMain: MainPlugin = {
           })(),
         ).catch((error: unknown) => console.error('[agent] history:', error))
       }
-      let releaseKeepAlive: (() => void) | undefined
-      let keepAliveGeneration = 0
-      const closePolicyEnabled = async (): Promise<boolean> => {
-        const generation = ++keepAliveGeneration
-        const enabled = (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing
-        if (!ctx.activationSignal.aborted) {
-          const live = [...background, ...piSessions, ...own, ...jobRows].some(
-            (session) => session.closed !== true,
-          )
-          if (enabled && live) releaseKeepAlive ??= ctx.keepAlive('Agent sessions are running')
-          else if (generation === keepAliveGeneration) {
-            releaseKeepAlive?.()
-            releaseKeepAlive = undefined
-          }
-        }
-        return enabled
-      }
+      const closePolicyEnabled = createAgentClosePreference({
+        enabled: async () => (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing,
+        active: () => !ctx.activationSignal.aborted,
+        keepAlive: () => ctx.keepAlive('Agent sessions stay available after window close'),
+      })
       const refreshKeepAlive = (): void => {
         void trackOwned(closePolicyEnabled()).catch((error: unknown) =>
           console.error('[agent] close-session preference:', error),
         )
       }
       activationOwners.push(ctx.onSnapshot(refreshKeepAlive))
+      refreshKeepAlive()
       const pushSessions = (): void => {
         if (ctx.activationSignal.aborted) return
         const all = [...background, ...piSessions, ...own, ...jobRows]
         ctx.emit(ctx.remote, 'sessions', all)
         ctx.publish('sessions', all)
         sessionLog.sessions(all)
-        refreshKeepAlive()
       }
 
       const managedTurns = createManagedTurnBrackets()

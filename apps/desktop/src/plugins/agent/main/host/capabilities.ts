@@ -222,10 +222,14 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
     message: `Only a Claude Code session can be ${verb} from Holi.`,
   })
 
-  const stop = async (id: string): Promise<ActionResult> => {
+  const stop = async (id: string, retiredOkay = false): Promise<ActionResult> => {
     if (deps.jobs.has(id)) return deps.jobs.stop(id)
     if (deps.own.has(id)) return deps.own.stop(id)
-    return (await deps.pi?.stopOwned(id)) ?? deps.sessions.stop(id)
+    const pi = await deps.pi?.stopOwned(id)
+    if (pi !== null && pi !== undefined) return pi
+    if (retiredOkay && !deps.sessions.sessions().some((session) => session.id === id))
+      return { ok: true }
+    return deps.sessions.stop(id)
   }
   const closeTabs = createAgentTabClose({
     enabled: () => deps.killAgentSessionWhenClosing?.() ?? false,
@@ -240,7 +244,7 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       ...deps.jobs.sessions(),
       ...(deps.pi?.sessions() ?? []),
     ],
-    stop,
+    stop: (id) => stop(id, true),
     detach: async (id) => {
       if (!deps.own.ownsTerminal(id)) await deps.terminals.close(id)
     },

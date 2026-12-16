@@ -503,8 +503,9 @@ them in xterm as ordinary tabs. Session lifetime is independent of its tab by de
 The machine-local `killAgentSessionWhenClosing` opt-in stops only sessions represented by
 explicitly closed tabs or the closing window’s captured inventory. Core owns tab inventory
 and the awaited buffer-save/window-close handshake; the agent classifies its descriptors
-and routes stops to existing provider owners. Running sessions hold Holi alive while the
-opt-in is enabled, so last-window closure does not terminate untabbed work. Explicit Quit
+and routes stops to existing provider owners. An opted-in vault holds Holi alive even
+without its own sessions, so last-window closure does not terminate untabbed work in
+other vaults with different preferences. Explicit Quit
 still stops every vault. See [ADR 0034](adr/0034-opt-in-agent-tab-lifetimes.md).
 
 Only Claude Code receives a per-vault `CLAUDE_CONFIG_DIR`, so its process inherits the

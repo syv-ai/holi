@@ -20,6 +20,59 @@ function setup(
 }
 
 describe('createAgentTabClose', () => {
+  it('ignores a target that retires while settings are loading', async () => {
+    let release!: (enabled: boolean) => void
+    const live = new Set(['retiring'])
+    const stop = vi.fn(async (): Promise<ActionResult> => ({
+      ok: false,
+      message: 'Unknown session',
+    }))
+    const close = createAgentTabClose({
+      enabled: () =>
+        new Promise<boolean>((resolve) => {
+          release = resolve
+        }),
+      sessions: () => [...live].map((id) => ({ id })),
+      terminals: () => [],
+      stop,
+      detach: async () => {},
+    })
+    const pending = close([{ kind: 'session', id: 'retiring' }])
+    live.clear()
+    release(true)
+    expect(await pending).toEqual({ ok: true })
+    expect(stop).not.toHaveBeenCalled()
+  })
+
+  it('continues past retirement during an earlier stop without treating real failures as retirement', async () => {
+    let release!: () => void
+    const live = new Set(['first', 'retiring', 'last'])
+    const stopped: string[] = []
+    const close = createAgentTabClose({
+      enabled: async () => true,
+      sessions: () => [...live].map((id) => ({ id })),
+      terminals: () => [],
+      stop: async (id) => {
+        if (!live.has(id)) return { ok: false, message: 'Unknown session' }
+        stopped.push(id)
+        if (id === 'first')
+          await new Promise<void>((done) => {
+            release = done
+          })
+        if (id === 'last') return { ok: false, message: 'Cleanup unconfirmed' }
+        live.delete(id)
+        return { ok: true }
+      },
+      detach: async () => {},
+    })
+    const pending = close([...live].map((id) => ({ kind: 'session' as const, id })))
+    await Promise.resolve()
+    live.delete('retiring')
+    release()
+    expect(await pending).toEqual({ ok: false, message: 'Cleanup unconfirmed' })
+    expect(stopped).toEqual(['first', 'last'])
+  })
+
   it('detaches a terminal without stopping its session when disabled', async () => {
     const { close, stop, detach } = setup(false)
     expect(await close([{ kind: 'terminal', id: 't1' }])).toEqual({ ok: true })

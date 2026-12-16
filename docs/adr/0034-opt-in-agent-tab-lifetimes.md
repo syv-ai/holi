@@ -34,8 +34,10 @@ termination do not invalidate it. Failure or timeout keeps the window open. Ordi
 Quit remains a distinct all-vault shutdown operation.
 
 A vault activation can hold a lifetime-owned keep-alive lease reported alongside
-background workers. The agent holds one while the preference is enabled and it has live
-sessions, including untabbed work. Failed cleanup retains that lease until its owner
+background workers. The agent holds one while the preference is enabled, even when
+its own vault has no sessions. Another active vault may have untabbed work and a
+different preference, so tying the lease only to this vault’s sessions could kill
+that unrelated work through last-window quit. Failed cleanup retains that lease until its owner
 confirms termination.
 
 ## Consequences
@@ -43,5 +45,6 @@ confirms termination.
 Default detach-and-reopen behavior is unchanged. Explicit tab close can report a stop
 failure after the tab has gone; Sessions remains the recovery surface. Window closure
 can wait for process termination or remain open on failure. Closing the last window may
-leave Holi in the tray to preserve untabbed sessions; explicit Quit still stops all
+leave Holi in the tray while any active vault opts in, even with no live sessions,
+to preserve unrelated work without cross-vault inventory coupling; explicit Quit stops all
 vaults. Core gains a small plugin lifetime seam without depending on agent providers.
