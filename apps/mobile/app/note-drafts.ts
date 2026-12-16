@@ -338,6 +338,7 @@ export function createNoteDrafts(options: {
           options.settings.set(key, next)
           writeFailed = false
           durability = dirty || candidate ? 'durable-draft' : 'saved-file'
+          if (!dirty && !candidate) automaticBlocked = false
           if (!automaticBlocked) error = undefined
           return true
         } catch {
@@ -976,7 +977,7 @@ export function createNoteDrafts(options: {
         do {
           await controls.get(opened)!.flush()
         } while (opened.getState().dirty)
-        if (opened.getState().error || opened.getState().saving)
+        if (opened.getState().error || opened.getState().saving || opened.getState().dirty)
           throw new Error('Required draft could not be published')
       }
       const commit = await options.commitWorkingCopy!(captured)
