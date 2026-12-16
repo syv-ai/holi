@@ -33,12 +33,14 @@ async function fixture() {
     keys: () => [...values.keys()],
   }
   const commit = vi.fn(async () => ({
-    outcome: 'unchanged' as const,
+    outcome: 'committed' as const,
     branch: 'main',
     treeOID: 'a'.repeat(40),
     parentOID: 'b'.repeat(40),
+    commitOID: 'c'.repeat(40),
   }))
-  const integrate = vi.fn(async () => null)
+  const merge = { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
+  const integrate = vi.fn(async () => merge)
   const create = (remote = 'holi/notes', branch = 'main') => {
     const drafts = createNoteDrafts({
       remote,
@@ -188,6 +190,59 @@ it('checkpoints cold drafts before applying fetched integration and returns reta
     pending: false,
   })
   expect(f.commit).toHaveBeenCalledOnce()
+  expect(f.integrate).toHaveBeenCalledOnce()
+})
+
+it('retains typing during fetched integration and prevents stale saves', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const draft = await drafts.open('a.md')
+  draft.change('confirmed body')
+  let release!: () => void
+  let entered!: () => void
+  const held = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  f.integrate.mockImplementationOnce(async () => {
+    entered()
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const current = await f.storage.read('a.md')
+    await f.storage.save('a.md', utf8Encode('integrated remote bytes'), current.revision)
+    return { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
+  })
+  const integration = drafts.integrateFetched(metadata)
+  await held
+  draft.change('newer typed body')
+  release()
+  await expect(integration).resolves.toMatchObject({ pending: true })
+  expect(draft.getState()).toMatchObject({ currentLFBody: 'newer typed body', dirty: true })
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('integrated remote bytes')
+  await expect(draft.flush()).rejects.toThrow()
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('integrated remote bytes')
+})
+
+it('refuses integration when checkpoint publication fails and continues the queue', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const draft = await drafts.open('a.md')
+  draft.change('retained body')
+  const save = f.storage.save.bind(f.storage)
+  let refuseSave = true
+  f.storage.save = async (...args) => {
+    if (refuseSave) {
+      refuseSave = false
+      throw new Error('revision refused')
+    }
+    return save(...args)
+  }
+  const refused = drafts.integrateFetched(metadata)
+  const later = drafts.checkpoint(metadata)
+  await expect(refused).rejects.toThrow()
+  await expect(later).resolves.toMatchObject({ pending: false })
+  expect(f.integrate).not.toHaveBeenCalled()
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained body')
 })
 
 it('refuses corrupt scoped records and dirty missing sources without a commit', async () => {
