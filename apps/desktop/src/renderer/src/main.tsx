@@ -16,6 +16,7 @@ import { subscribeToVault } from '@/state/vaults'
 import { subscribeToUnread } from '@/state/unread'
 import { openTabDescriptorsAtom, subscribeToWorkspaces } from '@/state/shell-tabs'
 import { activeRemoteAtom } from '@/state/vaults'
+import { tabKey } from '@/state/tab-descriptor'
 import { RENDERER_PLUGINS } from '../../plugins/renderer'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
@@ -48,11 +49,11 @@ listenForQuitFlush(window.holi.vault, async () => {
         plugin.windowClosing ? [plugin.windowClosing(remote, tabs, store)] : [],
       ),
   )
+  const captured = new Set(tabs.map(tabKey))
   const currentTabs = store.get(openTabDescriptorsAtom(remote))
   if (
     store.get(activeRemoteAtom) !== remote ||
-    currentTabs.length !== tabs.length ||
-    currentTabs.some((tab, index) => JSON.stringify(tab) !== JSON.stringify(tabs[index]))
+    currentTabs.some((tab) => !captured.has(tabKey(tab)))
   ) {
     throw new Error('The active vault or open tabs changed while preparing to close')
   }

@@ -75,6 +75,7 @@ function rig(
     frameOrigin?: (origin: string) => () => void
     navigate?: (plugin: string, remote: string, name: string, payload: unknown) => void
     notify?: (notice: import('../src/main/plugin-api').Notice) => boolean
+    background?: Parameters<typeof createPluginHost>[0]['background']
   } = {},
 ) {
   const calls = { started: 0, stopped: 0 }
@@ -140,6 +141,7 @@ function rig(
     focused: () => false,
     window: opts.window,
     activity: (entry) => activity.push(entry),
+    background: opts.background,
     call:
       opts.call ??
       (async (remote, name, params, beforeInvoke, finalization) =>
@@ -210,6 +212,51 @@ function rig(
 
 const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
+
+describe('runtime keep-alive ownership', () => {
+  it.each([false, true])(
+    'preserves active leases through background reconciliation and cleanup failure=%s',
+    async (fail) => {
+      const root = await tempDir()
+      let context!: PluginCtx
+      let reasons: readonly string[] = []
+      const plugin: MainPlugin = {
+        info: { id: 'fake', label: 'Fake', default: true },
+        activate(ctx) {
+          context = ctx
+          return () => {
+            if (fail) throw new Error('cleanup unconfirmed')
+          }
+        },
+      }
+      const rigged = rig({
+        plugins: [plugin],
+        background: {
+          registered: async () => [],
+          scan: async () => ({}) as never,
+          open: () => {},
+          viewerLogin: () => null,
+          notify: () => {},
+          onChange: (next) => {
+            reasons = next
+          },
+        },
+      })
+      await rigged.enter(openVault('o/r', root))
+      const release = context.keepAlive('Session in progress')
+      await rigged.host.syncBackground()
+      expect(reasons).toContain('Session in progress')
+      await rigged.host.stopBackground()
+      expect(reasons).toContain('Session in progress')
+      if (fail) {
+        await expect(rigged.host.stopAll()).rejects.toThrow()
+        expect(reasons).toContain('Session in progress')
+        release()
+      } else await rigged.host.stopAll()
+      expect(reasons).toEqual([])
+    },
+  )
+})
 
 describe('quit coordination with plugin shutdown', () => {
   it('does not reactivate stopped lifetimes when a later shutdown step fails', async () => {

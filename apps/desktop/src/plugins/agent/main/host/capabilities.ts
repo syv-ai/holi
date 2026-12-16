@@ -33,6 +33,7 @@ import type { FencedSessions } from './fenced'
 import { jobMayRead, type JobResult, type Jobs, type JobScope } from './jobs'
 import { openTurnLog, type TurnRecord } from './turn-log'
 import type { PtySessions } from './pty-sessions'
+import { createAgentTabClose, type AgentTabCloseTarget } from './tab-close'
 
 export interface ProviderSummary {
   id: ProviderId
@@ -87,6 +88,7 @@ export interface AgentCapabilitiesDeps {
   commitNow(): Promise<unknown>
   trackMutation?<T>(work: () => Promise<T>): Promise<T>
   agentHistoryEnabled?: () => boolean | Promise<boolean>
+  killAgentSessionWhenClosing?: () => boolean | Promise<boolean>
   captureFinalization?: () => <T>(work: () => Promise<T>) => Promise<T>
   pi?: {
     stopOwned(id: string): Promise<ActionResult | null>
@@ -218,6 +220,30 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
   const ownOnly = (verb: string) => ({
     ok: false as const,
     message: `Only a Claude Code session can be ${verb} from Holi.`,
+  })
+
+  const stop = async (id: string): Promise<ActionResult> => {
+    if (deps.jobs.has(id)) return deps.jobs.stop(id)
+    if (deps.own.has(id)) return deps.own.stop(id)
+    return (await deps.pi?.stopOwned(id)) ?? deps.sessions.stop(id)
+  }
+  const closeTabs = createAgentTabClose({
+    enabled: () => deps.killAgentSessionWhenClosing?.() ?? false,
+    terminals: () =>
+      deps.terminals.list().map((terminal) => ({
+        id: terminal.id,
+        ...(terminal.launchedFor === null ? {} : { launchedFor: terminal.launchedFor }),
+      })),
+    sessions: () => [
+      ...deps.sessions.sessions(),
+      ...deps.own.sessions(),
+      ...deps.jobs.sessions(),
+      ...(deps.pi?.sessions() ?? []),
+    ],
+    stop,
+    detach: async (id) => {
+      if (!deps.own.ownsTerminal(id)) await deps.terminals.close(id)
+    },
   })
 
   return {
@@ -692,9 +718,29 @@ export const agentCapabilities = (deps: AgentCapabilitiesDeps) => {
       params: idParams,
       run: async (ctx, { id }): Promise<ActionResult> => {
         if (!live(ctx)) return notOpen
-        if (deps.jobs.has(id)) return deps.jobs.stop(id)
-        if (deps.own.has(id)) return deps.own.stop(id)
-        return (await deps.pi?.stopOwned(id)) ?? deps.sessions.stop(id)
+        return stop(id)
+      },
+    }),
+
+    'agent.closeTabs': cap({
+      doors: ['ui'],
+      params: (raw): { targets: AgentTabCloseTarget[] } => {
+        const { targets } = paramsObject(raw)
+        if (!Array.isArray(targets) || targets.length > 1000)
+          throw new CapabilityError('BAD_REQUEST', 'Expected agent tab targets.')
+        return {
+          targets: targets.map((target: unknown) => {
+            const item = paramsObject(target)
+            if (item.kind !== 'session' && item.kind !== 'terminal')
+              throw new CapabilityError('BAD_REQUEST', 'Expected a session or terminal target.')
+            return { kind: item.kind, id: stringParam(item, 'id') }
+          }),
+        }
+      },
+      run: async (ctx, { targets }): Promise<ActionResult> => {
+        if (!live(ctx)) return notOpen
+        await deps.sessions.ensure()
+        return closeTabs(targets)
       },
     }),
 

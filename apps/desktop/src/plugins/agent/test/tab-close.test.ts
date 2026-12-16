@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { createAgentTabClose } from '../main/host/tab-close'
 import type { ActionResult } from '../main/host/sessions'
 
-function setup(enabled: boolean, sessions = [{ id: 's1' }], terminals = [{ id: 't1', launchedFor: 's1' }]) {
+function setup(
+  enabled: boolean,
+  sessions = [{ id: 's1' }],
+  terminals = [{ id: 't1', launchedFor: 's1' }],
+) {
   const stop = vi.fn(async (): Promise<ActionResult> => ({ ok: true }))
   const detach = vi.fn(async () => undefined)
   const close = createAgentTabClose({
@@ -32,7 +36,12 @@ describe('createAgentTabClose', () => {
 
   it('deduplicates representations and concurrent stops', async () => {
     let release!: (result: ActionResult) => void
-    const stop = vi.fn(() => new Promise<ActionResult>((resolve) => { release = resolve }))
+    const stop = vi.fn(
+      () =>
+        new Promise<ActionResult>((resolve) => {
+          release = resolve
+        }),
+    )
     const detach = vi.fn(async () => undefined)
     const close = createAgentTabClose({
       enabled: () => true,
@@ -41,7 +50,10 @@ describe('createAgentTabClose', () => {
       stop,
       detach,
     })
-    const first = close([{ kind: 'session', id: 's1' }, { kind: 'terminal', id: 't1' }])
+    const first = close([
+      { kind: 'session', id: 's1' },
+      { kind: 'terminal', id: 't1' },
+    ])
     const second = close([{ kind: 'session', id: 's1' }])
     await Promise.resolve()
     expect(stop).toHaveBeenCalledExactlyOnceWith('s1')
@@ -53,15 +65,25 @@ describe('createAgentTabClose', () => {
 
   it('preserves a stop refusal and does not detach', async () => {
     const { close, stop, detach } = setup(true)
-    const refusal = { ok: false, reason: 'busy' } as ActionResult
+    const refusal: ActionResult = { ok: false, message: 'busy' }
     stop.mockResolvedValue(refusal)
-    expect(await close([{ kind: 'session', id: 's1' }, { kind: 'terminal', id: 't1' }])).toBe(refusal)
+    expect(
+      await close([
+        { kind: 'session', id: 's1' },
+        { kind: 'terminal', id: 't1' },
+      ]),
+    ).toBe(refusal)
     expect(detach).not.toHaveBeenCalled()
   })
 
   it('ignores unknown targets and does not affect non-target sessions', async () => {
     const { close, stop, detach } = setup(true, [{ id: 's1' }, { id: 's2' }])
-    expect(await close([{ kind: 'session', id: 'missing' }, { kind: 'terminal', id: 'missing' }])).toEqual({ ok: true })
+    expect(
+      await close([
+        { kind: 'session', id: 'missing' },
+        { kind: 'terminal', id: 'missing' },
+      ]),
+    ).toEqual({ ok: true })
     expect(stop).not.toHaveBeenCalled()
     expect(detach).not.toHaveBeenCalled()
   })

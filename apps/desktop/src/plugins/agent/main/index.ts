@@ -195,12 +195,36 @@ export const agentMain: MainPlugin = {
           })(),
         ).catch((error: unknown) => console.error('[agent] history:', error))
       }
+      let releaseKeepAlive: (() => void) | undefined
+      let keepAliveGeneration = 0
+      const closePolicyEnabled = async (): Promise<boolean> => {
+        const generation = ++keepAliveGeneration
+        const enabled = (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing
+        if (!ctx.activationSignal.aborted) {
+          const live = [...background, ...piSessions, ...own, ...jobRows].some(
+            (session) => session.closed !== true,
+          )
+          if (enabled && live) releaseKeepAlive ??= ctx.keepAlive('Agent sessions are running')
+          else if (generation === keepAliveGeneration) {
+            releaseKeepAlive?.()
+            releaseKeepAlive = undefined
+          }
+        }
+        return enabled
+      }
+      const refreshKeepAlive = (): void => {
+        void trackOwned(closePolicyEnabled()).catch((error: unknown) =>
+          console.error('[agent] close-session preference:', error),
+        )
+      }
+      activationOwners.push(ctx.onSnapshot(refreshKeepAlive))
       const pushSessions = (): void => {
         if (ctx.activationSignal.aborted) return
         const all = [...background, ...piSessions, ...own, ...jobRows]
         ctx.emit(ctx.remote, 'sessions', all)
         ctx.publish('sessions', all)
         sessionLog.sessions(all)
+        refreshKeepAlive()
       }
 
       const managedTurns = createManagedTurnBrackets()
@@ -355,6 +379,7 @@ export const agentMain: MainPlugin = {
           pi,
           defaultProvider: async () => (await readVaultSettings(ctx.root)).agentProvider,
           agentHistoryEnabled: async () => (await readVaultSettings(ctx.root)).agentHistory,
+          killAgentSessionWhenClosing: closePolicyEnabled,
         }),
         ...inboxCapabilities({ inbox, liveRemote, trackMutation }),
         ...harnessCapabilities({

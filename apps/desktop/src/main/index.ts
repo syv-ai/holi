@@ -250,11 +250,11 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
         void dialog.showMessageBox(win, {
           type: 'warning',
           buttons: ['OK'],
-          message: 'Holi kept this window open because changes could not be saved.',
+          message: 'Holi could not finish closing this window.',
           detail:
             result === 'timeout'
-              ? 'Check that the editor is responsive, then close the window again.'
-              : 'Check that the local files are writable, then close the window again.',
+              ? 'Close preparation timed out. Save your work and check Sessions, then try again.'
+              : 'Save your work and check Sessions for agents still running, then try again.',
         })
       },
     }),

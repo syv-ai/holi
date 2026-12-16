@@ -444,7 +444,10 @@ files, can show a path or navigate to its own plugin in a vault, knows the signe
 login and raises a notification whatever has focus, and holds no vault open. Background
 navigation is retired with its worker; the renderer checks plugin enablement after
 opening the target vault. While any runs, Holi stays in the tray with its window
-closed; with none, closing the last window quits (except on macOS). Turning off a plugin
+closed. Vault activations can also hold lifetime-owned `PluginCtx.keepAlive(why)` leases;
+these share the tray reasons and survive failed cleanup until the owner confirms termination.
+With neither background work nor a keep-alive lease, closing the last window quits
+(except on macOS). Turning off a plugin
 whose renderer side says stopping it costs something (`leaveGuard`, the agent's busy
 sessions) asks before the write; a hand edit stops it without asking. Dispatch refuses a
 capability whose plugin is off in the calling vault, as "no such method".
@@ -496,7 +499,13 @@ host (`main/host/`: PTYs, terminal mirror, turn coordinator, turn review) and pr
 between them in `main/provider.ts`. Each provider supplies its own command and capabilities.
 Claude Code sessions are background sessions run by the vault supervisor; Holi attaches
 terminals to them. Codex and Pi sessions run as processes owned by Holi. The renderer draws
-them in xterm as ordinary tabs.
+them in xterm as ordinary tabs. Session lifetime is independent of its tab by default.
+The machine-local `killAgentSessionWhenClosing` opt-in stops only sessions represented by
+explicitly closed tabs or the closing window’s captured inventory. Core owns tab inventory
+and the awaited buffer-save/window-close handshake; the agent classifies its descriptors
+and routes stops to existing provider owners. Running sessions hold Holi alive while the
+opt-in is enabled, so last-window closure does not terminate untabbed work. Explicit Quit
+still stops every vault. See [ADR 0034](adr/0034-opt-in-agent-tab-lifetimes.md).
 
 Only Claude Code receives a per-vault `CLAUDE_CONFIG_DIR`, so its process inherits the
 vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's global
