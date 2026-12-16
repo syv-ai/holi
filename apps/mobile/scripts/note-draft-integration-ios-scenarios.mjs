@@ -9,6 +9,7 @@ export async function runNoteDraftIntegrationIOSScenarios({
   bare,
   targetFor,
   request,
+  ordinaryRequest,
   passed,
   refused,
   artifacts,
@@ -123,7 +124,7 @@ export async function runNoteDraftIntegrationIOSScenarios({
   const edited = 'edited after settling the retained conflict\n'
   const steps = [
     async (death) => {
-      const integrated = await request(
+      const integrated = await ordinaryRequest(
         'draft-coordinator-integrate',
         'coordinator-integrate-fetched',
         target,
@@ -146,7 +147,7 @@ export async function runNoteDraftIntegrationIOSScenarios({
       })
     },
     async (death) => {
-      const conflict = await request(
+      const conflict = await ordinaryRequest(
         'draft-coordinator-conflict',
         'coordinator-integrate-fetched',
         conflictTarget,
@@ -190,7 +191,7 @@ export async function runNoteDraftIntegrationIOSScenarios({
       const before = await readFile(join(target.root, 'note.md'))
       const head = await git(target.root, 'rev-parse', 'HEAD')
       const index = await readFile(join(target.root, '.git/index'))
-      const wrong = await request(
+      const wrong = await ordinaryRequest(
         'draft-wrong-identity',
         'coordinator-integrate-fetched',
         wrongIdentity,
@@ -211,7 +212,7 @@ export async function runNoteDraftIntegrationIOSScenarios({
       })
     },
     async (death) => {
-      const recovered = await request(
+      const recovered = await ordinaryRequest(
         'draft-conflict-cold-recovery',
         'coordinator-draft-state',
         conflictTarget,
