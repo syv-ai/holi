@@ -16,6 +16,7 @@ import { MermaidCodeBlock } from './rich-text/mermaid-code-block'
 import { MergeConflict } from './rich-text/merge-conflict'
 import { FootnoteDefinition, FootnoteList, FootnoteReference } from './footnotes'
 import { DocumentCaption, DocumentFigure, renderImageMarkdown } from './rich-text/document-figure'
+import { HtmlBlockView } from './rich-text/html-block'
 
 const DocumentImage = Image.extend<{ folder: string }>({
   addOptions() {
@@ -85,8 +86,26 @@ const HtmlBlock = Node.create({
   group: 'block',
   atom: true,
   markdownTokenName: 'html',
+  renderText({ node }) {
+    return String(node.attrs.html ?? '')
+  },
   addAttributes() {
-    return { html: { default: '' } }
+    return {
+      html: {
+        default: '',
+        parseHTML: (element: HTMLElement) => element.textContent ?? '',
+        renderHTML: () => ({}),
+      },
+      rendered: {
+        default: false,
+        parseHTML: (element: HTMLElement) => element.hasAttribute('data-html-rendered'),
+        renderHTML: (attributes: { rendered?: boolean }) =>
+          attributes.rendered ? { 'data-html-rendered': '' } : {},
+      },
+    }
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(HtmlBlockView)
   },
   parseHTML() {
     return [{ tag: 'pre[data-html-block]' }]
@@ -143,6 +162,7 @@ const HtmlBlock = Node.create({
       'pre',
       {
         'data-html-block': '',
+        ...(node.attrs.rendered ? { 'data-html-rendered': '' } : {}),
         class: 'type-caption bg-muted rounded-md px-3 py-2 font-mono whitespace-pre-wrap',
       },
       node.attrs.html,
@@ -150,7 +170,16 @@ const HtmlBlock = Node.create({
   },
   parseMarkdown(token) {
     if (!token.block) return { type: 'text', text: token.raw ?? '' }
-    return { type: 'htmlBlock', attrs: { html: (token.raw ?? '').trimEnd() } }
+    return {
+      type: 'htmlBlock',
+      attrs: {
+        html:
+          (token as { holiStatic?: boolean }).holiStatic === true
+            ? (token.raw ?? '')
+            : (token.raw ?? '').trimEnd(),
+        rendered: (token as { holiStatic?: boolean }).holiStatic === true,
+      },
+    }
   },
   renderMarkdown(node, _helpers, context) {
     const source = String(node.attrs?.html ?? '')

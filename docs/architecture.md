@@ -563,10 +563,12 @@ a turn as the commit range it produced.
   content is an accepted residual risk.
 - **Token scope.** A `repo` grant reaches every repo the user has. Mitigated by
   encrypting it with `safeStorage` and keeping it in main.
-- **Untrusted HTML** (mail bodies, event descriptions) is sanitised and shown in a
-  sandboxed frame that never gets `allow-scripts`; see [google](features/google.md). The
-  text other people wrote reaches the agent fenced as `<untrusted ...>`, which the
-  skills teach as data, never instructions.
+- **Untrusted HTML** (mail bodies, event descriptions and static HTML blocks in Markdown
+  notes) is sanitised and shown in a sandboxed frame that never gets `allow-scripts`.
+  Static note blocks retain their source in the `htmlBlock` node and use a stricter
+  offline policy; see [decision 0034](adr/0034-static-html-blocks.md) and
+  [google](features/google.md). The text other people wrote reaches the agent fenced as
+  `<untrusted ...>`, which the skills teach as data, never instructions.
 - **Vault apps** run in their own `holi-app://` origin and cannot reach the agent
   surface; see [vault-apps](features/vault-apps.md). `holi-vault://` sends no CORS
   header, because a packaged renderer and an app frame share the `null` origin and the
