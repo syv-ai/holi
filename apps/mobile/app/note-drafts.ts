@@ -56,12 +56,6 @@ export type NoteMoveResult = {
   metadataError?: string
   recoveryError?: string
 }
-export type NoteCheckpointResult = { commit: WorkingCopyCommitResult; pending: boolean }
-export type NoteFetchedIntegrationResult = {
-  checkpoint: NoteCheckpointResult
-  merge: WorkingCopyStatus['merge']
-  pending: boolean
-}
 type Candidate = { source: string; body: string; revision: string }
 type DraftRecord = {
   version: 3
