@@ -402,12 +402,16 @@ describe('inside a split', () => {
 })
 
 describe('closing and reopening', () => {
-  test('closing the active tab hands over to the next, else the previous', () => {
-    let ws = selectEntry(withTabs(A, B, C), B)
+  test('closing the active tab returns to the most recently active open entry', () => {
+    let ws = withTabs(A, B, C)
+    ws = selectEntry(ws, A)
+    ws = trackRecent(ws)
+    ws = selectEntry(ws, B)
+    ws = trackRecent(ws)
     ws = closeTab(ws, B)
-    expect(ws.active).toBe(C)
-    ws = closeTab(ws, C)
     expect(ws.active).toBe(A)
+    ws = closeTab(ws, A)
+    expect(ws.active).toBe(C)
   })
 
   test('close others and close to the right', () => {
@@ -440,6 +444,15 @@ describe('closing and reopening', () => {
 })
 
 describe('recency', () => {
+  test('closing a tab opened from a destination restores that destination', () => {
+    const mail = tabKey({ kind: 'app', id: 'mail' })
+    let ws = openTab(withTabs(A), mail)
+    ws = openTab(ws, B)
+    ws = closeTab(ws, B)
+    expect(focusedView(ws)).toBe(mail)
+    expect(allTabs(ws)).toEqual([A])
+  })
+
   test('the tab in front comes first, then the one before it; a closed one drops out', () => {
     const write = (ws: ShellWorkspace, change: (w: ShellWorkspace) => ShellWorkspace) =>
       trackRecent(change(ws))
@@ -743,8 +756,18 @@ test('sidebar destinations suspend a split without becoming tabs and selecting i
     expect(focusedView(visited)).toBe(destination)
     expect(presentedEntry(visited)).toBe(destination)
     expect(focusedTab(visited)).toBe(focusedTab(original))
-    expect(openTab(visited, focusedTab(original)!)).toEqual(original)
-    expect(selectEntry(visited, original.active!)).toEqual(original)
+    expect(openTab(visited, focusedTab(original)!)).toMatchObject({
+      entries: original.entries,
+      active: original.active,
+      destination: null,
+      recent: [destination],
+    })
+    expect(selectEntry(visited, original.active!)).toMatchObject({
+      entries: original.entries,
+      active: original.active,
+      destination: null,
+      recent: [destination],
+    })
   }
 })
 
