@@ -467,8 +467,10 @@ user maintains, because it commits on its own and would trample WIP branches and
 changes. Every usable managed vault stays active: its watcher, snapshot and sync loop
 continue while another vault is displayed. The UI selection chooses which vault is
 shown; it does not open, pause or close a vault. Events and CLI operations are addressed
-by remote so they cannot drift to whichever vault happens to be displayed. The CLI
-`docs.open` operation currently may open a file from another active vault.
+by remote so they cannot drift to whichever vault happens to be displayed. Agent-driven
+`docs.open` requests are refused unless their vault is displayed.
+
+Runtime availability does not grant display authority. Agent-driven opens and screenshots retain the originating displayed-vault, window and document leases. Main-side receipt admission precedes renderer mutation; acknowledgements distinguish displayed results from refused or expired requests. Explicit user notifications and Holi links retain cross-vault navigation. See [ADR 0033](adr/0033-displayed-vault-agent-navigation.md).
 
 - **Autosave commits** keep each working tree clean, so a pull can always merge.
 - **Auto-push** sends them within seconds; quit commits and pushes every active vault.

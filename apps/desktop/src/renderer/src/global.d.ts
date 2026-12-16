@@ -30,13 +30,23 @@ declare global {
             heading?: string
             kind?: 'directory'
             focus?: boolean
+            requestId?: string
+            provenance?: 'displayed-only' | 'user'
           }) => void,
         ): () => void
         onNavigate(
-          cb: (request: { remote: string; plugin: string; name: string; payload: unknown }) => void,
+          cb: (request: {
+            remote: string
+            plugin: string
+            name: string
+            payload: unknown
+            provenance?: 'displayed-only' | 'user'
+          }) => void,
         ): () => void
         openReady(): void
-        onLocate(cb: (request: { id: string; path: string }) => void): () => void
+        canOpen(id: string): Promise<boolean>
+        openDone(id: string, error?: string): void
+        onLocate(cb: (request: { id: string; remote: string; path: string }) => void): () => void
         located(
           answer:
             | { id: string; rect: { x: number; y: number; width: number; height: number } }

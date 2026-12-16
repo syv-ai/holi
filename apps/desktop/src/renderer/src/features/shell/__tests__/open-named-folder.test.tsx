@@ -305,7 +305,7 @@ test('an ordinary strip-tab click retires a directory awaiting its snapshot', as
   expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('holi:surface:preview')
 })
 
-test('a directory arrival supersedes an older queued file before shell delivery', async () => {
+test('a user directory arrival supersedes an older queued file before shell delivery', async () => {
   const fake = installFakeHoli()
   const store = directoryShell()
   const off = subscribeToVault(store)
@@ -318,8 +318,18 @@ test('a directory arrival supersedes an older queued file before shell delivery'
   )
   try {
     act(() => {
-      fake.pushOpen({ remote: 'mara/notes', path: 'earlier.md', heading: 'earlier' })
-      fake.pushOpen({ remote: 'mara/notes', path: 'kunder', kind: 'directory' })
+      fake.pushOpen({
+        remote: 'mara/notes',
+        path: 'earlier.md',
+        heading: 'earlier',
+        provenance: 'user',
+      })
+      fake.pushOpen({
+        remote: 'mara/notes',
+        path: 'kunder',
+        kind: 'directory',
+        provenance: 'user',
+      })
     })
     const row = await screen.findByRole('treeitem', { name: 'kunder' })
     await waitFor(() => expect(row).toHaveFocus())
