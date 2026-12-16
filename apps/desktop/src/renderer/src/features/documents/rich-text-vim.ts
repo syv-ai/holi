@@ -332,6 +332,17 @@ function executeVimOperator(
   }
   const latest = KEY.getState(view.state) ?? current
   if (operator === 'y' || !plan.mutation) {
+    if (operator === 'y' && typeof navigator !== 'undefined' && navigator.clipboard) {
+      const text = plan.register.content.content.textBetween(
+        0,
+        plan.register.content.content.size,
+        '\n',
+        '\n',
+      )
+      void Promise.resolve()
+        .then(() => navigator.clipboard!.writeText(text))
+        .catch((error: unknown) => console.error(error))
+    }
     if (operator === 'c') closeHistoryBoundary(view)
     const tr = view.state.tr.setSelection(
       TextSelection.near(view.state.doc.resolve(plan.caret.position), plan.caret.bias),
