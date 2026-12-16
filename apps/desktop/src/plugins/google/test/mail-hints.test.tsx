@@ -62,6 +62,26 @@ afterEach(() => {
 })
 
 describe('mail document Vim hints', () => {
+  it('discovers and activates visible email rows alongside existing action hints', () => {
+    const row = document_.createElement('div')
+    row.setAttribute('role', 'listitem')
+    row.textContent = 'Ada Holm — Project update'
+    document_.body.append(row)
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 50, 180, 40))
+    Object.defineProperty(document_, 'elementFromPoint', {
+      configurable: true,
+      value: (_x: number, y: number) => (y >= 50 ? row : document_.querySelector('a')),
+    })
+
+    const targets = scopedTargets()
+    expect(targets.map(({ label }) => label)).toContain('Ada Holm — Project update')
+    expect(targets.map(({ label }) => label)).toContain('Read more')
+    const rowHint = targets.find(({ label }) => label.startsWith('Ada Holm'))!
+    const click = vi.spyOn(row, 'click')
+    expect(adapter.activate(rowHint)).toBe(true)
+    expect(click).toHaveBeenCalledOnce()
+  })
+
   it('matches stable mail targets independent of host screen order', () => {
     const first = document_.querySelector('a')!
     const second = document_.createElement('a')
