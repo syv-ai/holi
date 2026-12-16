@@ -155,6 +155,7 @@ interface Session {
   signIn: boolean
   persistConversation: boolean
   attention: boolean
+  programStatus?: import('./terminal-appearance').ProgramStatus
   signals: TurnSignals
   copy?: FenceCopy
   contextPercent?: number
@@ -269,7 +270,17 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
   }
 
   const stateOf = (s: Session): SessionState =>
-    s.copying ? 'working' : s.attention ? 'needs-you' : s.signals.inTurn ? 'working' : 'idle'
+    s.copying
+      ? 'working'
+      : s.programStatus?.state === 'blocked'
+        ? 'needs-you'
+        : s.programStatus?.state === 'working'
+          ? 'working'
+          : s.attention
+            ? 'needs-you'
+            : s.signals.inTurn
+              ? 'working'
+              : 'idle'
 
   const nameFor = (s: Session, lastTitle?: string): string => {
     if (s.name !== null) return s.name
@@ -289,7 +300,11 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         provider: s.provider,
         name: nameFor(s),
         state: stateOf(s),
-        ...(s.attention ? { waitingFor: 'an answer' } : {}),
+        ...(s.programStatus?.state === 'blocked'
+          ? { waitingFor: s.programStatus.message ?? 'an answer' }
+          : s.attention
+            ? { waitingFor: 'an answer' }
+            : {}),
         startedAt: s.startedAt,
         ...(s.conversationId === undefined ? {} : { conversationId: s.conversationId }),
         ...(s.documentPath === undefined ? {} : { documentPath: s.documentPath }),
@@ -648,6 +663,15 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         },
         onOutput: (data) => {
           if (!signIn) session?.signals.output(data)
+        },
+        onProgramStatus: (status) => {
+          const s = session
+          if (signIn || s === null || s.draining || sessions.get(id) !== s) return
+          s.programStatus = status ?? undefined
+          s.attention = false
+          if (status?.state === 'working') s.signals.begin()
+          else if (status && ['done', 'idle', 'error'].includes(status.state)) s.signals.end()
+          push()
         },
         onExitAbandoned: () => {
           const s = session

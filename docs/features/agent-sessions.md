@@ -607,6 +607,15 @@ sight of a live session after a resume. With no pid known, as from a hook older 
 listing's silence is enough. A reused pid could hold the set past a crash, but only until the cap. Sessions keep running while Holi is closed, so the first read after a vault
 opens puts any session already busy into the set.
 
+**Native terminal status.** Sessions Holi runs may report their root program status
+through OSC 7501. Holi answers the feature query directly to the PTY and accepts
+bounded status reports without treating them as terminal input. A native `blocked`
+report makes the session need you, with its bounded message as the waiting reason;
+that state remains until another valid report or the terminal retires. Native reports
+are authoritative over quiet-time and keystroke attention guesses, but do not replace
+the turn bracket or its fenced copy-back. Claude Code continues to use its listing
+state for waiting sessions.
+
 **Turn review.** A turn is a commit range, `base` at start to the settle commit, or, for a turn
 that ended while another session's was still running, to a tree object of the working tree as it
 ended. Records go to `.holi/state/turns.local.json` (50, newest first), keyed by job id; files and

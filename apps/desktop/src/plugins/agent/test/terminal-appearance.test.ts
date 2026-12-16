@@ -78,6 +78,29 @@ describe('TerminalAppearanceProtocol', () => {
     expect(protocol.notification()).toBe('\x1b[?997;1n')
   })
 
+  it('answers OSC 7501 feature detection and reports only bounded root state', () => {
+    const protocol = new TerminalAppearanceProtocol()
+    const statuses: unknown[] = []
+    expect(protocol.feed('\x1b]7501;?\x1b\\', (status) => statuses.push(status))).toEqual([
+      '\x1b]7501;?\x1b\\',
+    ])
+    const report =
+      '\x1b]7501;state=blocked:app=pi:kind=permission:msg=' +
+      Buffer.from('Approve tool?').toString('base64') +
+      '\x07'
+    protocol.feed(report.slice(0, 17), (status) => statuses.push(status))
+    protocol.feed(report.slice(17), (status) => statuses.push(status))
+    expect(statuses).toEqual([{ state: 'blocked', kind: 'permission', message: 'Approve tool?' }])
+    protocol.feed('\x1b]7501;state=idle\x1b\\', (status) => statuses.push(status))
+    protocol.feed('\x1b]7501;state=blocked:kind=question:msg=YQ==:prompt=unsafe\x07', (status) =>
+      statuses.push(status),
+    )
+    expect(statuses).toEqual([
+      { state: 'blocked', kind: 'permission', message: 'Approve tool?' },
+      null,
+    ])
+  })
+
   it('rejects invalid payloads and safely answers extended xterm palette queries', () => {
     const protocol = new TerminalAppearanceProtocol()
     expect(protocol.update({ foreground: 'url(unsafe)', background: '#000000' })).toBe(false)
