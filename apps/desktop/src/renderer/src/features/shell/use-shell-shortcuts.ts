@@ -15,6 +15,8 @@ import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { shortcutsDialogOpenAtom } from '@/state/shortcuts'
 import { appModeAtom } from '@/state/app-mode'
 import { APPS_KEY, BOARD_KEY, isAgentTab, parseTabKey } from '@/state/tab-descriptor'
+import { shellWorkspaceAtom } from '@/state/shell-tabs'
+import { focusedView } from '@/state/shell-workspace'
 
 export interface ShellActions {
   tabIds: readonly string[]
@@ -67,6 +69,9 @@ export function useShellShortcuts(shell: ShellActions): void {
   const listed = useAtomValue(listedAtom)
   const appsOn = useAtomValue(surfacesAtom).has('app')
   const pluginShortcuts = useAtomValue(pluginSidebarShortcutsAtom)
+  const workspace = useAtomValue(shellWorkspaceAtom)
+  const focused = parseTabKey(focusedView(workspace) ?? '')
+  const focusedDocument = focused?.kind === 'doc' && /\.md$/i.test(focused.path)
 
   const { tabIds, activeTabId } = shell
 
@@ -114,6 +119,7 @@ export function useShellShortcuts(shell: ShellActions): void {
     },
     'tab.closeAll': shell.closeAllTabs,
     'tab.reopen': shell.reopenTab,
+    'document.reload': focusedDocument ? undefined : () => window.location.reload(),
     'pane.split': shell.splitRight,
 
     'tab.new': shell.newTab,
