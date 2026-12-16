@@ -148,7 +148,7 @@ screen.
   members step on ⌃⌥ because ⌥⌘← is Collapse all folders. The dialog's Split view group also lists
   the drags (to a view's edge, onto a view, a header to the tabs) as gesture rows: a row with no
   keys and a `gesture`, listed while the row it names in `liveWith` is.
-- **⌘T is the shell's.** The menu binds only ⌘W and ⌘⇧W; ⌘T is `tab.new`.
+- **⌘T is the shell's.** The File menu binds ⌘W and ⌘⇧W; ⌘T is `tab.new`.
 - **No clashes** with the menu's accelerators (Edit's ⌘Z ⌘X ⌘C ⌘V ⌘A, View's ⌘R ⌘0 ⌘+ ⌘-
   ⌥⌘I ⌃⌘F, Window's ⌘M, ⌘⇧W, ⌘H, ⌘Q) or macOS's own (⌘Tab, ⌘Space, ⌘\`). A test pins ids and
   keys unique.
