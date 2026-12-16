@@ -315,6 +315,27 @@ function nativeMenuCommand() {
   return (id: string) => listeners.forEach((listener) => listener(id))
 }
 
+test('refreshes the focused document in a split without losing pending edits', async () => {
+  const menuCommand = nativeMenuCommand()
+  const store = fixture()
+  act(() =>
+    store.set(shellWorkspaceAtom, (workspace) => openInSplit(openInSplit(workspace, TWO), ONE)),
+  )
+  const workspace = store.get(shellWorkspaceAtom)
+  const focused = await editor(ONE)
+  act(() => focused.commands.insertContentAt(focused.state.doc.content.size, '\nLocal draft'))
+  disk.set(`${REMOTE}:${ONE}`, '# Note\n\nFirst passage\n\nSecond passage\n\nIncoming edit\n')
+
+  act(() => menuCommand('document.reload'))
+
+  await waitFor(() => {
+    expect(focused.getMarkdown()).toContain('Local draft')
+    expect(focused.getMarkdown()).toContain('Incoming edit')
+  })
+  expect(store.get(shellWorkspaceAtom)).toEqual(workspace)
+  expect(host(ONE).querySelector('.tiptap')).toBe(focused.view.dom)
+})
+
 test.each(['tab strip', 'native menu command'])(
   'a deleted retained note does not block closing another dirty note through %s',
   async (route) => {
