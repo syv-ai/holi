@@ -537,7 +537,7 @@ test('an open-mail notification loads the originating account inbox from another
   )
   await screen.findByRole('list', { name: 'Inbox' })
   expect(screen.getByRole('button', { name: 'Google account ada@home.test' })).toBeVisible()
-  expect(await screen.findByText('FYI')).toBeVisible()
+  expect(await screen.findByRole('img', { name: 'FYI' })).toBeVisible()
 
   await act(async () => {
     googleRenderer.events![OPEN_MAIL_EVENT]!(
@@ -554,7 +554,7 @@ test('an open-mail notification loads the originating account inbox from another
   })
 
   expect(await screen.findByText('Origin account message')).toBeVisible()
-  expect(await screen.findByText('Subscriptions')).toBeVisible()
+  expect(await screen.findByRole('img', { name: 'Subscriptions' })).toBeVisible()
   expect(screen.queryByText('FYI')).not.toBeInTheDocument()
   expect(queryToast(/personal mail labels/i)).toBeNull()
   expect(screen.queryByText('Selected account message')).not.toBeInTheDocument()
@@ -843,7 +843,7 @@ test('lists the inbox with its sender, subject, unread state and personal labels
   expect(within(row).getByText('Jane Doe')).toBeInTheDocument()
   expect(within(row).getByText('Q2 budget')).toBeInTheDocument()
   expect(within(row).getByRole('img', { name: 'Unread' })).toBeInTheDocument()
-  expect(await within(row).findByText('Subscriptions')).toBeVisible()
+  expect(await within(row).findByRole('img', { name: 'Subscriptions' })).toBeVisible()
   expect(within(row).queryByText('Updates')).not.toBeInTheDocument()
   expect(within(row).queryByText('Finance')).not.toBeInTheDocument()
   expect(searchMock).toHaveBeenCalledWith(
@@ -3105,14 +3105,14 @@ test('pending mail details retain personal labels and the row while invitation m
   render(<MailShell />)
   const inbox = within(await screen.findByRole('list', { name: 'Inbox' }))
   const subject = inbox.getByText('Q2 budget', { selector: 'p' })
-  expect(await inbox.findByText('Subscriptions')).toBeVisible()
+  expect(await inbox.findByRole('img', { name: 'Subscriptions' })).toBeVisible()
   expect(inbox.queryByRole('img', { name: 'Meeting invite' })).not.toBeInTheDocument()
   await act(async () => pending.resolve([summary({ hasInvite: true, labels: ['Finance'] })]))
   expect(await inbox.findByRole('img', { name: 'Meeting invite' })).toBeVisible()
   expect(inbox.queryByText('Finance')).not.toBeInTheDocument()
   expect(inbox.getByText('Q2 budget', { selector: 'p' })).toBe(subject)
   expect(inbox.getByRole('img', { name: 'Unread' })).toBeInTheDocument()
-  expect(inbox.getByText('Subscriptions')).toBeVisible()
+  expect(inbox.getByRole('img', { name: 'Subscriptions' })).toBeVisible()
 })
 
 test('single-column Mail replaces the overview with a reader and remembers the layout', async () => {
