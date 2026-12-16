@@ -3,6 +3,7 @@ export type SettingsStore = {
   set(key: string, value: string): void
   remove(key: string): void
   flush(): boolean
+  keys?(): string[]
 }
 
 export function createConfirmedSettings(store: SettingsStore) {
@@ -35,5 +36,9 @@ export function createConfirmedSettings(store: SettingsStore) {
     },
     set: (key: string, value: string) => change(key, value),
     remove: (key: string) => change(key, undefined),
+    keys() {
+      if (!store.keys) throw new Error('Settings key enumeration unavailable')
+      return store.keys()
+    },
   }
 }

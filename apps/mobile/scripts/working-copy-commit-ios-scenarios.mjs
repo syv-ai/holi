@@ -12,7 +12,7 @@ import {
 import { readOwnedFile } from './ios-acceptance-session.mjs'
 import { selectIOSCommitCases } from './ios-acceptance-plan.mjs'
 
-const IOS_COMMIT_DEATHS = 10
+const IOS_COMMIT_DEATHS = 13
 const proofPath = 'holi-commit-reclaim.json'
 const basePath = 'holi-commit'
 const working = (path) => path === '.git' || path.startsWith('.git/')
@@ -62,7 +62,7 @@ export async function runWorkingCopyCommitIOSScenarios({
     current = await createWorkingCopyCommitFixture(documents, runId, { full: true, managed })
     return current
   }
-  const request = async (name, action, fixture, { hold, otherRoot, revision } = {}) => {
+  const request = async (name, action, fixture, { hold, otherRoot, revision, draftBody } = {}) => {
     signal.throwIfAborted()
     const caseId = `commit-${name}`
     const { root } = fixture
@@ -76,6 +76,7 @@ export async function runWorkingCopyCommitIOSScenarios({
         authorEmail: metadata.author.email,
         ...(otherRoot ? { otherRoot } : {}),
         ...(revision ? { revision } : {}),
+        ...(draftBody ? { draftBody } : {}),
         ...(hold
           ? {
               holdAt: hold.phase,
@@ -132,6 +133,10 @@ export async function runWorkingCopyCommitIOSScenarios({
             if (marker) {
               correlated(marker, identity)
               assert.equal(marker.held, true)
+              if (action === 'draft-retain') {
+                assert.equal(marker.retained, draftBody)
+                assert.equal(await readFile(join(root, 'note.md'), 'utf8'), 'after\n')
+              }
               assert.equal(marker.phase, hold.phase)
               assert.equal(pathProfile(marker.path), pathProfile(hold.path))
               assert.equal(marker.occurrence, hold.occurrence ?? 1)
@@ -371,6 +376,49 @@ export async function runWorkingCopyCommitIOSScenarios({
       assert.equal(result.refusal?.code, 'rejected', result.error)
       assert.ok(result.refusal.nativeError, 'Expected a native publication refusal')
       assert.deepEqual(await snapshotCommitFixture(fixture.root), before)
+    }
+    const draftFixture = await next()
+    await request('draft-retain', 'draft-retain', draftFixture, {
+      draftBody: 'checkpointed',
+      hold: { phase: 'draft-retained', path: 'note.md' },
+    })
+    const draftResult = passed(await request('draft-checkpoint', 'draft-checkpoint', draftFixture))
+    assert.equal(draftResult.pending, false)
+    const draftImage = await image('draft-checkpoint', draftFixture, {
+      noteBytes: 'checkpointed',
+    })
+    assert.deepEqual(draftResult.commit, {
+      outcome: 'committed',
+      branch: draftFixture.branch,
+      parentOID: draftFixture.base,
+      ...draftImage,
+    })
+    for (const phase of ['commit-journal', 'commit-ref-published']) {
+      const fixture = await next()
+      await request(`draft-${phase}`, 'draft-checkpoint', fixture, {
+        draftBody: 'interrupted checkpoint',
+        hold: atPhase(discovery.checkpoints, phase),
+      })
+      const published = phase === 'commit-ref-published'
+      const interruptedHead = await head(fixture)
+      assert.equal(interruptedHead !== fixture.base, published)
+      const retried = passed(await request(`draft-retry-${phase}`, 'draft-checkpoint', fixture))
+      assert.equal(retried.pending, false)
+      const recovered = await image(`draft-recovered-${phase}`, fixture, {
+        noteBytes: 'interrupted checkpoint',
+      })
+      if (published) {
+        assert.equal(recovered.commitOID, interruptedHead)
+        assert.deepEqual(retried.commit, {
+          outcome: 'unchanged',
+          branch: fixture.branch,
+          treeOID: recovered.treeOID,
+          parentOID: interruptedHead,
+        })
+      } else receipt(retried.commit, fixture, recovered)
+      const repeated = passed(await request(`draft-repeat-${phase}`, 'draft-checkpoint', fixture))
+      assert.equal(repeated.commit.outcome, 'unchanged')
+      assert.equal(await head(fixture), recovered.commitOID)
     }
     assert.equal(evidence.deaths.length, IOS_COMMIT_DEATHS)
     assert.ok(evidence.deaths.every(({ relaunched }) => relaunched))
