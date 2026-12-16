@@ -124,6 +124,10 @@ export function useVimEditor(
       event.target instanceof Node &&
       view.contentDOM.contains(event.target) &&
       getCM(view)?.state.vim?.visualMode &&
+      !getCM(view)?.state.vim?.expectLiteralNext &&
+      getCM(view)?.state.vim?.inputState.keyBuffer.length === 0 &&
+      !getCM(view)?.state.vim?.inputState.selectedCharacter &&
+      !getCM(view)?.state.vim?.inputState.operatorShortcut &&
       event.key.toLowerCase() === 'y' &&
       !event.metaKey &&
       !event.ctrlKey &&

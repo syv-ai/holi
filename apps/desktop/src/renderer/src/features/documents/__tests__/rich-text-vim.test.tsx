@@ -233,6 +233,55 @@ describe('rich-text Vim extension', () => {
     expect(text(ed)).toBe('alphabeta')
   })
 
+  it('copies inline wiki-link labels without injecting a leaf newline', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0', clipboard: { writeText } })
+    editor = new Editor({
+      extensions: [
+        StarterKit,
+        WikiLink,
+        RichTextVim.configure({ enabled: false, editable: () => true }),
+      ],
+      content: {
+        type: 'doc',
+        content: [
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'a' },
+              { type: 'wikiLink', attrs: { target: 'notes/note.md', label: 'Note' } },
+              { type: 'text', text: 'b' },
+            ],
+          },
+        ],
+      },
+    })
+    own(editor)
+    configureRichTextVim(editor.view, true, true, () => true)
+    editor.commands.setTextSelection(1)
+    key(editor, 'v')
+    key(editor, 'l')
+    key(editor, 'l')
+    key(editor, 'l')
+    key(editor, 'y')
+    await Promise.resolve()
+    expect(writeText).toHaveBeenCalledWith('aNoteb')
+  })
+
+  it('copies only the visual line from a list item with multiple paragraphs', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0', clipboard: { writeText } })
+    const ed = open('<ul><li><p>alpha</p><p>beta</p></li></ul>')
+    ed.commands.setTextSelection(2)
+    key(ed, 'V')
+    key(ed, 'y')
+    await Promise.resolve()
+    expect(writeText).toHaveBeenCalledWith('alpha')
+    key(ed, 'p')
+    expect(text(ed)).toContain('alpha')
+    expect(text(ed)).toContain('beta')
+  })
+
   it('keeps the rich-text register and document intact when clipboard writing rejects', async () => {
     const writeText = vi.fn().mockRejectedValue(new Error('clipboard denied'))
     vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0', clipboard: { writeText } })
