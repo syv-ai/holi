@@ -140,6 +140,7 @@ declare class HoliNativeGit extends NSObject {
     branch: string,
     policy: (path: string) => number,
     metadata: string,
+    expectedNativeId: string | null,
     checkpoint: ((phase: string, path: string) => void) | null,
     error: interop.Pointer | interop.Reference<NSError>,
   ): NSDictionary<string, NSObject> | null

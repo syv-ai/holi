@@ -38,8 +38,7 @@ export function createNativeWorkingCopyCommit(
   checkpoint?: (phase: string, path: string) => void,
 ): NativeCommitPublication {
   return {
-    async commitWorkingCopy(root, remote, branch, policy, metadata) {
-      recoverGit(root, checkpoint)
+    async commitWorkingCopy(root, remote, branch, policy, metadata, expectedNativeId) {
       let rejection: unknown
       const guardedCheckpoint = checkpoint
         ? (phase: string, path: string) => {
@@ -68,6 +67,7 @@ export function createNativeWorkingCopyCommit(
                 }
               },
               JSON.stringify(metadata),
+              expectedNativeId ?? null,
               guardedCheckpoint,
               error,
             ),

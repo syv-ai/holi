@@ -216,6 +216,11 @@ export interface ManagedWorkingCopyNative extends NativeWorkingCopy {
     identity: ManagedWorkingCopyIdentity,
     credential: string,
   ): Promise<void | WorkingCopyRefusal>
+  commit(
+    root: string,
+    identity: ManagedWorkingCopyIdentity,
+    metadata: WorkingCopyCommitMetadata,
+  ): Promise<WorkingCopyCommitResult>
 }
 
 export type PreparedWorkingCopyTree = {
@@ -241,6 +246,7 @@ export interface NativeCommitPublication {
     branch: string,
     policy: (rawPath: string) => number,
     metadata: WorkingCopyCommitMetadata,
+    expectedNativeId?: string,
   ): Promise<WorkingCopyCommitResult>
 }
 
@@ -556,6 +562,21 @@ export function createManagedWorkingCopy(
         assertIdentity(identity)
         const result = await native.abortMerge(root, identity, mergeId)
         if (result) throw Object.assign(new Error(result.message), { refusal: result })
+      })
+    },
+    commitLocal: async (metadata: WorkingCopyCommitMetadata) => {
+      const request = captureMetadata(metadata)
+      if (!request) throw new Error('Invalid working-copy commit request')
+      const root = await rootPath()
+      return withVaultLock(root, async () => {
+        const initial = await native.binding(root)
+        assertIdentity(initial)
+        await recover(root)
+        const identity = await native.reopen(root)
+        assertIdentity(identity)
+        if (identity.nativeId !== initial.nativeId)
+          throw new Error('Working copy identity changed during recovery')
+        return native.commit(root, identity, request)
       })
     },
     publish: async (metadata?: WorkingCopyCommitMetadata) => {

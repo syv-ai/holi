@@ -62,6 +62,7 @@ typedef void (^HoliGitIntegrationCheckpoint)(NSString *phase, NSString *path);
                                                       branch:(NSString *)branch
                                                        policy:(NSInteger (^)(NSString *path))policy
                                                      metadata:(NSString *)metadataJSON
+                                              expectedNativeId:(nullable NSString *)expectedNativeId
                                                    checkpoint:(nullable HoliGitIntegrationCheckpoint)checkpoint
                                                         error:(NSError *_Nullable __autoreleasing *)error;
 @end
