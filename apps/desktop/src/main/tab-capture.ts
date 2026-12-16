@@ -16,10 +16,17 @@ const isRect = (r: unknown): r is Rect =>
   r !== null &&
   ['x', 'y', 'width', 'height'].every((k) => Number.isFinite((r as Record<string, unknown>)[k]))
 
+function assertCurrent(current: () => boolean): void {
+  if (!current())
+    throw new CapabilityError('FORBIDDEN', 'The requested vault is no longer displayed.')
+}
+
 function locate(
   win: BrowserWindow,
+  remote: string,
   path: string,
   authorizeSender: (event: IpcMainEvent) => boolean,
+  current: () => boolean,
 ): Promise<Rect> {
   const contents = win.webContents
   const id = randomUUID()
@@ -33,29 +40,39 @@ function locate(
       const a = answer as { id?: unknown; rect?: unknown; error?: unknown } | null
       if (a === null || typeof a !== 'object' || a.id !== id) return
       done()
-      if (isRect(a.rect)) resolve(a.rect)
-      else reject(new CapabilityError('UNAVAILABLE', String(a.error ?? 'no such tab')))
+      try {
+        assertCurrent(current)
+        if (isRect(a.rect)) resolve(a.rect)
+        else reject(new CapabilityError('UNAVAILABLE', String(a.error ?? 'no such tab')))
+      } catch (error) {
+        reject(error)
+      }
     }
     const timer = setTimeout(() => {
       done()
       reject(new CapabilityError('UNAVAILABLE', 'Holi did not answer in time'))
     }, LOCATE_TIMEOUT_MS)
     ipcMain.on('vault:located', onAnswer)
-    win.webContents.send('vault:locate', { id, path })
+    contents.send('vault:locate', { id, remote, path })
   })
 }
 
 export async function captureTab(
   win: BrowserWindow,
+  remote: string,
   path: string,
   ready: Promise<void>,
   authorizeSender: (event: IpcMainEvent) => boolean,
+  current: () => boolean,
 ): Promise<Uint8Array> {
   const contents = win.webContents
+  assertCurrent(current)
   let timer: NodeJS.Timeout | undefined
   await Promise.race([ready, new Promise<void>((r) => (timer = setTimeout(r, LOCATE_TIMEOUT_MS)))])
   clearTimeout(timer)
-  const rect = await locate(win, path, authorizeSender)
+  assertCurrent(current)
+  const rect = await locate(win, remote, path, authorizeSender, current)
+  assertCurrent(current)
   const zoom = contents.getZoomFactor()
   const image = await contents.capturePage({
     x: Math.round(rect.x * zoom),
@@ -63,6 +80,9 @@ export async function captureTab(
     width: Math.round(rect.width * zoom),
     height: Math.round(rect.height * zoom),
   })
+  assertCurrent(current)
   if (image.isEmpty()) throw new CapabilityError('UNAVAILABLE', 'Holi drew nothing to capture')
-  return image.toPNG()
+  const png = image.toPNG()
+  assertCurrent(current)
+  return png
 }

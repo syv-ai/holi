@@ -1,4 +1,4 @@
-# 0024: Personal mail labels
+# 0031: Personal mail labels
 
 - Status: Accepted
 - Date: 2026-12-13
