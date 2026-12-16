@@ -255,7 +255,7 @@ test('Open beside from Apps opens a regular app tab without changing the saved s
     ...saved,
     entries: [...saved.entries, 'tools/Budget.app'],
     active: 'tools/Budget.app',
-    recent: ['tools/Budget.app', ...saved.recent],
+    recent: ['tools/Budget.app', 'holi:apps', ...saved.recent],
   })
 })
 
@@ -348,7 +348,7 @@ test('Ask about this app carries the app into a new chat tab without splitting t
       ...saved,
       entries: [...saved.entries, 'holi:agents'],
       active: 'holi:agents',
-      recent: ['holi:agents', ...saved.recent],
+      recent: ['holi:agents', 'holi:apps', ...saved.recent],
     }),
   )
 })
