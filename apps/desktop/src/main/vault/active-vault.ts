@@ -1,6 +1,7 @@
 import {
   emptyVaultSnapshot,
   isSecretPath,
+  MACHINE_STATE_DIR,
   SCRATCHPAD_PATH,
   syncLabel,
   vaultRelPath,
@@ -762,10 +763,14 @@ export async function openActiveVault(args: {
     watcher = await watchVault({
       root,
       debounceMs: timings.rescanDebounceMs,
-      watches: (rel) =>
+      watches: (rel, directory) =>
         rel === SCRATCHPAD_PATH ||
         (rel.endsWith('.md') && claimed.some((c) => c.match(rel))) ||
-        (rel.endsWith('.md') && /\.local\./.test(rel) && !isSecretPath(rel)),
+        (/\.local\./.test(rel) &&
+          !isSecretPath(rel) &&
+          rel !== MACHINE_STATE_DIR &&
+          !rel.startsWith(`${MACHINE_STATE_DIR}/`) &&
+          (directory || rel.endsWith('.md'))),
       onChange: () => {
         void rescan()
         scheduleCommit()
