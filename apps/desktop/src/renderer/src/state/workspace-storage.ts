@@ -101,6 +101,15 @@ function restore(value: unknown): ShellWorkspace {
           ),
         ]
       : []
+  const recent = Array.isArray(value.recent)
+    ? [
+        ...new Set(
+          value.recent.filter(
+            (key): key is string => typeof key === 'string' && (open.has(key) || viewKey(key)),
+          ),
+        ),
+      ]
+    : []
   return trackRecent(
     normalizeDestinations({
       ...ws,
@@ -113,7 +122,7 @@ function restore(value: unknown): ShellWorkspace {
             ? entryId(entries[0]!)
             : null,
       seq,
-      recent: uniqueReferences(value.recent, open),
+      recent,
       sticky: uniqueReferences(value.sticky, views),
     }),
   )

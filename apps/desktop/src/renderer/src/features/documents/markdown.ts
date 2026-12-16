@@ -6,6 +6,7 @@ import {
   readMarkdownCaptionEnvelopes,
   readMarkdownCodeCaptions,
   readMarkdownTableCaptions,
+  readMergeConflicts,
 } from '@holi/shared'
 
 export const AGENT_MARKER = '<!-- holi:agent -->'
@@ -325,7 +326,61 @@ export const DocumentMarkdown = Markdown.extend({
       source = source.replace(/\r\n?/g, '\n')
       references = sourceMarkdown.lexer(source).links
       try {
-        return withDocumentFigures({ parse }, source)
+        const conflicts = readMergeConflicts(source)
+        if (!conflicts.length) return withDocumentFigures({ parse }, source)
+        const blocks: Array<{ from: number; to: number }> = []
+        let offset = 0
+        for (const token of sourceMarkdown.lexer(source)) {
+          const from = offset
+          offset += token.raw.length
+          if (
+            ['code', 'list', 'blockquote', 'html'].includes(token.type) &&
+            conflicts.some((range) => range.from >= from && range.to <= offset)
+          )
+            blocks.push({ from, to: offset })
+        }
+        const opaque = [
+          ...blocks.map((range) => ({ ...range, conflict: false as const })),
+          ...conflicts
+            .filter(
+              (conflict) =>
+                !blocks.some((range) => conflict.from >= range.from && conflict.to <= range.to),
+            )
+            .map((range) => ({ ...range, conflict: true as const })),
+        ].sort((left, right) => left.from - right.from)
+        const placeholders = opaque.map((_, index) => {
+          let token = `<!-- holi-private-merge-conflict-${index} -->`
+          let suffix = 0
+          while (source.includes(token))
+            token = `<!-- holi-private-merge-conflict-${index}-${++suffix} -->`
+          return token
+        })
+        let masked = source
+        for (let index = opaque.length - 1; index >= 0; index--) {
+          const range = opaque[index]!
+          masked = masked.slice(0, range.from) + placeholders[index] + masked.slice(range.to)
+        }
+        const parsed = withDocumentFigures({ parse }, masked)
+        const replacements = new Map(
+          placeholders.map((placeholder, index) => [
+            placeholder,
+            {
+              text: source.slice(opaque[index]!.from, opaque[index]!.to),
+              conflict: opaque[index]!.conflict,
+            },
+          ]),
+        )
+        parsed.content = (parsed.content ?? []).flatMap((node: any) => {
+          if (node.type !== 'htmlBlock') return [node]
+          const html = String(node.attrs?.html ?? '').trim()
+          const replacement = replacements.get(html)
+          return replacement === undefined
+            ? [node]
+            : replacement.conflict
+              ? [{ type: 'mergeConflict', content: [{ type: 'text', text: replacement.text }] }]
+              : [{ type: 'htmlBlock', attrs: { html: replacement.text } }]
+        })
+        return parsed
       } finally {
         references = previous
       }
@@ -336,7 +391,8 @@ export const DocumentMarkdown = Markdown.extend({
       initialType === 'markdown' &&
       (readMarkdownCaptionEnvelopes(initial).length ||
         standaloneImageBlocks(initial, []).length ||
-        Object.keys(sourceMarkdown.lexer(initial).links).length)
+        Object.keys(sourceMarkdown.lexer(initial).links).length ||
+        readMergeConflicts(initial).length)
     ) {
       this.editor.options.content = parseDocument(initial)
       this.editor.options.contentType = 'json'

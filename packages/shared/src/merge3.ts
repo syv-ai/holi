@@ -74,7 +74,38 @@ export interface ConflictRegion {
 export type Merge3Result =
   { kind: 'merged'; text: string } | { kind: 'conflict'; regions: ConflictRegion[] }
 
+export interface Merge3MarkedConflict {
+  id: string
+  from: number
+  to: number
+  local: string
+  incoming: string
+  base?: string
+}
+
+export interface Merge3WithMarkersResult {
+  text: string
+  conflicts: Merge3MarkedConflict[]
+}
+
 export function merge3(base: string, mine: string, theirs: string): Merge3Result {
+  return merge3Internal(base, mine, theirs, false).result
+}
+
+export function merge3WithMarkers(
+  base: string,
+  mine: string,
+  theirs: string,
+): Merge3WithMarkersResult {
+  return merge3Internal(base, mine, theirs, true).marked
+}
+
+function merge3Internal(
+  base: string,
+  mine: string,
+  theirs: string,
+  marked: boolean,
+): { result: Merge3Result; marked: Merge3WithMarkersResult } {
   const b = base.split('\n')
   const m = mine.split('\n')
   const t = theirs.split('\n')
@@ -83,15 +114,16 @@ export function merge3(base: string, mine: string, theirs: string): Merge3Result
   const theirsHunks = lineHunks(b, t)
 
   if (mineHunks === null || theirsHunks === null) {
+    const region: ConflictRegion = {
+      base: { start: 0, lines: b },
+      mine: { start: 0, lines: m },
+      theirs: { start: 0, lines: t },
+    }
+    const text = marked ? formatMergeConflict(m.join('\n'), t.join('\n'), b.join('\n')) : ''
+    const result: Merge3Result = { kind: 'conflict', regions: [region] }
     return {
-      kind: 'conflict',
-      regions: [
-        {
-          base: { start: 0, lines: b },
-          mine: { start: 0, lines: m },
-          theirs: { start: 0, lines: t },
-        },
-      ],
+      result,
+      marked: { text: marked ? text : '', conflicts: marked ? readMergeConflicts(text) : [] },
     }
   }
 
@@ -136,6 +168,14 @@ export function merge3(base: string, mine: string, theirs: string): Merge3Result
           mine: { start: lo + driftMine, lines: mineText },
           theirs: { start: lo + driftTheirs, lines: theirsText },
         })
+        if (marked)
+          out.push(
+            ...formatMergeConflict(
+              mineText.join('\n'),
+              theirsText.join('\n'),
+              b.slice(lo, hi).join('\n'),
+            ).split('\n'),
+          )
       }
     }
 
@@ -146,10 +186,98 @@ export function merge3(base: string, mine: string, theirs: string): Merge3Result
     i = j
   }
 
-  if (regions.length > 0) return { kind: 'conflict', regions }
-
   out.push(...b.slice(cursor))
-  return { kind: 'merged', text: out.join('\n') }
+  const text = out.join('\n')
+  const result: Merge3Result =
+    regions.length > 0 ? { kind: 'conflict', regions } : { kind: 'merged', text }
+  return { result, marked: { text, conflicts: marked ? readMergeConflicts(text) : [] } }
+}
+
+export interface MergeConflict {
+  from: number
+  to: number
+  local: string
+  incoming: string
+  base?: string
+  id: string
+}
+
+export function formatMergeConflict(local: string, incoming: string, base?: string): string {
+  return [
+    '<<<<<<< local',
+    local,
+    ...(base === undefined ? [] : ['||||||| base', base]),
+    '=======',
+    incoming,
+    '>>>>>>> incoming',
+  ].join('\n')
+}
+
+export function readMergeConflicts(text: string): MergeConflict[] {
+  const lines = text.split('\n')
+  const conflicts: MergeConflict[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i] !== '<<<<<<< local') continue
+    let middle = -1
+    let separator = -1
+    let end = -1
+    let depth = 1
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[j] === '<<<<<<< local') depth++
+      else if (lines[j] === '>>>>>>> incoming') {
+        depth--
+        if (depth === 0 && separator >= 0) {
+          end = j
+          break
+        }
+      } else if (depth === 1 && lines[j] === '||||||| base' && middle < 0 && separator < 0) {
+        middle = j
+      } else if (depth === 1 && lines[j] === '=======') {
+        separator = j
+      }
+    }
+    if (separator < 0 || end < 0) continue
+    const localEnd = middle >= 0 ? middle : separator
+    const local = lines.slice(i + 1, localEnd).join('\n')
+    const base = middle >= 0 ? lines.slice(middle + 1, separator).join('\n') : undefined
+    const incoming = lines.slice(separator + 1, end).join('\n')
+    const from = lines.slice(0, i).join('\n').length + (i === 0 ? 0 : 1)
+    const to = lines.slice(0, end + 1).join('\n').length
+    const identity = `${from}\0${local}\0${incoming}\0${base ?? ''}`
+    conflicts.push({
+      from,
+      to,
+      local,
+      incoming,
+      ...(base === undefined ? {} : { base }),
+      id: stableConflictId(identity),
+    })
+    i = end
+  }
+  return conflicts
+}
+
+export function hasMergeConflicts(text: string): boolean {
+  return readMergeConflicts(text).length > 0
+}
+
+export function replaceMergeConflict(
+  text: string,
+  conflict: MergeConflict,
+  replacement: string,
+): string | null {
+  if (
+    text.slice(conflict.from, conflict.to) !==
+    formatMergeConflict(conflict.local, conflict.incoming, conflict.base)
+  )
+    return null
+  return text.slice(0, conflict.from) + replacement + text.slice(conflict.to)
+}
+
+function stableConflictId(value: string): string {
+  let hash = 2166136261
+  for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619)
+  return (hash >>> 0).toString(36)
 }
 
 interface Tagged extends Hunk {

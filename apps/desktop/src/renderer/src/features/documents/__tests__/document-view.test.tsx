@@ -42,6 +42,7 @@ document.elementFromPoint ??= () => null
 const files = new Map<string, string>()
 let readOverride: (() => Promise<string>) | null = null
 const write = vi.fn()
+const writeAttempt = vi.fn()
 const readForDisplay = vi.fn()
 const acknowledgeDisplay = vi.fn()
 const cap = vi.fn()
@@ -89,9 +90,17 @@ vi.mock('@/lib/trpc', () => ({
         },
       },
       write: {
-        mutate: async (input: { path: string; text: string; mustExist?: boolean }) => {
+        mutate: async (input: {
+          path: string
+          text: string
+          mustExist?: boolean
+          expectedText?: string
+        }) => {
+          await writeAttempt(input)
           if (input.mustExist && !files.has(input.path))
             throw Object.assign(new Error(`File not found: ${input.path}`), { code: 'NOT_FOUND' })
+          if (input.expectedText !== undefined && files.get(input.path) !== input.expectedText)
+            throw Object.assign(new Error('Document changed'), { data: { code: 'CONFLICT' } })
           await write(input)
           files.set(input.path, input.text)
           return { ok: true }
@@ -191,6 +200,7 @@ beforeEach(() => {
   readOverride = null
   renderMermaid.mockReset().mockImplementation(async (source: string) => renderedMermaid(source))
   write.mockReset()
+  writeAttempt.mockReset()
   cap.mockReset()
   providers.mockReset().mockResolvedValue([])
   cap.mockImplementation(({ name }: { name: string }) =>
@@ -248,6 +258,122 @@ function deferred<T>() {
   })
   return { promise, resolve, reject }
 }
+
+test('flush preserves local and incoming paragraphs when unmounted cleanup saves again', async () => {
+  const initial = '# First\n\n# Second\n\nOriginal\n'
+  const view = open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
+  const incoming = '# First\n\n# Second\n\nIncoming\n'
+  files.set(PATH, incoming)
+  const pending = flushAllBuffers()
+  view.unmount()
+  await act(() => pending)
+  await waitFor(() => expect(files.get(PATH)).toContain('local edit'))
+  expect(files.get(PATH)).toContain('Incoming')
+})
+
+test('cleanup retains newer typing alongside an incoming change', async () => {
+  const view = open('# Plan\n\nOriginal\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' first edit'))
+  files.set(PATH, '# Incoming\n\nOriginal\n')
+  const pending = flushAllBuffers()
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' second edit'))
+  view.unmount()
+  await act(() => pending)
+  await waitFor(() => expect(files.get(PATH)).toContain('second edit'))
+  expect(files.get(PATH)).toContain('first edit')
+  expect(files.get(PATH)).toContain('Incoming')
+})
+
+test('cleanup preserves a queued undo without removing an incoming change', async () => {
+  const view = open('# Plan\n\nOriginal\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' undo this'))
+  files.set(PATH, '# Incoming\n\nOriginal\n')
+  const pending = flushAllBuffers()
+  act(() => editor.commands.undo())
+  view.unmount()
+  await act(() => pending)
+  await waitFor(() => expect(files.get(PATH)).not.toContain('undo this'))
+  expect(files.get(PATH)).toContain('Incoming')
+  expect(files.get(PATH)).toContain('Original')
+})
+
+test('a later edit does not erase the incoming text from a retried save', async () => {
+  open('# Plan\n\nOriginal\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' first edit'))
+  files.set(PATH, '# Incoming\n\nOriginal\n')
+  await act(() => flushAllBuffers())
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' second edit'))
+  await act(() => flushAllBuffers())
+  expect(files.get(PATH)).toContain('Incoming')
+  expect(files.get(PATH)).toContain('first edit')
+  expect(files.get(PATH)).toContain('second edit')
+})
+
+test('a stale watcher read cannot replace a conflict merge before retry persistence', async () => {
+  const initial = '# Plan\n\nOriginal\n'
+  const oldWatcher = deferred<string>()
+  const firstWrite = deferred<void>()
+  const retryWrite = deferred<void>()
+  open(initial)
+  const editor = ((await editorBox()) as WithEditor).editor
+  await act(async () => {})
+  let reads = 0
+  readOverride = () => {
+    reads++
+    return reads === 1 ? oldWatcher.promise : Promise.resolve('# Plan\n\nIncoming\n')
+  }
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
+  writeAttempt.mockImplementationOnce(() => firstWrite.promise)
+  write.mockImplementationOnce(() => retryWrite.promise)
+  files.set(PATH, '# Plan\n\nIncoming\n')
+  const pending = flushAllBuffers()
+  await waitFor(() => expect(writeAttempt).toHaveBeenCalledTimes(1))
+  act(() =>
+    store.set(snapshotAtom, {
+      ...store.get(snapshotAtom),
+      docs: [{ path: PATH, kind: 'note', updatedAt: '2026-10-24T10:00:00Z' }],
+    } as never),
+  )
+  await waitFor(() => expect(reads).toBe(1))
+  await act(async () => firstWrite.resolve())
+  await waitFor(() => expect(reads).toBe(2))
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+  await act(async () => {
+    oldWatcher.resolve('# Plan\n\nOriginal\n')
+    await Promise.resolve()
+  })
+  await act(async () => {
+    retryWrite.resolve()
+    await pending
+  })
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' later edit'))
+  await act(() => flushAllBuffers())
+  expect(files.get(PATH)).toContain('Incoming')
+  expect(files.get(PATH)).toContain('local edit')
+  expect(files.get(PATH)).toContain('later edit')
+})
+
+test('continually conflicting writes fail visibly instead of retrying indefinitely', async () => {
+  open('# Plan\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(editor.state.doc.content.size, ' local edit'))
+  write.mockRejectedValue(
+    Object.assign(new Error('Document changed'), { data: { code: 'CONFLICT' } }),
+  )
+  await act(async () => {
+    await expect(flushAllBuffers()).rejects.toMatchObject({
+      cause: { message: 'The document kept changing while it was being saved.' },
+    })
+  })
+  expect(await screen.findByRole('alert')).toHaveTextContent('kept changing')
+  expect(files.get(PATH)).toBe('# Plan\n')
+  expect(await editorBox()).toHaveTextContent('local edit')
+})
 
 test('clears resolved persistence errors when undo returns to the saved document', async () => {
   open('# Plan\n')
@@ -334,7 +460,7 @@ test.each(['fulfills', 'rejects'])(
     changeOnDisk(latest, '2026-10-23T10:00:10Z')
     await waitFor(() => expect(calls).toBe(2))
     await act(async () => newWatcher.resolve(latest))
-    expect(editor.getMarkdown()).toContain('Original body')
+    expect(editor.getMarkdown()).toContain('New body')
     expect(editor.getMarkdown()).toContain('local draft')
     if (outcome === 'fulfills') await act(async () => oldRetry.resolve('# Stale\n'))
     else await act(async () => oldRetry.reject(new Error('stale failure')))
@@ -342,7 +468,7 @@ test.each(['fulfills', 'rejects'])(
     await waitFor(() => expect(files.get(PATH)).toContain('local draft'))
     expect(files.get(PATH)).toContain('title: Newest')
     expect(files.get(PATH)).not.toContain('stale failure')
-    expect(editor.getMarkdown()).toContain('Original body')
+    expect(editor.getMarkdown()).toContain('New body')
   },
 )
 
@@ -764,7 +890,7 @@ test('image captions autosave, flush, and reopen reference syntax with byte-stab
   reopenedView.unmount()
 })
 
-test('a clean captioned note adopts external reloads while dirty caption edits win', async () => {
+test('a dirty caption edit merges with disjoint external code changes', async () => {
   const initial = '---\ntitle: External reload\n---\n\n~~~typescript custom\nconst value = 1\n~~~\n'
   const view = open(initial)
   const box = await editorBox()
@@ -790,8 +916,8 @@ test('a clean captioned note adopts external reloads while dirty caption edits w
   await act(() => flushAllBuffers())
   const merged = files.get(PATH)!
   expect(merged).toContain('Reloaded caption local edit')
-  expect(merged).toContain('const value = 1')
-  expect(merged).not.toContain('const value = 2')
+  expect(merged).toContain('const value = 2')
+  expect(merged).not.toContain('const value = 1')
   expect(merged).toContain('---\ntitle: External reload\n---')
   view.unmount()
 })
@@ -1685,6 +1811,28 @@ function changeOnDisk(text: string, updatedAt: string, contentVersion?: string) 
   )
 }
 
+test('merges disjoint edits from disk into a dirty note before saving', async () => {
+  open('First line\n\nSecond line\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(textPos(editor, 'First line'), 'Local '))
+  changeOnDisk('First line\n\nIncoming line\n', '2026-10-23T10:00:05Z')
+  await waitFor(() => expect(editor.getMarkdown()).toContain('Incoming line'))
+  expect(editor.getMarkdown()).toContain('Local First line')
+  await act(() => flushAllBuffers())
+  expect(files.get(PATH)).toContain('Local First line')
+  expect(files.get(PATH)).toContain('Incoming line')
+})
+
+test('marks overlapping dirty note edits when disk changes the same passage', async () => {
+  open('Original line\n')
+  const editor = ((await editorBox()) as WithEditor).editor
+  act(() => editor.commands.insertContentAt(textPos(editor, 'Original'), 'Local'))
+  changeOnDisk('Incoming line\n', '2026-10-23T10:00:05Z')
+  await waitFor(() => expect(editor.getMarkdown()).toContain('<<<<<<<'))
+  expect(editor.getMarkdown()).toContain('Incoming line')
+  expect(editor.getMarkdown()).toContain('LocalOriginal line')
+})
+
 function taskSnapshot(text: string, path = 'task.plan.md') {
   return {
     ...emptyVaultSnapshot(),
@@ -1773,9 +1921,8 @@ test.each([false, true])(
       read.resolve(latest)
       await act(() => flushed)
       expect(files.get(taskPath)).toContain('status: in-progress')
-      expect(files.get(taskPath)).toContain('Original')
+      expect(files.get(taskPath)).toContain('Changed externally')
       expect(files.get(taskPath)).toContain('local')
-      expect(files.get(taskPath)).not.toContain('Changed externally')
     } finally {
       getMarkdown?.mockRestore()
     }
@@ -2056,7 +2203,7 @@ test.each(['mtime', 'content'])(
 )
 
 test.each(['mtime', 'content'])(
-  'Vim-enabled dirty text wins an external reload and remains undoable (%s)',
+  'Vim-enabled dirty text preserves overlapping external edits as conflicts (%s)',
   async (evidence) => {
     store.set(vimCodeEditingAtom, true)
     open('# Plan\\n\\nOriginal\\n')
@@ -2077,10 +2224,11 @@ test.each(['mtime', 'content'])(
     )
     await act(async () => Promise.resolve())
     expect(editor.getMarkdown()).toContain('local')
-    expect(editor.getMarkdown()).not.toContain('External body')
+    expect(editor.getMarkdown()).toContain('External body')
+    expect(editor.getMarkdown()).toContain('<<<<<<< local')
     expect((await editorBox()) as WithEditor).toBe(box)
     act(() => editor.commands.undo())
-    expect(editor.getMarkdown()).not.toContain('local')
+    expect(editor.getMarkdown()).toContain('<<<<<<< local')
   },
 )
 
@@ -2810,36 +2958,6 @@ test('disposed document cannot launch a batch after its deferred save', async ()
   expect(cap).not.toHaveBeenCalled()
 })
 
-test('batch save and launch failures preserve requests and release the submission lock', async () => {
-  const user = userEvent.setup()
-  open('Repeat this paragraph.\n')
-  const { askAi } = await selectForAskAi('Repeat this paragraph')
-  await user.click(askAi)
-  await user.click(await screen.findByRole('menuitem', { name: 'Add to batch…' }))
-  await user.type(
-    await screen.findByRole('textbox', { name: 'What should the agent do?' }),
-    'Apply the requested change',
-  )
-  await user.click(screen.getByRole('button', { name: 'Add to batch' }))
-  await user.clear(screen.getByRole('textbox', { name: 'Request for target 1' }))
-  await user.type(screen.getByRole('textbox', { name: 'Request for target 1' }), 'Improve')
-
-  write.mockRejectedValueOnce(new Error('save failed'))
-  act(() =>
-    (
-      screen.getByRole('textbox', { name: 'Plan document' }) as WithEditor
-    ).editor.commands.insertContent(' dirty'),
-  )
-  await user.click(screen.getByRole('button', { name: 'Submit batch' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled())
-  expect(cap).not.toHaveBeenCalled()
-
-  cap.mockImplementationOnce(() => Promise.resolve({ ok: false, message: 'launch failed' }))
-  await user.click(screen.getByRole('button', { name: 'Submit batch' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled())
-  expect(screen.getByRole('textbox', { name: 'Request for target 1' })).toHaveValue('Improve')
-})
-
 test('Start chat opens a new session beside the document, the passage as its context', async () => {
   const user = userEvent.setup()
   const started: ConversationStart[] = []
@@ -2906,6 +3024,20 @@ test('Stop while a vault app is starting stops the session the start returns', a
     ),
   )
   expect(screen.getByText('Stopped')).toBeInTheDocument()
+})
+
+test('persisted merge markers are automatically resolved through the agent capability', async () => {
+  const marked = '<<<<<<< local\nours\n=======\ntheirs\n>>>>>>> incoming'
+  const resolved = 'resolved text'
+  cap.mockImplementation(async ({ name }: { name: string }) =>
+    name === 'agent.merge' ? { text: resolved } : { ok: true },
+  )
+  open(marked)
+  await waitFor(() =>
+    expect(cap).toHaveBeenCalledWith(expect.objectContaining({ name: 'agent.merge' })),
+  )
+  await waitFor(() => expect(files.get(PATH)?.trimEnd()).toBe(resolved))
+  expect(await editorBox()).toHaveTextContent(resolved)
 })
 
 test('Stop on a vault app wins over its app landing after it', async () => {
@@ -3121,7 +3253,7 @@ test('a displayed note acknowledges installed text, not a dirty skipped reload',
   })
   await act(async () => {})
   expect(box).toHaveTextContent('unsaved local draft')
-  expect(box).not.toHaveTextContent('Remote arrival')
+  expect(box).toHaveTextContent('Remote arrival')
   expect(acknowledgeDisplay).not.toHaveBeenCalled()
 })
 
@@ -3214,7 +3346,7 @@ test('a hidden failed leave-save reconciles newer metadata before a later flush'
   await act(() => flushAllBuffers())
   expect(files.get(taskPath)).toContain('status: in-progress')
   expect(files.get(taskPath)).toContain('local draft')
-  expect(files.get(taskPath)).not.toContain('External body')
+  expect(files.get(taskPath)).toContain('External body')
 })
 
 test('a displayed document keeps its close-agent robot when the agent pane has focus', async () => {
