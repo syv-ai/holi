@@ -86,7 +86,9 @@ export function installHtmlBlockMarkdown(marked: Marked) {
           if (trailing && !/^\s*(?:\n|$)/.test(trailing)) return
           const horizontal = /^[ \t]*/.exec(trimmed.slice(end))?.[0] ?? ''
           const raw = leading + trimmed.slice(0, end) + horizontal
-          return { type: 'html', block: true, raw, text: raw, holiStatic: true } as never
+          const indentation = leading.slice(leading.lastIndexOf('\n') + 1)
+          const text = indentation + trimmed.slice(0, end) + horizontal
+          return { type: 'html', block: true, raw, text, holiStatic: true } as never
         },
       },
     ],

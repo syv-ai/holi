@@ -61,8 +61,13 @@ describe('static HTML blocks', () => {
     const html = `<DIV title='x > y'>&amp;<!-- note -->\n\n  </DIV>   `
     const instance = open(`${html}\n\nNeighbor.`)
     expect(instance.getMarkdown()).toContain(html)
-    const reopened = open(instance.getMarkdown())
+    const normalized = instance.getMarkdown()
+    const reopened = open(normalized)
     expect(reopened.getMarkdown()).toContain(html)
+    expect(reopened.getMarkdown()).toBe(normalized)
+    const withIntroduction = open('Introduction.\n\n' + normalized)
+    const introduced = withIntroduction.getMarkdown()
+    expect(open(introduced).getMarkdown()).toBe(introduced)
   })
 
   it('recovers authoritative source from safe clipboard HTML', () => {

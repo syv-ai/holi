@@ -175,7 +175,7 @@ const HtmlBlock = Node.create({
       attrs: {
         html:
           (token as { holiStatic?: boolean }).holiStatic === true
-            ? (token.raw ?? '')
+            ? (token.text ?? token.raw ?? '')
             : (token.raw ?? '').trimEnd(),
         rendered: (token as { holiStatic?: boolean }).holiStatic === true,
       },
