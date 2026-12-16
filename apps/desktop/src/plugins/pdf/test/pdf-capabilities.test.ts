@@ -98,38 +98,29 @@ describe('pdf capabilities', () => {
     }
   })
 
-  it('filters reintroduced obsolete templates from UI and CLI and refuses rendering them', async () => {
-    const files = {
-      ...TEMPLATE_FILES,
-      '.holi/document-templates/legacy/template.json': JSON.stringify({
-        name: 'Syv.ai report',
-        fields: [],
-      }),
-      '.holi/document-templates/case/template.json': JSON.stringify({
-        name: 'syv.ai report',
-        fields: [],
-      }),
-      'note.md': '# Note',
-    }
-    const { run } = await rig(files, true)
+  it('lists and renders user-named templates through both doors', async () => {
+    const { run } = await rig(
+      {
+        '.holi/document-templates/custom/template.json': JSON.stringify({
+          name: 'Syv.ai report',
+          fields: [],
+        }),
+        '.holi/document-templates/custom/template.typ': '#let doc(p, meta: (:), assets: "") = []',
+        'note.md': '# Custom report',
+      },
+      true,
+    )
     for (const door of ['ui', 'cli'] as const) {
-      const listed = (await run('pdf.templates', undefined, door)) as { name: string }[]
-      expect(listed.map(({ name }) => name)).toContain('syv.ai report')
-      expect(listed.map(({ name }) => name)).not.toContain('Syv.ai report')
-      await expect(
-        run('pdf.render', { path: 'note.md', template: 'legacy' }, door),
-      ).rejects.toThrow(/template legacy/)
-      const output = join(base, `${door}.pdf`)
-      await run(
-        'pdf.render',
-        { path: 'note.md', template: 'plain', out: output, meta: { recipient: 'ACME' } },
-        door,
-      )
-      expect((await readFile(output)).toString()).toContain('%PDF-1.7')
+      expect(await run('pdf.templates', undefined, door)).toEqual([
+        expect.objectContaining({ name: 'Syv.ai report', slug: 'custom' }),
+      ])
+      const out = join(base, door + '.pdf')
+      await run('pdf.render', { path: 'note.md', template: 'custom', out }, door)
+      expect((await readFile(out)).subarray(0, 5).toString()).toBe('%PDF-')
     }
   })
 
-  it('renders the restored Report through the capability with the local Typst fixture', async () => {
+  it('renders Report through the capability with the local Typst fixture', async () => {
     const { root, run } = await rig(
       {
         '.holi/document-templates/report/template.json': reportTemplateJson,

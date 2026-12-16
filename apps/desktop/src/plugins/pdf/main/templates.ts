@@ -1,15 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import {
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  link,
-  rename,
-  rmdir,
-  unlink,
-  writeFile,
-} from 'node:fs/promises'
+import { lstat, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseFields, type TemplateField } from '../shared/template-fields'
 import { vaultRelPath } from '@holi/shared'
@@ -34,9 +24,6 @@ function parseLanguage(raw: unknown, warnings: string[]): string | undefined {
 
 const TEMPLATES_REL = '.holi/document-templates'
 const REPORT_SLUG = 'report'
-const RETIRED_NAME = 'Syv.ai report'
-const RESTORE_STATE = '.holi/state/pdf-report-restore.local.json'
-const RESTORE_CONTENT = '{"migration":"canonical-report-v1"}\n'
 const PRE_CLIENT_REPORT_SHA256 = new Set([
   '48643bf402a24b07a24b1c9bfcef183847974b3244ec3b186fccce660c0f19af',
   'ac6d9af8f78a7de66079e0c6c835005c5235516987d661a10b3a280888f636e2',
@@ -44,8 +31,6 @@ const PRE_CLIENT_REPORT_SHA256 = new Set([
   '62b385ae6e3712b5c8cf1cfbcb8f8e0fceb3e6fcce325a3d7dd449b30dad2740',
   '79721f89dfc801a755fdd8629215d0d55e97f7e4d2f520f919bca19f4a2797c8',
 ])
-const PRE_CLIENT_MANIFEST_SHA256 =
-  'a7443bc06f68771ff3e6c8667d9880bae3cf0c33bae863340bae194d8274bd63'
 const CLIENT_FIELD = { key: 'client', label: 'Client', type: 'text', required: false }
 
 export async function listTemplates(vaultRoot: string): Promise<Template[]> {
@@ -65,7 +50,7 @@ export async function listTemplates(vaultRoot: string): Promise<Template[]> {
     }
     if (typeof parsed !== 'object' || parsed === null) continue
     const m = parsed as Record<string, unknown>
-    if (typeof m.name !== 'string' || m.name === RETIRED_NAME) continue
+    if (typeof m.name !== 'string') continue
     const { fields, warnings } = parseFields(m.fields)
     const language = parseLanguage(m.language, warnings)
     templates.push({
@@ -95,174 +80,6 @@ export async function migrateTemplates(
   const check = () => {
     if (signal?.aborted) throw new Error('PDF template migration cancelled')
   }
-  const publish = async (rel: string, bytes: Buffer): Promise<void> => {
-    const tempRel = `.holi/state/pdf-template-${randomUUID()}.local.tmp`
-    try {
-      const tempPath = await safe(tempRel)
-      check()
-      await writeFile(tempPath, bytes, { flag: 'wx' })
-      const temp = await safe(tempRel)
-      const destination = await safe(rel)
-      check()
-      await link(temp, destination)
-    } finally {
-      await unlink(await safe(tempRel)).catch(() => undefined)
-    }
-  }
-  const seededFiles = Object.entries(seed).filter(([path]) =>
-    path.startsWith(`${TEMPLATES_REL}/${REPORT_SLUG}/`),
-  )
-  const reportManifest = `${TEMPLATES_REL}/${REPORT_SLUG}/template.json`
-  if (seededFiles.length && !seededFiles.some(([path]) => path === reportManifest))
-    throw new Error('seeded Report manifest is missing')
-
-  const entries = await readdir(await safe(TEMPLATES_REL), { withFileTypes: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return []
-      throw new Error(`cannot inspect ${TEMPLATES_REL}: ${error.message}`)
-    },
-  )
-  const reportDir = `${TEMPLATES_REL}/${REPORT_SLUG}`
-
-  let restoring = false
-  try {
-    const state = await readFile(await safe(RESTORE_STATE), 'utf8')
-    if (state !== RESTORE_CONTENT) throw new Error('unexpected Report restoration state')
-    restoring = true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-
-  const removeTree = async (rel: string): Promise<void> => {
-    check()
-    vaultRelPath(rel)
-    const parentRel = rel.slice(0, rel.lastIndexOf('/'))
-    const leaf = rel.slice(rel.lastIndexOf('/') + 1)
-    const parent = await safe(parentRel)
-    const abs = join(parent, leaf)
-    const st = await lstat(abs)
-    if (st.isDirectory() && !st.isSymbolicLink()) {
-      for (const child of await readdir(abs)) await removeTree(`${rel}/${child}`)
-      check()
-      const currentParent = await safe(parentRel)
-      check()
-      await rmdir(join(currentParent, leaf))
-    } else {
-      const currentParent = await safe(parentRel)
-      check()
-      await unlink(join(currentParent, leaf))
-    }
-  }
-  for (const entry of entries) {
-    check()
-    if (!entry.isDirectory()) continue
-    const dir = `${TEMPLATES_REL}/${entry.name}`
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(await readFile(await safe(`${dir}/template.json`), 'utf8'))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError)
-        continue
-      throw new Error(`cannot read ${dir}/template.json: ${String(error)}`)
-    }
-    if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      (parsed as Record<string, unknown>).name !== RETIRED_NAME
-    )
-      continue
-    if (entry.name === REPORT_SLUG && seededFiles.length > 0 && !restoring) {
-      const stateDir = await safe('.holi/state')
-      check()
-      await mkdir(stateDir, { recursive: true })
-      await publish(RESTORE_STATE, Buffer.from(RESTORE_CONTENT))
-      restoring = true
-    }
-    const children = await readdir(await safe(dir))
-    children.sort((a, b) => Number(a === 'template.json') - Number(b === 'template.json'))
-    for (const child of children) await removeTree(`${dir}/${child}`)
-    const retiredPath = await safe(dir)
-    check()
-    await rmdir(retiredPath)
-  }
-
-  if (restoring && seededFiles.length > 0) {
-    check()
-    const expected = new Map(seededFiles.map(([rel, contents]) => [rel, Buffer.from(contents)]))
-    try {
-      const actual = await readdir(await safe(reportDir))
-      for (const name of actual) {
-        const rel = `${reportDir}/${name}`
-        if (!expected.has(rel)) throw new Error(`unexpected occupant at ${rel}`)
-      }
-      for (const [rel, bytes] of expected) {
-        try {
-          const path = await safe(rel)
-          const st = await lstat(path)
-          if (!st.isFile() || st.isSymbolicLink()) throw new Error(`unexpected occupant at ${rel}`)
-          const actualBytes = await readFile(path)
-          const previousHash =
-            rel === reportManifest
-              ? PRE_CLIENT_MANIFEST_SHA256
-              : rel === `${reportDir}/template.typ`
-                ? PRE_CLIENT_REPORT_SHA256
-                : undefined
-          const actualHash = createHash('sha256').update(actualBytes).digest('hex')
-          const previousStock =
-            previousHash !== undefined &&
-            (rel === `${reportDir}/template.typ`
-              ? PRE_CLIENT_REPORT_SHA256.has(actualHash)
-              : actualHash === previousHash)
-          if (!actualBytes.equals(bytes) && !previousStock)
-            throw new Error(`unexpected occupant at ${rel}`)
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        }
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-    const reportPath = await safe(reportDir)
-    check()
-    await mkdir(reportPath, { recursive: true })
-    for (const [rel, bytes] of seededFiles.filter(([path]) => path !== reportManifest)) {
-      check()
-      await restoreFile(rel, bytes)
-    }
-    check()
-    await restoreFile(reportManifest, seed[reportManifest]!)
-    const statePath = await safe(RESTORE_STATE)
-    check()
-    await unlink(statePath)
-  }
-
-  async function restoreFile(rel: string, contents: string | Uint8Array): Promise<void> {
-    const path = await safe(rel)
-    const bytes = Buffer.from(contents)
-    try {
-      const existing = await readFile(path)
-      if (existing.equals(bytes)) return
-      const oldHash =
-        rel === reportManifest
-          ? PRE_CLIENT_MANIFEST_SHA256
-          : rel === `${reportDir}/template.typ`
-            ? PRE_CLIENT_REPORT_SHA256
-            : undefined
-      const existingHash = createHash('sha256').update(existing).digest('hex')
-      const isPreviousStock =
-        rel === `${reportDir}/template.typ`
-          ? PRE_CLIENT_REPORT_SHA256.has(existingHash)
-          : existingHash === oldHash
-      if (oldHash === undefined || !isPreviousStock)
-        throw new Error(`unexpected occupant at ${rel}`)
-      check()
-      await unlink(path)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-    await publish(rel, bytes)
-  }
-
   await upgradeReport(seed, safe, check)
 }
 
