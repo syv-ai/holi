@@ -10,6 +10,7 @@ let view: EditorView | null = null
 afterEach(() => {
   view?.destroy()
   view = null
+  vi.unstubAllGlobals()
 })
 
 function makeView(extensions: Extension = []) {
@@ -18,6 +19,42 @@ function makeView(extensions: Extension = []) {
   view = new EditorView({ state: EditorState.create({ doc: 'start', extensions }), parent })
   return view
 }
+
+it('copies a CodeMirror visual yank through the system clipboard', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0', clipboard: { writeText } })
+  const callback = vi.fn()
+  const handler = vi.fn()
+  const hook = renderHook(
+    ({ currentView }) => useVimEditor(currentView, true, true, callback, handler),
+    { initialProps: { currentView: null as EditorView | null } },
+  )
+  const editorView = makeView(hook.result.current.extension)
+  act(() => hook.rerender({ currentView: editorView }))
+  await act(async () => {
+    Vim.handleKey(getCM(editorView)!, 'v', 'keydown')
+    Vim.handleKey(getCM(editorView)!, 'l', 'keydown')
+  })
+  const event = {
+    defaultPrevented: false,
+    target: editorView.contentDOM,
+    key: 'y',
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    nativeEvent: { isComposing: false },
+  }
+  await act(async () => {
+    hook.result.current.onKeyDownCapture!(event as never)
+    Vim.handleKey(getCM(editorView)!, 'y', 'keydown')
+    await Promise.resolve()
+  })
+  expect(writeText).toHaveBeenCalledWith('st')
+  expect(editorView.state.doc.toString()).toBe('start')
+  expect(getCM(editorView)?.state.vim?.visualMode).toBe(false)
+  hook.unmount()
+})
 
 it('keeps its extension and editor state while applying current enablement and handlers', () => {
   const editorView = makeView()
