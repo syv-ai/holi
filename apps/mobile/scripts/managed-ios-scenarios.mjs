@@ -582,7 +582,6 @@ export async function runManagedIOSScenarios({
       bare: fixture.bare,
       targetFor,
       request,
-      ordinaryRequest: requestOrdinary,
       passed,
       refused,
       artifacts,
