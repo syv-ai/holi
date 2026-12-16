@@ -43,7 +43,7 @@ export type WorkingCopyChange = {
   conflict: boolean
 }
 
-type WorkingCopyMerge = {
+export type WorkingCopyMerge = {
   id: string
   headOID: string
   incomingOID: string
@@ -458,6 +458,7 @@ export function createManagedWorkingCopy(
       assertIdentity(identity)
       const integrated = await native.integrate(root, identity, request)
       if (integrated) throw Object.assign(new Error(integrated.message), { refusal: integrated })
+      return await native.mergeStatus(root)
     })
   }
   const operate = async (action: 'fetch') => {

@@ -13,9 +13,7 @@ import { nativeFiles } from './native-files.ios'
 import { createVaultStorage } from './vault-storage'
 import { createNotesBrowser } from './notes-browser'
 import { createNoteDrafts } from './note-drafts'
-import { commitWorkingCopy } from './working-copy'
-import { nativeWorkingCopy } from './native-working-copy.ios'
-import { withVaultOperation } from './operation-gate'
+import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import type { ShellDependencies } from './shell-model'
 
 export function createProductionMobileShell() {
@@ -53,35 +51,18 @@ export function createProductionMobileShell() {
     const key = JSON.stringify([selection.remote.toLowerCase(), selection.branch])
     let draftsForSelection = drafts.get(key)
     if (!draftsForSelection) {
+      const workingCopy = createManagedWorkingCopyIOS({
+        remote: selection.remote,
+        root: roots(selection.remote, false),
+        branch: selection.branch,
+      })
       draftsForSelection = createNoteDrafts({
         ...selection,
         storage: storageFor(selection.remote),
         settings: noteMetadataSettings,
         metadataFor: () => metadataFor(selection.remote),
-        recoverBeforeCheckpoint: async () => {
-          await withVaultOperation(nativeFiles, roots(selection.remote, false), async (root) => {
-            const identity = await nativeWorkingCopy.identity(root)
-            if (
-              !identity.attached ||
-              identity.branch !== selection.branch ||
-              !identity.remotes.some(
-                (remote) => remote.toLowerCase() === selection.remote.toLowerCase(),
-              )
-            )
-              throw new Error('Working-copy identity changed')
-          })
-        },
-        commitWorkingCopy: (metadata) =>
-          commitWorkingCopy(
-            nativeFiles,
-            nativeWorkingCopy,
-            {
-              remote: selection.remote,
-              root: roots(selection.remote, false),
-              branch: selection.branch,
-            },
-            metadata,
-          ),
+        commitWorkingCopy: (metadata) => workingCopy.commitLocal(metadata),
+        integrateFetched: (metadata) => workingCopy.integrateFetched(metadata),
       })
       drafts.set(key, draftsForSelection)
     }
