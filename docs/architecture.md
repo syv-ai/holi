@@ -180,7 +180,7 @@ symlinks and non-directories. Offline opens never create missing folders, and
 acquisition leaves the checkout leaf absent for native publication. Credentials are
 constructed and read only for network operations. `integrateFetched(metadata)` applies
 the already-fetched selected-branch tracking ref offline through the existing integration
-journal; `fetchAndIntegrate(metadata)` remains serialized fetch-and-integrate. `commitLocal(metadata)` commits already-saved filesystem content offline under the canonical-root hold after identity-checked recovery; it does not flush drafts or access the network. The native commit selector rechecks the pinned checkout identity under its mutation lease. `publish(metadata)`
+journal; `fetchAndIntegrate(metadata)` remains serialized fetch-and-integrate. `commitLocal(metadata)` commits already-saved filesystem content offline under the canonical-root hold after identity-checked recovery; it does not flush drafts or access the network. It rejects retained merges and validates the native commit receipt. The native commit selector requires the pinned managed identity and rechecks it under its mutation lease, including when the tree is unchanged. `publish(metadata)`
 serializes recovery and publication under the canonical-root lock. A structured non-fast-forward
 refusal gets one selected-branch fetch, identity-checked integration, retained-merge check and
 publication retry; retained conflicts stop without discarding work or approving a resolution.

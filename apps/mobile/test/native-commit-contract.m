@@ -36,13 +36,13 @@ static BOOL Output(NSDictionary *value) {
 
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
-    if (argc < 3 || argc > 8) return 2;
+    if (argc < 3 || argc > 10) return 2;
     NSString *action = [NSString stringWithUTF8String:argv[1]];
     NSString *root = [NSString stringWithUTF8String:argv[2]];
     BOOL commit = [action isEqualToString:@"commit"];
     BOOL recover = [action isEqualToString:@"recover"];
     BOOL pending = [action isEqualToString:@"pending"];
-    if (!root || !(commit ? (argc == 7 || argc == 8) :
+    if (!root || !(commit ? (argc >= 7 && argc <= 10) :
                    recover ? (argc == 4 || argc == 5) : pending && argc == 3)) return 2;
     HoliNativeGit *native = [[HoliNativeGit alloc] init];
     NSError *error = nil;
@@ -54,8 +54,16 @@ int main(int argc, const char *argv[]) {
       if (error) return Failed(error);
       return Output(@{@"pending": @(result)}) ? 0 : 1;
     }
-    NSString *checkpointJSON = (commit && argc == 8) || (recover && argc == 5) ?
+    int commitOption = 7;
+    NSString *expectedNativeId = nil;
+    if (commit && argc > 7 && !strcmp(argv[7], "--expected-native-id")) {
+      if (argc < 9) return 2;
+      expectedNativeId = [NSString stringWithUTF8String:argv[8]];
+      commitOption = 9;
+    }
+    NSString *checkpointJSON = (commit && argc > commitOption) || (recover && argc == 5) ?
         [NSString stringWithUTF8String:argv[argc - 1]] : nil;
+    if (commit && argc != commitOption && argc != commitOption + 1) return 2;
     id config = checkpointJSON ? [NSJSONSerialization JSONObjectWithData:
         [checkpointJSON dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
     if (checkpointJSON && (![config isKindOfClass:NSDictionary.class] ||
@@ -89,11 +97,11 @@ int main(int argc, const char *argv[]) {
     id metadata = json ? [NSJSONSerialization JSONObjectWithData:
         [json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
     if (![metadata isKindOfClass:NSDictionary.class]) return 2;
-    if (![native respondsToSelector:@selector(commitWorkingCopy:remote:branch:policy:metadata:checkpoint:error:)]) {
+    if (![native respondsToSelector:@selector(commitWorkingCopy:remote:branch:policy:metadata:expectedNativeId:checkpoint:error:)]) {
       fprintf(stderr, "native commit selector is not implemented\n"); return 1;
     }
     NSDictionary *result = [native commitWorkingCopy:root remote:remote branch:branch
-        policy:authorize metadata:json checkpoint:checkpoint error:&error];
+        policy:authorize metadata:json expectedNativeId:expectedNativeId checkpoint:checkpoint error:&error];
     if (!result || error) return Failed(error);
     return Output(result) ? 0 : 1;
   }

@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createVaultStorage } from '../app/vault-storage'
 import {
   commitWorkingCopy,
+  createManagedWorkingCopy,
   createWorkingCopy,
   type NativeCommitPublication,
   type NativeWorkingCopy,
+  type ManagedWorkingCopyNative,
 } from '../app/working-copy'
 import { createNodeFiles } from './native-files-node'
 
@@ -52,6 +54,46 @@ function native(
 }
 
 describe('public working-copy commit', () => {
+  it('pins identity across recovery and validates the managed commit receipt offline', async () => {
+    const { root, files } = await fixture()
+    const phases: string[] = []
+    let committed = 0
+    let malformed = false
+    const managed = {
+      canonicalRoot: async (path: string) => realpath(path),
+      mergeStatus: async () => null,
+      binding: async () => ({ remote: vault.remote, branch: vault.branch, nativeId: 'native-1' }),
+      reopen: async () => ({ remote: vault.remote, branch: vault.branch, nativeId: 'native-1' }),
+      recover: async (_path: string, expected: { nativeId?: string }) => {
+        phases.push(`recover:${expected.nativeId}`)
+      },
+      commit: async (_path: string, identity: { nativeId: string }, request: typeof metadata) => {
+        expect(identity.nativeId).toBe('native-1')
+        expect(request.message).toBe('portable commit')
+        committed++
+        return {
+          outcome: 'committed' as const,
+          treeOID: 'a'.repeat(40),
+          parentOID: 'b'.repeat(40),
+          branch: malformed ? 'other' : 'main',
+          commitOID: 'c'.repeat(40),
+        }
+      },
+    } as unknown as ManagedWorkingCopyNative
+    const copy = createManagedWorkingCopy(managed, { ...vault, root })
+    const changed = { ...metadata, author: { ...metadata.author } }
+    const operation = copy.commitLocal(changed)
+    changed.message = 'mutated'
+    await expect(operation).resolves.toMatchObject({ outcome: 'committed' })
+    expect(phases).toEqual(['recover:native-1'])
+    expect(committed).toBe(1)
+    malformed = true
+    await expect(copy.commitLocal(metadata)).rejects.toMatchObject({
+      refusal: { code: 'rejected' },
+    })
+    expect(committed).toBe(2)
+    void files
+  })
   it('uses the production path policy and refuses unsafe metadata or protected files', async () => {
     const { root, files } = await fixture()
     let policy!: (path: string) => number

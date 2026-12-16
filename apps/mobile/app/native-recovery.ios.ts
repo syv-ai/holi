@@ -54,7 +54,7 @@ export function createNativeWorkingCopyCommit(
         result = checkedNativeGit((error) =>
           HoliNativeGit.alloc()
             .init()
-            .commitWorkingCopyRemoteBranchPolicyMetadataCheckpointError(
+            .commitWorkingCopyRemoteBranchPolicyMetadataExpectedNativeIdCheckpointError(
               root,
               remote,
               branch,

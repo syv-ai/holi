@@ -186,7 +186,7 @@ export async function runWorkingCopyCommitIOSScenarios({
   }
   const assertRetry = async (name, fixture, image) => {
     const before = await snapshotCommitFixture(fixture.root)
-    const result = passed(await request(name, 'commit', fixture))
+    const result = passed(await request(name, 'managed-commit', fixture))
     assert.deepEqual(result, {
       outcome: 'unchanged',
       branch: fixture.branch,
@@ -215,7 +215,7 @@ export async function runWorkingCopyCommitIOSScenarios({
   try {
     const pilot = await next({ managed: true })
     const pilotWorking = await snapshotCommitFixture(pilot.root, working)
-    const discovery = await request('success', 'commit', pilot)
+    const discovery = await request('success', 'managed-commit', pilot)
     const committed = await image('success', pilot)
     receipt(passed(discovery), pilot, committed)
     assert.deepEqual(await snapshotCommitFixture(pilot.root, working), pilotWorking)
@@ -236,7 +236,7 @@ export async function runWorkingCopyCommitIOSScenarios({
       const moveFirst = name === 'commit-ref-published'
       const saveFirst = name === 'commit-index-published'
       const independent = saveFirst ? await next() : undefined
-      const fixture = await next({ managed: moveFirst || saveFirst })
+      const fixture = await next({ managed: true })
       const original = await snapshotCommitFixture(fixture.root, working)
       const revision =
         moveFirst || saveFirst
