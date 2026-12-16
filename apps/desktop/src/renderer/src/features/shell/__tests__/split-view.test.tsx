@@ -340,6 +340,33 @@ test('⌘\\\\ makes a split of the tab and a New tab: one pill, two views', asyn
   expect(within(views()[1]!).queryByRole('tab')).toBeNull()
 })
 
+test('two-key split focus moves from a CodeMirror editor in both directions', async () => {
+  document.documentElement.dataset.platform = 'linux'
+  const store = mount(
+    ['notes/source'],
+    [{ path: 'notes/source', updatedAt: '2026-10-23T10:00:00.000Z' }],
+  )
+  await waitFor(() => expect(document.querySelector('.cm-editor')).not.toBeNull())
+  fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+  await waitFor(() => expect(views()).toHaveLength(2))
+  const editor = document.querySelector<HTMLElement>('.cm-content')!
+  await act(async () => editor.focus())
+  expect(document.activeElement).toBe(editor)
+  const first = focusedTab(store.get(shellWorkspaceAtom))
+  fireEvent.keyDown(editor, { key: 'ArrowRight', altKey: true })
+  await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).not.toBe(first))
+  await waitFor(() =>
+    expect(document.activeElement?.closest('[data-pane]')).toHaveAttribute(
+      'data-pane',
+      focusedTab(store.get(shellWorkspaceAtom)),
+    ),
+  )
+  const second = focusedTab(store.get(shellWorkspaceAtom))
+  fireEvent.keyDown(editor, { key: 'ArrowLeft', altKey: true })
+  await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).not.toBe(second))
+  expect(store.get(shellWorkspaceAtom).entries).toHaveLength(1)
+})
+
 test('a failed split-tab close stays visible and can be retried', async () => {
   const store = mount()
   fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
@@ -466,7 +493,7 @@ test.each([
   },
 )
 
-test('⌘T opens a New tab; ⇧⌘\\ separates; ⌃⌥→ focuses the next member', async () => {
+test('⌘T opens a New tab; ⇧⌘\\ separates; ⌥→ focuses the next member', async () => {
   const store = mount()
   fireEvent.keyDown(window, { key: 't', ctrlKey: true })
   await waitFor(() => expect(store.get(shellWorkspaceAtom).entries).toHaveLength(3))
@@ -474,8 +501,10 @@ test('⌘T opens a New tab; ⇧⌘\\ separates; ⌃⌥→ focuses the next membe
   fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
   await waitFor(() => expect(views()).toHaveLength(2))
   const first = focusedTab(store.get(shellWorkspaceAtom))
-  fireEvent.keyDown(window, { key: 'ArrowRight', ctrlKey: true, altKey: true })
+  fireEvent.keyDown(window, { key: 'ArrowRight', altKey: true })
   await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).not.toBe(first))
+  fireEvent.keyDown(window, { key: 'ArrowLeft', altKey: true })
+  await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).toBe(first))
   fireEvent.keyDown(window, { key: '|', ctrlKey: true, shiftKey: true })
   await waitFor(() => expect(views()).toHaveLength(1))
   expect(store.get(shellWorkspaceAtom).entries).toHaveLength(4)

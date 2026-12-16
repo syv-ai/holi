@@ -310,14 +310,13 @@ describe('split view keys', () => {
     expect(idOf(ev({ metaKey: true, shiftKey: true, key: '\\' }), ctx())).toBe('split.separate')
   })
 
-  test('⌃⌥ arrows step the members, leaving ⌥⌘← to the files', () => {
-    expect(idOf(ev({ ctrlKey: true, altKey: true, key: 'ArrowRight' }), ctx())).toBe('split.next')
-    expect(idOf(ev({ ctrlKey: true, altKey: true, key: 'ArrowLeft' }), ctx())).toBe(
+  test('two-key split focus uses Alt+arrows and leaves plain arrows alone', () => {
+    expect(idOf(ev({ altKey: true, key: 'ArrowRight' }), ctx({ capture: true }))).toBe('split.next')
+    expect(idOf(ev({ altKey: true, key: 'ArrowLeft' }), ctx({ capture: true }))).toBe(
       'split.previous',
     )
-    expect(idOf(ev({ metaKey: true, altKey: true, key: 'ArrowLeft' }), ctx())).toBe(
-      'files.collapseAll',
-    )
+    expect(idOf(ev({ key: 'ArrowRight' }), ctx())).toBeNull()
+    expect(idOf(ev({ key: 'h' }), ctx())).toBeNull()
   })
 })
 
