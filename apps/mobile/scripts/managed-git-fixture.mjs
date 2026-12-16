@@ -412,8 +412,7 @@ export async function createManagedGitFixture(parent) {
     get available() {
       return available
     },
-    async divergentHistory() {
-      const branch = 'review/divergent'
+    async divergentHistory(branch = 'review/divergent') {
       await git(seed, 'checkout', '-B', branch, selectedHead)
       await writeFile(join(seed, 'peer.md'), 'peer contribution\n')
       await git(seed, 'add', 'peer.md')
@@ -423,8 +422,7 @@ export async function createManagedGitFixture(parent) {
       await git(bare, 'update-ref', `refs/heads/${branch}`, selectedHead)
       return { branch, base: selectedHead, peerTip: tip }
     },
-    async retainedHistory() {
-      const branch = 'review/retained'
+    async retainedHistory(branch = 'review/retained', oursBranch = 'retained-ours') {
       await git(seed, 'checkout', '-B', branch, selectedHead)
       const baseFiles = {
         'note.md': 'base text\n',
@@ -478,7 +476,7 @@ export async function createManagedGitFixture(parent) {
         'push',
         bare,
         `${incoming}:refs/heads/${branch}`,
-        `${ours}:refs/heads/retained-ours`,
+        `${ours}:refs/heads/${oursBranch}`,
       )
       await git(bare, 'update-ref', `refs/heads/${branch}`, ours)
       const trees = await Promise.all(

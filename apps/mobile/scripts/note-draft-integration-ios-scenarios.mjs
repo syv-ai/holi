@@ -63,7 +63,7 @@ export async function runNoteDraftIntegrationIOSScenarios({
     )
     return commit.commitOID
   }
-  const history = await fixture.divergentHistory()
+  const history = await fixture.divergentHistory('review/draft-divergent')
   const target = targetFor('draft-checkpoint-integration', history.branch)
   passed(await request('draft-integration-clone', 'acquire', target))
   await writeFile(join(target.root, 'note.md'), 'cold draft source\n')
@@ -86,7 +86,10 @@ export async function runNoteDraftIntegrationIOSScenarios({
     history.peerTip,
   )
 
-  const conflictHistory = await fixture.retainedHistory()
+  const conflictHistory = await fixture.retainedHistory(
+    'review/draft-retained',
+    'draft-retained-ours',
+  )
   const conflictTarget = targetFor('draft-checkpoint-conflict', conflictHistory.branch)
   passed(await request('draft-conflict-clone', 'acquire', conflictTarget))
   await git(bare, 'update-ref', `refs/heads/${conflictHistory.branch}`, conflictHistory.incoming)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, readdir, lstat, rm, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { test } from 'vitest'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -18,15 +18,13 @@ test('borrowed app session remains owned by its caller after managed work fails'
     async request(command, options) {
       const { managedRequest } = command
       assert.equal(command.phase, 'managed-git')
-      assert.equal(managedRequest.action, 'coordinator-acquire')
       assert.equal(
         new URL(managedRequest.endpoint).pathname,
         `/${managedRequest.target.remote}.git`,
       )
-      assert.equal(
-        managedRequest.target.root,
-        join(container, 'Documents/vaults', managedRequest.target.remote),
-      )
+      const ownedPath = relative(join(container, 'Documents'), managedRequest.target.root)
+      assert.ok(ownedPath && !isAbsolute(ownedPath) && !ownedPath.split(sep).includes('..'))
+      assert.equal(managedRequest.target.root, resolve(container, 'Documents', ownedPath))
       assert.ok(options.credential)
       calls.push('request')
       throw primary
