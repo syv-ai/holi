@@ -35,7 +35,7 @@ name as the page's title, a row of tabs with search and New note at its end, and
 start: the vault, the day and its open tasks (the word _tasks_, an inline link in that sentence,
 opens the board), the wordmark in the vault's brand colour (the view's one point of colour), and
 three cards, New document (⌘N), Today's note (⇧⌘D) and New agent session (only while the
-agent runs), each showing its key when it has one. The Holis' arcade plays behind the top of it ([tabs and panes](tabs-panes.md), The arcade). It has no recent
+agent runs), each showing its key when it has one. It has no recent
 documents, README or search: the sidebar and ⌘K have those.
 
 **The front page** is what a vault opens on: a note or any file (a rendered HTML file too), the

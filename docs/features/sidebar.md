@@ -36,9 +36,7 @@ navigation-scoped Files override follow [the sidebar hosting decision](../adr/00
 - **Plugins contribute without core knowing their domain.** `RendererPlugin.agentsMode`
   supplies the agent's navigation, sidebar and tab view. `agentsSlot` adds navigation,
   sections, Inbox entries and sessions; sections before order 100 sit above Files,
-  and later ones follow Sessions. Unfinished [Automations](scheduled-agents.md) and
-  [Holis](holis.md) have no visible entry points or locked placeholders. Their
-  registrations, backend lifecycle, settings and existing session data remain.
+  and later ones follow Sessions.
 - **Sessions open tabs** ([tabs and split view](tabs-panes.md)): a row picked, an Inbox
   card or a session started opens a session tab in the focused pane, selecting an
   existing tab rather than duplicating it. The selection follows the tab in front.

@@ -8,12 +8,10 @@ goes to the views, and runs the shell's actions with the same handlers their key
 
 - **Untyped**, it shows three groups:
   - **Recent:** the vault's six newest paths by modified time.
-  - **Go to:** Board, Apps (while the vault apps plugin runs), Today's note, what plugins add
-    (the Inbox, Automations), the Vault and Agents sidebars, Mail and Calendar (while they are
-    listed), and Settings.
+  - **Go to:** Board, Apps (while the vault apps plugin runs), Today's note, the Inbox, the Vault
+    and Agents sidebars, Mail and Calendar (while they are listed), and Settings.
   - **Actions:** the shell's live actions (Terminal and Output among them), then New task, New
-    session, New app, what plugins add (New automation, New Holi, How Holis work), Sync now, Add
-    vault, and one "Switch to" row per other vault.
+    session, New app, Sync now, Add vault, and one "Switch to" row per other vault.
 - **Typed**, it ranks with `command-score`:
   - **Documents:** every visible vault path and vault app, scored on its name, then on its path at
     half weight, so a folder name still finds the file inside it. The list is capped at 50 rows.
@@ -25,8 +23,8 @@ goes to the views, and runs the shell's actions with the same handlers their key
   - **Go to** and **Actions** follow, scored on the label, then on a few other words at half weight
     ("preferences" finds Settings).
   - **Groups too long to list untyped** come last, each found by typing: every Settings page,
-    the theme (light, dark, system), Help and File an issue, each Holi, each automation, each
-    conversation in the session list, and the account (Profile, Sign out).
+    the theme (light, dark, system), Help and File an issue, each conversation in the session list,
+    and the account (Profile, Sign out).
 - **`>`** at the front lists the actions and the places to go only, as VS Code's box does.
 - **The actions are the shortcut table** (`lib/shortcuts.ts`). Each row is a table row that has a
   live handler right now (`liveShortcutIdsAtom`). It shows that row's key and runs through
@@ -50,9 +48,8 @@ goes to the views, and runs the shell's actions with the same handlers their key
 - **A plugin's rows** come through `RendererPlugin.commandMenu`: an atom of entries (an id, a
   label, an icon, keywords, a muted detail, and a group: `go`, `action`, or a name of its own
   that lists only once something is typed) and a `run` that takes the id. The agent adds the
-  Inbox, History, Memory and its conversations, automations their list, New automation and each
-  one, and the Holis New Holi, How Holis work and each Holi. Each opens what its sidebar row
-  opens: files and sessions become tabs; sidebar destinations stay outside the tab strip.
+  Inbox, History, Memory and its conversations. Each opens what its sidebar row opens: files and
+  sessions become tabs; sidebar destinations stay outside the tab strip.
 
 ## Rules
 
@@ -79,5 +76,5 @@ goes to the views, and runs the shell's actions with the same handlers their key
 - `apps/desktop/src/renderer/src/state/shortcuts.ts`: `runShortcutAtom`.
 - `apps/desktop/src/renderer/src/state/agents-slots.ts`: `startConversationAtom`.
 - `apps/desktop/src/renderer/src/state/plugins.ts`: `commandMenuEntriesAtom`; each plugin's
-  `command-menu.ts` (agent, automations, holis).
+  `command-menu.ts` (agent).
 - `apps/desktop/src/main/router.ts`: `notes.search`.

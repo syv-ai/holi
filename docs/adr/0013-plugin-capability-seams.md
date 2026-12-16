@@ -32,11 +32,8 @@ admission. Community plugins run as external processes rather than loaded code.
 Agent providers retain their native terminal and permission prompts; the host
 draws around the terminal rather than replacing provider interaction. Agent
 answers crossing capability seams are bounded and validated before host
-effects. Writing a Holi or automation configuration is not approval to run it:
-approval is machine-local and bound to the current prompt, rules and provider,
-so a synced edit cannot silently grant new authority. An ask into an existing
-terminal is a draft paste, not an automatic submission of what the person was
-already typing.
+effects. An ask into an existing terminal is a draft paste, not an automatic
+submission of what the person was already typing.
 
 ## Consequences
 
@@ -44,6 +41,5 @@ The plugin API and slots are locality points for shared capabilities. A
 capability must be deliberately granted and its inputs validated, which can
 require explicit seam changes when a feature needs new authority. Provider-
 specific behavior remains with its adapter instead of being flattened into a
-host-owned prompt system. See [community plugins](../features/community-plugins.md),
-[vault apps](../features/vault-apps.md), [Holis](../features/holis.md) and
-[scheduled agents](../features/scheduled-agents.md).
+host-owned prompt system. See [community plugins](../features/community-plugins.md)
+and [vault apps](../features/vault-apps.md).
