@@ -1,12 +1,16 @@
 import { openTabDescriptorsAtom, type PluginStore, type TabDescriptor } from '@/plugin-api'
 import { toast } from 'sonner'
 import { agentCap } from '../agent-cap'
+import { agentsViewOf } from './agents-view'
 
 type AgentTabCloseTarget = Parameters<typeof agentCap.closeTabs>[1]['targets'][number]
 
 function targets(tabs: readonly TabDescriptor[]): AgentTabCloseTarget[] {
   return tabs.flatMap((tab): AgentTabCloseTarget[] => {
-    if (tab.kind === 'session' && tab.owner === 'agent') return [{ kind: 'session', id: tab.id }]
+    if (tab.kind === 'session') {
+      const view = agentsViewOf(tab)
+      if (view.kind === 'session') return [{ kind: 'session', id: view.id }]
+    }
     if (tab.kind === 'surface' && tab.surface === 'agent' && tab.id !== undefined)
       return [{ kind: 'terminal', id: tab.id }]
     return []

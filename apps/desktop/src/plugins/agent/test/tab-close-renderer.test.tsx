@@ -29,7 +29,11 @@ beforeEach(() => {
   vi.mocked(agentCap.closeTabs).mockReset().mockResolvedValue({ ok: true })
 })
 afterEach(() => off.splice(0).forEach((stop) => stop()))
-const session = (id: string): TabDescriptor => ({ kind: 'session', owner: 'agent', id })
+const session = (id: string): TabDescriptor => ({
+  kind: 'session',
+  owner: 'agent',
+  id: `session:${id}`,
+})
 const terminal = (id: string): TabDescriptor => ({ kind: 'surface', surface: 'agent', id })
 
 it('closes both representations and bulk removals from the remote-specific inventory', async () => {
