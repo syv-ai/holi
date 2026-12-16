@@ -243,7 +243,7 @@ export async function runWorkingCopyCommitIOSScenarios({
           ? passed(await request(`revision-${name}`, 'revision', fixture))
           : undefined
       const indexBefore = await workingCopyFixtureGit(fixture.root, 'ls-files', '--stage', '-z')
-      await request(`kill-${name}`, 'commit', fixture, { hold: observed })
+      await request(`kill-${name}`, 'managed-commit', fixture, { hold: observed })
       const published = [
         'commit-ref-published',
         'commit-index-published',
@@ -341,16 +341,22 @@ export async function runWorkingCopyCommitIOSScenarios({
             assert.deepEqual(await readdir(join(git, basePath, txns[0])), [])
           await read(`pending-${hold.name}`, fixture, true)
         }
-        passed(await request(`recover-${name}`, 'recover', fixture))
+        const result = passed(await request(`recover-${name}`, 'managed-commit', fixture))
+        assert.equal(result.outcome, 'unchanged')
+        assert.equal(result.parentOID, atDeath)
         assert.deepEqual(await snapshotCommitFixture(fixture.root, journal), independent)
+      } else if (name === 'commit-journal') {
+        const result = passed(await request(`recover-${name}`, 'managed-commit', fixture))
+        receipt(result, fixture, await image(`managed-retry-${name}`, fixture))
       } else passed(await request(`recover-${name}`, 'recover', fixture))
-      assert.equal(
-        await head(fixture),
-        atDeath,
-        'Recovery changed the pre/post-publication disposition',
-      )
+      if (name !== 'commit-journal')
+        assert.equal(
+          await head(fixture),
+          atDeath,
+          'Recovery changed the pre/post-publication disposition',
+        )
       await clear(fixture)
-      if (!published) {
+      if (!published && name !== 'commit-journal') {
         const result = passed(await request(`retry-${name}`, 'commit', fixture))
         receipt(result, fixture, await image(name, fixture))
       }
