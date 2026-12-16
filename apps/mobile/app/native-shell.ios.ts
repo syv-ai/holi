@@ -61,6 +61,9 @@ export function createProductionMobileShell() {
         storage: storageFor(selection.remote),
         settings: noteMetadataSettings,
         metadataFor: () => metadataFor(selection.remote),
+        recoverBeforeCheckpoint: async () => {
+          await workingCopy.reopen()
+        },
         commitWorkingCopy: (metadata) => workingCopy.commitLocal(metadata),
         integrateFetched: (metadata) => workingCopy.integrateFetched(metadata),
       })

@@ -43,7 +43,7 @@ export type WorkingCopyChange = {
   conflict: boolean
 }
 
-export type WorkingCopyMerge = {
+type WorkingCopyMerge = {
   id: string
   headOID: string
   incomingOID: string
