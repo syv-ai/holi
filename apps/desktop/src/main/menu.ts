@@ -30,7 +30,7 @@ function developerMenu(getWindow: () => BrowserWindow | null): MenuItemConstruct
         click: () => getWindow()?.webContents.send(TEST_ONBOARDING_CHANNEL),
       },
       { type: 'separator' },
-      { role: 'reload' },
+      { role: 'reload', accelerator: 'CmdOrCtrl+Shift+R' },
       { role: 'forceReload' },
       { role: 'toggleDevTools' },
     ],
