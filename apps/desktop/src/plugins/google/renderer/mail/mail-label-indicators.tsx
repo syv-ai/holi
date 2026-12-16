@@ -19,7 +19,13 @@ const LABEL_ICONS: Record<MailLabelId, LucideIcon> = {
   fyi: InfoIcon,
 }
 
-export function MailLabelIndicators({ labels }: { labels: MailLabelId[] }) {
+export function MailLabelIndicators({
+  labels,
+  visible,
+}: {
+  labels: MailLabelId[]
+  visible: boolean
+}) {
   if (labels.length === 0) return null
 
   return (
@@ -28,7 +34,7 @@ export function MailLabelIndicators({ labels }: { labels: MailLabelId[] }) {
         const Icon = LABEL_ICONS[label]
         const name = MAIL_LABEL_NAMES[label]
         return (
-          <Tooltip key={label}>
+          <Tooltip key={`${label}:${visible}`}>
             <TooltipTrigger asChild>
               <span
                 aria-label={name}
@@ -41,7 +47,7 @@ export function MailLabelIndicators({ labels }: { labels: MailLabelId[] }) {
                 <Icon aria-hidden="true" className="size-3" />
               </span>
             </TooltipTrigger>
-            <TooltipContent>{name}</TooltipContent>
+            {visible && <TooltipContent>{name}</TooltipContent>}
           </Tooltip>
         )
       })}

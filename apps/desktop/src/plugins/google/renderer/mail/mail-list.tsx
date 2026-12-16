@@ -149,6 +149,7 @@ function MailItem({
   onClick,
   marker,
   labels,
+  visible,
   onRetryMarker,
   onPrimaryMarker,
   measureRef,
@@ -158,6 +159,7 @@ function MailItem({
   onClick: () => void
   marker: MarkerState
   labels: MailLabelState | undefined
+  visible: boolean
   onRetryMarker: () => void
   onPrimaryMarker: () => void
   measureRef?: Ref<HTMLDivElement>
@@ -268,7 +270,7 @@ function MailItem({
         {}
         <div className="flex min-h-5 min-w-0 items-center gap-2">
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
-          <MailLabelIndicators labels={labels?.labels ?? []} />
+          <MailLabelIndicators labels={labels?.labels ?? []} visible={visible} />
         </div>
       </div>
     </MailRow>
@@ -609,6 +611,7 @@ export function MailList({
                   measureRef={thread.id === rowIds[0] ? viewport.rowRef : undefined}
                   marker={marker}
                   labels={labels.get(thread.id)}
+                  visible={visible}
                   onRetryMarker={() => {
                     mail.markers.invalidate([thread.id])
                     void mail.retryMarker(thread.id)

@@ -156,7 +156,7 @@ export function MailReader({
           control={labels}
           threadId={thread.id}
         />
-        <MailLabelIndicators labels={labels.get(thread.id)?.labels ?? []} />
+        <MailLabelIndicators labels={labels.get(thread.id)?.labels ?? []} visible={visible} />
       </PaneToolbar>
       <div className="flex flex-col px-4 pb-8">
         {mail.threadRefreshing ? (
