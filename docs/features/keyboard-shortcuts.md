@@ -35,6 +35,14 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
   remain guarded by their live handlers. A handler is told the key event that ran it,
   so it knows a key from the dialog. The application menu's `menu:command` channel runs ids the
   same way.
+- **Embedded split focus.** Browser WebContents and sandboxed HTML frames use native
+  input interception because their keys do not bubble into the shell. The authenticated
+  UI report supplies revision-bound admission from the same live shortcut table. Only
+  the exact current split chord is consumed, never composing input or a chord behind a
+  modal. Native source ownership is rechecked through delivery; the renderer verifies
+  the visible source pane and focuses that member before stepping the split. HTML
+  source correlation does not wait for a successful read receipt. See
+  [ADR 0034](../adr/0034-native-split-focus-admission.md).
 - **Platform keys.** On a Mac ⌘ is Command and ⌃ is Control, each only itself; elsewhere both are
   Ctrl, and the dialog says `Ctrl`, `Alt`, `Shift`. A Mac never takes Control's text-editing keys
   (⌃B, ⌃K, ⌃N) for a ⌘ shortcut. A symbol key such as `?` ignores the Shift that types it.

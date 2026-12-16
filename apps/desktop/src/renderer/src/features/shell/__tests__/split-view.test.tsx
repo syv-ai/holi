@@ -1,3 +1,6 @@
+import { dispatchNativeSplitFocusAtom } from '@/state/shortcuts'
+import { reportUiToMain } from '@/state/ui-report'
+import type { SplitFocusContext } from '@holi/shared'
 import { useEffect, useState } from 'react'
 import userEvent from '@testing-library/user-event'
 import { undo } from '@codemirror/commands'
@@ -52,6 +55,8 @@ import {
 
 const historyActivityQuery = vi.hoisted(() => vi.fn(async () => []))
 
+const uiReport = vi.hoisted(() => vi.fn(async (_input: unknown) => ({ ok: true })))
+
 const graphQuery = vi.hoisted(() => vi.fn())
 
 const write = vi.fn(async (_input: unknown) => ({
@@ -92,7 +97,12 @@ vi.mock('@/lib/trpc', () => {
                     : null
   const procedure = (name: string) => ({
     query: async () => answer(name),
-    mutate: name === 'settings.write' ? write : async () => ({ ok: true }),
+    mutate:
+      name === 'ui.report'
+        ? uiReport
+        : name === 'settings.write'
+          ? write
+          : async () => ({ ok: true }),
     subscribe: () => ({ unsubscribe() {} }),
   })
   const router = (routerName: string) =>
@@ -366,6 +376,47 @@ test('two-key split focus moves from a CodeMirror editor in both directions', as
   await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).not.toBe(second))
   await waitFor(() => expect(document.activeElement).toBe(editor))
   expect(store.get(shellWorkspaceAtom).entries).toHaveLength(1)
+})
+
+test('native split focus starts from the displayed source pane and rejects stale or modal delivery', async () => {
+  document.documentElement.dataset.platform = 'linux'
+  let workspace = openTab(emptyWorkspace(), 'holi:new:101')
+  workspace = openInSplit(workspace, 'holi:new:102')
+  workspace = openInSplit(workspace, 'holi:new:103')
+  const store = mount([], [], workspace)
+  const off = reportUiToMain(store)
+  bufferCleanups.push(off)
+  const context = () =>
+    (uiReport.mock.calls.at(-1)![0] as { splitFocus: SplitFocusContext }).splitFocus
+  await waitFor(() => expect(context()?.members).toHaveLength(3))
+  const input = {
+    key: 'ArrowRight',
+    code: 'ArrowRight',
+    altKey: true,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    isComposing: false,
+    repeat: true,
+  }
+  const event = { revision: context().revision, source: 'holi:new:101', input }
+  expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('holi:new:103')
+  act(() => {
+    store.set(dispatchNativeSplitFocusAtom, event)
+  })
+  await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('holi:new:102'))
+  await waitFor(() =>
+    expect(document.activeElement?.closest('[data-pane]')).toHaveAttribute(
+      'data-pane',
+      'holi:new:102',
+    ),
+  )
+  expect(store.set(dispatchNativeSplitFocusAtom, event)).toBe(false)
+  const next = { ...event, revision: context().revision }
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+  await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+  expect(store.set(dispatchNativeSplitFocusAtom, next)).toBe(false)
+  expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('holi:new:102')
 })
 
 test('a failed split-tab close stays visible and can be retried', async () => {

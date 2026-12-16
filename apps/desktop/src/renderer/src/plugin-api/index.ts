@@ -169,3 +169,5 @@ export {
 } from '@/lib/host-hints'
 export { DiffView } from '@/composites/diff-view'
 export { plainMarkdownExtensions } from '@/editor/extensions'
+
+export { dispatchNativeSplitFocusAtom } from '@/state/shortcuts'

@@ -579,6 +579,11 @@ a turn as the commit range it produced.
   an iframe load callback, publishes a fingerprint. Context and navigation changes
   retire the proof, including committed receipts already in flight
   ([decision](adr/0021-rendered-html-source-receipts.md)).
+- **Embedded split focus is host-owned.** Authenticated shell reports admit only
+  current live split bindings. Native HTML publication ancestry and Browser attachment
+  leases identify the source; revision and visible-pane checks precede renderer dispatch.
+  Pages gain no IPC authority or sandbox permissions. See
+  [ADR 0034](adr/0034-native-split-focus-admission.md).
 - **MDX compilation and execution are separate.** `mdx-resources` runs the compiler in a
   sandbox and takes its diagnostics and generated module text as data. Resource consent
   is scoped to the exact vault, GitHub remote, signed-in account and origin. Its purpose

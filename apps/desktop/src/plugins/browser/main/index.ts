@@ -1,3 +1,4 @@
+import { parseSplitFocusContext } from '@holi/shared'
 import type { MainPlugin } from '../../../main/plugin-api'
 import { BROWSER_INFO } from '../info'
 import {
@@ -49,6 +50,9 @@ export const browserMain: MainPlugin = {
       hints: (event, attachment) =>
         ctx.emit(ctx.remote, 'hints', event, combineLeases(ctx.presentationLease(), attachment)),
     })
+    const offReport = ctx.onReport((report) =>
+      pages.setSplitFocus(parseSplitFocusContext(report.splitFocus)),
+    )
     const undo = ctx.register(BROWSER_NAMESPACES, {
       ...browserCapabilities(pages),
       ...browserHintCapabilities(pages),
@@ -107,6 +111,7 @@ export const browserMain: MainPlugin = {
       },
     )
     return () => {
+      offReport()
       offPlace()
       offVim()
       undo()

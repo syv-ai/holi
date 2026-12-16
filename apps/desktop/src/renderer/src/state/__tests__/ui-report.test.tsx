@@ -1,3 +1,7 @@
+import { useShortcutHandlers } from '@/hooks/use-shortcuts'
+import { render } from '@/test/render'
+import { Provider } from 'jotai'
+import { vimCodeEditingAtom } from '../preferences'
 import { emptyWorkspace, openTab } from '@/state/shell-workspace'
 import { createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -135,5 +139,46 @@ test('a destination reports files as open but not displayed or focused', async (
   await vi.advanceTimersByTimeAsync(0)
   expect(store.get(shellWorkspaceAtom).entries).toEqual(saved.entries)
   expect(last()).toMatchObject({ shownPaths: ['notes/plan.md'], focusedPath: 'notes/plan.md' })
+  off()
+})
+
+test('split focus admission follows live bindings, mode, modal state and destination visits without reviving a revision', async () => {
+  const { store, off } = setup()
+  function SplitHandlers() {
+    useShortcutHandlers({ 'split.next': () => {}, 'split.previous': () => {} })
+    return null
+  }
+  const handlers = render(
+    <Provider store={store}>
+      <SplitHandlers />
+    </Provider>,
+  )
+  show(store, [split(['one.html', 'two.md'], 'two.md')], 'holi:split:1')
+  await vi.advanceTimersByTimeAsync(0)
+  const admission = () => report.mock.calls.at(-1)![0].splitFocus
+  expect(admission()).toMatchObject({ members: ['one.html', 'two.md'], keys: ['⌥→', '⌥←'] })
+  const revision = admission().revision
+  store.set(vimCodeEditingAtom, true)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission().keys).toEqual(['⌥L', '⌥H'])
+  expect(admission().revision).not.toBe(revision)
+  store.set(shellWorkspaceAtom, (ws) => openTab(ws, 'holi:apps'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission()).toBeNull()
+  store.set(shellWorkspaceAtom, (ws) => ({ ...ws, destination: null }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission().revision).not.toBe(revision)
+  const modal = document.createElement('div')
+  modal.setAttribute('role', 'dialog')
+  modal.setAttribute('data-state', 'open')
+  document.body.append(modal)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission()).toBeNull()
+  modal.remove()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission()).not.toBeNull()
+  handlers.unmount()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(admission()).toBeNull()
   off()
 })

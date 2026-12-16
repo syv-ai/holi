@@ -62,3 +62,5 @@ export * from './mermaid-labels'
 export * from './plugin-wire'
 export * from './hint-presentation'
 export * from './unread'
+
+export * from './split-focus'
