@@ -1,3 +1,4 @@
+import { emptyVaultSnapshot } from '@holi/shared'
 import { Editor, EditorContent } from '@tiptap/react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -26,13 +27,7 @@ let store: ReturnType<typeof createStore>
 beforeEach(() => {
   store = createStore()
   store.set(colorSchemeAtom, 'light')
-  store.set(snapshotAtom, {
-    files: [],
-    docs: [],
-    ignored: [],
-    folders: [],
-    claimed: {},
-  })
+  store.set(snapshotAtom, emptyVaultSnapshot())
   draw.mockReset().mockResolvedValue(svg('ready'))
 })
 afterEach(() => {
@@ -281,17 +276,68 @@ describe('rendered media inspection through the document editor', () => {
     expect(await screen.findByText(/Couldn.t load image/)).toBeTruthy()
     act(() =>
       store.set(snapshotAtom, {
+        ...emptyVaultSnapshot(),
         files: [{ path: 'assets/map.png', updatedAt: '2026-01-01T00:00:00.000Z' }],
-        docs: [],
-        ignored: [],
-        folders: [],
-        claimed: {},
       }),
     )
     expect(await screen.findByRole('img', { name: 'Map' })).toBeTruthy()
     expect(e.getMarkdown()).toContain('![Map]')
     expect(e.can().undo()).toBe(false)
   })
+
+  it('refreshes inline and enlarged images after same-path writes without resetting for unrelated changes', async () => {
+    const user = userEvent.setup()
+    const meta = {
+      path: 'assets/map.png',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      contentVersion: 'first',
+    }
+    store.set(snapshotAtom, { ...store.get(snapshotAtom), files: [meta] })
+    const e = mount(picture)
+    const before = e.getMarkdown()
+    await user.click(screen.getByRole('button', { name: 'Open larger' }))
+    const original = screen.getAllByRole('img', { name: 'Map', hidden: true })
+    original.forEach((image) => fireEvent.load(image))
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom),
+        files: [meta, { path: 'other.png', updatedAt: 'later' }],
+      }),
+    )
+    expect(screen.getAllByRole('img', { name: 'Map', hidden: true })).toEqual(original)
+    act(() =>
+      store.set(snapshotAtom, {
+        ...store.get(snapshotAtom),
+        files: [{ ...meta, contentVersion: 'second' }],
+      }),
+    )
+    await waitFor(() => {
+      const refreshed = screen.getAllByRole('img', { name: 'Map', hidden: true })
+      expect(refreshed).toHaveLength(2)
+      refreshed.forEach((image, i) => {
+        expect(image).not.toBe(original[i])
+        expect(image.getAttribute('src')).not.toBe(original[i]!.getAttribute('src'))
+      })
+    })
+    expect(e.getMarkdown()).toBe(before)
+    expect(e.can().undo()).toBe(false)
+  })
+
+  it.each(['https://example.test/100%.png', 'data:image/svg+xml,%broken'])(
+    'does not rewrite external image %s on vault updates',
+    async (source) => {
+      mount(`![Map](${source})`)
+      const image = await screen.findByRole('img', { name: 'Map' })
+      act(() =>
+        store.set(snapshotAtom, {
+          ...store.get(snapshotAtom),
+          files: [{ path: 'assets/map.png', updatedAt: 'later' }],
+        }),
+      )
+      expect(screen.getByRole('img', { name: 'Map' })).toBe(image)
+      expect(image.getAttribute('src')).toBe(source)
+    },
+  )
 
   it('opens an image on double-click without changing note content', async () => {
     const e = mount(picture)
