@@ -72,7 +72,7 @@ export {
   /** @public */ openDocumentSessionAtom,
   /** @public */ type DocumentSessionTarget,
 } from '@/state/shell-tabs'
-export { openTabAtom } from '@/state/shell-tabs'
+export { openTabAtom, openTabDescriptorsAtom } from '@/state/shell-tabs'
 export { useTabDrag } from '@/features/shell/use-tab-drag'
 export { StatusBarItem } from '@/features/status-bar/status-bar'
 export { SidebarPortal, useSidebarHosted, useSidebarShown } from '@/features/sidebar/sidebar-hosts'

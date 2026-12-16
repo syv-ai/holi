@@ -2,6 +2,7 @@ import { atom, type createStore } from 'jotai'
 import { atomWithLazy } from 'jotai/utils'
 
 import {
+  allTabs,
   emptyWorkspace,
   openInSplit,
   openTab,
@@ -167,6 +168,30 @@ export const openDocumentSessionAtom = atom(
     return true
   },
 )
+
+const descriptorCache = new Map<
+  string,
+  { keys: readonly string[]; descriptors: readonly TabDescriptor[] }
+>()
+
+export function openTabDescriptorsAtom(remote: string) {
+  return atom((get): readonly TabDescriptor[] => {
+    const keys = allTabs(get(workspaceOfAtom)(remote))
+    const cached = descriptorCache.get(remote)
+    if (
+      cached &&
+      keys.length === cached.keys.length &&
+      keys.every((key, index) => key === cached.keys[index])
+    )
+      return cached.descriptors
+    const descriptors = keys.flatMap((key) => {
+      const descriptor = parseTabKey(key)
+      return descriptor === null ? [] : [descriptor]
+    })
+    descriptorCache.set(remote, { keys, descriptors })
+    return descriptors
+  })
+}
 
 export const openTabAtom = atom(
   null,

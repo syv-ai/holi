@@ -8,13 +8,14 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { saveBuffersOnBlur } from '@/lib/buffer-registry'
 import { listenForQuitFlush } from '@/lib/quit-flush'
 import { stampPlatform } from '@/lib/platform'
-import { hostPluginVaults, installedPluginsAtom } from '@/state/plugins'
+import { hostPluginVaults, installedPluginsAtom, runningPluginsAtom } from '@/state/plugins'
 import { reportUiToMain } from '@/state/ui-report'
 import { watchPendingSkills } from '@/state/skills'
 import { subscribeToUpdates } from '@/state/updates'
 import { subscribeToVault } from '@/state/vaults'
 import { subscribeToUnread } from '@/state/unread'
-import { subscribeToWorkspaces } from '@/state/shell-tabs'
+import { openTabDescriptorsAtom, subscribeToWorkspaces } from '@/state/shell-tabs'
+import { activeRemoteAtom } from '@/state/vaults'
 import { RENDERER_PLUGINS } from '../../plugins/renderer'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
@@ -36,7 +37,26 @@ watchPendingSkills(store)
 hostPluginVaults(store)
 reportUiToMain(store)
 
-listenForQuitFlush(window.holi.vault)
+listenForQuitFlush(window.holi.vault, async () => {
+  const remote = store.get(activeRemoteAtom)
+  if (remote === null) return
+  const tabs = store.get(openTabDescriptorsAtom(remote))
+  await Promise.all(
+    store
+      .get(runningPluginsAtom)
+      .flatMap((plugin) =>
+        plugin.windowClosing ? [plugin.windowClosing(remote, tabs, store)] : [],
+      ),
+  )
+  const currentTabs = store.get(openTabDescriptorsAtom(remote))
+  if (
+    store.get(activeRemoteAtom) !== remote ||
+    currentTabs.length !== tabs.length ||
+    currentTabs.some((tab, index) => JSON.stringify(tab) !== JSON.stringify(tabs[index]))
+  ) {
+    throw new Error('The active vault or open tabs changed while preparing to close')
+  }
+})
 saveBuffersOnBlur()
 
 createRoot(document.getElementById('root')!).render(
