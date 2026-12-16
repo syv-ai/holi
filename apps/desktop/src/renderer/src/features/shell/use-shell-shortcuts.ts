@@ -138,7 +138,6 @@ export function useShellShortcuts(shell: ShellActions): void {
           ),
       )
     },
-    'session.new': hasAgents ? () => void newAgentSession() : undefined,
     ...Object.fromEntries(
       pluginShortcuts.map((shortcut) => [
         shortcut.id,

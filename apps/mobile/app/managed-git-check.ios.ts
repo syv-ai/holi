@@ -337,6 +337,9 @@ export async function runManagedGitCheck(
         request.metadata,
       )
       return { ...context, ok: true, result, nativeCheckpoints }
+    } else if (request.action === 'publish') {
+      await copy.publish(request.metadata)
+      return { ...context, ok: true, nativeCheckpoints }
     } else {
       const binding = await copy[request.action]()
       return { ...context, ok: true, ...(binding ? { identity: binding } : {}) }

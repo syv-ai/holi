@@ -176,6 +176,36 @@ describe('the dispatcher', () => {
     )
   }
 
+  test.each(['mac', 'other'])('name-based navigation dispatches on %s', (platform) => {
+    document.documentElement.dataset.platform = platform
+    const frontPage = vi.fn()
+    const apps = vi.fn()
+    const agents = vi.fn()
+    render(
+      <Provider store={createStore()}>
+        <Host
+          handlers={{
+            'frontPage.open': frontPage,
+            'apps.open': apps,
+            'sidebar.agents': agents,
+          }}
+        />
+      </Provider>,
+    )
+    const modifiers = {
+      shiftKey: true,
+      ...(platform === 'mac' ? { metaKey: true } : { ctrlKey: true }),
+    }
+    fireEvent.keyDown(document.body, { key: 'F', ...modifiers })
+    expect(frontPage).toHaveBeenCalledOnce()
+    fireEvent.keyDown(document.body, { key: 'A', ...modifiers })
+    expect(apps).toHaveBeenCalledOnce()
+    expect(agents).not.toHaveBeenCalled()
+    for (const key of ['O', 'P']) fireEvent.keyDown(document.body, { key, ...modifiers })
+    expect(frontPage).toHaveBeenCalledOnce()
+    expect(apps).toHaveBeenCalledOnce()
+  })
+
   test('the scratchpad key invokes the registered shell action', () => {
     const openScratchpad = vi.fn()
     render(

@@ -37,10 +37,10 @@ it('keeps peer history independent and takes the actual authenticated listener o
     )
 
     const ca = await readFile(fixture.cert)
-    const advertise = (authenticated = true) =>
+    const advertise = (authenticated = true, service = 'git-upload-pack') =>
       new Promise((resolve, reject) => {
         const request = get(
-          `${fixture.endpoint}/info/refs?service=git-upload-pack`,
+          `${fixture.endpoint}/info/refs?service=${service}`,
           {
             ca,
             agent: false,
@@ -57,6 +57,9 @@ it('keeps peer history independent and takes the actual authenticated listener o
       })
     assert.equal(await advertise(false), 401)
     assert.equal(await advertise(), 200)
+    assert.equal(fixture.requests.at(-1).service, 'git-upload-pack')
+    assert.equal(await advertise(true, 'git-receive-pack'), 200)
+    assert.equal(fixture.requests.at(-1).service, 'git-receive-pack')
     await fixture.offline()
     await assert.rejects(advertise(), { code: 'ECONNREFUSED' })
     await fixture.online()

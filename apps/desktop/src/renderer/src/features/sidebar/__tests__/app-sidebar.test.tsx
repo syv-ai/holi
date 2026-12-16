@@ -12,7 +12,10 @@ import { expect, test, vi } from 'vitest'
 import { AppSidebar } from '../app-sidebar'
 
 vi.mock('../account-menu', () => ({ AccountMenu: () => <div>Account menu</div> }))
-vi.mock('../sidebar-apps', () => ({ SidebarApps: () => <div>Destinations</div> }))
+vi.mock('../sidebar-apps', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../sidebar-apps')>()),
+  SidebarApps: () => <div>Destinations</div>,
+}))
 vi.mock('../vault-switcher', () => ({ VaultSwitcher: () => null }))
 vi.mock('../files-section', () => ({
   FilesSection: ({ onOpenSearch }: { onOpenSearch: () => void }) => (

@@ -16,8 +16,8 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
   `state/shortcuts.ts`). The app shell registers navigation, tabs, apps and help; the file tree
   registers rename and collapse all.
 - **Live rows.** The ids with a handler are an atom. A key fires only a live row, and the dialog
-  lists only live rows: Mail and Calendar appear once their account is connected, Show agents once
-  the agent plugin runs, rename only while the sidebar is open to show the field. Sidebar apps may
+  lists only live rows: Mail and Calendar appear once their account is connected, Agent sessions
+  once the agent plugin runs, rename only while the sidebar is open to show the field. Sidebar apps may
   declare a shortcut; malformed declarations and conflicts with any built-in binding or an earlier
   accepted plugin declaration are ignored. Plugin rows use `plugin.sidebar.<app-id>` ids, distinct
   from core rows, and the first contribution for a destination id wins. Conflict checks use the
@@ -65,11 +65,10 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
 | Navigation | Search                        | ⌘K              | Ctrl K                    |
 | Navigation | Toggle sidebar                | ⌘B              | Ctrl B                    |
 | Navigation | Show vault                    | ⇧⌘E             | Ctrl Shift E              |
-| Navigation | Show agents                   | ⇧⌘A             | Ctrl Shift A              |
 | Navigation | Agent sessions                | ⌘J              | Ctrl J                    |
 | Navigation | Open board                    | ⇧⌘B             | Ctrl Shift B              |
-| Navigation | Open front page               | ⇧⌘O             | Ctrl Shift O              |
-| Navigation | Open apps                     | ⇧⌘P             | Ctrl Shift P              |
+| Navigation | Open front page               | ⇧⌘F             | Ctrl Shift F              |
+| Navigation | Open apps                     | ⇧⌘A             | Ctrl Shift A              |
 | Tabs       | Next tab / previous tab       | ⌃Tab / ⌃⇧Tab    | Ctrl Tab / Ctrl Shift Tab |
 | Tabs       | Go to tab 1 to 8, or the last | ⌘1 to ⌘9        | Ctrl 1 to Ctrl 9          |
 | Tabs       | Close tab                     | ⌘W (menu)       | Ctrl W (menu)             |
@@ -83,7 +82,6 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
 | Panel      | Show output                   | ⇧⌘U             | Ctrl Shift U              |
 | Files      | New document                  | ⌘N              | Ctrl N                    |
 | Files      | Open today’s note             | ⇧⌘D             | Ctrl Shift D              |
-| Files      | New agent session             | ⇧⌘N             | Ctrl Shift N              |
 | Files      | Rename selected file          | F2              | F2                        |
 | Files      | Collapse all folders          | ⌥⌘←             | Ctrl Alt ←                |
 | Files      | Copy absolute path            | ⌥⌘C             | Ctrl Alt C                |
@@ -114,8 +112,9 @@ screen.
   sidebar would toggle twice.
 - **⌘B in an app only opens the sidebar.** With Mail or Calendar in front, ⌘B shows or hides the
   files sidebar as it does anywhere, and the app stays in front, so there is nothing to confirm.
-- **⌘N is the side's own new.** On the Vault side a document; on the Agents side a session in
-  the default agent (the mode's `newSession`). One binding, so the two never fire together.
+- **⌘N is the side's own new.** On the Vault side it creates a document; on the Agents side it
+  starts a session in the default agent (the mode's `newSession`). One binding, so the two never
+  fire together.
 - **Behind a dialog** only the dialog toggles fire (⌘K, ⌘/, `?`): ⌘N must not make a document
   behind a modal.
 - **⌘W is the menu's.** It is the File menu's accelerator (`main/menu.ts`), which fires before the
