@@ -28,11 +28,10 @@ function nativeUtf8(text: string): Uint8Array {
   return new Uint8Array(interop.bufferFromData(data))
 }
 
-export async function checkCompatibility(context?: {
-  runId: string
-  command: IOSAcceptanceCommand
-  credential?: string
-}): Promise<string> {
+export async function checkCompatibility(
+  context?: { runId: string; command: IOSAcceptanceCommand; credential?: string },
+  observeStatus?: (status: string) => void,
+): Promise<string> {
   const startedAt = Date.now()
   const environment = NSProcessInfo.processInfo.environment
   if (!context) {
@@ -50,11 +49,10 @@ export async function checkCompatibility(context?: {
       void mailbox.run(async (request: IOSAcceptanceRequest, credential?: string) => {
         if (request.command.phase === 'working-copy-commit')
           return runWorkingCopyCommitCheck(request)
-        const status = await checkCompatibility({
-          runId: request.runId,
-          command: request.command,
-          credential,
-        })
+        const status = await checkCompatibility(
+          { runId: request.runId, command: request.command, credential },
+          observeStatus,
+        )
         const report = JSON.parse(
           File.fromPath(
             path.join(knownFolders.documents().path, 'vault-format-report.json'),
@@ -132,7 +130,14 @@ export async function checkCompatibility(context?: {
     if (launchPhase === 'managed-git') {
       phase = 'managed-git'
       operation = 'runManagedGitCheck'
-      if (context && (!context.command.managedRequest || !context.credential))
+      const request = context?.command.managedRequest
+      const offline = [
+        'integrate-fetched',
+        'coordinator-integrate-fetched',
+        'coordinator-draft-state',
+        'coordinator-prepare-draft',
+      ].includes(String(request?.action))
+      if (context && (!request || (!offline && !context.credential)))
         throw new Error('Missing request-scoped managed Git request or credential')
       const managedGit = await runManagedGitCheck(
         runId,
@@ -140,7 +145,24 @@ export async function checkCompatibility(context?: {
         context?.credential,
       )
       persist({ managedGit })
-      return managedGit.ok ? 'Managed Git request completed' : 'Managed Git request refused'
+      const result = 'result' in managedGit ? managedGit.result : undefined
+      const checkpoint = result && 'checkpoint' in result ? result.checkpoint : undefined
+      const merge =
+        result && 'merge' in result
+          ? result.merge
+          : 'status' in managedGit
+            ? managedGit.status?.merge
+            : undefined
+      const summary = !managedGit.ok
+        ? 'Request refused'
+        : checkpoint
+          ? `Checkpoint ${checkpoint.commit.outcome === 'committed' ? checkpoint.commit.commitOID.slice(0, 8) : checkpoint.commit.outcome}\n${merge ? `Retained conflict ${merge.id}` : 'Fetched integration complete'}`
+          : merge
+            ? `Recovered retained conflict ${merge.id}`
+            : 'Managed Git request completed'
+      const status = `Managed Git request ${managedGit.caseId}\n${summary}`
+      observeStatus?.(status)
+      return status
     }
     if (launchPhase === 'normal') {
       phase = 'foundation-models-availability'

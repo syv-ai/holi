@@ -144,7 +144,6 @@ export async function runNoteDraftIntegrationIOSScenarios({
         death,
         result: integrated,
       })
-      await capture('note-draft-integration-checkpoint')
     },
     async (death) => {
       const conflict = await request(
@@ -185,7 +184,6 @@ export async function runNoteDraftIntegrationIOSScenarios({
         death,
         result: conflict,
       })
-      await capture('note-draft-integration-retained-conflict')
       await writeFile(join(conflictTarget.root, 'note.md'), edited)
     },
     async (death) => {
@@ -230,8 +228,13 @@ export async function runNoteDraftIntegrationIOSScenarios({
         death,
         result: recovered,
       })
-      await capture('note-draft-integration-cold-recovery')
     },
+  ]
+  const captures = [
+    'note-draft-integration-checkpoint',
+    'note-draft-integration-retained-conflict',
+    'note-draft-integration-wrong-identity',
+    'note-draft-integration-cold-recovery',
   ]
   return {
     async afterDeath(death) {
@@ -241,7 +244,7 @@ export async function runNoteDraftIntegrationIOSScenarios({
       await fixture.offline()
       traffic = fixture.requests.length
       try {
-        await step(death)
+        await capture(captures.shift(), () => step(death))
         assert.equal(fixture.requests.length, traffic)
         await persist()
       } finally {
