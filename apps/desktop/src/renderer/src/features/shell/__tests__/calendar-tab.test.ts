@@ -8,7 +8,7 @@ import { parseTabKey, tabKey } from '@/state/tab-descriptor'
 const CALENDAR = { kind: 'app', id: 'calendar' } as const
 
 describe('the Calendar destination', () => {
-  test('uses its registered app identity, deduplicates, and preserves the saved workspace even with beside', () => {
+  test('uses its registered app identity, deduplicates, and preserves the saved split even with beside', () => {
     const store = createStore()
     const calendarTab = tabKey(CALENDAR)
 
@@ -17,7 +17,11 @@ describe('the Calendar destination', () => {
     const saved = store.get(shellWorkspaceAtom)
     store.set(openTabAtom, CALENDAR)
     const visited = store.get(shellWorkspaceAtom)
-    expect(visited).toEqual({ ...saved, destination: calendarTab })
+    expect(visited).toEqual({
+      ...saved,
+      destination: calendarTab,
+      recent: [calendarTab, ...saved.recent],
+    })
     expect(parseTabKey(visited.destination!)).toEqual(CALENDAR)
 
     store.set(openTabAtom, CALENDAR)
@@ -26,6 +30,9 @@ describe('the Calendar destination', () => {
     expect(store.get(shellWorkspaceAtom)).toBe(visited)
 
     store.set(openTabAtom, { kind: 'doc', path: 'Plan.md' })
-    expect(store.get(shellWorkspaceAtom)).toEqual(saved)
+    expect(store.get(shellWorkspaceAtom)).toEqual({
+      ...saved,
+      recent: [...saved.recent, calendarTab],
+    })
   })
 })

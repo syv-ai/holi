@@ -127,7 +127,7 @@ describe('vault app open bridge', () => {
     expect(replies).toEqual([])
   })
 
-  it('opens canonical Calendar for legacy and canonical targets without changing the saved workspace', async () => {
+  it('opens canonical Calendar for legacy and canonical targets without changing the saved split', async () => {
     const store = createStore() as PluginStore
     const [{ openTabAtom, shellWorkspaceAtom }, { tabKey }, { openInSplit, setSticky }] =
       await Promise.all([
@@ -142,7 +142,11 @@ describe('vault app open bridge', () => {
 
     expect(openTarget(store, { target: 'agenda' })).toEqual({ ok: true })
     const visited = store.get(shellWorkspaceAtom)
-    expect(visited).toEqual({ ...saved, destination: calendarTab })
+    expect(visited).toEqual({
+      ...saved,
+      destination: calendarTab,
+      recent: [calendarTab, ...saved.recent],
+    })
 
     expect(openTarget(store, { target: 'calendar' })).toEqual({ ok: true })
     expect(store.get(shellWorkspaceAtom)).toEqual(visited)
