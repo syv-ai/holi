@@ -681,6 +681,7 @@ test('failed navigation flush retains the dirty editor during recovery without a
       platform.pushNavigate({
         remote: 'owner/other',
         plugin: 'agent',
+        provenance: 'user',
         name: 'focus',
         payload: null,
       }),

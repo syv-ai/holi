@@ -12,6 +12,7 @@ import {
   pendingHeadingAtom,
 } from '@/state/open-document'
 import { revealInFilesRequestAtom } from '@/state/reveal-in-files'
+import { navigationEpochAtom, advanceNavigationEpochAtom } from '@/state/navigation'
 import { documentRunsAtom } from '@/state/document-runs'
 import type { RendererPlugin } from '@/plugin-api'
 import { installedPluginsAtom } from '@/state/plugins'
@@ -97,6 +98,65 @@ function observeReady() {
 }
 
 describe('vaults', () => {
+  it('rejects a hidden open without opening it and acknowledges the refusal', () => {
+    holi = installFakeHoli()
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    unsubscribe = subscribeToVault(store)
+
+    holi.pushOpen({ remote: 'syv-ai/beta', path: 'hidden.md', requestId: 'request-1' })
+
+    expect(holi.calls.filter((call) => call.path === 'vaults.open')).toEqual([])
+    expect(holi.opened).toEqual([
+      { id: 'request-1', error: 'The requested vault is not currently displayed.' },
+    ])
+  })
+
+  it('does not mutate navigation when main rejects a displayed-only admission', async () => {
+    holi = installFakeHoli()
+    holi.setOpenAdmission(async () => false)
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    unsubscribe = subscribeToVault(store)
+    const epoch = store.get(navigationEpochAtom)
+    holi.pushOpen({
+      remote: 'syv-ai/alpha',
+      path: 'stale.md',
+      heading: 'stale heading',
+      requestId: 'expired',
+      provenance: 'displayed-only',
+    })
+    await vi.waitFor(() => expect(holi!.opened).toHaveLength(1))
+    expect(store.get(openDocumentRequestAtom)).toBeNull()
+    expect(store.get(navigationEpochAtom)).toBe(epoch)
+    expect(store.get(pendingHeadingAtom)).toBeNull()
+    expect(holi.opened[0]).toMatchObject({ id: 'expired', error: expect.any(String) })
+  })
+
+  it('discards displayed-only admission that resolves after local navigation', async () => {
+    let resolveAdmission!: (valid: boolean) => void
+    holi = installFakeHoli()
+    holi.setOpenAdmission(() => new Promise((resolve) => (resolveAdmission = resolve)))
+    const store = createStore()
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    unsubscribe = subscribeToVault(store)
+    holi.pushOpen({
+      remote: 'syv-ai/alpha',
+      path: 'stale.md',
+      requestId: 'pending',
+      provenance: 'displayed-only',
+    })
+    await vi.waitFor(() => expect(resolveAdmission).toBeTypeOf('function'))
+    store.set(advanceNavigationEpochAtom)
+    resolveAdmission(true)
+    await vi.waitFor(() => expect(holi!.opened).toHaveLength(1))
+    expect(store.get(openDocumentRequestAtom)).toBeNull()
+    expect(holi.opened[0]).toMatchObject({ id: 'pending', error: expect.any(String) })
+  })
+
   it('routes a directory arrival to its vault browser without issuing a document open', async () => {
     holi = installFakeHoli((op) =>
       op.path === 'vaults.open' ? snapshot('folder/note.md') : undefined,
@@ -105,7 +165,13 @@ describe('vaults', () => {
     store.set(activeRemoteAtom, 'syv-ai/alpha')
     store.set(openedRemoteAtom, 'syv-ai/alpha')
     unsubscribe = subscribeToVault(store)
-    holi.pushOpen({ remote: 'syv-ai/beta', path: 'folder', kind: 'directory', heading: 'ignored' })
+    holi.pushOpen({
+      remote: 'syv-ai/beta',
+      path: 'folder',
+      kind: 'directory',
+      heading: 'ignored',
+      provenance: 'user',
+    })
     await vi.waitFor(() =>
       expect(store.get(revealInFilesRequestAtom)).toMatchObject({
         remote: 'syv-ai/beta',
@@ -128,7 +194,12 @@ describe('vaults', () => {
       store.set(snapshotAtom, snapshot('alpha.md'))
       store.set(openTabAtom, { kind: 'doc', path: 'alpha.md' })
       unsubscribe = subscribeToVault(store)
-      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'folder', kind: 'directory' })
+      holi!.pushOpen({
+        remote: 'syv-ai/beta',
+        path: 'folder',
+        kind: 'directory',
+        provenance: 'user',
+      })
       await opens[0]!.entered.promise
       if (navigation === 'tab') store.set(openTabAtom, { kind: 'settings' })
       else store.set(openDocumentAtom, 'alpha.md', 'current-heading')
@@ -158,9 +229,14 @@ describe('vaults', () => {
     store.set(activeRemoteAtom, 'syv-ai/alpha')
     store.set(openedRemoteAtom, 'syv-ai/alpha')
     unsubscribe = subscribeToVault(store)
-    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale.md' })
+    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale.md', provenance: 'user' })
     await opens[0]!.entered.promise
-    holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'folder', kind: 'directory' })
+    holi!.pushOpen({
+      remote: 'syv-ai/alpha',
+      path: 'folder',
+      kind: 'directory',
+      provenance: 'user',
+    })
     expect(store.get(revealInFilesRequestAtom)).toMatchObject({
       remote: 'syv-ai/alpha',
       path: 'folder',
@@ -192,7 +268,12 @@ describe('vaults', () => {
     })
     const error = vi.spyOn(toast, 'error')
     try {
-      holi.pushOpen({ remote: 'syv-ai/beta', path: 'folder', kind: 'directory' })
+      holi.pushOpen({
+        remote: 'syv-ai/beta',
+        path: 'folder',
+        kind: 'directory',
+        provenance: 'user',
+      })
       await failed.promise
       await vi.waitFor(() => expect(error).toHaveBeenCalled())
       expect(store.get(activeRemoteAtom)).toBe('syv-ai/alpha')
@@ -332,6 +413,7 @@ describe('vaults', () => {
       plugin: 'google',
       name: 'mail-open',
       payload: {},
+      provenance: 'user',
     })
     await vi.waitFor(() =>
       expect(holi?.calls).toContainEqual({
@@ -353,6 +435,7 @@ describe('vaults', () => {
       plugin: 'google',
       name: 'mail-open',
       payload: {},
+      provenance: 'user',
     })
     await vi.waitFor(() =>
       expect(holi?.calls).toContainEqual({
@@ -369,6 +452,46 @@ describe('vaults', () => {
     await vi.waitFor(() => expect(store.get(activeRemoteAtom)).toBe('syv-ai/gamma'))
     expect(store.get(handled)).toEqual([])
     expect(store.get(shellWorkspaceAtom).active).toBe(tabKey({ kind: 'settings' }))
+  })
+
+  it('does not dispatch delayed settings after the destination leaves and returns', async () => {
+    const settings = deferred<unknown>()
+    holi = installFakeHoli((op) => {
+      if (op.path === 'vaults.open') return snapshot()
+      if (op.path === 'settings.read') return settings.promise
+      return undefined
+    })
+    const store = createStore()
+    const handled = atom(false)
+    const plugin: RendererPlugin = {
+      info: { id: 'google', label: 'Google', default: true },
+      events: { open: (_event, target) => target.set(handled, true) },
+    }
+    store.set(installedPluginsAtom, [plugin])
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    store.set(openedRemoteAtom, 'syv-ai/alpha')
+    unsubscribe = subscribeToVault(store, [plugin])
+
+    holi.pushNavigate({
+      remote: 'syv-ai/alpha',
+      plugin: 'google',
+      name: 'open',
+      payload: {},
+      provenance: 'user',
+    })
+    await vi.waitFor(() =>
+      expect(holi?.calls).toContainEqual({
+        path: 'settings.read',
+        input: { remote: 'syv-ai/alpha' },
+      }),
+    )
+    store.set(activeRemoteAtom, 'syv-ai/beta')
+    store.set(activeRemoteAtom, 'syv-ai/alpha')
+    await store.set(openVaultAtom, 'syv-ai/alpha')
+    settings.resolve({ ...VAULT_SETTING_DEFAULTS, warnings: [] })
+    await Promise.resolve()
+
+    expect(store.get(handled)).toBe(false)
   })
 
   it('refuses navigation into a plugin disabled in the target vault', async () => {
@@ -389,6 +512,7 @@ describe('vaults', () => {
       plugin: 'target',
       name: 'target-open',
       payload: {},
+      provenance: 'user',
     })
     expect(store.get(handled)).toBe(false)
   })
@@ -415,6 +539,7 @@ describe('vaults', () => {
       plugin: 'agent',
       name: 'inbox-open',
       payload: { session: 'existing-session' },
+      provenance: 'user',
     })
     await vi.waitFor(() => expect(store.get(handled)).toBe('syv-ai/alpha:existing-session'))
     expect(holi.calls.filter((call) => call.path === 'vaults.open')).toHaveLength(0)
@@ -443,6 +568,7 @@ describe('vaults', () => {
       plugin: 'agent',
       name: 'inbox-open',
       payload: { session: 'p0123456789ab' },
+      provenance: 'user',
     })
     await vi.waitFor(() => expect(store.get(handled)).toBe('syv-ai/target:p0123456789ab'))
 
@@ -471,6 +597,7 @@ describe('vaults', () => {
       plugin: 'agent',
       name: 'inbox-open',
       payload: { session: 'p0123456789ab' },
+      provenance: 'user',
     })
     await vi.waitFor(() => expect(error).toHaveBeenCalled())
     await vi.waitFor(() => expect(store.get(openedRemoteAtom)).toBe('syv-ai/origin'))
@@ -504,6 +631,7 @@ describe('vaults', () => {
       plugin: 'agent',
       name: 'inbox-open',
       payload: { session: 'p0123456789ab' },
+      provenance: 'user',
     })
     await vi.waitFor(() => expect(store.get(handled)).toBe('syv-ai/origin:p0123456789ab'))
 
@@ -532,9 +660,21 @@ describe('vaults', () => {
       },
     ])
 
-    holi.pushNavigate({ remote: 'syv-ai/beta', plugin: 'agent', name: 'open', payload: 'beta' })
+    holi.pushNavigate({
+      remote: 'syv-ai/beta',
+      plugin: 'agent',
+      name: 'open',
+      payload: 'beta',
+      provenance: 'user',
+    })
     await vi.waitFor(() => expect(responses).toHaveLength(1))
-    holi.pushNavigate({ remote: 'syv-ai/alpha', plugin: 'agent', name: 'open', payload: 'alpha' })
+    holi.pushNavigate({
+      remote: 'syv-ai/alpha',
+      plugin: 'agent',
+      name: 'open',
+      payload: 'alpha',
+      provenance: 'user',
+    })
     await vi.waitFor(() => expect(responses).toHaveLength(2))
 
     responses[1]!(snapshot('alpha-latest.md'))
@@ -650,9 +790,9 @@ describe('vaults', () => {
     store.set(openedRemoteAtom, 'syv-ai/alpha')
     unsubscribe = subscribeToVault(store)
 
-    holi.pushOpen({ remote: 'syv-ai/beta', path: 'beta.md' })
+    holi.pushOpen({ remote: 'syv-ai/beta', path: 'beta.md', provenance: 'user' })
     await vi.waitFor(() => expect(responses).toHaveLength(1))
-    holi.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md' })
+    holi.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md', provenance: 'user' })
     expect(store.get(openDocumentRequestAtom)).toMatchObject({ path: 'alpha.md' })
 
     responses[0]!(snapshot('stale-beta.md'))
@@ -679,9 +819,14 @@ describe('vaults', () => {
     const initialOpen = store.set(openVaultAtom, 'syv-ai/alpha')
     expect(await initial!.entered.promise).toBe('syv-ai/alpha')
     expect(store.get(selectedVaultOpenAttemptedAtom)).toBe(true)
-    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md' })
+    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md', provenance: 'user' })
     expect(await beta!.entered.promise).toBe('syv-ai/beta')
-    holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'latest-alpha.md', heading: 'latest' })
+    holi!.pushOpen({
+      remote: 'syv-ai/alpha',
+      path: 'latest-alpha.md',
+      heading: 'latest',
+      provenance: 'user',
+    })
     expect(await recovery!.entered.promise).toBe('syv-ai/alpha')
     expect(store.get(openedRemoteAtom)).toBeNull()
     expect(signal).not.toHaveBeenCalled()
@@ -714,7 +859,7 @@ describe('vaults', () => {
     store.set(openedRemoteAtom, 'syv-ai/alpha')
     store.set(snapshotAtom, snapshot('alpha.md'))
     unsubscribe = subscribeToVault(store)
-    holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md' })
+    holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md', provenance: 'user' })
     const workspace = store.get(shellWorkspaceAtom)
     const document = store.get(openDocumentRequestAtom)
     const { ready, signal } = observeReady()
@@ -725,13 +870,13 @@ describe('vaults', () => {
     })
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md' })
+    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md', provenance: 'user' })
     expect(await beta!.entered.promise).toBe('syv-ai/beta')
     expect(store.get(openedRemoteAtom)).toBeNull()
     const flush = vi.fn(() => Promise.reject(new Error('write failed')))
     const unregister = registerBuffer(flush)
     try {
-      holi!.pushOpen({ remote: 'syv-ai/gamma', path: 'failed-gamma.md' })
+      holi!.pushOpen({ remote: 'syv-ai/gamma', path: 'failed-gamma.md', provenance: 'user' })
       await errorShown.promise
       expect(await recovery!.entered.promise).toBe('syv-ai/alpha')
       expect(errorToast).toHaveBeenCalledWith('Couldn’t open the document.', {
@@ -768,7 +913,7 @@ describe('vaults', () => {
     store.set(activeRemoteAtom, 'syv-ai/alpha')
     store.set(openedRemoteAtom, 'syv-ai/alpha')
     unsubscribe = subscribeToVault(store)
-    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md' })
+    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md', provenance: 'user' })
     await opens[0]!.entered.promise
     const flushing = deferred<void>()
     const flush = deferred<void>()
@@ -784,7 +929,7 @@ describe('vaults', () => {
     })
     const { signal } = observeReady()
     try {
-      holi!.pushOpen({ remote: 'syv-ai/gamma', path: 'failed-gamma.md' })
+      holi!.pushOpen({ remote: 'syv-ai/gamma', path: 'failed-gamma.md', provenance: 'user' })
       await flushing.promise
       store.set(activeRemoteAtom, 'syv-ai/delta')
       store.set(activeRemoteAtom, 'syv-ai/alpha')
@@ -813,9 +958,9 @@ describe('vaults', () => {
     const published: VaultSnapshot[] = []
     const off = store.sub(snapshotAtom, () => published.push(store.get(snapshotAtom)))
     try {
-      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md' })
+      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md', provenance: 'user' })
       await beta!.entered.promise
-      holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md' })
+      holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md', provenance: 'user' })
       await recovery!.entered.promise
       store.set(activeRemoteAtom, 'syv-ai/gamma')
       store.set(activeRemoteAtom, 'syv-ai/alpha')
@@ -849,11 +994,11 @@ describe('vaults', () => {
     const published: VaultSnapshot[] = []
     const off = store.sub(snapshotAtom, () => published.push(store.get(snapshotAtom)))
     try {
-      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md' })
+      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md', provenance: 'user' })
       await beta!.entered.promise
-      holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'older-alpha.md' })
+      holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'older-alpha.md', provenance: 'user' })
       await staleRecovery!.entered.promise
-      holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'latest-alpha.md' })
+      holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'latest-alpha.md', provenance: 'user' })
       expect(await recovery!.entered.promise).toBe('syv-ai/alpha')
       expect(store.get(openedRemoteAtom)).toBeNull()
       staleRecovery!.response.resolve(snapshot('stale-recovery.md'))
@@ -888,11 +1033,11 @@ describe('vaults', () => {
     const published: VaultSnapshot[] = []
     const offSnapshot = store.sub(snapshotAtom, () => published.push(store.get(snapshotAtom)))
     try {
-      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md' })
+      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md', provenance: 'user' })
       await beta!.entered.promise
-      holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md' })
+      holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md', provenance: 'user' })
       await recovery!.entered.promise
-      holi!.pushOpen({ remote: 'syv-ai/gamma', path: 'gamma.md' })
+      holi!.pushOpen({ remote: 'syv-ai/gamma', path: 'gamma.md', provenance: 'user' })
       expect(await gamma!.entered.promise).toBe('syv-ai/gamma')
       expect(store.get(openedRemoteAtom)).toBeNull()
       recovery!.response.resolve(snapshot('stale-recovery.md'))
@@ -924,17 +1069,17 @@ describe('vaults', () => {
     })
     const { ready } = observeReady()
     try {
-      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'beta.md' })
+      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'beta.md', provenance: 'user' })
       await beta!.entered.promise
       beta!.response.resolve(snapshot('beta.md'))
       await betaDocument.promise
       expect(store.get(activeRemoteAtom)).toBe('syv-ai/beta')
       expect(store.get(selectedVaultOpenAttemptedAtom)).toBe(true)
-      holi!.pushOpen({ remote: 'syv-ai/gamma', path: 'stale-gamma.md' })
+      holi!.pushOpen({ remote: 'syv-ai/gamma', path: 'stale-gamma.md', provenance: 'user' })
       await gamma!.entered.promise
       expect(store.get(openedRemoteAtom)).toBeNull()
       expect(store.get(selectedVaultOpenAttemptedAtom)).toBe(true)
-      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'latest-beta.md' })
+      holi!.pushOpen({ remote: 'syv-ai/beta', path: 'latest-beta.md', provenance: 'user' })
       expect(await recovery!.entered.promise).toBe('syv-ai/beta')
       expect(store.get(selectedVaultOpenAttemptedAtom)).toBe(true)
       gamma!.response.resolve(snapshot('stale-gamma.md'))
@@ -966,9 +1111,9 @@ describe('vaults', () => {
       return 'error'
     })
 
-    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md' })
+    holi!.pushOpen({ remote: 'syv-ai/beta', path: 'stale-beta.md', provenance: 'user' })
     await beta!.entered.promise
-    holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md' })
+    holi!.pushOpen({ remote: 'syv-ai/alpha', path: 'alpha.md', provenance: 'user' })
     await recovery!.entered.promise
     beta!.response.resolve(snapshot('stale-beta.md'))
     recovery!.response.reject(new Error('open failed'))

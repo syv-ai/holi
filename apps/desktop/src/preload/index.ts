@@ -32,15 +32,18 @@ const onOpen = pushChannel<{
   heading?: string
   kind?: 'directory'
   focus?: boolean
+  requestId?: string
+  provenance?: 'displayed-only' | 'user'
 }>('vault:open')
 const onNavigate = pushChannel<{
   remote: string
   plugin: string
   name: string
   payload: unknown
+  provenance?: 'displayed-only' | 'user'
 }>('vault:navigate')
 
-const onLocate = pushChannel<{ id: string; path: string }>('vault:locate')
+const onLocate = pushChannel<{ id: string; remote: string; path: string }>('vault:locate')
 
 const pluginChannels = new Map<string, ReturnType<typeof pushChannel<unknown>>>()
 function onPlugin(id: string, cb: (event: unknown) => void): () => void {
@@ -83,6 +86,8 @@ contextBridge.exposeInMainWorld('holi', {
     onOpen,
     onNavigate,
     openReady: () => ipcRenderer.send('vault:open-ready'),
+    canOpen: (id: string): Promise<boolean> => ipcRenderer.invoke('vault:open-admit', id),
+    openDone: (id: string, error?: string) => ipcRenderer.send('vault:opened', { id, error }),
     onLocate,
     located: (answer: unknown) => ipcRenderer.send('vault:located', answer),
   },
