@@ -6,6 +6,8 @@ import { nativeWorkingCopy } from './native-working-copy.ios'
 import { withVaultOperation } from './operation-gate'
 import { createVaultStorage } from './vault-storage'
 import { commitWorkingCopy } from './working-copy'
+import { createNoteDrafts } from './note-drafts'
+import { noteMetadataSettings } from './note-metadata-settings.ios'
 
 export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
   const { runId, generation, sequence, caseId, expectedPid: pid } = request
@@ -75,7 +77,55 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
       await withVaultOperation(files, vault.root, async () => undefined)
       result = await store.list()
     } else if (action === 'read') result = await store.list()
-    else if (action === 'revision') result = (await store.read('note.md')).revision
+    else if (action === 'draft-retain' || action === 'draft-checkpoint') {
+      const drafts = createNoteDrafts({
+        remote: vault.remote,
+        branch: vault.branch,
+        storage: store,
+        settings: noteMetadataSettings,
+        recoverBeforeCheckpoint: async () => {
+          await withVaultOperation(nativeFiles, vault.root, async () => undefined)
+        },
+        commitWorkingCopy: (commitMetadata) =>
+          commitWorkingCopy(nativeFiles, nativeCommit, vault, commitMetadata),
+      })
+      const draftKey = `holi.mobile.note-draft.v2:${encodeURIComponent(vault.remote)}:${encodeURIComponent(vault.branch)}:note.md`
+      if (action === 'draft-retain') {
+        noteMetadataSettings.remove(draftKey)
+        const draft = await drafts.open('note.md')
+        draft.change(parameters.draftBody ?? 'checkpointed')
+        const retained = draft.getState().currentLFBody
+        result = { retained }
+        if (holdAt === 'draft-retained') {
+          const observedAt = Date.now()
+          const holdDeadline = observedAt + 30_000
+          File.fromPath(`${documents}/commit-checkpoint-${runId}-${caseId}.json`).writeTextSync(
+            JSON.stringify({
+              ...identity,
+              phase: holdAt,
+              path: 'note.md',
+              occurrence,
+              observedAt,
+              holdDeadline,
+              held: true,
+              retained,
+            }),
+            (error) => {
+              if (error) throw error
+            },
+          )
+          while (Date.now() < holdDeadline) NSThread.sleepForTimeInterval(0.01)
+          throw new Error('Owned commit checkpoint hold expired without host termination')
+        }
+      } else {
+        if (parameters.draftBody !== undefined) {
+          const draft = await drafts.open('note.md')
+          draft.change(parameters.draftBody)
+        }
+        result = await drafts.checkpoint(metadata)
+        noteMetadataSettings.remove(draftKey)
+      }
+    } else if (action === 'revision') result = (await store.read('note.md')).revision
     else if (action === 'move') {
       if (!parameters.revision) throw new Error('Missing pre-interruption note revision')
       const { path, revision } = await store.move('note.md', 'moved.md', parameters.revision)

@@ -1,5 +1,10 @@
 import { rewriteNoteMoveLinks } from '@holi/shared/markdown-move-links'
 import type { NoteMetadata } from './note-metadata'
+import {
+  validWorkingCopyCommitMetadata,
+  type WorkingCopyCommitMetadata,
+  type WorkingCopyCommitResult,
+} from './working-copy'
 import { markdownBody } from '@holi/shared/markdown-body'
 import {
   isInIgnoredDir,
@@ -16,6 +21,7 @@ type Settings = {
   get(key: string): string | undefined
   set(key: string, value: string): void
   remove(key: string): void
+  keys?(): string[]
 }
 type Stored = { path: VaultRelPath; bytes: Uint8Array; revision: string }
 type Storage = {
@@ -141,6 +147,8 @@ export function createNoteDrafts(options: {
   storage: Storage
   settings: Settings
   metadataFor?: () => NoteMetadata
+  commitWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyCommitResult>
+  recoverBeforeCheckpoint?: () => Promise<void>
 }) {
   if (!isRemote(options.remote)) throw new Error('Invalid vault identity')
   if (!isValidWorkingCopyBranch(options.branch)) throw new Error('Invalid branch')
@@ -244,6 +252,7 @@ export function createNoteDrafts(options: {
         )
       }
       let staleSource = false
+      let candidateReconciled = false
       let recovered = record?.recovered ?? []
       if (record) {
         const intent =
@@ -253,6 +262,7 @@ export function createNoteDrafts(options: {
         if (!intent) {
           if (source !== record.source || saved.revision !== record.revision) record = undefined
         } else if (record.candidate && source === record.candidate.source) {
+          candidateReconciled = true
           record = {
             ...record,
             source,
@@ -331,7 +341,7 @@ export function createNoteDrafts(options: {
           options.settings.set(key, next)
           writeFailed = false
           durability = dirty || candidate ? 'durable-draft' : 'saved-file'
-          if (!automaticBlocked) error = undefined
+          if (!automaticBlocked && !dirty && !candidate) error = undefined
           return true
         } catch {
           writeFailed = true
@@ -445,7 +455,14 @@ export function createNoteDrafts(options: {
             notify(handle)
             throw new Error('Draft persistence failed')
           }
-          if (!dirty && !candidate) return
+          if (!dirty && !candidate) {
+            if (!automatic && !stale) {
+              automaticBlocked = false
+              error = undefined
+              notify(handle)
+            }
+            return
+          }
           saving = true
           error = undefined
           notify(handle)
@@ -459,7 +476,7 @@ export function createNoteDrafts(options: {
                 savedBody = candidate.body
                 candidate = undefined
                 dirty = currentBody !== savedBody
-                persist()
+                if (!persist()) throw new Error('Draft persistence failed')
               } else if (currentSource !== savedSource || current.revision !== revision) {
                 throw new Error('Saved note changed')
               }
@@ -485,7 +502,7 @@ export function createNoteDrafts(options: {
             savedBody = body
             candidate = undefined
             dirty = currentBody !== savedBody
-            persist()
+            if (!persist()) throw new Error('Draft persistence failed')
             if (generation === captured && currentBody === savedBody) dirty = false
             automaticBlocked = false
             notify(handle)
@@ -552,6 +569,7 @@ export function createNoteDrafts(options: {
       })
       if (existing) forwarded.set(existing, handle)
       handles.set(key, handle)
+      if (candidateReconciled) persist()
       if (dirty && !error) schedule()
       return handle
     })()
@@ -906,7 +924,117 @@ export function createNoteDrafts(options: {
       if (options.settings.get(moveKey) !== undefined) throw cause
     }
   }
+  const checkpoint = async (input: WorkingCopyCommitMetadata) => {
+    const metadata = {
+      message: input?.message,
+      author: { name: input?.author?.name, email: input?.author?.email },
+    }
+    if (!options.commitWorkingCopy || !validWorkingCopyCommitMetadata(metadata))
+      throw new Error('Invalid checkpoint request')
+    const captured = {
+      message: metadata.message,
+      author: { name: metadata.author.name, email: metadata.author.email },
+    }
+    return enqueue(async () => {
+      await options.recoverBeforeCheckpoint?.()
+      await recoverPending()
+      if (readEvidence()) throw new Error('Relocation recovery is unresolved')
+      if (!options.settings.keys) throw new Error('Draft recovery enumeration unavailable')
+      const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
+      const paths = new Set<VaultRelPath>()
+      for (const settingKey of options.settings.keys()) {
+        if (!settingKey.startsWith(prefixForSelection)) continue
+        let path: VaultRelPath
+        try {
+          path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
+          if (keyFor(remote, options.branch, path) !== settingKey || !publicMarkdown(path))
+            throw new Error('Invalid retained draft key')
+        } catch {
+          throw new Error('Draft recovery is unresolved')
+        }
+        paths.add(path)
+      }
+      for (const [key, handle] of handles) {
+        const path = vaultRelPath(
+          controls.get(handle)?.snapshot().path ??
+            decodeURIComponent(key.slice(prefixForSelection.length)),
+        )
+        paths.add(path)
+      }
+      for (const path of paths) {
+        const key = keyFor(remote, options.branch, path)
+        let handle = retained(path)
+        if (handle && !controls.has(handle)) {
+          handles.delete(key)
+          handle = undefined
+        }
+        const raw = options.settings.get(key)
+        let record: DraftRecord | undefined
+        if (raw !== undefined) {
+          try {
+            record = parseRecord(raw, remote, options.branch, path)
+          } catch {
+            throw new Error('Draft recovery is unresolved')
+          }
+        }
+        const hasIntent =
+          !!record &&
+          (record.body !== record.savedBody ||
+            !!record.candidate ||
+            !!record.recovered?.includes(record.body))
+        if (
+          !hasIntent &&
+          !handle?.getState().dirty &&
+          !handle?.getState().saving &&
+          !handle?.getState().error
+        )
+          continue
+        const opened = handle ?? (await open(path))
+        if (!controls.has(opened) || !opened.getState().editable)
+          throw new Error('Required draft recovery is blocked')
+        do {
+          await controls.get(opened)!.flush()
+        } while (opened.getState().dirty)
+        if (opened.getState().error || opened.getState().saving || opened.getState().dirty)
+          throw new Error('Required draft could not be published')
+      }
+      for (const handle of handles.values()) {
+        const state = handle.getState()
+        if (
+          state.error ||
+          !state.editable ||
+          state.relocationPending ||
+          state.durability === 'memory-only'
+        )
+          throw new Error('Required draft recovery is blocked')
+      }
+      const commit = await options.commitWorkingCopy!(captured)
+      let pending = [...handles.values()].some((handle) => {
+        const state = handle.getState()
+        return state.dirty || state.saving || state.error !== undefined
+      })
+      try {
+        for (const settingKey of options.settings.keys()) {
+          if (!settingKey.startsWith(prefixForSelection)) continue
+          const path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
+          const raw = options.settings.get(settingKey)
+          if (raw === undefined) continue
+          const record = parseRecord(raw, remote, options.branch, path)
+          if (
+            record.body !== record.savedBody ||
+            record.candidate ||
+            record.recovered?.includes(record.body)
+          )
+            pending = true
+        }
+      } catch {
+        pending = true
+      }
+      return { commit, pending }
+    })
+  }
   return {
+    checkpoint,
     async open(path: string): Promise<NoteDraftHandle> {
       const safe = vaultRelPath(path)
       if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)

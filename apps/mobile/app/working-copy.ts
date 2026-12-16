@@ -276,6 +276,17 @@ function nonemptyText(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && !value.includes('\0')
 }
 
+export function validWorkingCopyCommitMetadata(value: unknown): value is WorkingCopyCommitMetadata {
+  if (!value || typeof value !== 'object') return false
+  const metadata = value as Partial<WorkingCopyCommitMetadata>
+  return (
+    nonemptyText(metadata.message) &&
+    !!metadata.author &&
+    validGitActor(metadata.author.name) &&
+    validGitActor(metadata.author.email)
+  )
+}
+
 function validGitActor(value: unknown): value is string {
   return (
     nonemptyText(value) &&
@@ -327,9 +338,7 @@ export async function commitWorkingCopy(
     !isRemote(remote) ||
     typeof branch !== 'string' ||
     !isValidWorkingCopyBranch(branch) ||
-    !nonemptyText(message) ||
-    !validGitActor(name) ||
-    !validGitActor(email)
+    !validWorkingCopyCommitMetadata(metadata)
   )
     throw new Error('Invalid working-copy commit request')
   return withVaultOperation(files, root, async (canonicalRoot) => {

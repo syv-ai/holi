@@ -574,6 +574,20 @@ describe('notes', () => {
       expect(await readFile(join(root, 'fresh.md'), 'utf8')).toBe('created\n')
     })
 
+    it('rejects a write whose expected text changed without replacing the file', async () => {
+      const { caller, root } = await rig({ 'a.md': 'newer version\n' })
+      await expect(
+        caller.notes.write({
+          remote: REMOTE,
+          path: 'a.md',
+          text: 'stale replacement\n',
+          mustExist: true,
+          expectedText: 'older version\n',
+        }),
+      ).rejects.toMatchObject({ code: 'CONFLICT' })
+      expect(await readFile(join(root, 'a.md'), 'utf8')).toBe('newer version\n')
+    })
+
     it('does not recreate a deleted document on read or protected write', async () => {
       const { caller, root } = await rig({ 'a.md': 'unsaved text\n' })
       await caller.notes.delete({ remote: REMOTE, path: 'a.md' })

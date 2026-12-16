@@ -1,6 +1,6 @@
 # 0018: Pending editor buffers and flush-before-commit
 
-- Status: Accepted
+- Status: Superseded by [0032](0032-concurrent-note-merging.md); its flush-before-commit requirements are retained
 - Date: 2026-12-10
 
 ## Context

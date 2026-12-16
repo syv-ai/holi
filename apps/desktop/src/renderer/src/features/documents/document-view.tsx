@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import {
   differsBeyondTidy,
+  merge3WithMarkers,
+  readMergeConflicts,
   fileRefreshToken,
   headYaml,
   holiWebLink,
@@ -63,6 +65,7 @@ import { pendingHeadingAtom } from '@/state/open-document'
 import { canStartConversationAtom, startConversationAtom } from '@/state/agents-slots'
 import {
   documentRunsAtom,
+  agentCapability,
   documentUpgradesAtom,
   isRunLive,
   useAgentLabel,
@@ -362,6 +365,9 @@ function DocumentEditor({
   const bodyDirty = useRef(false)
   const metadataDirty = useRef(false)
   const writing = useRef<Promise<void>>(Promise.resolve())
+  const conflictGeneration = useRef(0)
+  const conflictLocalBody = useRef<string | null>(null)
+  const conflictMergedBody = useRef<string | null>(null)
   const reloadPending = useRef<Promise<void>>(Promise.resolve())
   const reloadGeneration = useRef(0)
   const reloadFailed = useRef(false)
@@ -619,7 +625,7 @@ function DocumentEditor({
     return editor ? joinDocument(head.current, editor.getMarkdown()) : lastText.current
   }
 
-  function save(editHead?: (head: string) => string): Promise<void> {
+  function save(editHead?: (head: string) => string, cleanup = false): Promise<void> {
     if (discardRequested.current) {
       if (
         discardCommitted.current &&
@@ -631,6 +637,7 @@ function DocumentEditor({
     window.clearTimeout(saveTimer.current)
     saveTimer.current = undefined
     const capturedBodyDirty = bodyDirty.current
+    const capturedConflictGeneration = conflictGeneration.current
     const body = editor ? editor.getMarkdown() : splitDocument(lastText.current).body
     const hasPendingWork = dirty.current || metadataDirty.current || editHead !== undefined
     const done = writing.current
@@ -644,6 +651,8 @@ function DocumentEditor({
           throw new Error(`Discard of ${path} is still pending`)
         }
         if (!hasPendingWork) return
+        const conflicted = cleanup && conflictGeneration.current !== capturedConflictGeneration
+        if (conflicted && body === conflictLocalBody.current) return
         if (reloadFailed.current) await requestReload()
         let pending: Promise<void>
         do {
@@ -663,13 +672,20 @@ function DocumentEditor({
           metadataDirty.current = true
           dirty.current = true
         }
-        const bodyToWrite = capturedBodyDirty
-          ? body
-          : editor && !editor.isDestroyed
+        let bodyToWrite =
+          editor && !editor.isDestroyed
             ? editor.getMarkdown()
-            : splitDocument(lastText.current).body
+            : capturedBodyDirty
+              ? body
+              : splitDocument(lastText.current).body
+        if (conflicted && conflictLocalBody.current !== null && conflictMergedBody.current !== null)
+          bodyToWrite = merge3WithMarkers(
+            conflictLocalBody.current,
+            bodyToWrite,
+            conflictMergedBody.current,
+          ).text
         if (dirty.current || metadataDirty.current) {
-          await write(joinDocument(head.current, bodyToWrite), true)
+          await write(joinDocument(head.current, bodyToWrite), true, lastText.current)
           metadataDirty.current = false
         }
       })
@@ -681,7 +697,11 @@ function DocumentEditor({
     return done
   }
 
-  async function write(text: string, captured = false): Promise<void> {
+  async function write(
+    text: string,
+    captured = false,
+    expectedText = lastText.current,
+  ): Promise<void> {
     if (
       (!dirty.current && !captured) ||
       !differsBeyondTidy(lastText.current, text, path, claimsRef.current)
@@ -705,31 +725,77 @@ function DocumentEditor({
       return
     }
     setSaveState('saving')
-    try {
-      await trpc.notes.write.mutate({ remote, path, text, mustExist: true })
-      reloadGeneration.current++
-      lastText.current = text
-      setSaveFailure(null)
-      dirty.current =
-        mounted.current && editor !== null && !editor.isDestroyed
-          ? differsBeyondTidy(text, markdown(), path, claimsRef.current)
-          : dirty.current
-      bodyDirty.current =
-        mounted.current && editor !== null && !editor.isDestroyed
-          ? differsBeyondTidy(
-              splitDocument(text).body,
-              editor.getMarkdown(),
-              path,
-              claimsRef.current,
-            )
-          : bodyDirty.current
-      setSaveState(dirty.current ? 'saving' : 'saved')
-      if (mounted.current) placeRef.current()
-    } catch (error) {
-      setSaveState('error')
-      setSaveFailure({ operation: 'write', message: errorMessage(error) })
-      throw error
+    let attemptedText = text
+    let expected = expectedText
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        await trpc.notes.write.mutate({
+          remote,
+          path,
+          text: attemptedText,
+          mustExist: true,
+          expectedText: expected,
+        })
+        reloadGeneration.current++
+        lastText.current = attemptedText
+        setSaveFailure(null)
+        dirty.current =
+          mounted.current && editor !== null && !editor.isDestroyed
+            ? differsBeyondTidy(attemptedText, markdown(), path, claimsRef.current)
+            : dirty.current
+        bodyDirty.current =
+          mounted.current && editor !== null && !editor.isDestroyed
+            ? differsBeyondTidy(
+                splitDocument(attemptedText).body,
+                editor.getMarkdown(),
+                path,
+                claimsRef.current,
+              )
+            : bodyDirty.current
+        setSaveState(dirty.current ? 'saving' : 'saved')
+        if (mounted.current) placeRef.current()
+        return
+      } catch (error) {
+        if ((error as { data?: { code?: string } })?.data?.code !== 'CONFLICT') {
+          setSaveState('error')
+          setSaveFailure({ operation: 'write', message: errorMessage(error) })
+          throw error
+        }
+        try {
+          const generation = ++reloadGeneration.current
+          const incoming = await trpc.notes.read.query({ remote, path })
+          conflictGeneration.current++
+          const base = splitDocument(expected)
+          const fresh = splitDocument(incoming)
+          const localBody =
+            editor && !editor.isDestroyed ? editor.getMarkdown() : splitDocument(attemptedText).body
+          const merged = merge3WithMarkers(base.body, localBody, fresh.body)
+          conflictLocalBody.current = localBody
+          conflictMergedBody.current = merged.text
+          if (generation === reloadGeneration.current) {
+            if (!metadataDirty.current) {
+              head.current = fresh.head
+              setHeadText(fresh.head)
+            }
+            if (editor && !editor.isDestroyed && mounted.current) applyReload(editor, merged.text)
+            lastText.current = incoming
+          }
+          attemptedText = joinDocument(head.current, merged.text)
+          expected = incoming
+          dirty.current = true
+          bodyDirty.current = true
+          setSaveState('saving')
+        } catch (readError) {
+          setSaveState('error')
+          setSaveFailure({ operation: 'write', message: errorMessage(readError) })
+          throw readError
+        }
+      }
     }
+    const error = new Error('The document kept changing while it was being saved.')
+    setSaveState('error')
+    setSaveFailure({ operation: 'write', message: error.message })
+    throw error
   }
 
   function errorMessage(error: unknown): string {
@@ -765,12 +831,18 @@ function DocumentEditor({
     }
     const next = splitDocument(text)
     if (bodyDirty.current && !lockedRef.current) {
+      const base = splitDocument(lastText.current)
+      const localBody = editor.getMarkdown()
+      const merged = merge3WithMarkers(base.body, localBody, next.body)
+      applyReload(editor, merged.text)
       if (!metadataDirty.current) {
         head.current = next.head
         setHeadText(next.head)
       }
       lastText.current = text
       dirty.current = true
+      bodyDirty.current = true
+      setSaveState('saving')
       return
     }
     const changed = applyReload(editor, next.body)
@@ -881,6 +953,51 @@ function DocumentEditor({
 
   const saveRef = useRef(save)
   saveRef.current = save
+  const attemptedMergeBodies = useRef(new Set<string>())
+  const mergeRequest = useRef<AbortController | null>(null)
+  const mergeBody = editor?.getMarkdown() ?? initial.body
+
+  useEffect(() => {
+    const conflicts = readMergeConflicts(mergeBody)
+    if (conflicts.length === 0 || editor === null || attemptedMergeBodies.current.has(mergeBody))
+      return
+    attemptedMergeBodies.current.add(mergeBody)
+    const controller = new AbortController()
+    mergeRequest.current = controller
+    void (async () => {
+      try {
+        await saveRef.current()
+        const persistedText = lastText.current
+        if (
+          controller.signal.aborted ||
+          joinDocument('', splitDocument(persistedText).body) !== joinDocument('', mergeBody)
+        )
+          return
+        const result = await agentCapability<{ text: string }>(remote, 'agent.merge', {
+          text: mergeBody,
+        })
+        if (
+          controller.signal.aborted ||
+          !mounted.current ||
+          mergeRequest.current !== controller ||
+          editor === null ||
+          editor.isDestroyed ||
+          editor.getMarkdown() !== mergeBody ||
+          lastText.current !== persistedText ||
+          store.get(activeRemoteAtom) !== remote
+        )
+          return
+        applyReload(editor, result.text)
+        dirty.current = true
+        bodyDirty.current = true
+        await saveRef.current()
+      } catch {
+      } finally {
+        if (mergeRequest.current === controller) mergeRequest.current = null
+      }
+    })()
+    return () => controller.abort()
+  }, [mergeBody, remote, path, editor, store])
 
   useEffect(
     () =>
@@ -917,7 +1034,7 @@ function DocumentEditor({
       const pending = dirty.current
       const live = editor !== null && !editor.isDestroyed
       sawText(remote, path, pending && live ? markdown() : lastText.current)
-      if (pending) void save().catch(() => undefined)
+      if (pending) void save(undefined, true).catch(() => undefined)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [editor],

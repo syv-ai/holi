@@ -165,7 +165,7 @@ describe('iOS acceptance session', () => {
           runId: randomUUID(),
           launch: async () => 1,
           terminate: async () => {},
-          maxLaunches: 42,
+          maxLaunches: 45,
         }),
       ).toThrow()
       await writeFile(pidFile, String(process.pid))
@@ -175,11 +175,11 @@ describe('iOS acceptance session', () => {
     }
   })
 
-  it('accepts the exact forty-one-launch whole-run budget', async () => {
-    const { session } = await fixture({ maxLaunches: 41 })
+  it('accepts the whole-run budget including draft checkpoint restarts', async () => {
+    const { session } = await fixture({ maxLaunches: 44 })
     try {
       expect(await session.request({ phase: 'normal' }, { caseId: 'full-budget' })).toBe('normal')
-      expect(session.summary()).toMatchObject({ maxLaunches: 41, confirmedLaunches: 1 })
+      expect(session.summary()).toMatchObject({ maxLaunches: 44, confirmedLaunches: 1 })
     } finally {
       await session.close()
     }
