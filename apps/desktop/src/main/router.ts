@@ -1451,26 +1451,45 @@ export function createRouter(deps: RouterDeps) {
       }),
 
     write: vaultMutation
-      .input(fields({ remote: 'string', path: 'string', text: 'string', mustExist: 'boolean?' }))
+      .input(
+        fields({
+          remote: 'string',
+          path: 'string',
+          text: 'string',
+          mustExist: 'boolean?',
+          expectedText: 'string?',
+        }),
+      )
       .mutation(async ({ input }) => {
         const root = await rootFor(input.remote)
         const rel = safe(input.path)
         await withFileLock(await lockPath(root, rel), async () => {
           await guardScratchpadLink(root, rel)
           mdxDiagnostics.invalidatePath(input.remote, rel)
-          const assertExists = async () => {
-            if (!input.mustExist) return
-            try {
-              await lstat(absPathFor(root, rel))
-            } catch (error) {
-              if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-              throw new TRPCError({
-                code: 'NOT_FOUND',
-                message: `document no longer exists; not recreated: ${rel}`,
-              })
+          const assertCurrent = async () => {
+            if (input.mustExist) {
+              try {
+                await lstat(absPathFor(root, rel))
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+                throw new TRPCError({
+                  code: 'NOT_FOUND',
+                  message: `document no longer exists; not recreated: ${rel}`,
+                })
+              }
+            }
+            if (input.expectedText !== undefined) {
+              const current = await readFile(absPathFor(root, rel), 'utf8').catch(
+                (error: unknown) => {
+                  if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+                  throw error
+                },
+              )
+              if (current !== input.expectedText)
+                throw new TRPCError({ code: 'CONFLICT', message: `document changed: ${rel}` })
             }
           }
-          await writeAtomic(root, rel, input.text, assertExists)
+          await writeAtomic(root, rel, input.text, assertCurrent)
         })
         return { ok: true as const }
       }),
