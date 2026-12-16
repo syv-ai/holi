@@ -263,6 +263,7 @@ export async function runManagedIOSScenarios({
 }) {
   let finalizationDeadline
   let fixture
+  let noteDraftScenarios
   const documents = join(container, 'Documents')
   const reportPath = join(documents, 'vault-format-report.json')
   const requestPath = join(documents, `managed-request-${runId}.json`)
@@ -493,6 +494,7 @@ export async function runManagedIOSScenarios({
       }
       sessionDeaths++
       assert.equal(session.summary().verifiedDeaths, sessionDeathBaseline + sessionDeaths)
+      await noteDraftScenarios?.afterDeath(marker)
       return receipt
     }
     assert.ok(active, 'No owned app to interrupt')
@@ -513,7 +515,14 @@ export async function runManagedIOSScenarios({
       } catch (error) {
         if (error.code !== 'ESRCH') throw error
         active = undefined
-        return { pid, caseId: marker.caseId, deathObservedAt: Date.now(), signal: 'SIGKILL' }
+        const receipt = {
+          pid,
+          caseId: marker.caseId,
+          deathObservedAt: Date.now(),
+          signal: 'SIGKILL',
+        }
+        await noteDraftScenarios?.afterDeath(marker)
+        return receipt
       }
       await sleep(50)
     }
@@ -565,14 +574,20 @@ export async function runManagedIOSScenarios({
   try {
     fixture = await createManagedGitFixture(artifacts)
     await simctl('keychain', simulator, 'add-root-cert', fixture.cert)
-    await runNoteDraftIntegrationIOSScenarios({
+    noteDraftScenarios = await runNoteDraftIntegrationIOSScenarios({
       fixture,
+      git: fixture.git,
+      gitBytes: fixture.gitBytes,
+      bare: fixture.bare,
       targetFor,
       request,
       passed,
       refused,
       artifacts,
-      capture: (name) => simctl('io', simulator, 'screenshot', join(artifacts, `${name}.png`)),
+      async capture(name) {
+        await sleep(250, undefined, { signal })
+        await simctl('io', simulator, 'screenshot', join(artifacts, `${name}.png`))
+      },
     })
     const coordinatorOne = coordinatorTarget('one')
     const coordinatorTwo = coordinatorTarget('two', 'main')
@@ -3422,7 +3437,9 @@ export async function runManagedIOSScenarios({
     assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main'), unrelatedBefore)
     assert.equal(fixture.backendFailures, 0)
     if (session) assert.equal(sessionDeaths, deaths.length)
+    const noteDraftIntegration = noteDraftScenarios.complete()
     proof = {
+      noteDraftIntegration,
       runId,
       cases: outcomes.length,
       coordinatorCases: coordinatorCases.length,
