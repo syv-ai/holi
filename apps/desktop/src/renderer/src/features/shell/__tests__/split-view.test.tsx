@@ -40,6 +40,7 @@ import {
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { activeSplit, focusedTab, isSplit, openTab, splitActive } from '@/state/shell-workspace'
 import { vaultSettingsAtom } from '@/state/settings'
+import { vimCodeEditingAtom } from '@/state/preferences'
 import { PlanningStats } from '@/features/planning/planning-stats'
 import { tabDragAtom } from '@/features/shell/use-tab-drag'
 import { registerBuffer } from '@/lib/buffer-registry'
@@ -378,46 +379,52 @@ test('two-key split focus moves from a CodeMirror editor in both directions', as
   expect(store.get(shellWorkspaceAtom).entries).toHaveLength(1)
 })
 
-test('native split focus starts from the displayed source pane and rejects stale or modal delivery', async () => {
-  document.documentElement.dataset.platform = 'linux'
-  let workspace = openTab(emptyWorkspace(), 'holi:new:101')
-  workspace = openInSplit(workspace, 'holi:new:102')
-  workspace = openInSplit(workspace, 'holi:new:103')
-  const store = mount([], [], workspace)
-  const off = reportUiToMain(store)
-  bufferCleanups.push(off)
-  const context = () =>
-    (uiReport.mock.calls.at(-1)![0] as { splitFocus: SplitFocusContext }).splitFocus
-  await waitFor(() => expect(context()?.members).toHaveLength(3))
-  const input = {
-    key: 'ArrowRight',
-    code: 'ArrowRight',
-    altKey: true,
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false,
-    isComposing: false,
-    repeat: true,
-  }
-  const event = { revision: context().revision, source: 'holi:new:101', input }
-  expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('holi:new:103')
-  act(() => {
-    store.set(dispatchNativeSplitFocusAtom, event)
-  })
-  await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('holi:new:102'))
-  await waitFor(() =>
-    expect(document.activeElement?.closest('[data-pane]')).toHaveAttribute(
-      'data-pane',
-      'holi:new:102',
-    ),
-  )
-  expect(store.set(dispatchNativeSplitFocusAtom, event)).toBe(false)
-  const next = { ...event, revision: context().revision }
-  fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
-  await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
-  expect(store.set(dispatchNativeSplitFocusAtom, next)).toBe(false)
-  expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('holi:new:102')
-})
+test.each([false, true])(
+  'native split focus reaches an editor and rejects stale or modal delivery (vim=%s)',
+  async (vim) => {
+    document.documentElement.dataset.platform = 'linux'
+    let workspace = openTab(emptyWorkspace(), 'holi:new:101')
+    workspace = openInSplit(workspace, 'notes/source')
+    workspace = openInSplit(workspace, 'holi:new:103')
+    const store = mount(
+      ['notes/source'],
+      [{ path: 'notes/source', updatedAt: '2026-10-23T10:00:00.000Z' }],
+      workspace,
+    )
+    const previousVim = store.get(vimCodeEditingAtom)
+    bufferCleanups.push(() => store.set(vimCodeEditingAtom, previousVim))
+    act(() => store.set(vimCodeEditingAtom, vim))
+    await waitFor(() => expect(document.querySelector('.cm-content')).not.toBeNull())
+    const off = reportUiToMain(store)
+    bufferCleanups.push(off)
+    const context = () =>
+      (uiReport.mock.calls.at(-1)![0] as { splitFocus: SplitFocusContext }).splitFocus
+    await waitFor(() => expect(context()?.members).toHaveLength(3))
+    const input = {
+      key: vim ? 'l' : 'ArrowRight',
+      code: vim ? 'KeyL' : 'ArrowRight',
+      altKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      isComposing: false,
+      repeat: true,
+    }
+    const event = { revision: context().revision, source: 'holi:new:101', input }
+    expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('holi:new:103')
+    act(() => {
+      store.set(dispatchNativeSplitFocusAtom, event)
+    })
+    await waitFor(() => expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('notes/source'))
+    await waitFor(() => expect(document.querySelector('.cm-content')).toHaveFocus())
+    expect(store.set(dispatchNativeSplitFocusAtom, event)).toBe(false)
+    const next = { ...event, revision: context().revision }
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+    expect(store.set(dispatchNativeSplitFocusAtom, next)).toBe(false)
+    expect(focusedTab(store.get(shellWorkspaceAtom))).toBe('notes/source')
+  },
+)
 
 test('a failed split-tab close stays visible and can be retried', async () => {
   const store = mount()
