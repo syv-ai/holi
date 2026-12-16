@@ -136,7 +136,7 @@ Plan/spec: [`agent-first.md`](agent-first.md)
 
 ## D19. Git hooks skip a check whose tool the checked-out branch does not have
 
-- **Context:** `.git/hooks` is shared by every worktree of the repository, and `prepare` reinstalls the hooks on any `pnpm install`. Once this branch installs them, a worktree on another branch (the main checkout is on `feat/agents-holis-automations`) would run `rulecast` and `scripts/check-commit-msg.mjs`, which it does not have, and every commit there would fail.
+- **Context:** `.git/hooks` is shared by every worktree of the repository, and `prepare` reinstalls the hooks on any `pnpm install`. Once this branch installs them, a worktree on another branch would run `rulecast` and `scripts/check-commit-msg.mjs`, which it does not have, and every commit there would fail.
 - **Decision:** the hook commands test for `.rulecast-config.yaml` and the script before running them. Where they exist they block as normal.
 - **Cost if wrong:** cheap; CI runs both checks regardless.
 

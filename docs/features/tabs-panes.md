@@ -9,7 +9,7 @@ Board, the Apps launcher and sidebar apps such as Mail, Calendar and Meetings ar
 regular strip stays visible with no selected entry. Visiting it preserves the saved
 workspace, including its active entry, split widths and focus, order, sticky state
 and history. Selecting even the previously active entry returns to that workspace.
-See [ADR 0022](../adr/0022-workspace-destinations.md).
+See [ADR 0030](../adr/0030-workspace-destinations.md).
 
 ## How it works
 
@@ -289,7 +289,7 @@ The tab in front dragged onto its own view opens the gap on that side and shows 
 neighbour filling the rest, which is where it splits. A member dragged inside its own split moves:
 a line marks where it would go, its own place dimmed, and its middle third swaps it with another.
 A view dragged from the sidebar (a document or a vault app from the files sidebar, a
-session or a Holi from the Agents sidebar) opens in that place, or moves there when it is open
+session from the Agents sidebar) opens in that place, or moves there when it is open
 already; dropped on the strip it opens as a tab at that place. A file row keeps its own drag into
 folders: the tab's type joins the tree's data in the same dragstart. A drop that would change
 nothing is refused. The menus and ⌥-click are the keyboard's way to the same places.
@@ -310,27 +310,6 @@ not discard their buffers; newly opened views still wait for readiness. Terminal
 cleanup waits for an authoritative session list before removing missing sessions.
 
 ## The arcade
-
-After MonoCode's grid arcade (MIT, see `composites/arcade/LICENSE`). Behind
-the fresh shell's empty view (`features/shell/new-tab-view.tsx`, a New tab) lies a dot grid where the vault's
-Holis play Paper run by themselves: papers (documents and tasks) land on the board, each Holi
-picks them up into a stack that trails behind it and files them in the outbox, saying so in a
-speech bubble in its own voice, and merge conflicts wander about and scatter a stack they touch.
-The cast is the vault's Holis by persona and colour, which the holis plugin contributes through
-the `arcadeCast` plugin slot; with none (or the plugin off) a default cast plays. Content wins: idle, the
-board melts into the pane (dimmed, slightly blurred, holding only the pane's top two-fifths and
-fading out at their foot as the files sidebar's rows do, so the content below is never on the game,
-and masked away at the sides),
-takes no pointer, dims to a whisper under the logo (anything marked `data-arcade-keepout`) and puts
-nothing there, and is gone below a 48rem pane, before the logo goes. MonoCode's take-control pill
-(`Take control · Paper run`) sits in the band under the content, never over a row, and shows
-while the pointer is on the board's free ground or on keyboard focus. Taking control hands the
-first Holi to the arrow keys or WASD, and the board covers the pane (the sidebar and title stay)
-at full brightness, with a thin HUD along its top: the score, the speed and Release (Esc); the
-content goes `inert`. A bigger stack filed at once scores more (1 + 2 + … + n). Only Escape or
-Release ends a game, and focus goes back to the pill. It never moves on its own under reduced
-motion, and its loop parks while the view is hidden or off screen. `gridArcade` (Settings,
-Appearance; machine-local, on by default) turns it off.
 
 **The scoreboard.** A run that ends on a new personal best at its speed is committed to
 `.holi/arcade/scores/<login>.json`, so the team plays against each other. Each player has a file of

@@ -19,11 +19,13 @@ pulled and pushed automatically. There is no Holi server or database.
 6. [`AGENTS.md`](AGENTS.md): conventions and checks for anyone (or any agent) changing the code.
 7. [`docs/renderer.md`](docs/renderer.md): renderer layers, names and enforced rules.
 
+The production iOS app includes a native shell for browsing and editing vault notes.
+
 ## Repo layout
 
 ```text
 apps/desktop/     Electron + React desktop app
-apps/mobile/      NativeScript + Vue iOS scaffold and vault-storage checks
+apps/mobile/      NativeScript + Vue native mobile app and vault-storage checks
 packages/shared/  Browser-safe domain rules: paths, task files, wiki-links,
                   dates, recurrence, themes, text merge
 site/             Landing page and app handoff links
@@ -75,7 +77,7 @@ pnpm rulecast
 pnpm --filter @holi/desktop build
 ```
 
-The iOS scaffold requires macOS, Xcode and an iOS Simulator. Build it with
+The iOS app requires macOS, Xcode and an iOS Simulator. Build it with
 `pnpm --filter @holi/mobile build:ios`; run its simulator checks with
 `pnpm --filter @holi/mobile test:ios`.
 

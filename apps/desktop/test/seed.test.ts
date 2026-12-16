@@ -27,8 +27,6 @@ import {
 } from '../src/plugins/agent/main/claude/seed'
 import { shellReadBridgeEnv } from '../src/main/bridge/env-file'
 import { appsSeed } from '../src/plugins/apps/main/seed'
-import { automationsSeed } from '../src/plugins/automations/main/seed'
-import { holisSeed } from '../src/plugins/holis/main/seed'
 import { googleSeed } from '../src/plugins/google/main/seed'
 import { pdfSeed } from '../src/plugins/pdf/main/seed'
 import { tasksSeed } from '../src/plugins/tasks/main/seed'
@@ -191,11 +189,6 @@ describe('the seed tables', () => {
       '.claude/skills/theme/SKILL.md',
     ])
     expect(keys(claudeSeed.merge!)).toEqual(['.claude/settings.json'])
-  })
-
-  it('Holis and automations ship their own skills', () => {
-    expect(keys(holisSeed.shipped)).toEqual(['.claude/skills/holis/SKILL.md'])
-    expect(keys(automationsSeed.shipped)).toEqual(['.claude/skills/scheduled-agents/SKILL.md'])
   })
 
   it("tasks ships its skill and the deny rules for Claude Code's own todo tools, and nothing once", () => {
