@@ -1,4 +1,4 @@
-# 0028: Mobile note-draft checkpoints
+# 0032: Mobile note-draft checkpoints
 
 - Status: Accepted
 - Date: 2026-12-16
@@ -23,8 +23,8 @@ without an open editor, while typing must remain available during native commit.
 The coordinator exposes `checkpoint(metadata)`. It validates and captures metadata before
 queueing, invokes an optional credential-free native Git recovery preflight that validates
 the canonical root and working-copy identity, then recovers and strictly publishes dirty
-records scoped by canonical remote and branch before delegating to `commitWorkingCopy`. It enumerates the established settings
-keys rather than introducing another draft index. Clean projection records preserve
+records scoped by canonical remote and branch before delegating to `commitWorkingCopy`.
+It enumerates the established settings keys rather than introducing another draft index. Clean projection records preserve
 interpretation but are not published or replayed. Opens, autosaves, relocation and
 checkpoints share the existing queue; synchronous typing and confirmed retention continue
 while native commit runs. The result carries the working-copy commit receipt and whether

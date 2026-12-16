@@ -147,7 +147,7 @@ drafts, then delegates to the existing working-copy commit seam. Typing and conf
 commit; the receipt reports whether newer work remains pending. Clean projection records
 are not replayed, and unresolved settings, publication or relocation state refuses the
 commit. Checkpointing performs no fetch, push or automatic trigger. See
-[ADR 0028](adr/0028-mobile-note-draft-checkpoints.md).
+[ADR 0028](adr/0032-mobile-note-draft-checkpoints.md).
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
