@@ -26,6 +26,7 @@ async function fixture(source = '# Note\noriginal\n') {
     remove: (key: string) => {
       values.delete(key)
     },
+    keys: () => [...values.keys()],
   }
   const create = (remote = 'holi/notes', branch = 'main') => {
     const drafts = createNoteDrafts({ remote, branch, storage, settings })
@@ -40,6 +41,140 @@ afterEach(async () => {
 })
 
 describe('mobile note drafts', () => {
+  it('publishes the retained draft before committing and reports typing during the commit', async () => {
+    const f = await fixture()
+    let release!: () => void
+    const commit = vi.fn(async () => {
+      await new Promise<void>((resolve) => (release = resolve))
+      return {
+        outcome: 'committed' as const,
+        branch: 'main',
+        commitOID: 'a'.repeat(40),
+        treeOID: 'b'.repeat(40),
+        parentOID: 'c'.repeat(40),
+      }
+    })
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      commitWorkingCopy: commit,
+    })
+    coordinators.push(drafts)
+    const draft = await drafts.open('note.md')
+    draft.change('checkpoint body')
+    const pending = drafts.checkpoint({
+      message: 'checkpoint',
+      author: { name: 'Ada', email: 'ada@example.com' },
+    })
+    await vi.waitFor(async () => {
+      expect(utf8Decode((await f.storage.read('note.md')).bytes)).toContain('checkpoint body')
+    })
+    draft.change('newer body')
+    const laterPublication = draft.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('checkpoint body')
+    release()
+    await expect(pending).resolves.toMatchObject({ commit: { branch: 'main' }, pending: true })
+    await laterPublication
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('newer body')
+  })
+
+  it('recovers native Git before checkpoint storage reads and fails closed on refusal', async () => {
+    const f = await fixture()
+    const retained = await f.create().open('note.md')
+    retained.change('retained before native recovery')
+    let recoveryPending = true
+    const read = f.storage.read.bind(f.storage)
+    f.storage.read = async (path) => {
+      if (recoveryPending) throw new Error('Git recovery is pending')
+      return read(path)
+    }
+    const commit = vi.fn(async () => ({
+      outcome: 'committed' as const,
+      branch: 'main',
+      commitOID: 'a'.repeat(40),
+      treeOID: 'b'.repeat(40),
+      parentOID: 'c'.repeat(40),
+    }))
+    let recoveryCalls = 0
+    const drafts = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      recoverBeforeCheckpoint: async () => {
+        recoveryCalls++
+        throw new Error('recovery refused')
+      },
+      commitWorkingCopy: commit,
+    })
+    coordinators.push(drafts)
+    await expect(
+      drafts.checkpoint({
+        message: 'checkpoint',
+        author: { name: 'Ada', email: 'ada@example.com' },
+      }),
+    ).rejects.toThrow('recovery refused')
+    expect(recoveryCalls).toBe(1)
+    expect(commit).not.toHaveBeenCalled()
+    const retry = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      recoverBeforeCheckpoint: async () => {
+        recoveryCalls++
+        recoveryPending = false
+      },
+      commitWorkingCopy: commit,
+    })
+    coordinators.push(retry)
+    const blocked = await retry.open('note.md')
+    expect(blocked.getState().editable).toBe(false)
+    await expect(
+      retry.checkpoint({
+        message: 'checkpoint',
+        author: { name: 'Ada', email: 'ada@example.com' },
+      }),
+    ).resolves.toMatchObject({ pending: false })
+    expect(recoveryCalls).toBe(2)
+    expect(commit).toHaveBeenCalledOnce()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(
+      'retained before native recovery',
+    )
+  })
+
+  it('checkpoints a retained draft after its original coordinator is gone', async () => {
+    const f = await fixture()
+    const original = f.create()
+    const draft = await original.open('note.md')
+    draft.change('recovered for checkpoint')
+    const commit = vi.fn(async () => ({
+      outcome: 'committed' as const,
+      branch: 'main',
+      commitOID: 'a'.repeat(40),
+      treeOID: 'b'.repeat(40),
+      parentOID: 'c'.repeat(40),
+    }))
+    const recovered = createNoteDrafts({
+      remote: 'holi/notes',
+      branch: 'main',
+      storage: f.storage,
+      settings: f.settings,
+      commitWorkingCopy: commit,
+    })
+    coordinators.push(recovered)
+    await expect(
+      recovered.checkpoint({
+        message: 'checkpoint',
+        author: { name: 'Ada', email: 'ada@example.com' },
+      }),
+    ).resolves.toMatchObject({ pending: false, commit: { outcome: 'committed' } })
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('recovered for checkpoint')
+    expect(commit).toHaveBeenCalledOnce()
+  })
+
   it('reloads a changed saved note only on request and keeps the previous draft across restart', async () => {
     const f = await fixture()
     const live = await f.create().open('note.md')

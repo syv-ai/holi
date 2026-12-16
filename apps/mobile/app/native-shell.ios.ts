@@ -13,6 +13,9 @@ import { nativeFiles } from './native-files.ios'
 import { createVaultStorage } from './vault-storage'
 import { createNotesBrowser } from './notes-browser'
 import { createNoteDrafts } from './note-drafts'
+import { commitWorkingCopy } from './working-copy'
+import { nativeWorkingCopy } from './native-working-copy.ios'
+import { withVaultOperation } from './operation-gate'
 import type { ShellDependencies } from './shell-model'
 
 export function createProductionMobileShell() {
@@ -55,6 +58,30 @@ export function createProductionMobileShell() {
         storage: storageFor(selection.remote),
         settings: noteMetadataSettings,
         metadataFor: () => metadataFor(selection.remote),
+        recoverBeforeCheckpoint: async () => {
+          await withVaultOperation(nativeFiles, roots(selection.remote, false), async (root) => {
+            const identity = await nativeWorkingCopy.identity(root)
+            if (
+              !identity.attached ||
+              identity.branch !== selection.branch ||
+              !identity.remotes.some(
+                (remote) => remote.toLowerCase() === selection.remote.toLowerCase(),
+              )
+            )
+              throw new Error('Working-copy identity changed')
+          })
+        },
+        commitWorkingCopy: (metadata) =>
+          commitWorkingCopy(
+            nativeFiles,
+            nativeWorkingCopy,
+            {
+              remote: selection.remote,
+              root: roots(selection.remote, false),
+              branch: selection.branch,
+            },
+            metadata,
+          ),
       })
       drafts.set(key, draftsForSelection)
     }
