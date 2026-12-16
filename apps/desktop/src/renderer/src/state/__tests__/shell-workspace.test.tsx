@@ -25,6 +25,7 @@ import {
   MAX_SPLIT,
   moveEntry,
   moveOut,
+  normalizeDestinations,
   openInSplit,
   pairDocumentSession,
   openNewTab,
@@ -402,6 +403,63 @@ describe('inside a split', () => {
 })
 
 describe('closing and reopening', () => {
+  test('closing a tab behind a destination keeps the regular selection valid', () => {
+    const mail = tabKey({ kind: 'app', id: 'mail' })
+    let ws = withTabs(A, B)
+    ws = selectEntry(ws, A)
+    ws = openTab(ws, mail)
+    ws = closeTab(ws, A)
+    expect(ws.active).toBe(B)
+    expect(focusedView(ws)).toBe(mail)
+  })
+
+  test('a background entry close does not replace the displayed destination', () => {
+    const mail = tabKey({ kind: 'app', id: 'mail' })
+    let ws = withTabs(A, B)
+    ws = openTab(ws, mail)
+    ws = closeEntry(ws, B)
+    expect(ws.active).toBe(A)
+    expect(focusedView(ws)).toBe(mail)
+  })
+
+  test('closing an unfocused split member preserves split focus', () => {
+    const c = selectEntry(withTabs(A, B, C), C)
+    const ws = openInSplit(openInSplit(c, A), B)
+    const splitId = entryIds(ws)[0]!
+    const focused = focusMember(ws, splitId, B)
+    const closed = closeTab(focused, A)
+    expect(focusedView(closed)).toBe(B)
+  })
+
+  test('moving a split member preserves recency when the split collapses', () => {
+    let ws = openInSplit(selectEntry(withTabs(A, B, D, E), A), B)
+    const source = ws.entries.find((entry) => isSplit(entry)) as ShellSplit
+    ws = trackRecent(selectEntry(ws, source.id))
+    ws = trackRecent(selectEntry(ws, D))
+    const before = ws.recent.indexOf(source.id)
+    const beforeD = ws.recent.indexOf(D)
+    ws = moveOut(ws, A)
+    expect(entryIds(ws)).toContain(B)
+    expect(ws.recent.indexOf(D)).toBeLessThan(ws.recent.indexOf(B))
+    expect(beforeD).toBeLessThan(before)
+  })
+
+  test('destination migration preserves alias recency without making it active', () => {
+    const old = 'holi:split:9'
+    const mail = tabKey({ kind: 'app', id: 'mail' })
+    const source = {
+      ...withTabs(A, B, C),
+      entries: [{ id: old, views: [A, mail, B], shares: [1, 1, 1], focused: B } as ShellSplit, C],
+      active: old,
+      destination: null,
+      recent: [old, C],
+    }
+    const migrated = normalizeDestinations(source)
+    expect(migrated.active).toBe(source.entries[0] && (migrated.entries[0] as ShellSplit).id)
+    expect(migrated.recent[0]).toBe(migrated.active)
+    expect(focusedView(migrated)).toBe(B)
+  })
+
   test('closing the active tab returns to the most recently active open entry', () => {
     let ws = withTabs(A, B, C)
     ws = selectEntry(ws, A)

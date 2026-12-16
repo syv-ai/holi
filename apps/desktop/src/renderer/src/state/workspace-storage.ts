@@ -105,8 +105,7 @@ function restore(value: unknown): ShellWorkspace {
     ? [
         ...new Set(
           value.recent.filter(
-            (key): key is string =>
-              typeof key === 'string' && (open.has(key) || (viewKey(key) && isDestinationKey(key))),
+            (key): key is string => typeof key === 'string' && (open.has(key) || viewKey(key)),
           ),
         ),
       ]

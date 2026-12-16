@@ -101,7 +101,11 @@ test('leaving Mail preserves the workspace and keeps its failed draft registered
   const saved = store.get(shellWorkspaceAtom)
   store.set(openTabAtom, { kind: 'app', id: 'mail' })
   const mailWorkspace = store.get(shellWorkspaceAtom)
-  expect(mailWorkspace).toEqual({ ...saved, destination: 'holi:app:mail' })
+  expect(mailWorkspace).toMatchObject({
+    ...saved,
+    destination: 'holi:app:mail',
+    recent: ['holi:app:mail', saved.active],
+  })
   await saveEntryClose(store, {
     ...intent,
     workspace: mailWorkspace,
@@ -111,12 +115,18 @@ test('leaving Mail preserves the workspace and keeps its failed draft registered
   expect(mailSave).not.toHaveBeenCalled()
 
   store.set(openTabAtom, { kind: 'doc', path: 'Ideas.md' })
-  expect(store.get(shellWorkspaceAtom)).toEqual(saved)
+  expect(store.get(shellWorkspaceAtom)).toMatchObject({
+    ...saved,
+    recent: [saved.active, 'holi:app:mail'],
+  })
   await expect(flushAllBuffers()).rejects.toMatchObject({
     message: expect.stringContaining('Mail draft d-1'),
     cause: expect.objectContaining({ message: 'not found in Google' }),
   })
-  expect(store.get(shellWorkspaceAtom)).toEqual(saved)
+  expect(store.get(shellWorkspaceAtom)).toMatchObject({
+    ...saved,
+    recent: [saved.active, 'holi:app:mail'],
+  })
   expect(mailSave).toHaveBeenCalledOnce()
   await expect(flushAllBuffers()).rejects.toThrow('not found in Google')
   expect(mailSave).toHaveBeenCalledTimes(2)

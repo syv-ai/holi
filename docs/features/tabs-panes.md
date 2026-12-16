@@ -191,8 +191,7 @@ save and split-confirmation workflow; an explicitly closed view reopens ordinary
 Authoritative removal and deliberate surface-close actions can still remove
 sticky tabs; disabling a plugin may leave a not-running placeholder.
 
-Closing the active ordinary tab hands over to the entry after it, else the one before. Closing
-a split member takes it out of the split, and a 2-split turns back into a tab of the one left.
+Closing an active regular entry returns to the most recently active surviving regular entry; a destination visit does not replace that saved selection, and closed entries are skipped. Closing a split member takes it out of the split without changing the displayed remaining member when it was unfocused; a 2-split turns back into a tab of the one left.
 Closing a split's pill closes all its members; Reopen closed tab (⇧⌘T, the last closed first,
 skipping New tabs) brings a closed split back as the split it was, with its widths, less any view
 open elsewhere by then. Closing a tab of a running session only detaches: the session runs on.
