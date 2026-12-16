@@ -12,7 +12,7 @@ import {
 import { readOwnedFile } from './ios-acceptance-session.mjs'
 import { selectIOSCommitCases } from './ios-acceptance-plan.mjs'
 
-const IOS_COMMIT_DEATHS = 10
+const IOS_COMMIT_DEATHS = 11
 const proofPath = 'holi-commit-reclaim.json'
 const basePath = 'holi-commit'
 const working = (path) => path === '.git' || path.startsWith('.git/')
@@ -133,6 +133,7 @@ export async function runWorkingCopyCommitIOSScenarios({
             if (marker) {
               correlated(marker, identity)
               assert.equal(marker.held, true)
+              if (action === 'draft-retain') assert.equal(marker.retained, draftBody)
               assert.equal(marker.phase, hold.phase)
               assert.equal(pathProfile(marker.path), pathProfile(hold.path))
               assert.equal(marker.occurrence, hold.occurrence ?? 1)
@@ -375,7 +376,10 @@ export async function runWorkingCopyCommitIOSScenarios({
     }
     const draftFixture = await next()
     passed(
-      await request('draft-retain', 'draft-retain', draftFixture, { draftBody: 'checkpointed' }),
+      await request('draft-retain', 'draft-retain', draftFixture, {
+        draftBody: 'checkpointed',
+        hold: { phase: 'draft-retained', path: 'note.md' },
+      }),
     )
     const draftResult = passed(await request('draft-checkpoint', 'draft-checkpoint', draftFixture))
     assert.equal(draftResult.pending, false)
