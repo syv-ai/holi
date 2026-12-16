@@ -1130,15 +1130,15 @@ function DocumentEditor({
     setLinkOpen(true)
   }
 
-  const { find, setFind, apple, isFindKey, openFind } = useDocumentFind(editor, viewRef, focused)
+  const { find, setFind, apple, isFindKey, openFind, cancelFind, nextVimMatch } = useDocumentFind(
+    editor,
+    viewRef,
+    focused,
+  )
   findOpenRef.current = find !== null
-  openFindRef.current = () =>
-    setFind((current) => ({ token: (current?.token ?? 0) + 1, text: null, vimSearch: true }))
-  navigateFindRef.current = (reverse) => {
-    if (!editor) return
-    ;(reverse ? findPrev : findNext)(editor.state, editor.view.dispatch)
-  }
-  closeFindRef.current = () => setFind(null)
+  openFindRef.current = () => openFind(true)
+  navigateFindRef.current = nextVimMatch
+  closeFindRef.current = cancelFind
 
   async function finishTask() {
     if (doneInFlight.current || lockedRef.current || frozen.current || !editor?.isEditable) return
@@ -1199,7 +1199,7 @@ function DocumentEditor({
       ;(event.shiftKey ? findPrev : findNext)(editor.state, editor.view.dispatch)
     } else if (find && event.key === 'Escape' && editor.view.hasFocus()) {
       event.preventDefault()
-      setFind(null)
+      cancelFind()
     }
   }
 
@@ -1451,7 +1451,13 @@ function DocumentEditor({
                       !focused && 'hidden',
                     )}
                   >
-                    <DocumentFindBar editor={editor} request={find} onClose={() => setFind(null)} />
+                    <DocumentFindBar
+                      key={find.vimSearch ? 'vim' : 'find'}
+                      editor={editor}
+                      request={find}
+                      onClose={cancelFind}
+                      onConfirm={() => setFind(null)}
+                    />
                   </div>
                 ) : null}
                 {}

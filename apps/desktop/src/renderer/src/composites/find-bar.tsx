@@ -85,7 +85,9 @@ export function FindBar({
   onClose: () => void
   onConfirm?: () => void
 }) {
-  const findVim = useVimField('find', options.search)
+  const findVim = useVimField('find', options.search, {
+    allowEscapePropagation: onConfirm !== undefined,
+  })
   const replaceVim = useVimField('replace', options.replace)
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return
@@ -157,6 +159,7 @@ export function FindBar({
                 onChange={(event) => onOptionsChange({ search: event.target.value })}
                 {...findVim.vimFieldProps}
                 onKeyDown={(event) => {
+                  if (onConfirm && event.key === 'Escape') return
                   findVim.vimFieldProps.onKeyDown?.(event)
                   if (!event.defaultPrevented) handleFieldKeyDown(event)
                 }}
