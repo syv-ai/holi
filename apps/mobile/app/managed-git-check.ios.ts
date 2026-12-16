@@ -319,9 +319,13 @@ export async function runManagedGitCheck(
       )
       return { ...context, ok: true, result }
     }
+    const coordinatorDraft = [
+      'coordinator-integrate-fetched',
+      'coordinator-draft-state',
+      'coordinator-prepare-draft',
+    ].includes(request.action)
     const copy = createManagedWorkingCopyIOS(request.target, offline ? undefined : credential, {
-      endpoint: request.endpoint,
-      username: request.username,
+      ...(coordinatorDraft ? {} : { endpoint: request.endpoint, username: request.username }),
       runId,
       async onCheckpoint(phase, paths) {
         checkpoint(phase, '', paths)
