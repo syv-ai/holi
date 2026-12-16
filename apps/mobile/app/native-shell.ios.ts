@@ -13,6 +13,8 @@ import { nativeFiles } from './native-files.ios'
 import { createVaultStorage } from './vault-storage'
 import { createNotesBrowser } from './notes-browser'
 import { createNoteDrafts } from './note-drafts'
+import { commitWorkingCopy } from './working-copy'
+import { nativeWorkingCopy } from './native-working-copy.ios'
 import type { ShellDependencies } from './shell-model'
 
 export function createProductionMobileShell() {
@@ -55,6 +57,17 @@ export function createProductionMobileShell() {
         storage: storageFor(selection.remote),
         settings: noteMetadataSettings,
         metadataFor: () => metadataFor(selection.remote),
+        commitWorkingCopy: (metadata) =>
+          commitWorkingCopy(
+            nativeFiles,
+            nativeWorkingCopy,
+            {
+              remote: selection.remote,
+              root: roots(selection.remote, false),
+              branch: selection.branch,
+            },
+            metadata,
+          ),
       })
       drafts.set(key, draftsForSelection)
     }
