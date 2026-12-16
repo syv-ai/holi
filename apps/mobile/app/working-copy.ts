@@ -576,7 +576,20 @@ export function createManagedWorkingCopy(
         assertIdentity(identity)
         if (identity.nativeId !== initial.nativeId)
           throw new Error('Working copy identity changed during recovery')
-        return native.commit(root, identity, request)
+        const merge = await native.mergeStatus(root)
+        if (merge)
+          throw Object.assign(new Error('A retained merge is active'), {
+            refusal: { code: 'retained-merge', message: 'A retained merge is active' },
+          })
+        const result = await native.commit(root, identity, request)
+        try {
+          return parseWorkingCopyCommitResult(result, branch)
+        } catch (error) {
+          throw Object.assign(new Error('Invalid native working-copy commit'), {
+            cause: error,
+            refusal: { code: 'rejected', message: 'Invalid native working-copy commit' },
+          })
+        }
       })
     },
     publish: async (metadata?: WorkingCopyCommitMetadata) => {

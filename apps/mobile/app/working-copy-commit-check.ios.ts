@@ -6,6 +6,7 @@ import { nativeWorkingCopy } from './native-working-copy.ios'
 import { withVaultOperation } from './operation-gate'
 import { createVaultStorage } from './vault-storage'
 import { commitWorkingCopy } from './working-copy'
+import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 
 export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
   const { runId, generation, sequence, caseId, expectedPid: pid } = request
@@ -70,6 +71,10 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
     let result: unknown
     if (action === 'commit')
       result = await commitWorkingCopy(nativeFiles, nativeCommit, vault, metadata)
+    else if (action === 'managed-commit')
+      result = await createManagedWorkingCopyIOS(vault, undefined, {
+        onNativeIntegrationCheckpoint: checkpoint,
+      }).commitLocal(metadata)
     else if (action === 'recover') {
       const files = createNativeFiles({ onNativeIntegrationCheckpoint: checkpoint })
       await withVaultOperation(files, vault.root, async () => undefined)

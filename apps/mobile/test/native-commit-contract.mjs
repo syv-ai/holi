@@ -135,6 +135,7 @@ export async function runNativeCommit(
     const policyFile = join(directory, 'policy.json')
     await writeFile(policyFile, policy, { mode: 0o600 })
     const args = ['commit', root, remote, branch, JSON.stringify(metadata), policyFile]
+    if (options.expectedNativeId) args.push('--expected-native-id', options.expectedNativeId)
     if (options.checkpoint) args.push(JSON.stringify(options.checkpoint))
     return await run(binary, args, options)
   } finally {

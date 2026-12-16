@@ -10,7 +10,7 @@ import {
 } from './native-integration.ios'
 import { recoverGit } from './native-recovery.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
-import { nativeWorkingCopyCommit } from './native-working-copy-commit.ios'
+import { createNativeWorkingCopyCommit } from './native-recovery.ios'
 import { mobileGitPathPolicy } from '@holi/shared/mobile-path-safety'
 import { nativeFiles } from './native-files.ios'
 import { recoverMoves } from './storage-move'
@@ -235,7 +235,7 @@ export function createManagedWorkingCopyIOS(
       }
     },
     async commit(path, binding, metadata) {
-      return nativeWorkingCopyCommit.commitWorkingCopy(
+      return createNativeWorkingCopyCommit(options.onNativeIntegrationCheckpoint).commitWorkingCopy(
         path,
         binding.remote,
         binding.branch,
