@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useVimField } from '@/hooks/use-vim-field'
+import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { useDisplayedRevision } from '@/hooks/use-displayed-revision'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 import { registerBuffer } from '@/lib/buffer-registry'
@@ -277,6 +278,7 @@ function DocumentEditor({
   focused: boolean
 }) {
   const activity = useEditorActivity()
+  useShortcutHandlers({ 'document.reload': focused ? () => void requestReload() : undefined })
   const [displayVersion, setDisplayVersion] = useState(0)
   const agent = useDocumentAgent(path, focused)
   const agentLabel = useAgentLabel(useAtomValue(agentProviderSettingAtom)) ?? 'AI'

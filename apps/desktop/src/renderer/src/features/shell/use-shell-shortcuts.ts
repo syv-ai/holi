@@ -114,6 +114,7 @@ export function useShellShortcuts(shell: ShellActions): void {
     },
     'tab.closeAll': shell.closeAllTabs,
     'tab.reopen': shell.reopenTab,
+    'document.reload': () => window.location.reload(),
     'pane.split': shell.splitRight,
 
     'tab.new': shell.newTab,

@@ -56,7 +56,9 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
   tab), and Show keyboard shortcuts, the dialog itself. Those carry `listOnly` in the table;
   `runsFromList` says which rows run, and a test pins that every one of them has a handler
   registered somewhere in the renderer. Keys that need focus in a particular place (the editor's
-  bold, a list's arrows) are not in the table at all.
+  bold, a list's arrows) are not in the table at all. ⌘R refreshes the focused document from disk
+  without remounting its view; pending edits merge with incoming text under the editor's normal
+  conflict-preserving save rules.
 
 ## Bindings
 
@@ -81,6 +83,7 @@ Pasting a `holi://` link while focus is on the page opens it. Paste into an edit
 | Panel      | Toggle terminal               | ⌃\`             | Ctrl \`                   |
 | Panel      | Show output                   | ⇧⌘U             | Ctrl Shift U              |
 | Files      | New document                  | ⌘N              | Ctrl N                    |
+| Files      | Refresh document              | ⌘R              | Ctrl R                    |
 | Files      | Open today’s note             | ⇧⌘D             | Ctrl Shift D              |
 | Files      | Rename selected file          | F2              | F2                        |
 | Files      | Collapse all folders          | ⌥⌘←             | Ctrl Alt ←                |
