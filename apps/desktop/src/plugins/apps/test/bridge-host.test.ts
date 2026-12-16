@@ -142,7 +142,11 @@ describe('vault app open bridge', () => {
 
     expect(openTarget(store, { target: 'agenda' })).toEqual({ ok: true })
     const visited = store.get(shellWorkspaceAtom)
-    expect(visited).toEqual({ ...saved, destination: calendarTab })
+    expect(visited).toEqual({
+      ...saved,
+      destination: calendarTab,
+      recent: [calendarTab, ...saved.recent],
+    })
 
     expect(openTarget(store, { target: 'calendar' })).toEqual({ ok: true })
     expect(store.get(shellWorkspaceAtom)).toEqual(visited)
