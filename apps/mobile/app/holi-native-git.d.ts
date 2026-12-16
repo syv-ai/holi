@@ -134,12 +134,13 @@ declare class HoliNativeGit extends NSObject {
     checkpoint: ((phase: string, path: string) => void) | null,
     error: interop.Pointer | interop.Reference<NSError>,
   ): boolean
-  commitWorkingCopyRemoteBranchPolicyMetadataCheckpointError(
+  commitWorkingCopyRemoteBranchPolicyMetadataExpectedNativeIdCheckpointError(
     root: string,
     remote: string,
     branch: string,
     policy: (path: string) => number,
     metadata: string,
+    expectedNativeId: string | null,
     checkpoint: ((phase: string, path: string) => void) | null,
     error: interop.Pointer | interop.Reference<NSError>,
   ): NSDictionary<string, NSObject> | null

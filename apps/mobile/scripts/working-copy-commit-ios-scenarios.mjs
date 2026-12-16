@@ -191,7 +191,7 @@ export async function runWorkingCopyCommitIOSScenarios({
   }
   const assertRetry = async (name, fixture, image) => {
     const before = await snapshotCommitFixture(fixture.root)
-    const result = passed(await request(name, 'commit', fixture))
+    const result = passed(await request(name, 'managed-commit', fixture))
     assert.deepEqual(result, {
       outcome: 'unchanged',
       branch: fixture.branch,
@@ -220,7 +220,7 @@ export async function runWorkingCopyCommitIOSScenarios({
   try {
     const pilot = await next({ managed: true })
     const pilotWorking = await snapshotCommitFixture(pilot.root, working)
-    const discovery = await request('success', 'commit', pilot)
+    const discovery = await request('success', 'managed-commit', pilot)
     const committed = await image('success', pilot)
     receipt(passed(discovery), pilot, committed)
     assert.deepEqual(await snapshotCommitFixture(pilot.root, working), pilotWorking)
@@ -241,14 +241,14 @@ export async function runWorkingCopyCommitIOSScenarios({
       const moveFirst = name === 'commit-ref-published'
       const saveFirst = name === 'commit-index-published'
       const independent = saveFirst ? await next() : undefined
-      const fixture = await next({ managed: moveFirst || saveFirst })
+      const fixture = await next({ managed: true })
       const original = await snapshotCommitFixture(fixture.root, working)
       const revision =
         moveFirst || saveFirst
           ? passed(await request(`revision-${name}`, 'revision', fixture))
           : undefined
       const indexBefore = await workingCopyFixtureGit(fixture.root, 'ls-files', '--stage', '-z')
-      await request(`kill-${name}`, 'commit', fixture, { hold: observed })
+      await request(`kill-${name}`, 'managed-commit', fixture, { hold: observed })
       const published = [
         'commit-ref-published',
         'commit-index-published',
@@ -346,16 +346,22 @@ export async function runWorkingCopyCommitIOSScenarios({
             assert.deepEqual(await readdir(join(git, basePath, txns[0])), [])
           await read(`pending-${hold.name}`, fixture, true)
         }
-        passed(await request(`recover-${name}`, 'recover', fixture))
+        const result = passed(await request(`recover-${name}`, 'managed-commit', fixture))
+        assert.equal(result.outcome, 'unchanged')
+        assert.equal(result.parentOID, atDeath)
         assert.deepEqual(await snapshotCommitFixture(fixture.root, journal), independent)
+      } else if (name === 'commit-journal') {
+        const result = passed(await request(`recover-${name}`, 'managed-commit', fixture))
+        receipt(result, fixture, await image(`managed-retry-${name}`, fixture))
       } else passed(await request(`recover-${name}`, 'recover', fixture))
-      assert.equal(
-        await head(fixture),
-        atDeath,
-        'Recovery changed the pre/post-publication disposition',
-      )
+      if (name !== 'commit-journal')
+        assert.equal(
+          await head(fixture),
+          atDeath,
+          'Recovery changed the pre/post-publication disposition',
+        )
       await clear(fixture)
-      if (!published) {
+      if (!published && name !== 'commit-journal') {
         const result = passed(await request(`retry-${name}`, 'commit', fixture))
         receipt(result, fixture, await image(name, fixture))
       }

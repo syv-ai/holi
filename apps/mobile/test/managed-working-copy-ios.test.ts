@@ -99,6 +99,7 @@ let outcome: 'noop' | 'already-contained' | 'fast-forward' | 'merged'
 let recoveryFailure: boolean
 let probeFailure: boolean
 let nativeCommitBranch: string | number
+let nativeCommitIdentity: string | null
 let commitPending: boolean
 let retainCommitOnRecovery: boolean
 let published: string[]
@@ -155,6 +156,7 @@ beforeEach(async () => {
   recoveryFailure = false
   probeFailure = false
   nativeCommitBranch = 'main'
+  nativeCommitIdentity = null
   commitPending = false
   retainCommitOnRecovery = false
   published = []
@@ -238,7 +240,17 @@ beforeEach(async () => {
       }
       return true
     },
-    commitWorkingCopyRemoteBranchPolicyMetadataCheckpointError() {
+    commitWorkingCopyRemoteBranchPolicyMetadataExpectedNativeIdCheckpointError(
+      _root: string,
+      _remote: string,
+      _branch: string,
+      _policy: (path: string) => number,
+      _metadata: string,
+      expectedNativeId: string | null,
+      checkpoint: Checkpoint,
+    ) {
+      nativeCommitIdentity = expectedNativeId
+      checkpoint?.('commit-prepared', '')
       return dict({
         outcome: 'committed',
         treeOID: 'a'.repeat(40),
@@ -644,11 +656,26 @@ it('preserves both the shared authorization denial and recovery-needed evidence'
   expect(published).toEqual([])
 })
 
+it('commits saved content offline through the managed identity and forwards checkpoints', async () => {
+  hasRetainedMerge = false
+  const metadata = { message: 'Local save', author: { name: 'Author', email: 'a@example.invalid' } }
+  const checkpoints: string[] = []
+  const checkpointed = createManagedWorkingCopyIOS({ ...identity(), root: base }, undefined, {
+    onNativeIntegrationCheckpoint: (phase) => checkpoints.push(phase),
+  })
+  const operation = checkpointed.commitLocal(metadata)
+  metadata.message = 'Changed after call'
+  await expect(operation).resolves.toMatchObject({ outcome: 'committed', branch: 'main' })
+  expect(checkpoints).toContain('commit-prepared')
+  expect(nativeCommitIdentity).toBe('checkout-1')
+})
+
 it('does not recover a replacement checkout through a stale handle', async () => {
   const handle = copy()
   await handle.acquire()
   binding = { ...binding, nativeId: 'replacement' }
   pending = plan()
+  await expect(handle.commitLocal(completionMetadata)).rejects.toThrow()
   await expect(handle.publish()).rejects.toMatchObject({ refusal: { code: 'stale' } })
   expect(await readFile(join(base, 'note.md'), 'utf8')).toBe('before')
   expect(published).toEqual([])

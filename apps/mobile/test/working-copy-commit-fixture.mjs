@@ -60,6 +60,12 @@ export async function createWorkingCopyCommitFixture(
   const remote = 'fixture/vault'
   const endpoint = `https://github.com/${remote}.git`
   await git('remote', 'add', 'origin', endpoint)
+  if (managed)
+    await git(
+      'config',
+      'remote.origin.fetch',
+      `+refs/heads/${branch}:refs/remotes/origin/${branch}`,
+    )
   await mkdir(join(root, 'folder'))
   for (const [path, bytes] of protectedHistory) await writeFile(join(root, path), bytes)
   await writeFile(join(root, 'note.md'), 'before\n')
