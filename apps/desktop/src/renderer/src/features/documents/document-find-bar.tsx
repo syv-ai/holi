@@ -67,10 +67,10 @@ export function DocumentFindBar({
 
   useEffect(
     () => () => {
-      if (editor.isDestroyed) return
+      if (editor.isDestroyed || request.vimSearch) return
       editor.view.dispatch(setSearchState(editor.state.tr, findQuery({ ...EMPTY_FIND_OPTIONS })))
     },
-    [editor],
+    [editor, request.vimSearch],
   )
 
   const run = (command: typeof findNext) => command(editor.state, editor.view.dispatch)
@@ -91,9 +91,21 @@ export function DocumentFindBar({
       onReplace={() => run(replaceNext)}
       onReplaceAll={() => run(replaceAll)}
       onClose={() => {
+        if (request.vimSearch && !editor.isDestroyed)
+          editor.view.dispatch(
+            setSearchState(editor.state.tr, findQuery({ ...EMPTY_FIND_OPTIONS })),
+          )
         onClose()
         if (activity.focused) editor.commands.focus()
       }}
+      onConfirm={
+        request.vimSearch
+          ? () => {
+              onClose()
+              if (activity.focused) editor.commands.focus()
+            }
+          : undefined
+      }
     />
   )
 }

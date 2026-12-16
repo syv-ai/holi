@@ -80,6 +80,31 @@ function openTable(onFeedback?: (message: string) => void) {
 }
 
 describe('rich-text Vim extension', () => {
+  it('opens document search with slash and steps matches with n and N', () => {
+    const onFind = vi.fn()
+    const onFindNext = vi.fn()
+    editor = new Editor({
+      extensions: [
+        StarterKit,
+        RichTextVim.configure({
+          enabled: false,
+          editable: () => true,
+          onFind,
+          onFindNext,
+        }),
+      ],
+      content: '<p>alpha beta</p>',
+    })
+    const ed = own(editor)
+    configureRichTextVim(ed.view, true, true, () => true)
+
+    expect(key(ed, '/').defaultPrevented).toBe(true)
+    expect(key(ed, 'n').defaultPrevented).toBe(true)
+    expect(key(ed, 'N').defaultPrevented).toBe(true)
+    expect(onFind).toHaveBeenCalledOnce()
+    expect(onFindNext.mock.calls).toEqual([[false], [true]])
+    expect(text(ed)).toBe('alpha beta')
+  })
   it('cancels pending Vim commands before an Escape-owned overlay', () => {
     const onEscapeOwned = vi.fn()
     editor = new Editor({

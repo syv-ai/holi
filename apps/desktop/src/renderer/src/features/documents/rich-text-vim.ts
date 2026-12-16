@@ -30,6 +30,8 @@ type VimSettings = {
   onModeChange?: (mode: RichTextVimMode) => void
   onHints?: (view: EditorView) => void
   onFeedback?: (message: string) => void
+  onFind?: () => void
+  onFindNext?: (reverse: boolean) => void
   escapeOwned?: () => boolean
   onEscapeOwned?: () => void
 }
@@ -663,6 +665,16 @@ function handleNormal(
       view.state.tr.setMeta(KEY, { ...current, prefix: true }).setMeta('addToHistory', false),
     )
     event.preventDefault()
+    return true
+  }
+  if (key === '/') {
+    event.preventDefault()
+    if (!event.repeat) settings.onFind?.()
+    return true
+  }
+  if (key === 'n' || key === 'N') {
+    event.preventDefault()
+    if (!event.repeat) settings.onFindNext?.(key === 'N')
     return true
   }
   if (key === 'f') {
