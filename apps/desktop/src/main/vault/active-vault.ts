@@ -1,4 +1,10 @@
-import { emptyVaultSnapshot, SCRATCHPAD_PATH, syncLabel, vaultRelPath } from '@holi/shared'
+import {
+  emptyVaultSnapshot,
+  isSecretPath,
+  SCRATCHPAD_PATH,
+  syncLabel,
+  vaultRelPath,
+} from '@holi/shared'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
@@ -757,7 +763,9 @@ export async function openActiveVault(args: {
       root,
       debounceMs: timings.rescanDebounceMs,
       watches: (rel) =>
-        rel === SCRATCHPAD_PATH || (rel.endsWith('.md') && claimed.some((c) => c.match(rel))),
+        rel === SCRATCHPAD_PATH ||
+        (rel.endsWith('.md') && claimed.some((c) => c.match(rel))) ||
+        (rel.endsWith('.md') && /\.local\./.test(rel) && !isSecretPath(rel)),
       onChange: () => {
         void rescan()
         scheduleCommit()
