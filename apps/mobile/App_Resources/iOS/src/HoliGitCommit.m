@@ -1475,6 +1475,7 @@ BOOL HGCClearAbandonedCommit(HoliGitIntegrationJournal *journal, NSError **error
                              branch:(NSString *)branch
                              policy:(NSInteger (^)(NSString *))policy
                            metadata:(NSString *)metadataJSON
+                    expectedNativeId:(NSString *)expectedNativeId
                          checkpoint:(HoliGitIntegrationCheckpoint)checkpoint
                               error:(NSError **)error {
   NSDictionary *metadata = HNGCommitMetadata(metadataJSON);
@@ -1523,7 +1524,8 @@ BOOL HGCClearAbandonedCommit(HoliGitIntegrationJournal *journal, NSError **error
                                 ? nil
                                 : [[HoliManagedIdentity new] readIdentityAtRoot:canonical error:error];
     if (old[@"managed"] != NSNull.null &&
-        (![managed[@"remote"] isEqual:remote] || ![managed[@"branch"] isEqual:branch])) {
+        (![managed[@"remote"] isEqual:remote] || ![managed[@"branch"] isEqual:branch] ||
+         (expectedNativeId && ![managed[@"nativeId"] isEqual:expectedNativeId]))) {
       HGCFail(error, @"Managed checkout identity does not match the commit");
       break;
     }
