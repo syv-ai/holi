@@ -57,6 +57,21 @@ export function createProductionMobileShell() {
         storage: storageFor(selection.remote),
         settings: noteMetadataSettings,
         metadataFor: () => metadataFor(selection.remote),
+        recoverBeforeCheckpoint: async () => {
+          const root = await nativeFiles.canonicalRoot(roots(selection.remote, false))
+          const identity = await nativeWorkingCopy.identity(root)
+          if (
+            !identity.attached ||
+            identity.branch !== selection.branch ||
+            !identity.remotes.some(
+              (remote) => remote.toLowerCase() === selection.remote.toLowerCase(),
+            )
+          )
+            throw new Error('Working-copy identity changed')
+          await nativeFiles.recoverGit(root)
+          if (await nativeFiles.gitRecoveryPending(root))
+            throw new Error('Native Git recovery did not finish')
+        },
         commitWorkingCopy: (metadata) =>
           commitWorkingCopy(
             nativeFiles,

@@ -148,6 +148,7 @@ export function createNoteDrafts(options: {
   settings: Settings
   metadataFor?: () => NoteMetadata
   commitWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyCommitResult>
+  recoverBeforeCheckpoint?: () => Promise<void>
 }) {
   if (!isRemote(options.remote)) throw new Error('Invalid vault identity')
   if (!isValidWorkingCopyBranch(options.branch)) throw new Error('Invalid branch')
@@ -251,6 +252,7 @@ export function createNoteDrafts(options: {
         )
       }
       let staleSource = false
+      let candidateReconciled = false
       let recovered = record?.recovered ?? []
       if (record) {
         const intent =
@@ -260,6 +262,7 @@ export function createNoteDrafts(options: {
         if (!intent) {
           if (source !== record.source || saved.revision !== record.revision) record = undefined
         } else if (record.candidate && source === record.candidate.source) {
+          candidateReconciled = true
           record = {
             ...record,
             source,
@@ -338,8 +341,7 @@ export function createNoteDrafts(options: {
           options.settings.set(key, next)
           writeFailed = false
           durability = dirty || candidate ? 'durable-draft' : 'saved-file'
-          if (!dirty && !candidate) automaticBlocked = false
-          if (!automaticBlocked) error = undefined
+          if (!automaticBlocked && !dirty && !candidate) error = undefined
           return true
         } catch {
           writeFailed = true
@@ -467,7 +469,7 @@ export function createNoteDrafts(options: {
                 savedBody = candidate.body
                 candidate = undefined
                 dirty = currentBody !== savedBody
-                persist()
+                if (!persist()) throw new Error('Draft persistence failed')
               } else if (currentSource !== savedSource || current.revision !== revision) {
                 throw new Error('Saved note changed')
               }
@@ -560,6 +562,7 @@ export function createNoteDrafts(options: {
       })
       if (existing) forwarded.set(existing, handle)
       handles.set(key, handle)
+      if (candidateReconciled) persist()
       if (dirty && !error) schedule()
       return handle
     })()
@@ -926,6 +929,7 @@ export function createNoteDrafts(options: {
       author: { name: metadata.author.name, email: metadata.author.email },
     }
     return enqueue(async () => {
+      await options.recoverBeforeCheckpoint?.()
       await recoverPending()
       if (readEvidence()) throw new Error('Relocation recovery is unresolved')
       if (!options.settings.keys) throw new Error('Draft recovery enumeration unavailable')

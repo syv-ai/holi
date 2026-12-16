@@ -140,9 +140,10 @@ warnings; production relocation and browsing share one lazy metadata instance. S
 
 The same coordinator exposes an explicit offline `checkpoint(metadata)` operation. It
 captures and validates author metadata at invocation, serializes with opens, publications
-and relocation, recovers retained records by enumerating the settings keys for its exact
-remote and branch, strictly publishes dirty drafts, then delegates to the existing
-working-copy commit seam. Typing and confirmed retention remain synchronous during native
+and relocation, and runs native Git journal recovery against a canonical root and validated
+working-copy identity before any strict storage reads. It recovers retained records by
+enumerating the settings keys for its exact remote and branch, strictly publishes dirty
+drafts, then delegates to the existing working-copy commit seam. Typing and confirmed retention remain synchronous during native
 commit; the receipt reports whether newer work remains pending. Clean projection records
 are not replayed, and unresolved settings, publication or relocation state refuses the
 commit. Checkpointing performs no fetch, push or automatic trigger. See
