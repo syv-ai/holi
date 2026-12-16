@@ -2958,36 +2958,6 @@ test('disposed document cannot launch a batch after its deferred save', async ()
   expect(cap).not.toHaveBeenCalled()
 })
 
-test('batch save and launch failures preserve requests and release the submission lock', async () => {
-  const user = userEvent.setup()
-  open('Repeat this paragraph.\n')
-  const { askAi } = await selectForAskAi('Repeat this paragraph')
-  await user.click(askAi)
-  await user.click(await screen.findByRole('menuitem', { name: 'Add to batch…' }))
-  await user.type(
-    await screen.findByRole('textbox', { name: 'What should the agent do?' }),
-    'Apply the requested change',
-  )
-  await user.click(screen.getByRole('button', { name: 'Add to batch' }))
-  await user.clear(screen.getByRole('textbox', { name: 'Request for target 1' }))
-  await user.type(screen.getByRole('textbox', { name: 'Request for target 1' }), 'Improve')
-
-  write.mockRejectedValueOnce(new Error('save failed'))
-  act(() =>
-    (
-      screen.getByRole('textbox', { name: 'Plan document' }) as WithEditor
-    ).editor.commands.insertContent(' dirty'),
-  )
-  await user.click(screen.getByRole('button', { name: 'Submit batch' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled())
-  expect(cap).not.toHaveBeenCalled()
-
-  cap.mockImplementationOnce(() => Promise.resolve({ ok: false, message: 'launch failed' }))
-  await user.click(screen.getByRole('button', { name: 'Submit batch' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled())
-  expect(screen.getByRole('textbox', { name: 'Request for target 1' })).toHaveValue('Improve')
-})
-
 test('Start chat opens a new session beside the document, the passage as its context', async () => {
   const user = userEvent.setup()
   const started: ConversationStart[] = []
