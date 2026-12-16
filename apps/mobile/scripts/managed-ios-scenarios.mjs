@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { spawn } from 'node:child_process'
 import { constants } from 'node:fs'
 import {
   writeFile,
@@ -584,9 +585,89 @@ export async function runManagedIOSScenarios({
       passed,
       refused,
       artifacts,
-      async capture(name) {
-        await sleep(250, undefined, { signal })
-        await simctl('io', simulator, 'screenshot', join(artifacts, `${name}.png`))
+      async capture(name, action) {
+        signal?.throwIfAborted()
+        const video = join(artifacts, `${name}.mp4`)
+        const recording = spawn(
+          'xcrun',
+          ['simctl', 'io', simulator, 'recordVideo', '--codec=h264', video],
+          { stdio: ['ignore', 'pipe', 'pipe'] },
+        )
+        let output = ''
+        let ready
+        const started = new Promise((resolve) => {
+          ready = resolve
+        })
+        const observe = (data) => {
+          output = `${output}${data}`.slice(-8192)
+          if (/Recording started/i.test(output)) ready()
+        }
+        recording.stdout.on('data', observe)
+        recording.stderr.on('data', observe)
+        const closed = new Promise((resolve) => {
+          recording.once('error', (error) => resolve({ error }))
+          recording.once('close', (code, signal) => resolve({ code, signal }))
+        })
+        const bounded = async (promise, milliseconds, label) => {
+          let timer
+          try {
+            return await Promise.race([
+              promise,
+              new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(label)), milliseconds)
+              }),
+            ])
+          } finally {
+            clearTimeout(timer)
+          }
+        }
+        const interrupt = () => recording.kill('SIGINT')
+        signal?.addEventListener('abort', interrupt, { once: true })
+        const finishRecording = async () => {
+          interrupt()
+          let result
+          try {
+            result = await bounded(closed, 3000, 'Owned video recorder did not stop')
+          } catch (error) {
+            recording.kill('SIGKILL')
+            await bounded(closed, 1000, 'Owned video recorder did not drain')
+            throw error
+          }
+          if (result.error) throw result.error
+          assert.equal(result.code, 0, `Video recorder failed: ${output}`)
+          assert.ok((await stat(video)).size > 0, 'Owned video artifact is empty')
+        }
+        let captureFailure
+        let failed = false
+        try {
+          await bounded(
+            Promise.race([
+              started,
+              closed.then(({ error, code }) => {
+                throw error ?? new Error(`Video recorder exited before readiness: ${code}`)
+              }),
+            ]),
+            5000,
+            'Owned video recorder did not start',
+          )
+          signal?.throwIfAborted()
+          await action()
+          await sleep(250, undefined, { signal })
+          await simctl('io', simulator, 'screenshot', join(artifacts, `${name}.png`))
+          await sleep(750, undefined, { signal })
+        } catch (error) {
+          failed = true
+          throw error
+        } finally {
+          signal?.removeEventListener('abort', interrupt)
+          try {
+            await finishRecording()
+          } catch (error) {
+            captureFailure = error
+            if (failed) console.error('Owned scenario video cleanup failed:', error)
+          }
+        }
+        if (captureFailure) throw captureFailure
       },
     })
     const coordinatorOne = coordinatorTarget('one')
