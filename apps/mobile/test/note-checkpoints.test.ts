@@ -38,6 +38,7 @@ async function fixture() {
     treeOID: 'a'.repeat(40),
     parentOID: 'b'.repeat(40),
   }))
+  const integrate = vi.fn(async () => null)
   const create = (remote = 'holi/notes', branch = 'main') => {
     const drafts = createNoteDrafts({
       remote,
@@ -45,6 +46,7 @@ async function fixture() {
       storage,
       settings,
       commitWorkingCopy: commit,
+      integrateFetched: integrate,
     })
     cleanup.push(() => drafts.flushAll())
     return drafts
@@ -54,6 +56,7 @@ async function fixture() {
     values,
     settings,
     commit,
+    integrate,
     create,
     failSettings: (value: boolean) => {
       rejectSettings = value
@@ -159,6 +162,32 @@ it('captures metadata before queued publication and leaves other branches and va
     author: { name: 'Original', email: 'original@example.test' },
   })
   expect(utf8Decode((await f.storage.read('b.md')).bytes)).toBe('original B')
+})
+
+it('checkpoints cold drafts before applying fetched integration and returns retained conflicts', async () => {
+  const f = await fixture()
+  const first = f.create()
+  const draft = await first.open('a.md')
+  draft.change('retained before merge')
+  const save = f.storage.save.bind(f.storage)
+  f.storage.save = async (...args) => {
+    await save(...args)
+    throw new Error('publication receipt lost')
+  }
+  await expect(draft.flush()).rejects.toThrow()
+  f.storage.save = save
+  const cold = f.create()
+  const merge = { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
+  f.integrate.mockImplementationOnce(async () => {
+    expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained before merge')
+    return merge
+  })
+  await expect(cold.integrateFetched(metadata)).resolves.toMatchObject({
+    checkpoint: { pending: false },
+    merge,
+    pending: false,
+  })
+  expect(f.commit).toHaveBeenCalledOnce()
 })
 
 it('refuses corrupt scoped records and dirty missing sources without a commit', async () => {
