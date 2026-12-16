@@ -82,8 +82,9 @@ without changing that saved choice.
 destination bar and profile leave the sidebar's foot for it. Search leads it in the brand's
 fill, the one way into everything, in a cell as tall as the vault picker beside it and the
 view header (`h-14`), so one rule runs under all three. Below the rule: Front page, Board,
-Apps, Mail, Calendar and Meetings (Transcribe's), each tooltip with its key; the profile sits at
-its foot. A person rearranges the destinations by dragging one to a new place, or with ⌥↑ and
+Apps, Mail, Calendar and Meetings (Transcribe's), each tooltip with its key; holding Command
+(or Ctrl off macOS) also reveals each available shortcut beside its icon until release. The profile
+sits at its foot. A person rearranges the destinations by dragging one to a new place, or with ⌥↑ and
 ⌥↓ on the focused one; the arrangement is this machine's, for every vault
 (`railOrderAtom`, `rail-order.ts`), and keeps the place of a destination a vault does not have.
 Rail dragging only reorders navigation; Board cannot be dragged into tabs. Search stays

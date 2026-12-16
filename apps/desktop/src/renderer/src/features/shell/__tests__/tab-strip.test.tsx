@@ -19,6 +19,7 @@ import { activeRemoteRevisionValueAtom, activeRemoteAtom } from '@/state/vaults'
 import { installedPluginsAtom } from '@/state/plugins'
 import type { ConversationStart } from '@/state/plugin-types'
 import { tabDragAtom } from '../use-tab-drag'
+import { isMac } from '@/lib/platform'
 
 vi.mock('@/lib/trpc', () => {
   const procedure = {
@@ -207,6 +208,16 @@ test.each([
   fireEvent(list, dragEvent('drop', transfer, x))
   if (_name === 'own tab') expect(store.get(shellWorkspaceAtom)).toBe(initial)
   else expect(store.get(shellWorkspaceAtom).entries).toEqual([initial.entries[1], 'A.md'])
+})
+
+test('tab number hints follow the held platform modifier and disappear on release', () => {
+  setup()
+  const modifier = isMac() ? 'Meta' : 'Control'
+  const modifierKey = isMac() ? 'metaKey' : 'ctrlKey'
+  fireEvent.keyDown(window, { key: modifier, [modifierKey]: true })
+  expect(screen.getAllByText(/^[12]$/)).toHaveLength(2)
+  fireEvent.keyUp(window, { key: modifier, [modifierKey]: false })
+  expect(screen.queryByText(/^[12]$/)).toBeNull()
 })
 
 test('the strip drop target fills unused space without including its controls', () => {

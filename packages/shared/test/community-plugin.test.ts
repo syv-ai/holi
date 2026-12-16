@@ -142,6 +142,26 @@ describe('parsePluginManifest', () => {
       expect(isCommandName(name)).toBe(false)
   })
 
+  it('preserves a sidebar shortcut and rejects non-string shortcuts', () => {
+    const plugin = {
+      id: 'news',
+      name: 'News',
+      version: '1.0.0',
+      sidebar: {
+        label: 'News',
+        serve: ['node', 'server.mjs', '{port}'],
+        shortcut: '⇧⌘N',
+      },
+    }
+    expect(parsePluginManifest(plugin)).toEqual({
+      ok: true,
+      value: { ...plugin, opens: [], sidebar: { ...plugin.sidebar, icon: 'plug' } },
+    })
+    expect(problems({ ...plugin, sidebar: { ...plugin.sidebar, shortcut: 42 } })).toContain(
+      'sidebar.shortcut must be a string',
+    )
+  })
+
   it('accepts sidebar-only plugins and defaults their icon', () => {
     const plugin = {
       id: 'mailbox',

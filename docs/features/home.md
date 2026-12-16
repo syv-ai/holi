@@ -34,9 +34,8 @@ name as the page's title, a row of tabs with search and New note at its end, and
 **The New tab** (`features/shell/new-tab-view.tsx`, also an empty pane's) is kept to where you are and what to
 start: the vault, the day and its open tasks (the word _tasks_, an inline link in that sentence,
 opens the board), the wordmark in the vault's brand colour (the view's one point of colour), and
-three cards, New document (⌘N), Today's note (⇧⌘D) and New agent session (⇧⌘N; only while the
-agent runs, and it starts one in the default agent as ⌘N does on the Agents side), each showing its
-key. It has no recent
+three cards, New document (⌘N), Today's note (⇧⌘D) and New agent session (only while the
+agent runs), each showing its key when it has one. It has no recent
 documents, README or search: the sidebar and ⌘K have those.
 
 **The front page** is what a vault opens on: a note or any file (a rendered HTML file too), the

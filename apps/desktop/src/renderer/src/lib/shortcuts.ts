@@ -90,13 +90,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     whileTyping: true,
   },
   {
-    id: 'sidebar.agents',
-    label: 'Show agents',
-    group: 'Navigation',
-    keys: ['⇧⌘A'],
-    whileTyping: true,
-  },
-  {
     id: 'agents.overview',
     label: 'Agent sessions',
     group: 'Navigation',
@@ -117,14 +110,14 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: 'frontPage.open',
     label: 'Open front page',
     group: 'Navigation',
-    keys: ['⇧⌘O'],
+    keys: ['⇧⌘F'],
     whileTyping: true,
   },
   {
     id: 'apps.open',
     label: 'Open apps',
     group: 'Navigation',
-    keys: ['⇧⌘P'],
+    keys: ['⇧⌘A'],
     whileTyping: true,
   },
 
@@ -294,13 +287,6 @@ export const SHORTCUTS: readonly Shortcut[] = [
     label: 'Open scratchpad',
     group: 'Files',
     keys: ['⌥⌘S'],
-    whileTyping: true,
-  },
-  {
-    id: 'session.new',
-    label: 'New agent session',
-    group: 'Files',
-    keys: ['⇧⌘N'],
     whileTyping: true,
   },
   {
