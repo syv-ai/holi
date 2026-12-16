@@ -94,7 +94,8 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
         noteMetadataSettings.remove(draftKey)
         const draft = await drafts.open('note.md')
         draft.change(parameters.draftBody ?? 'checkpointed')
-        result = { retained: draft.getState().currentLFBody }
+        const retained = draft.getState().currentLFBody
+        result = { retained }
         if (holdAt === 'draft-retained') {
           const observedAt = Date.now()
           const holdDeadline = observedAt + 30_000
@@ -107,7 +108,7 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
               observedAt,
               holdDeadline,
               held: true,
-              retained: result.retained,
+              retained,
             }),
             (error) => {
               if (error) throw error
@@ -117,6 +118,10 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
           throw new Error('Owned commit checkpoint hold expired without host termination')
         }
       } else {
+        if (parameters.draftBody !== undefined) {
+          const draft = await drafts.open('note.md')
+          draft.change(parameters.draftBody)
+        }
         result = await drafts.checkpoint(metadata)
         noteMetadataSettings.remove(draftKey)
       }

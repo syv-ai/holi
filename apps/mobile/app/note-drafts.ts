@@ -455,7 +455,14 @@ export function createNoteDrafts(options: {
             notify(handle)
             throw new Error('Draft persistence failed')
           }
-          if (!dirty && !candidate) return
+          if (!dirty && !candidate) {
+            if (!automatic && !stale) {
+              automaticBlocked = false
+              error = undefined
+              notify(handle)
+            }
+            return
+          }
           saving = true
           error = undefined
           notify(handle)
@@ -947,13 +954,20 @@ export function createNoteDrafts(options: {
         }
         paths.add(path)
       }
-      for (const handle of handles.values()) {
-        const path = vaultRelPath(controls.get(handle)?.snapshot().path ?? '')
+      for (const [key, handle] of handles) {
+        const path = vaultRelPath(
+          controls.get(handle)?.snapshot().path ??
+            decodeURIComponent(key.slice(prefixForSelection.length)),
+        )
         paths.add(path)
       }
       for (const path of paths) {
         const key = keyFor(remote, options.branch, path)
-        const handle = retained(path)
+        let handle = retained(path)
+        if (handle && !controls.has(handle)) {
+          handles.delete(key)
+          handle = undefined
+        }
         const raw = options.settings.get(key)
         let record: DraftRecord | undefined
         if (raw !== undefined) {
@@ -983,6 +997,16 @@ export function createNoteDrafts(options: {
         } while (opened.getState().dirty)
         if (opened.getState().error || opened.getState().saving || opened.getState().dirty)
           throw new Error('Required draft could not be published')
+      }
+      for (const handle of handles.values()) {
+        const state = handle.getState()
+        if (
+          state.error ||
+          !state.editable ||
+          state.relocationPending ||
+          state.durability === 'memory-only'
+        )
+          throw new Error('Required draft recovery is blocked')
       }
       const commit = await options.commitWorkingCopy!(captured)
       let pending = [...handles.values()].some((handle) => {

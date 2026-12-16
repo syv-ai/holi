@@ -72,12 +72,18 @@ describe('mobile note drafts', () => {
       expect(utf8Decode((await f.storage.read('note.md')).bytes)).toContain('checkpoint body')
     })
     draft.change('newer body')
+    const laterPublication = draft.flush()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('checkpoint body')
     release()
     await expect(pending).resolves.toMatchObject({ commit: { branch: 'main' }, pending: true })
+    await laterPublication
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('newer body')
   })
 
   it('recovers native Git before checkpoint storage reads and fails closed on refusal', async () => {
     const f = await fixture()
+    const retained = await f.create().open('note.md')
+    retained.change('retained before native recovery')
     let recoveryPending = true
     const read = f.storage.read.bind(f.storage)
     f.storage.read = async (path) => {
@@ -112,7 +118,6 @@ describe('mobile note drafts', () => {
     ).rejects.toThrow('recovery refused')
     expect(recoveryCalls).toBe(1)
     expect(commit).not.toHaveBeenCalled()
-    recoveryPending = false
     const retry = createNoteDrafts({
       remote: 'holi/notes',
       branch: 'main',
@@ -125,6 +130,8 @@ describe('mobile note drafts', () => {
       commitWorkingCopy: commit,
     })
     coordinators.push(retry)
+    const blocked = await retry.open('note.md')
+    expect(blocked.getState().editable).toBe(false)
     await expect(
       retry.checkpoint({
         message: 'checkpoint',
@@ -133,6 +140,9 @@ describe('mobile note drafts', () => {
     ).resolves.toMatchObject({ pending: false })
     expect(recoveryCalls).toBe(2)
     expect(commit).toHaveBeenCalledOnce()
+    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe(
+      'retained before native recovery',
+    )
   })
 
   it('checkpoints a retained draft after its original coordinator is gone', async () => {
