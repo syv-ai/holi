@@ -30,6 +30,7 @@ import {
 import { HOLI_LINK_SCHEME, MDX_RESOURCE_EVENTS, holiLinkInArgv } from '@holi/shared'
 import { openHoliLink as openCheckedHoliLink } from './holi-link-opener'
 import { requestFlush } from './flush'
+import { prepareWindowClose } from './window-close'
 import { captureTab } from './tab-capture'
 import { isApplicationSender, unauthorizedApplicationSender } from './application-sender'
 import { vaultScheme } from './vault/asset-protocol'
@@ -124,6 +125,7 @@ const { origins: FRAME_ORIGINS, acquire: acquireFrameOrigin } = createFrameOrigi
 const CORE_SEEDS = [coreSeed(MAIN_PLUGINS.map((p) => p.info))]
 
 let mainWindow: BrowserWindow | null = null
+let quitting = false
 let openCommunityLink: (win: BrowserWindow, url: string, current: () => boolean) => void = () => {}
 let mdxDocumentReady = () => false
 let invalidateMdxDiagnostics = (_retireDocument?: boolean): void => {}
@@ -236,6 +238,27 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     },
   })
   mainWindow = win
+  win.on(
+    'close',
+    prepareWindowClose({
+      isQuitting: () => quitting,
+      isDestroyed: () => win.isDestroyed(),
+      request: () =>
+        requestFlush(createRendererFlushChannel(win, authorizeApplicationSender, 'window-close')),
+      close: () => win.close(),
+      showFailure: (result) => {
+        void dialog.showMessageBox(win, {
+          type: 'warning',
+          buttons: ['OK'],
+          message: 'Holi kept this window open because changes could not be saved.',
+          detail:
+            result === 'timeout'
+              ? 'Check that the editor is responsive, then close the window again.'
+              : 'Check that the local files are writable, then close the window again.',
+        })
+      },
+    }),
+  )
   htmlPages.track(win.webContents, win.id)
   mdxDocumentReady = trackMdxDocument(win.webContents, (retireDocument) => {
     if (mainWindow === win) invalidateMdxDiagnostics(retireDocument)
@@ -1176,7 +1199,6 @@ async function main(): Promise<void> {
 
   installAppMenu(() => mainWindow)
 
-  let quitting = false
   async function confirmQuit(): Promise<boolean> {
     const questions = plugins.quitQuestions()
     if (questions.length === 0) return true
