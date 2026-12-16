@@ -9,6 +9,7 @@ import {
   headYaml,
   holiWebLink,
   isHoliLinkable,
+  isSecretPath,
   isResolved,
   parseTaskFile,
   SCRATCHPAD_PATH,
@@ -179,17 +180,24 @@ export function DocumentView({
   const docs = snapshot.docs
   const mdxFiles = snapshot.files.filter((file) => file.path.toLowerCase().endsWith('.mdx'))
   const docMeta = docs.find((doc) => doc.path === path)
+  const localMarkdownMeta =
+    path !== SCRATCHPAD_PATH &&
+    path.endsWith('.md') &&
+    /\.local\./.test(path) &&
+    !isSecretPath(path)
+      ? snapshot.files.find((file) => file.path === path)
+      : undefined
   const scratchMeta =
     path === SCRATCHPAD_PATH
       ? snapshot.files.find((file) => file.path === SCRATCHPAD_PATH)
       : undefined
   const mtime =
     docMeta?.updatedAt ??
+    localMarkdownMeta?.updatedAt ??
     scratchMeta?.updatedAt ??
     JSON.stringify(snapshot.claimed[TASKS_CLAIM]?.items.find((item) => item.path === path) ?? null)
-  const refreshToken = docMeta
-    ? fileRefreshToken(docMeta)
-    : (fileRefreshToken(scratchMeta) ?? mtime)
+  const refreshMeta = docMeta ?? localMarkdownMeta ?? scratchMeta
+  const refreshToken = fileRefreshToken(refreshMeta) ?? mtime
   const identity = `${remote ?? ''}:${path}`
   const [load, setLoad] = useState<Load>({ kind: 'loading', identity })
   const [attempt, setAttempt] = useState(0)
