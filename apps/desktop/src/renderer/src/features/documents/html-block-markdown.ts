@@ -69,13 +69,15 @@ export function installHtmlBlockMarkdown(marked: Marked) {
         tokenizer(source) {
           if (/^(?: {4}|\t)/.test(source) || /^\s*```/.test(source)) return
           const leading = /^\s*/.exec(source)?.[0] ?? ''
+          const indentation = leading.slice(leading.lastIndexOf('\n') + 1)
+          if (/^(?: {4}| {0,3}\t)/.test(indentation)) return
           const trimmed = source.slice(leading.length)
           const firstEnd = takeElement(trimmed)
           if (firstEnd === null) return
           let end: number = firstEnd
           while (end < trimmed.length) {
             const separator = /^\s*/.exec(trimmed.slice(end))?.[0] ?? ''
-            if (/(?:^|\n)(?: {4}|\t)[^\n]*$/.test(separator)) break
+            if (/(?:^|\n)(?: {4}| {0,3}\t)[^\n]*$/.test(separator)) break
             const next = end + separator.length
             if (/^(?:```|<!--\s*holi:|<figure\b)/i.test(trimmed.slice(next))) break
             const fragmentEnd = takeElement(trimmed.slice(next))
@@ -86,7 +88,6 @@ export function installHtmlBlockMarkdown(marked: Marked) {
           if (trailing && !/^\s*(?:\n|$)/.test(trailing)) return
           const horizontal = /^[ \t]*/.exec(trimmed.slice(end))?.[0] ?? ''
           const raw = leading + trimmed.slice(0, end) + horizontal
-          const indentation = leading.slice(leading.lastIndexOf('\n') + 1)
           const text = indentation + trimmed.slice(0, end) + horizontal
           return { type: 'html', block: true, raw, text, holiStatic: true } as never
         },

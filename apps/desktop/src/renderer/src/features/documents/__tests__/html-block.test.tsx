@@ -1,6 +1,7 @@
 import { Editor, EditorContent } from '@tiptap/react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { EditorActivityContext, useDocumentActivity } from '@/hooks/use-editor-activity'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createDocumentExtensions } from '../document-extensions'
 
@@ -21,32 +22,35 @@ function open(markdown: string, contentType: 'markdown' | 'html' = 'markdown') {
   return editor
 }
 
+function DocumentEditor({ instance, displayed = true }: { instance: Editor; displayed?: boolean }) {
+  const activity = useDocumentActivity(displayed, displayed)
+  return (
+    <TooltipProvider>
+      <EditorActivityContext value={activity}>
+        <EditorContent editor={instance} />
+      </EditorActivityContext>
+    </TooltipProvider>
+  )
+}
+
 describe('static HTML blocks', () => {
-  it('round-trips layout source across blank lines and leaves fences as code', () => {
+  it('round-trips layout source across blank lines and leaves fences as code', async () => {
     const source =
       'Before.\n\n<style>.card { color: red }</style>\n\n<div class="card">\n  <svg><circle cx="2" /></svg>\n</div>\n\nAfter.\n\n```html\n<div>code</div>\n```'
     const instance = open(source)
-    const nodes: Array<{ type: string; attrs?: Record<string, unknown> }> = []
-    instance.state.doc.descendants((node) => {
-      nodes.push({ type: node.type.name, attrs: node.attrs })
-    })
-    const block = nodes.find((node) => node.type === 'htmlBlock' && node.attrs?.rendered === true)
-    expect(block?.attrs?.html).toContain('<div class="card">')
+    render(<DocumentEditor instance={instance} />)
+    expect(await screen.findAllByLabelText('Static HTML block')).toHaveLength(1)
     expect(instance.getMarkdown()).toContain('<svg><circle cx="2" /></svg>')
-    expect(nodes.some((node) => node.type === 'codeBlock')).toBe(true)
+    expect((await screen.findByText('<div>code</div>')).closest('pre')).not.toBeNull()
   })
 
-  it('groups styles and HTML with quoted delimiters into one previewable source block', () => {
+  it('groups styles and HTML with quoted delimiters into one previewable source block', async () => {
     const source = `<style>.card { content: "<div>"; color: red }</style>\n\n<div class='card' data-value=">">text<br><img src='x'><svg><circle /></svg></div>`
     const instance = open(source)
-    const blocks: Array<{ html: string; rendered: boolean }> = []
-    instance.state.doc.descendants((node) => {
-      if (node.type.name === 'htmlBlock')
-        blocks.push({ html: String(node.attrs.html), rendered: node.attrs.rendered === true })
-    })
-    expect(blocks).toHaveLength(1)
-    expect(blocks[0]?.html).toBe(source)
-    expect(blocks[0]?.rendered).toBe(true)
+    render(<DocumentEditor instance={instance} />)
+    expect(await screen.findAllByLabelText('Static HTML block')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit HTML source' }))
+    expect(screen.getByRole('textbox', { name: 'HTML source' })).toHaveValue(source)
     expect(instance.getMarkdown()).toBe(source)
   })
 
@@ -81,11 +85,7 @@ describe('static HTML blocks', () => {
 
   it('edits source through document history and rejects edits after locking', async () => {
     const instance = open('<div>Original</div>')
-    render(
-      <TooltipProvider>
-        <EditorContent editor={instance} />
-      </TooltipProvider>,
-    )
+    const { rerender } = render(<DocumentEditor instance={instance} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Edit HTML source' }))
     const source = screen.getByRole('textbox', { name: 'HTML source' })
     fireEvent.change(source, { target: { value: '<div>Changed</div>' } })
@@ -99,13 +99,16 @@ describe('static HTML blocks', () => {
     expect(instance.getMarkdown()).toContain('<div>Changed</div>')
     expect(instance.getMarkdown()).not.toContain('Rejected')
     expect(source).toHaveProperty('readOnly', true)
+    rerender(<DocumentEditor instance={instance} displayed={false} />)
+    rerender(<DocumentEditor instance={instance} />)
+    expect(source).toHaveProperty('readOnly', true)
     act(() => instance.setEditable(true))
     await waitFor(() => expect(source).toHaveProperty('readOnly', false))
     fireEvent.change(source, { target: { value: '<div>Resumed</div>' } })
     expect(instance.getMarkdown()).toContain('<div>Resumed</div>')
   })
 
-  it('preserves code boundaries and accepts compact HTML siblings', () => {
+  it('preserves code boundaries and accepts compact HTML siblings', async () => {
     const fence = String.fromCharCode(96).repeat(3)
     const source = '<div>Unclosed\n\nProse.\n\n' + fence + 'html\n</div>\n' + fence
     const instance = open(source)
@@ -116,7 +119,11 @@ describe('static HTML blocks', () => {
     expect(next.getMarkdown()).toMatch(
       /(?: {4}<div>Indented example|`{3}[^\n]*\n<div>Indented example)/,
     )
-    expect(next.state.doc.firstChild?.attrs.html).toBe(compact)
+    render(<DocumentEditor instance={next} />)
+    expect(await screen.findAllByLabelText('Static HTML block')).toHaveLength(1)
+    expect((await screen.findByText('<div>Indented example</div>')).closest('pre')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit HTML source' }))
+    expect(screen.getByRole('textbox', { name: 'HTML source' })).toHaveValue(compact)
   })
 
   it('copies and cuts the authoritative HTML source into plain text', () => {
@@ -143,16 +150,20 @@ describe('static HTML blocks', () => {
         instance.view.dom.dispatchEvent(event)
       })
       expect(formats.get('text/plain')).toBe(source)
-      expect(formats.get('text/html')).toContain('data-html-block')
+      expect(formats.get('text/html')).toBeTruthy()
     }
     expect(instance.getMarkdown()).not.toContain('Clipboard source')
+    const pasted = open(formats.get('text/html')!, 'html')
+    expect(pasted.getMarkdown()).toContain(source)
   })
 
   it('keeps reference definitions as opaque source', () => {
     const instance = open('[photo]: images/a.png "Title"')
-    const block = instance.state.doc.firstChild
-    expect(block?.type.name).toBe('htmlBlock')
-    expect(block?.attrs.rendered).toBe(false)
+    render(<DocumentEditor instance={instance} />)
+    expect(screen.queryByLabelText('Static HTML block')).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'HTML source' })).toHaveValue(
+      '[photo]: images/a.png "Title"',
+    )
     expect(instance.getMarkdown()).toContain('[photo]: images/a.png "Title"')
   })
 })
