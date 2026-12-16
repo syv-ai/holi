@@ -83,6 +83,9 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
         branch: vault.branch,
         storage: store,
         settings: noteMetadataSettings,
+        recoverBeforeCheckpoint: async () => {
+          await withVaultOperation(nativeFiles, vault.root, async () => undefined)
+        },
         commitWorkingCopy: (commitMetadata) =>
           commitWorkingCopy(nativeFiles, nativeCommit, vault, commitMetadata),
       })
@@ -92,6 +95,27 @@ export async function runWorkingCopyCommitCheck(request: IOSAcceptanceRequest) {
         const draft = await drafts.open('note.md')
         draft.change(parameters.draftBody ?? 'checkpointed')
         result = { retained: draft.getState().currentLFBody }
+        if (holdAt === 'draft-retained') {
+          const observedAt = Date.now()
+          const holdDeadline = observedAt + 30_000
+          File.fromPath(`${documents}/commit-checkpoint-${runId}-${caseId}.json`).writeTextSync(
+            JSON.stringify({
+              ...identity,
+              phase: holdAt,
+              path: 'note.md',
+              occurrence,
+              observedAt,
+              holdDeadline,
+              held: true,
+              retained: result.retained,
+            }),
+            (error) => {
+              if (error) throw error
+            },
+          )
+          while (Date.now() < holdDeadline) NSThread.sleepForTimeInterval(0.01)
+          throw new Error('Owned commit checkpoint hold expired without host termination')
+        }
       } else {
         result = await drafts.checkpoint(metadata)
         noteMetadataSettings.remove(draftKey)
