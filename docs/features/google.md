@@ -237,7 +237,7 @@ The mail-state and send-consent decisions are recorded in
   invited), and the CLI's `google.schedule` remains silent solo creation. An invited
   attendee can Accept, Maybe or Decline in the event card and change an existing
   response. Declined invitations stay visible for later changes, but do not produce
-  reminders or upcoming-event automations. The selected answer is shown only after
+  reminders. The selected answer is shown only after
   Google confirms the write; a
   failed answer leaves the prior response and can be retried. Responses target the
   selected account and exact calendar/event, change only its self attendee and notify
@@ -386,4 +386,4 @@ paused. Reenabling reconciles current annotations and task completion without
 duplicates. This switch is independent of automatic classification approval and
 **Link to task**. Legacy named-provider approvals become general consent without
 changing the saved automatic opt-in. See [Tasks](tasks.md) and
-[ADR 0024](../adr/0024-personal-mail-labels.md).
+[ADR 0031](../adr/0031-personal-mail-labels.md).

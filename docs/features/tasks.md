@@ -216,8 +216,7 @@ the [planning](planning.md) view shows every task in the vault by them.
   `main/reminders/`, the sweep, tick, watermark and notifications, started as the plugin's work
   across vaults (`start.ts`); `main/archive-done.ts`, `main/task-done.ts`, `main/seed.ts` and
   `main/vault/shipped/`, the commit transform, completing one file, and the seeded `using-tasks`
-  skill with its deny rules; `main/triggers.ts`, the task trigger source
-  ([scheduled-agents](scheduled-agents.md)); `renderer/index.ts`, the task-file claim whose
+  skill with its deny rules; `renderer/index.ts`, the task-file claim whose
   `create` is New task in the [file tree](file-tree.md)'s New menu, asking the title first.
 - `apps/desktop/src/main/tray.ts`: the tray, core's.
 - `apps/desktop/src/main/vault/task-mentions.ts`: a pull's task mentions (`pulledTaskMentions`),
@@ -252,4 +251,4 @@ annotations and completed tasks without duplicates. Board sync is independent of
 automatic classification and **Link to task**. Nothing here changes Gmail.
 
 See [Google](google.md#personal-mail-labels) and
-[ADR 0024](../adr/0024-personal-mail-labels.md).
+[ADR 0031](../adr/0031-personal-mail-labels.md).

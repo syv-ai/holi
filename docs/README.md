@@ -38,8 +38,6 @@ other rather than repeating each other.
 | [agent-sessions](features/agent-sessions.md)       | Background sessions, the Agents view, turn review, reconcile                      |
 | [agent-config](features/agent-config.md)           | Config layering, the per-vault silo, seeded files, tools, permissions             |
 | [agent-memory](features/agent-memory.md)           | `.holi/memory/`, expiring memory, the session overview, the memory lint           |
-| [scheduled-agents](features/scheduled-agents.md)   | Prompts Holi runs as agent sessions on a schedule or on a trigger                 |
-| [holis](features/holis.md)                         | Agents that belong to the vault, sent a document from its Agent menu              |
 | [agent-inbox](features/agent-inbox.md)             | `holi agent notify`, the inbox, needs-you notifications, the work log             |
 | [google](features/google.md)                       | Gmail and Calendar per vault                                                      |
 | [pdf](features/pdf.md)                             | Typst export, templates, the PDF viewer                                           |

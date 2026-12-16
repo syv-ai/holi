@@ -1,4 +1,4 @@
-# 0022: Workspace destinations
+# 0030: Workspace destinations
 
 - Status: Accepted
 - Date: 2026-12-13

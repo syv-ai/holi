@@ -94,20 +94,17 @@ on `provider` or else this machine's `agentProvider`, and one of two bounds.
   name is taken, so one that arrives after that check is not written over either: the copy stops
   there and says so. A file the run was given or wrote before is written over only while the vault
   still holds exactly that, read again just before.
-- **`allow`**: Claude Code permission rules, for a run that works in the vault itself (a Holi's or
-  an automation's). A `background` provider runs it as `agent.launch` would, with those rules. A
+- **`allow`**: Claude Code permission rules, for a run that works in the vault itself. A `background` provider runs it as `agent.launch` would, with those rules. A
   `jobs` provider runs it in the clone only when every rule is something its sandbox can enforce
   (`vaultSandbox`): a read (`Read`, `Grep`, `Glob`, `LS`, which the sandbox allows anyway), or a
   write tool on a folder (`Edit(tilbud/**)`), never a file, the whole vault, or a folder whose
-  name starts with a dot (`.holi/`, `.claude/`) or a home path (`~/…`). The memory and report
-  rules the Holis plugin adds to every Holi's run (`Bash(holi holis remember:*)` and the rest) are
-  left out, since they reach Holi over the bridge and the sandbox has no network. Any other rule,
-  another Holi command, any command or a web tool, refuses the run with that rule named, never widening it and never
+  name starts with a dot (`.holi/`, `.claude/`) or a home path (`~/…`). Any other rule,
+  a command or a web tool, refuses the run with that rule named, never widening it and never
   running it on Claude Code instead. Codex then runs with `-C` the first writable folder,
   `sandbox_workspace_write.writable_roots` the rest (read-only with none), and the prompt says
   where the vault is, since every path in it is the vault's. Nothing is copied: the writable
   folders are its bound. Its turns go through the vault's turn bracket, so sync pauses and each
-  turn is recorded under the job's id. A Holi's `model` is Claude Code's and is not passed to
+  turn is recorded under the job's id. A Claude-specific `model` is not passed to
   another agent.
 
 **Bounded replies for plugin callers.** `agent.job` also accepts Claude Code with
@@ -130,9 +127,7 @@ not what they read: a job can read any file on this computer that the person can
 it read into the vault's synced folders, which are pushed like any edit. A note from someone
 untrusted, in a folder it reads, can make it publish private data to everyone the vault syncs
 with. Settings → General → Agents says so beside Codex, as it warns about Pi's unsandboxed
-background runs. There is no separate per-vault permission for Codex jobs: Ask AI, Holis and
-automations run on the selected agent. Give a Holi or automation on Codex only the writable
-folders it needs. A watched session (Create vault app's fenced one) uses Codex's own approval
+background runs. There is no separate per-vault permission for Codex jobs: Ask AI runs on the selected agent. Give a Codex job only the writable folders it needs. A watched session (Create vault app's fenced one) uses Codex's own approval
 prompts.
 
 Codex's job is `codex exec --json --skip-git-repo-check -C <folder> --sandbox workspace-write`
@@ -209,11 +204,7 @@ Pi has no `jobs`, so a job asked of Pi is refused. The document menu's and the f
 **Which agent a new session runs** is this machine's `agentProvider` (`app.local.yaml`, an
 agent's id; the **Agents** card in Settings → General, a row per agent with **Make default**): which
 agent is installed and signed in is the machine's, not the vault's. The menu on the Sessions + picks
-another for one session. **Holis and automations run on the default agent** when it supports
-unattended work: Claude Code uses its background supervisor and Pi a Holi-managed RPC process (both
-`agent.launch`), and Codex runs a job in the vault (`agent.job` with their `allow`, under the rules
-above), refused with the reason when their rules ask for more than its sandbox can enforce.
-Changing the default requires fresh approval for Holis and automations. Pi's runs use the person's
+another for one session. Pi's runs use the person's
 normal filesystem permissions, without a sandbox or per-tool approval prompts; their configured
 `allow` rules are not enforced. A caller that needs a Pi run held to less starts it with `tools: 'none'`
 (`agent.launch`): Pi's `--no-tools`, with no extensions, skills, prompt templates, context files, MCP
@@ -247,7 +238,7 @@ editing one writes its entry: its name and which program runs (a preset that sti
 Codex's also takes arguments, put before the ones it gets from Holi in its terminal only, and an
 environment, which reaches its terminals and its jobs alike: a person set it on purpose (a
 `CODEX_HOME` it sets is the person's Codex folder a job's copies come from). Pi's program and
-environment reach every Pi process, its terminals and its RPC runs (Holis, automations, Ask AI)
+environment reach every Pi process, its terminals and its RPC runs (including Ask AI)
 alike, through one definition (`piCommand`); its arguments reach its terminals only, since an RPC
 run's arguments are its mode, and the form says so. Claude Code's takes
 neither: its sessions run in its background supervisor, which reads nothing of the preset, and a
@@ -267,7 +258,7 @@ says how many; the next write keeps the file as `.bad` first, then drops them.
 of its own with the vault as cwd. It starts on a message only with `prompt`, offers Resume only
 with `resume.pick`, and reopens from History only with `resume.byId` and a conversation id it was
 told; anything else it was not given is refused in words (`AgentProvider.refuses`), never run some
-other way. It has no `background` and no `jobs`, so Holis, automations and Create vault app refuse
+other way. It has no `background` and no `jobs`, so Create vault app refuses
 it with the reason (`AgentProvider.unattended`), never falling back to Claude Code. Making one the
 default asks first, with that reason. `agent.providers` says what each agent can do
 (`resumePicker` among it), so the UI offers only that. Its mark is a generic terminal.
@@ -404,7 +395,7 @@ appended system prompt and an MCP config; the UI door alone),
 Jobs above),
 `agent.scoped` (the same, as a session the person can watch; Fenced sessions above),
 `agent.providers` (the agents a session can run, and which are installed), and the session verbs.
-Holis and automations are such callers. The turn bracket's outside driver is the agent's own
+The turn bracket's outside driver is the agent's own
 sessions Holi runs: the listing never names their ids, so its reconcile forgets only the turns of
 its own sessions.
 
@@ -420,21 +411,17 @@ vault setting; the heading wraps when space is short. Inbox shows a positive cou
 what needs you: sessions waiting on a permission prompt or question, and what ready
 plugins add there. Empty, it explains what lands there and offers a new session. Inbox
 is never the home: a tab with nothing selected says no session is open and offers one.
-Automations and [Holis](holis.md) are unfinished, so their visible entry points are
-hidden, not locked placeholders (`AUTOMATIONS_READY`, `HOLIS_READY`). Their plugin
-registrations, backend work and historical session contributions remain available.
 
 **Sessions are the open ones, as tabs are open documents; History is every one.** The rows are
 the agent's live sessions, of every provider; the background sessions the listing still has but
 whose process is gone (`agent.history`, pushed as `history`), idle, which opening brings back with
 `claude respawn`; and the rows plugins add through their slot's
-`sessions` (each Holi's and each automation's recent runs). A session the person starts is open from the
+`sessions`. A session the person starts is open from the
 moment it starts until they close it, with the × that shows on its card's hover or the menu's
 **Close session**. Closing stops what it runs, deliberately: through its slot's `close` when a
 plugin owns the row, and a live session with Stop. It is not the tab's ×:
 closing a tab leaves the session open; closing a session also closes its matching tab, active or
-in the background, without closing other tabs or split members. A Holi's or an automation's run
-is in Sessions only while it needs you, or once opened. Opening any row,
+in the background, without closing other tabs or split members. Opening any row,
 from History, the command menu or the Inbox, puts it back. Which rows are open is this machine's
 (`holi.agents.sessions.open`), counted from when it started keeping track, so conversations from
 before then wait in History. Sessions has no day groups: what needs you, what is pinned, then the
@@ -446,25 +433,21 @@ Enter in the field opens the one conversation a search leaves, or else starts a 
 agent with what was typed as its first prompt (the empty search says so). A plugin's row that is an agent session (its job id)
 and the live session with that id are one row: the session gives it its state and model, the
 plugin its title and who ran it. A card is two lines: the title, in full on hover, with the age on
-the right; then, quieter, a mark (a Holi's face, or an automation's bolt, when one ran it, else the
-mark of the agent it runs: Claude's, or OpenAI's for Codex, as on its tab and in the + menu), the
-model and where it ran (a Holi's document). The vault is left out, since every card is in
+the right; then, quieter, the agent's mark (as on its tab and in the + menu), the model and where it ran. The vault is left out, since every card is in
 the open one. The title is the card's only line in the foreground, and History's day groups sit
 dimmer than its cards. A card selects what it stands for
 (`agentsSelectionAtom`) or opens the session it is, brought back first when it has finished.
 **+**, ⌘N and the empty state start a session in the default agent at once (New sessions,
-below). Any session opened from its card, a
-Holi's or an automation's run included, shows in its terminal, where its prompts are answered.
+below). Any session opened from its card shows in its terminal, where its prompts are answered.
 Search reads the title, who ran it, the place and the
-model; the filter keeps states, who started it (you, or Holis and automations), and archived rows
+model; the filter keeps states, who started it, and archived rows
 on request. Arrow keys, Home and End move between cards; Enter opens one.
 
 **A card's menu**, after MonoCode's, is the same list on right-click and on the ⋯ that shows on
 hover and focus, and it offers only what something backs. The row's owner backs **Pin to top** /
 **Unpin**, **Rename** (a field in the row: Enter saves, Escape cancels, leaving it saves; F2 opens
 it too), **Archive** / **Unarchive** and **Delete…**, through its slot's `pin`, `rename`, `archive`
-and `remove`; a Holi's or an automation's run backs none, and nor does a live session the agent
-lists itself, so their cards offer none. **Mark as read** / **Mark as unread** is this machine's read state
+and `remove`; a live session the agent lists itself backs none, so its card offers none. **Mark as read** / **Mark as unread** is this machine's read state
 (`holi.agents.sessions.seen`): an unread mark is done until the row is opened. **Copy session ID**
 copies Claude Code's id for it, a conversation's (what `--resume` takes) or a run's job id.
 **Open in terminal** opens it in an agent tab of the Vault mode: a live background run with
@@ -481,7 +464,7 @@ and in History's **Pinned** group above the days.
 place as MonoCode's does:
 
 - **Needs you**: a permission prompt or a question waits (Claude Code's own state, or a
-  notification from a session Holi runs), or a Holi's report asked for you. A warning badge
+  notification from a session Holi runs). A warning badge
   whose tooltip says what it waits on, a dashed card, and pinned in a **Needs you** group above
   the rest.
 - **Working**: a turn is in flight. The house spinner, still under reduced motion, and "Working".
@@ -494,10 +477,10 @@ place as MonoCode's does:
 The rest are grouped, after the pinned ones, by the day of their last activity: Today, Yesterday,
 Earlier. The model
 comes from the session's status line (`model.display_name`), the start time from the listing's
-`startedAt`. A session or Holi that needs you is a steady amber dot elsewhere too, never a
+`startedAt`. A session that needs you is a steady amber dot elsewhere too, never a
 breathing one, since waiting is a state and not work. A stopped session that no plugin lists is
 not in the view: it is in the agent list, where opening it picks it up again. The mode toggle
-counts what needs you and what works, sessions and Holis and what other plugins add, from either
+counts what needs you and what works, sessions and what other plugins add, from either
 mode.
 
 **The session view.** A session opened in the Agents mode is its terminal, in a window of the
@@ -571,10 +554,8 @@ clears it.
 to a live session the user picks (needs-you sessions are not offered), or to a new one named from
 its first line, as a bracketed paste with no Enter into that session's window. A window just opened
 holds the paste until its TUI has printed and settled, with a 5 s backstop. **Reconcile, a stuck
-push, a scheduled run and a Holi's send are the exception**: their first turn is the command's
+push and a skills-update conflict are the exception**: their first turn is the command's
 prompt. A first turn goes after `--`, so one that starts with a dash is a prompt and not an option.
-A scheduled run opens no window at all ([scheduled-agents](scheduled-agents.md)); a Holi's send
-opens its agent tab ([holis](holis.md)).
 
 **Messages go through the session's inbox.** Every Claude Code session that is not `--bare` binds
 an inbox socket for cross-session messaging and exports its path and a per-session token to its
@@ -611,8 +592,7 @@ still exists. A conversation with no note, or resumed in the same job, gets noth
 reads the vault's `bridge.local.env` ([agent-config](agent-config.md)) for the port and the vault's token, and posts
 the job id from `$CLAUDE_JOB_DIR`; at a start, also `pid`, the session's `claude` process (`$CLAUDE_PID`, or the hook's parent on
 an older CLI); at a Stop, also `pending`, how many background tasks and
-session crons its input lists, which is what tells a done session from a paused one
-([scheduled-agents](scheduled-agents.md)). At a Stop it also saves where the turn left the vault, for the
+session crons its input lists, which is what tells a done session from a paused one. At a Stop it also saves where the turn left the vault, for the
 prompt hook's "changed since your last turn" ([agent-config](agent-config.md)), Holi open or not:
 the tree of the settle commit, when that Stop emptied the working set and `/turn/end` answers with
 it within five seconds, and otherwise the working tree as the hook took it. The vault has one working set: the first turn to start pauses
@@ -663,7 +643,7 @@ Process-tree ownership and PTY shutdown semantics are captured in [physically ow
   always Holi's.
 - Probe a pid before signalling it: signal the group only if it still leads its group. A reaped pid
   may already be a stranger's. Holi only ever signals its own terminal clients.
-- Only reconcile, a stuck push, a skills update's conflicts, a scheduled run, a Holi's send and
+- Only reconcile, a stuck push, a skills update's conflicts and
   Ask the agent submit a turn, each as the first turn of a session of its own.
   Anything else Holi puts in a session is a paste, unsent. Holi cannot see the composer, so
   nothing is ever submitted through a terminal: a message into a running session goes through its
@@ -671,7 +651,7 @@ Process-tree ownership and PTY shutdown semantics are captured in [physically ow
 - Draw nothing over a session's terminal and add no input of Holi's own: the agent's TUI is the
   session UI.
 - Record a turn after the vault resumes, fire-and-forget: a lost record beats a stuck pause.
-- A turn revert does not flush open buffers first; a dirty buffer 3-way merges. It is written over
+- A turn revert does not flush open buffers first. Dirty text buffers merge; a dirty rich-text note body currently keeps local edits and may overwrite the external change on save. It is written over
   the text the review showed: a file changed since is merged with what the reviewer kept, and one
   whose change overlaps it is refused with a message in the panel, nothing written.
 - Turn-hook and status-line responses are empty: a turn hook's body would be injected into

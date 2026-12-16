@@ -59,7 +59,7 @@ export interface SkillsStatus {
 export interface VaultCapabilitiesDeps {
   updateSkills(remote: string): Promise<SkillsUpdated>
   skillsStatus(remote: string): Promise<SkillsStatus>
-  open(remote: string, path: VaultRelPath): void
+  open(remote: string, path: VaultRelPath): void | Promise<void>
   screenshot(remote: string, path: VaultRelPath): Promise<Uint8Array>
 }
 
@@ -348,7 +348,7 @@ export const vaultCapabilities = (deps: VaultCapabilitiesDeps) => ({
     run: async (ctx, { path }) => {
       requireOpen(ctx)
       const rel = await shownFile(ctx, path)
-      deps.open(ctx.remote, rel)
+      await deps.open(ctx.remote, rel)
       return { path: rel }
     },
     text: ({ path }) => `opened ${path}`,

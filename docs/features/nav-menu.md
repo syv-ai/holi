@@ -12,7 +12,7 @@ stays visible, unselected, and files, sessions and splits remain open behind it.
 Selecting a strip entry returns to that workspace; ⌃Tab chooses its most recent
 entry and ⌘W returns without closing a hidden file. Destinations cannot split or
 be dropped into tabs. See [tabs and split view](tabs-panes.md) and
-[ADR 0022](../adr/0022-workspace-destinations.md).
+[ADR 0030](../adr/0030-workspace-destinations.md).
 
 Individual vault apps, files, sessions, Settings, Graph and Catch up remain tabs.
 Current navigation and sidebar hosting follow the displayed destination, not the
