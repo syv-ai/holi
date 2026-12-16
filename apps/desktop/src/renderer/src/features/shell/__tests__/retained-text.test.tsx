@@ -203,7 +203,7 @@ test('visited Apps retains its archive selection across shell tabs', async () =>
   expect(screen.getByRole('heading', { name: 'Archived apps' })).toBeInTheDocument()
 
   focusTab(store, 'src/one.ts')
-  expect(store.get(shellWorkspaceAtom)).toEqual(saved)
+  expect(store.get(shellWorkspaceAtom)).toEqual({ ...saved, recent: ['src/one.ts', 'holi:apps'] })
   expect(screen.queryByRole('heading', { name: 'Archived apps' })).not.toBeInTheDocument()
   act(() => store.set(openTabAtom, { kind: 'apps' }))
   expect(screen.getByRole('heading', { name: 'Archived apps' })).toBeInTheDocument()

@@ -138,10 +138,6 @@ colour and file count, and the emoji icon map on a row and its tab
 **The rest of wiki-link chips.** A task's status orb and title, the missing-file tint, an image
 target drawn inline and the hover preview card ([wiki-links](features/wiki-links.md)).
 
-**Merging an outside write into a dirty note.** A change on disk is read back unless local edits are
-pending, which currently win and may overwrite the external body when saved. There is no 3-way
-merge or conflict banner for notes ([editor](features/editor.md)).
-
 **Editing a vault's theme in Settings.** The theme is applied, but Appearance has no token editor
 and no reset to Holi's theme: a person (or the agent) edits `.holi/settings/theme.css`
 ([ui-system](ui-system.md#per-vault-theming)).

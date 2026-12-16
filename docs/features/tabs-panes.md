@@ -41,8 +41,9 @@ key or a split's id. `sticky` holds sticky view keys. `state/shell-tabs.ts` rest
 and keeps one machine-local workspace per vault: switching vaults shows that
 vault's tabs and coming back finds them. `recent` is the open entries'
 ids, the active one first and then each by when it was last active: every write of the workspace
-goes through that atom, which brings it up to date (`trackRecent`), so whatever changes the active
-entry is recorded and a closed entry drops out. A plugin opens a tab through
+goes through that atom, which brings it up to date (`trackRecent`). Destination visits share that
+history, so closing the active tab returns to the most recently active still-open tab or destination;
+closed entries are skipped. Ctrl-Tab continues to cycle regular entries by their relative recency. A plugin opens a tab through
 `openTabAtom` (`@/plugin-api`) with a descriptor, and `{beside: true}` makes a split of the active
 tab and it, or adds it to the active split.
 
@@ -190,8 +191,7 @@ save and split-confirmation workflow; an explicitly closed view reopens ordinary
 Authoritative removal and deliberate surface-close actions can still remove
 sticky tabs; disabling a plugin may leave a not-running placeholder.
 
-Closing the active ordinary tab hands over to the entry after it, else the one before. Closing
-a split member takes it out of the split, and a 2-split turns back into a tab of the one left.
+Closing an active regular entry returns to the most recently active surviving tab or destination, skipping closed entries. The saved regular selection remains valid when a destination is restored, so closing the destination can still return to the workspace. Closing a background tab never changes the displayed destination. Closing a split member keeps the remaining split displayed; a 2-split turns back into a tab of the one left.
 Closing a split's pill closes all its members; Reopen closed tab (⇧⌘T, the last closed first,
 skipping New tabs) brings a closed split back as the split it was, with its widths, less any view
 open elsewhere by then. Closing a tab of a running session only detaches: the session runs on.

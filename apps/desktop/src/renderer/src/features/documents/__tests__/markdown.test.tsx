@@ -62,6 +62,17 @@ describe('markdown round trip', () => {
     })
   }
 
+  it('keeps merge-conflict alternatives inside a fenced block with its language', () => {
+    const source =
+      'Before.\n\n```md\n<<<<<<< local\nlocal version\n=======\nincoming version\n>>>>>>> incoming\n```\n\nAfter.'
+    const saved = roundTrip(source)
+    expect(saved).toContain(
+      '```md\n<<<<<<< local\nlocal version\n=======\nincoming version\n>>>>>>> incoming\n```',
+    )
+    expect(saved).toContain('Before.')
+    expect(saved).toContain('After.')
+  })
+
   it('table', () => {
     expect(roundTrip('| Name | Role |\n| --- | --- |\n| Ada | Lead |').trim()).toBe(
       '| Name | Role |\n| ---- | ---- |\n| Ada  | Lead |',

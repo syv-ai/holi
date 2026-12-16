@@ -138,6 +138,17 @@ always distinguishes the durable new path and draft from draft-bookkeeping and m
 warnings; production relocation and browsing share one lazy metadata instance. See
 [ADR 0027](adr/0027-coordinator-owned-mobile-note-relocation.md).
 
+The same coordinator exposes an explicit offline `checkpoint(metadata)` operation. It
+captures and validates author metadata at invocation, serializes with opens, publications
+and relocation, and runs native Git journal recovery against a canonical root and validated
+working-copy identity before any strict storage reads. It recovers retained records by
+enumerating the settings keys for its exact remote and branch, strictly publishes dirty
+drafts, then delegates to the existing working-copy commit seam. Typing and confirmed retention remain synchronous during native
+commit; the receipt reports whether newer work remains pending. Clean projection records
+are not replayed, and unresolved settings, publication or relocation state refuses the
+commit. Checkpointing performs no fetch, push or automatic trigger. See
+[ADR 0028](adr/0032-mobile-note-draft-checkpoints.md).
+
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
 text is saved to the local file, retained as a durable draft, or only held in memory,
@@ -471,11 +482,7 @@ Runtime availability does not grant display authority. Agent-driven opens and sc
 
 The file tree is a walk plus a watcher. Folders are real directories. A file with the
 `.local.` marker is machine-local: it shows under _show hidden files_ and never syncs. A
-file changing under an open editor (the agent, a pull, another window) is one event. A
-clean buffer reloads; for a dirty rich-text note body, local edits currently win and may
-overwrite the external body when saved. There is no 3-way merge or merge UI for that case.
-The [lossless editor sync decision](adr/0018-lossless-editor-sync.md) explains the flush
-and merge boundary for text buffers.
+file changing under an open editor is a reload or merge. Rich-text notes combine non-overlapping local and incoming body edits against their last accepted baseline. Overlaps remain editable markers in the same saved note; an optional tools-disabled agent answer can resolve them without blocking persistence or sync. CAS saves and reload revisions fence stale results, including during close. See [concurrent note merging](adr/0032-concurrent-note-merging.md). Required flushes still precede settlement; managed Git conflicts retain their separate reconcile flow.
 
 See [vaults-sync](features/vaults-sync.md), [history](features/history.md),
 [file-tree](features/file-tree.md), [settings](features/settings.md) and

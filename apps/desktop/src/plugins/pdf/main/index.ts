@@ -13,7 +13,7 @@ export const pdfMain: MainPlugin = {
   info: PDF_INFO,
   seed: pdfSeed,
   async activate(ctx) {
-    const releaseSync = await ctx.pauseSyncAndDrain('retiring obsolete PDF template')
+    const releaseSync = await ctx.pauseSyncAndDrain('updating Report template fields')
     try {
       if (ctx.activationSignal.aborted) throw new Error('PDF activation cancelled')
       await migrateTemplates(ctx.root, pdfSeed.once, ctx.activationSignal)
