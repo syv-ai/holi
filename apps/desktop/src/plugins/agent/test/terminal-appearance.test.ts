@@ -97,8 +97,21 @@ describe('TerminalAppearanceProtocol', () => {
     )
     expect(statuses).toEqual([
       { state: 'blocked', kind: 'permission', message: 'Approve tool?' },
-      null,
+      { state: 'idle' },
+      { state: 'blocked', kind: 'question', message: 'a' },
     ])
+  })
+
+  it('bounds reports, ignores non-root metadata, and treats clear as status removal', () => {
+    const protocol = new TerminalAppearanceProtocol()
+    const statuses: unknown[] = []
+    const feed = (body: string) =>
+      protocol.feed(`\x1b]7501;${body}\x1b\\`, (status) => statuses.push(status))
+    feed('state=working:app=pi:child=blocked')
+    feed('state=working:msg=YQ==')
+    feed('state=clear')
+    feed(`state=working:msg=${'A'.repeat(3000)}`)
+    expect(statuses).toEqual([{ state: 'working' }, { state: 'working', message: 'a' }, null])
   })
 
   it('rejects invalid payloads and safely answers extended xterm palette queries', () => {

@@ -154,7 +154,6 @@ interface Session {
   ownership: { generation: string; revoked: boolean; boundConversationId?: string }
   signIn: boolean
   persistConversation: boolean
-  attention: boolean
   programStatus?: import('./terminal-appearance').ProgramStatus
   signals: TurnSignals
   copy?: FenceCopy
@@ -276,11 +275,9 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         ? 'needs-you'
         : s.programStatus?.state === 'working'
           ? 'working'
-          : s.attention
-            ? 'needs-you'
-            : s.signals.inTurn
-              ? 'working'
-              : 'idle'
+          : s.signals.inTurn
+            ? 'working'
+            : 'idle'
 
   const nameFor = (s: Session, lastTitle?: string): string => {
     if (s.name !== null) return s.name
@@ -302,9 +299,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         state: stateOf(s),
         ...(s.programStatus?.state === 'blocked'
           ? { waitingFor: s.programStatus.message ?? 'an answer' }
-          : s.attention
-            ? { waitingFor: 'an answer' }
-            : {}),
+          : {}),
         startedAt: s.startedAt,
         ...(s.conversationId === undefined ? {} : { conversationId: s.conversationId }),
         ...(s.documentPath === undefined ? {} : { documentPath: s.documentPath }),
@@ -382,6 +377,8 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
   }
 
   function retire(s: Session): void {
+    s.programStatus = undefined
+    s.signals.status(null)
     s.ownership.revoked = true
     ownershipRecords.delete(s.ownership)
     sessions.delete(s.id)
@@ -553,11 +550,6 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
           push()
         }
       },
-      onAttention: () => {
-        if (session === null || !signals.inTurn) return
-        session.attention = true
-        push()
-      },
     })
     let command: ReturnType<AgentProvider['terminal']>
     try {
@@ -654,11 +646,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
           if (signIn) return
           const s = session
           if (s === null || s.draining) return
-          if (s.attention) {
-            s.attention = false
-            s.signals.begin()
-            push()
-          }
+          if (s.programStatus?.state === 'blocked') return
           s.signals.input(data)
         },
         onOutput: (data) => {
@@ -668,9 +656,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
           const s = session
           if (signIn || s === null || s.draining || sessions.get(id) !== s) return
           s.programStatus = status ?? undefined
-          s.attention = false
-          if (status?.state === 'working') s.signals.begin()
-          else if (status && ['done', 'idle', 'error'].includes(status.state)) s.signals.end()
+          s.signals.status(status?.state ?? null)
           push()
         },
         onExitAbandoned: () => {
@@ -772,7 +758,8 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
           if (fence !== undefined) presentSettled(() => forgetWithProof(s))
           if (keepTranscript) {
             if (s.name === null && piTitle !== undefined) s.name = nameOf(piTitle)
-            s.attention = false
+            s.programStatus = undefined
+            s.signals.status(null)
             presentSettled(push)
             return
           }
@@ -814,7 +801,6 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       ownership: ownershipRecord,
       signIn,
       persistConversation: fence === undefined,
-      attention: false,
       signals,
       turnCopies: 0,
     }
@@ -989,13 +975,13 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       const s = liveOwnedSession(providerId, id, generation)
       if (
         s === null ||
+        s.signals.native ||
         !CONVERSATION_ID.test(about.conversationId) ||
         s.ownership.boundConversationId !== about.conversationId
       )
         return false
       if (s.name === null && about.name !== undefined) s.name = nameOf(about.name)
       s.conversationId = about.conversationId
-      s.attention = false
       s.signals.end()
       push()
       return true
@@ -1006,7 +992,6 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       if (s === undefined || s.draining) return
       if (active) s.signals.begin()
       else {
-        s.attention = false
         s.signals.end()
       }
       push()

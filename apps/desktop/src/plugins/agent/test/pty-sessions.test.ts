@@ -287,7 +287,7 @@ describe('sessions Holi runs', () => {
     expect(t.edges).toEqual([`begin:${res.sessionId}`, `end:${res.sessionId}`])
   })
 
-  it('reads a turn off its terminal, and asks for the person on a notification', async () => {
+  it('does not label generic notifications or final prose as needing input', async () => {
     const t = setup()
     const res = await t.sessions.start('codex', {}, () => true)
     if (!res.ok) throw new Error(res.message)
@@ -295,13 +295,7 @@ describe('sessions Holi runs', () => {
 
     term.onInput?.('do it\r')
     expect(t.sessions.sessions()[0]?.state).toBe('working')
-    term.onOutput?.('\x1b]9;Approve this command?\x07')
-    expect(t.sessions.sessions()[0]).toMatchObject({ state: 'needs-you' })
-
-    vi.advanceTimersByTime(150)
-    expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
-
-    term.onInput?.('y')
+    term.onOutput?.('\x1b]9;Approve this command?\x07Final prose')
     expect(t.sessions.sessions()[0]?.state).toBe('working')
   })
 

@@ -609,12 +609,14 @@ opens puts any session already busy into the set.
 
 **Native terminal status.** Sessions Holi runs may report their root program status
 through OSC 7501. Holi answers the feature query directly to the PTY and accepts
-bounded status reports without treating them as terminal input. A native `blocked`
-report makes the session need you, with its bounded message as the waiting reason;
-that state remains until another valid report or the terminal retires. Native reports
-are authoritative over quiet-time and keystroke attention guesses, but do not replace
-the turn bracket or its fenced copy-back. Claude Code continues to use its listing
-state for waiting sessions.
+bounded status reports without treating them as terminal input. `working` and
+`blocked` reports remain authoritative through quiet output, keystrokes and completion
+hooks; a blocked report makes the session need you, with its bounded message as the
+waiting reason. `idle`, `done` and `error` end the turn, while `clear` only removes the
+reported status. Generic bells and desktop notifications never imply that input is
+needed. Authoritative completion still drives the turn bracket and fenced copy-back.
+Status is cleared when its session retires, including retained Pi transcripts. Claude
+Code continues to use its listing state for waiting sessions.
 
 **Turn review.** A turn is a commit range, `base` at start to the settle commit, or, for a turn
 that ended while another session's was still running, to a tree object of the working tree as it

@@ -48,19 +48,23 @@ export interface ProgramStatus {
 }
 
 function decodeProgramStatus(body: string): ProgramStatus | null | undefined {
-  if (body.length > 4096) return undefined
+  if (
+    body.length > 2048 ||
+    [...body].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) > 126)
+  )
+    return undefined
   const fields = new Map<string, string>()
   for (const pair of body.split(':')) {
     const index = pair.indexOf('=')
     if (index < 0) return undefined
-    fields.set(pair.slice(0, index), pair.slice(index + 1))
+    const key = pair.slice(0, index)
+    if (['state', 'app', 'kind', 'msg'].includes(key)) fields.set(key, pair.slice(index + 1))
   }
-  if ([...fields.keys()].some((key) => !['state', 'app', 'kind', 'msg'].includes(key)))
-    return undefined
   if (fields.get('app') !== undefined && !/^[A-Za-z0-9_.+-]{1,32}$/.test(fields.get('app')!))
     return undefined
   const state = fields.get('state')
-  if (!['idle', 'working', 'blocked', 'done', 'error'].includes(state ?? '')) return undefined
+  if (!['idle', 'working', 'blocked', 'done', 'error', 'clear'].includes(state ?? ''))
+    return undefined
   if (state === 'blocked') {
     const kind = fields.get('kind')
     if (kind !== undefined && kind !== 'question' && kind !== 'permission') return undefined
@@ -79,7 +83,7 @@ function decodeProgramStatus(body: string): ProgramStatus | null | undefined {
       return undefined
     }
   }
-  if (state === 'idle') return null
+  if (state === 'clear') return null
   return {
     state: state as ProgramStatus['state'],
     ...(state === 'blocked' && fields.has('kind')
