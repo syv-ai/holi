@@ -1,6 +1,10 @@
 ---
 name: using-tasks
-description: Read and write this vault's tasks: the frontmatter a task file holds, due dates and reminders, recurrence, where a task lives, and private versus shared tasks. Use when asked to add, find, change, schedule, remind about, or complete a task, or when writing a task file by hand.
+description: >-
+  Read and write this vault's tasks: the frontmatter a task file holds, due dates and
+  reminders, recurrence, where a task lives, and private versus shared tasks. Use when
+  asked to add, find, change, schedule, remind about, or complete a task, or when
+  writing a task file by hand.
 ---
 
 # Tasks in this vault

@@ -355,6 +355,23 @@ describe('the seed tables', () => {
 })
 
 describe('ensureSeeded', () => {
+  it('creates skills with loadable YAML frontmatter', async () => {
+    const root = await tempDir()
+    const { written } = await ensureSeededWith(root, [...SEED_CONTRIBUTIONS, tasksSeed])
+    const skills = written.filter((path) => path.endsWith('/SKILL.md'))
+    expect(skills).toContain('.claude/skills/using-tasks/SKILL.md')
+
+    for (const rel of skills) {
+      const skill = await readFile(join(root, rel), 'utf8')
+      const frontmatter = skill.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
+      expect(frontmatter, rel).not.toBeNull()
+      const metadata = parseYaml(frontmatter![1]!)
+      expect(metadata.name, rel).toBe(rel.split('/').at(-2))
+      expect(metadata.description, rel).toEqual(expect.any(String))
+      expect(metadata.description.trim(), rel).not.toBe('')
+    }
+  })
+
   it('seeds every managed file into a fresh working dir', async () => {
     const root = await tempDir()
     const { written } = await ensureSeeded(root)
