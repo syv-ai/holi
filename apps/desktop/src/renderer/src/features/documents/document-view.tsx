@@ -335,6 +335,8 @@ function DocumentEditor({
   const vimModeCallback = useRef<(mode: RichTextVimMode) => void>(() => {})
   vimModeCallback.current = (mode) => setVimMode(mode)
   const findOpenRef = useRef(false)
+  const openFindRef = useRef<() => void>(() => {})
+  const navigateFindRef = useRef<(reverse: boolean) => void>(() => {})
   const closeFindRef = useRef<() => void>(() => {})
   const tableStyle = useAppSetting('tableStyle')
   const propertiesLayout = useAppSetting('propertiesLayout')
@@ -428,6 +430,8 @@ function DocumentEditor({
         onModeChange: (mode) => queueMicrotask(() => vimModeCallback.current(mode)),
         escapeOwned: () => findOpenRef.current,
         onEscapeOwned: () => closeFindRef.current(),
+        onFind: () => openFindRef.current(),
+        onFindNext: (reverse) => navigateFindRef.current(reverse),
         onFeedback: (message) => toast.error(message),
       }),
       Extension.create({
@@ -1128,6 +1132,12 @@ function DocumentEditor({
 
   const { find, setFind, apple, isFindKey, openFind } = useDocumentFind(editor, viewRef, focused)
   findOpenRef.current = find !== null
+  openFindRef.current = () =>
+    setFind((current) => ({ token: (current?.token ?? 0) + 1, text: null, vimSearch: true }))
+  navigateFindRef.current = (reverse) => {
+    if (!editor) return
+    ;(reverse ? findPrev : findNext)(editor.state, editor.view.dispatch)
+  }
   closeFindRef.current = () => setFind(null)
 
   async function finishTask() {
