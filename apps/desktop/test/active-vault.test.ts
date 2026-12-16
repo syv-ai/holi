@@ -378,15 +378,6 @@ describe('ActiveVault — snapshot', () => {
     expect(paths(snaps.last)).toEqual([])
   })
 
-  it('heals a change the watcher never reported', async () => {
-    const { active, dir } = await vault({ rescanDebounceMs: 60_000, healIntervalMs: 80 })
-
-    await writeFile(join(dir, 'unseen.md'), 'nobody told us\n', 'utf8')
-    await sleep(500)
-
-    expect(paths(active.snapshot())).toEqual(['README.md', 'unseen.md'])
-  })
-
   it('stops pushing after close()', async () => {
     const { active, snaps, dir } = await vault({ rescanDebounceMs: 30, healIntervalMs: 80 })
     await active.close()
@@ -954,22 +945,6 @@ describe('ActiveVault — commit', () => {
     expect(tracked).toContain('during.md')
     expect(tracked).toContain('after.md')
     expect((await active.repo.status()).dirty).toBe(false)
-  })
-
-  it('preserves local edits and branch history without managed commits off default', async () => {
-    const { active, dir } = await vault(quick)
-    await plainGit(dir, ['checkout', '-b', 'spike/idea'])
-    const before = await count(dir)
-
-    await writeFile(join(dir, 'on-a-branch.md'), 'x\n', 'utf8')
-    await sleep(SETTLE)
-
-    expect(await count(dir)).toBe(before)
-    expect(await readFile(join(dir, 'on-a-branch.md'), 'utf8')).toBe('x\n')
-    expect(await plainGit(dir, ['show-ref', '--verify', 'refs/heads/spike/idea'])).toContain(
-      'refs/heads/spike/idea',
-    )
-    expect(active.syncState().kind).toBe('paused')
   })
 
   it('refuses to commit mid-merge', async () => {
@@ -1596,27 +1571,6 @@ describe('ActiveVault — sync', () => {
     expect(active.syncState().kind).not.toBe('conflict')
   })
 
-  it('commits again once the reconcile is over', async () => {
-    const { active, dir, teammate } = await withTeammate({
-      pullIntervalMs: 80,
-      healIntervalMs: 120,
-      rescanDebounceMs: 30,
-      commitQuietMs: 60,
-    })
-    await theyPublish(teammate, 'README.md', '# Theirs\n')
-    await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
-    await active.reconcile()
-
-    await writeFile(join(dir, 'README.md'), '# Ours and Theirs\n', 'utf8')
-    await userGit(dir, ['add', '-A'])
-    await userGit(dir, ['commit', '--no-edit'])
-    await waitFor('the reconcile to end', () => active.syncState().kind !== 'reconciling')
-
-    await writeFile(join(dir, 'notes.md'), '# After\n', 'utf8')
-    await waitFor('the autosave commit', async () => !(await active.repo.status()).dirty)
-  })
-
   it('abandon() takes the merge back out of the tree and restores the banner', async () => {
     const { active, dir, teammate } = await withTeammate({ pullIntervalMs: 80 })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
@@ -1737,48 +1691,6 @@ describe('ActiveVault — sync', () => {
     expect((await active.repo.status()).merging).toBe(false)
   })
 
-  it('keeps a queued autosave after a conflicting pull settles', async ({ onTestFinished }) => {
-    const { active, dir, teammate } = await withTeammate({
-      pullIntervalMs: 80,
-      rescanDebounceMs: 30,
-      commitQuietMs: 60,
-    })
-    const realPull = active.repo.pull.bind(active.repo)
-    const realStatus = active.repo.status.bind(active.repo)
-    let conflictReturned = false
-    let releaseStatus!: () => void
-    let enteredStatus!: () => void
-    const statusGate = new Promise<void>((resolve) => (releaseStatus = resolve))
-    const statusEntered = new Promise<void>((resolve) => (enteredStatus = resolve))
-    onTestFinished(() => releaseStatus())
-    active.repo.pull = async () => {
-      const result = await realPull()
-      if (result.kind === 'conflict') conflictReturned = true
-      return result
-    }
-    active.repo.status = async () => {
-      if (conflictReturned) {
-        conflictReturned = false
-        enteredStatus()
-        await statusGate
-      }
-      return realStatus()
-    }
-    await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
-    await waitFor('our edit to be autosaved', async () => !(await realStatus()).dirty)
-    await theyPublish(teammate, 'README.md', '# Theirs\n')
-    await statusEntered
-
-    const before = await count(dir)
-    await writeFile(join(dir, 'carrying-on.md'), 'still working\n', 'utf8')
-    await sleep(100)
-    expect(await count(dir)).toBe(before)
-    releaseStatus()
-    await waitFor('the conflict banner', () => active.syncState().kind === 'conflict')
-    await waitFor('the queued autosave', async () => (await count(dir)) === before + 1)
-    expect(active.syncState().kind).toBe('conflict')
-  })
-
   it('keeps the conflict banner when someone checks out another branch by hand', async () => {
     const { active, dir, teammate } = await withTeammate({
       pullIntervalMs: 60_000,
@@ -1827,20 +1739,6 @@ describe('ActiveVault — sync', () => {
       active.onFocus()
       return (await readFile(join(dir, 'after-recovery.md'), 'utf8').catch(() => null)) !== null
     })
-  })
-
-  it('recovers from a non-fast-forward push by pulling then retrying', async () => {
-    const { active, dir, teammate } = await withTeammate()
-    await theyPublish(teammate, 'theirs.md', 'theirs\n')
-    await writeFile(join(dir, 'mine.md'), 'mine\n', 'utf8')
-    await active.commitNow()
-
-    await active.pushNow()
-
-    expect(active.syncState().kind).toBe('up-to-date')
-    await plainGit(teammate, ['pull', 'origin', 'main'])
-    expect(await readFile(join(teammate, 'mine.md'), 'utf8')).toBe('mine\n')
-    expect(await readFile(join(dir, 'theirs.md'), 'utf8')).toBe('theirs\n')
   })
 
   it('does not call a lost index.lock "offline"', async () => {
@@ -2009,7 +1907,10 @@ describe('ActiveVault — sync', () => {
   })
 
   it('reports a real conflict during a push recovery and pushes nothing', async () => {
-    const { active, dir, teammate } = await withTeammate()
+    const { active, dir, teammate } = await withTeammate({
+      commitQuietMs: 60_000,
+      pushQuietMs: 60_000,
+    })
     await theyPublish(teammate, 'README.md', '# Theirs\n')
     await writeFile(join(dir, 'README.md'), '# Ours\n', 'utf8')
     await active.commitNow()

@@ -152,7 +152,13 @@ export async function createManagedGitFixture(parent) {
     )
     const additionalRemote = additionalRemotes.get(repositoryPath)
     const authenticated = request.headers.authorization === authorization
-    const observed = { path: url.pathname, method: request.method, authenticated, closed: false }
+    const observed = {
+      path: url.pathname,
+      service: url.searchParams.get('service'),
+      method: request.method,
+      authenticated,
+      closed: false,
+    }
     requests.push(observed)
     request.socket.once('close', () => {
       observed.closed = true

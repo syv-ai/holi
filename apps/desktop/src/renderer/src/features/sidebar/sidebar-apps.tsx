@@ -1,5 +1,10 @@
 import { atom, useAtomValue } from 'jotai'
-import { Fragment, type ComponentProps, type ReactNode } from 'react'
+import { Fragment, type ComponentProps, type ReactElement, type ReactNode } from 'react'
+import { KbdShortcut } from '@/components/ui/kbd'
+import { isMac } from '@/lib/platform'
+import { shortcutCaps } from '@/lib/shortcuts'
+import { useShortcutModifierHeld } from '@/hooks/use-shortcut-modifier'
+import { liveShortcutIdsAtom } from '@/state/shortcuts'
 import { AppWindowIcon, SquareKanbanIcon } from 'lucide-react'
 
 import {
@@ -42,7 +47,9 @@ function SidebarAppItem({
   active,
   onSelect,
   item,
+  hintSide,
 }: {
+  hintSide: 'right' | 'top'
   app: SidebarApp
   active: boolean
   onSelect: (id: string) => void
@@ -57,18 +64,20 @@ function SidebarAppItem({
   const label = railLabel(app.label, status)
   return (
     <SidebarMenuItem {...item}>
-      <SidebarMenuButton
-        tooltip={railTooltip(app.label, status, `plugin.sidebar.${app.id}`, shortcuts)}
-        isActive={active}
-        aria-current={active ? 'page' : undefined}
-        aria-label={label}
-        onClick={() => onSelect(app.id)}
-        variant="fill"
-        size="rail"
-      >
-        <Icon aria-hidden={true} />
-        <span>{app.label}</span>
-      </SidebarMenuButton>
+      <RailShortcutHint shortcutId={`plugin.sidebar.${app.id}`} side={hintSide}>
+        <SidebarMenuButton
+          tooltip={railTooltip(app.label, status, `plugin.sidebar.${app.id}`, shortcuts)}
+          isActive={active}
+          aria-current={active ? 'page' : undefined}
+          aria-label={label}
+          onClick={() => onSelect(app.id)}
+          variant="fill"
+          size="rail"
+        >
+          <Icon aria-hidden={true} />
+          <span>{app.label}</span>
+        </SidebarMenuButton>
+      </RailShortcutHint>
       {unread !== null && unread > 0 ? (
         <SidebarMenuBadge placement="rail" aria-hidden="true">
           {unread}
@@ -78,9 +87,34 @@ function SidebarAppItem({
   )
 }
 
+export function RailShortcutHint({
+  shortcutId,
+  children,
+  side,
+}: {
+  shortcutId?: string
+  children: ReactElement
+  side?: 'right' | 'top'
+}) {
+  const held = useShortcutModifierHeld()
+  const live = useAtomValue(liveShortcutIdsAtom)
+  const table = useAtomValue(shortcutTableAtom)
+  const keys =
+    shortcutId !== undefined && live.has(shortcutId)
+      ? shortcutCaps(shortcutId, isMac(), table)
+      : undefined
+  const hint = keys?.filter((key) => key !== '⌘' && key !== 'Ctrl').join(isMac() ? '' : ' ')
+  return (
+    <KbdShortcut shortcut={held ? hint : undefined} side={side}>
+      {children}
+    </KbdShortcut>
+  )
+}
+
 const APP_ORDER: readonly string[] = ['mail', 'calendar', 'board', 'apps', 'meetings']
 
 export function useDestinations({
+  hintSide = 'right',
   activeId,
   activeApp,
   onOpen,
@@ -90,6 +124,7 @@ export function useDestinations({
   activeApp: string | null
   onOpen: (id: string) => void
   onOpenApp: (id: string) => void
+  hintSide?: 'right' | 'top'
 }): Destination[] {
   const apps = useSidebarApps()
   const enabled = useAtomValue(enabledPluginsAtom)
@@ -111,18 +146,20 @@ export function useDestinations({
       label: 'Board',
       render: (item) => (
         <SidebarMenuItem {...item}>
-          <SidebarMenuButton
-            tooltip={railTooltip('Board', boardStatus, 'board.open')}
-            isActive={activeId === BOARD_KEY}
-            aria-current={activeId === BOARD_KEY ? 'page' : undefined}
-            aria-label={boardLabel}
-            onClick={() => onOpen(BOARD_KEY)}
-            variant="fill"
-            size="rail"
-          >
-            <SquareKanbanIcon aria-hidden="true" />
-            <span>Board</span>
-          </SidebarMenuButton>
+          <RailShortcutHint shortcutId="board.open" side={hintSide}>
+            <SidebarMenuButton
+              tooltip={railTooltip('Board', boardStatus, 'board.open')}
+              isActive={activeId === BOARD_KEY}
+              aria-current={activeId === BOARD_KEY ? 'page' : undefined}
+              aria-label={boardLabel}
+              onClick={() => onOpen(BOARD_KEY)}
+              variant="fill"
+              size="rail"
+            >
+              <SquareKanbanIcon aria-hidden="true" />
+              <span>Board</span>
+            </SidebarMenuButton>
+          </RailShortcutHint>
           {attention && attention.due > 0 ? (
             <SidebarMenuBadge placement="rail" aria-hidden="true">
               {attention.due}
@@ -138,18 +175,20 @@ export function useDestinations({
       label: 'Apps',
       render: (item) => (
         <SidebarMenuItem {...item}>
-          <SidebarMenuButton
-            tooltip={railTooltip('Apps', undefined, 'apps.open')}
-            isActive={activeId === APPS_KEY}
-            aria-current={activeId === APPS_KEY ? 'page' : undefined}
-            aria-label="Apps"
-            onClick={() => onOpen(APPS_KEY)}
-            variant="fill"
-            size="rail"
-          >
-            <AppWindowIcon aria-hidden="true" />
-            <span>Apps</span>
-          </SidebarMenuButton>
+          <RailShortcutHint shortcutId="apps.open" side={hintSide}>
+            <SidebarMenuButton
+              tooltip={railTooltip('Apps', undefined, 'apps.open')}
+              isActive={activeId === APPS_KEY}
+              aria-current={activeId === APPS_KEY ? 'page' : undefined}
+              aria-label="Apps"
+              onClick={() => onOpen(APPS_KEY)}
+              variant="fill"
+              size="rail"
+            >
+              <AppWindowIcon aria-hidden="true" />
+              <span>Apps</span>
+            </SidebarMenuButton>
+          </RailShortcutHint>
         </SidebarMenuItem>
       ),
     })
@@ -159,7 +198,13 @@ export function useDestinations({
       key: app.id,
       label: app.label,
       render: (item) => (
-        <SidebarAppItem app={app} active={activeApp === app.id} onSelect={onOpenApp} item={item} />
+        <SidebarAppItem
+          app={app}
+          active={activeApp === app.id}
+          onSelect={onOpenApp}
+          item={item}
+          hintSide={hintSide}
+        />
       ),
     })
   }
@@ -167,6 +212,7 @@ export function useDestinations({
 }
 
 export function SidebarApps({
+  hintSide = 'top',
   lead,
   activeId,
   activeApp,
@@ -174,12 +220,13 @@ export function SidebarApps({
   onOpenApp,
 }: {
   lead?: ReactNode
+  hintSide?: 'right' | 'top'
   activeId: string | null
   activeApp: string | null
   onOpen: (id: string) => void
   onOpenApp: (id: string) => void
 }) {
-  const destinations = useDestinations({ activeId, activeApp, onOpen, onOpenApp })
+  const destinations = useDestinations({ activeId, activeApp, onOpen, onOpenApp, hintSide })
   const rank = (d: Destination) => {
     const i = APP_ORDER.indexOf(d.key)
     return i === -1 ? APP_ORDER.length : i

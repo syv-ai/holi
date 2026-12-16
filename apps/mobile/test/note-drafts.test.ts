@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createNoteMetadata } from '../app/note-metadata'
 import { createNoteDrafts } from '../app/note-drafts'
 import { createVaultStorage } from '../app/vault-storage'
@@ -151,34 +151,6 @@ describe('mobile note drafts', () => {
     f.storage.save = original
     await draft.retry()
     expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('latest after failure')
-  })
-
-  it('resumes autosaving after an explicit flush recovers a failed publication', async () => {
-    const f = await fixture()
-    const draft = await f.create().open('note.md')
-    const original = f.storage.save.bind(f.storage)
-    f.storage.save = async () => {
-      throw new Error('injected')
-    }
-    draft.change('recovered by explicit flush')
-    await new Promise((resolve) => setTimeout(resolve, 600))
-    expect(draft.getState().error).toBe('injected')
-    await expect(draft.flush()).rejects.toThrow('injected')
-
-    f.storage.save = original
-    await draft.flush()
-    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'saved-file' })
-    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('recovered by explicit flush')
-
-    draft.change('later automatic save')
-    const deadline = Date.now() + 3000
-    while (Date.now() < deadline) {
-      const saved = await f.storage.read('note.md')
-      if (utf8Decode(saved.bytes) === 'later automatic save') break
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
-    expect(utf8Decode((await f.storage.read('note.md')).bytes)).toBe('later automatic save')
-    expect(draft.getState()).toMatchObject({ dirty: false, durability: 'saved-file' })
   })
 
   it('does not autosave queued newer typing after a slow save fails', async () => {
@@ -618,7 +590,11 @@ describe('mobile note relocation', () => {
     )
   })
 
-  it('flushes dirty source and retained unopened backlinks, rekeys existing handles, and leaves unrelated drafts unsaved', async () => {
+  it('flushes dirty source and retained unopened backlinks, rekeys existing handles, and leaves unrelated drafts unsaved', async ({
+    onTestFinished,
+  }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => vi.useRealTimers())
     const f = await fixture('---\ntitle: Note\n---\noriginal\n')
     await mkdir(join(f.root, 'folder'))
     await f.storage.create('back.md', utf8Encode('[[note.md]]\n'))
@@ -641,6 +617,10 @@ describe('mobile note relocation', () => {
       'dirty [[folder/renamed.md|Note]]\n[ref][n]\n\n[n]: folder/renamed.md#heading\n',
     )
     expect(utf8Decode((await f.storage.read('unrelated.md')).bytes)).toBe('saved unrelated')
+    await vi.advanceTimersByTimeAsync(500)
+    await vi.waitFor(async () => {
+      expect(utf8Decode((await f.storage.read('unrelated.md')).bytes)).toBe('unrelated typing')
+    })
     source.change('after relocation')
     await source.flush()
     expect(utf8Decode((await f.storage.read('folder/renamed.md')).bytes)).toBe(

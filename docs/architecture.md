@@ -180,8 +180,11 @@ symlinks and non-directories. Offline opens never create missing folders, and
 acquisition leaves the checkout leaf absent for native publication. Credentials are
 constructed and read only for network operations. `integrateFetched(metadata)` applies
 the already-fetched selected-branch tracking ref offline through the existing integration
-journal; `fetchAndIntegrate(metadata)` remains serialized fetch-and-integrate. Acquisition
-activates its selection only after native publication; if preference persistence fails,
+journal; `fetchAndIntegrate(metadata)` remains serialized fetch-and-integrate. `publish(metadata)`
+serializes recovery and publication under the canonical-root lock. A structured non-fast-forward
+refusal gets one selected-branch fetch, identity-checked integration, retained-merge check and
+publication retry; retained conflicts stop without discarding work or approving a resolution.
+Acquisition activates its selection only after native publication; if preference persistence fails,
 the published clone remains available for a later offline open. Roots are derived by the
 iOS adapter under
 Documents, not supplied by a screen. Existing diagnostic UI remains unchanged.
