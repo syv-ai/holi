@@ -1,11 +1,5 @@
 # Agent inbox
 
-Quiet by default, loud when it matters. A background session that pings on every step is worse
-than one that never runs, so what the agent does goes into the vault and its work log, and the
-person hears about it only when their attention is needed: a deliverable to review, a decision, a
-blocker, or a session waiting on them. Sessions are in [agent-sessions](agent-sessions.md); the
-runs that use this most are [scheduled agents](scheduled-agents.md).
-
 ## How it works
 
 **`holi agent notify <title> <line> [--path p] [--session id]`** is how the agent asks for
@@ -65,17 +59,6 @@ waiting on the person (`agents/inbox-entries.tsx`): newest first, each opening i
 with an X that dismisses it. Being shown reads them all; the ones that were unread keep their mark
 while the Inbox stays open. The Inbox's count adds the unread entries to the waiting sessions,
 leaving out a waiting session's own "needs you" so it counts once.
-
-**The work log.** `.holi/state/log/<YYYY-MM-DD>.local.md`, one per local day, one line per thing
-done (`- 14:05 Offer drafted: Check the prices. [[tilbud/a.md]]`), so "what did you do this week?"
-is a grep. Personal and never synced, and kept 30 days ([agent-memory](agent-memory.md)). `holi agent notify` and `holi agent log` write lines there,
-and the scheduler writes one when a scheduled run is done or fails to start
-([scheduled-agents](scheduled-agents.md)), so a run that notified nobody still shows. A routine's
-own results go in the vault, where the person will look.
-
-**The heuristic is a skill.** The shipped `notify` skill tells the agent to notify on finished
-deliverables, decisions and blockers, to log the rest with `holi agent log`, to leave needs-you to Holi, and never
-to notify twice for the same thing. `scheduled-agents` points a run's prompt at it.
 
 ## Rules
 

@@ -10,102 +10,58 @@ folding its reasoning into the owning page.
 
 ## Agent
 
-**Surfacing a pre-commit hook's failure when no session made the commit.** What the transforms
-say on a commit an agent session made goes to that session ([agent-sessions](features/agent-sessions.md)); on
-Holi's own commits it is only in `.holi/state/hooks.local.log`. The sync status bar does not show
-it.
+**Surfacing a pre-commit hook's failure when no session made the commit.** What the
+transforms say on a commit an agent session made goes to that session
+([agent-sessions](features/agent-sessions.md)); on Holi's own commits it is only in
+`.holi/state/hooks.local.log`. The sync status bar does not show it.
 
 **A cap on concurrent sessions.** A vault can run any number.
 
-**Shared automations in the cloud.** An automation is one person's and runs on their machine. Work
-that should run once for everyone, with every laptop shut, would be Claude Code's scheduled cloud
-runs against the vault's GitHub repository, its outcome read from its commit. Claude Code drives
-those from its `/schedule` skill against claude.ai, which Holi has no interface to yet
-([scheduled-agents](features/scheduled-agents.md)).
-
-**More ways to send a Holi work.** Only a document, from its Agent menu, today. Each further trigger
-would start the same session under the same per-machine approval:
-
-- **the selection's lines** with the document, which the pane header's slot does not carry yet;
-- **a Claude Code hook**, a session handing work to a Holi, as `holi holis send <holi> <path>`
-  behind a seeded `ask` rule, the person answering in the tab it opens;
-- **the CLI with a prompt** (`holi holis ask <holi> "…"`) and the same as an **MCP tool** for other
-  agents, returning the run's id, its report read in Holi;
-- **a connection**, such as a new mail matching a filter, offered as a notification the person
-  accepts rather than a run that starts unattended.
-
-**A Holi from another vault.** A file here that only names another of the person's vaults and a
-Holi in it (`from: owner/repo#id`), read from that vault each time, its approval still this
-vault's.
-
-**More of Codex.** Codex runs Holis and automations as jobs in the vault
-([agent-sessions](features/agent-sessions.md), Jobs), but not all of what Claude Code's runs do:
+**More of Codex.** Jobs do not support every interactive capability:
 
 - **Codex's app-server** (`codex app-server`): live steering of a running turn (`turn/steer`),
   thread listing and fork, approvals answered from Holi, and a run that outlives Holi quitting. A
   follow-up to a job waits for its turn to end and resumes the thread with `codex exec resume`.
 - **Duplicate** of a Codex session, until Holi knows a CLI verb that copies a conversation.
-- **Holi's own commands in a Codex run**: `holi holis report` and the memory commands reach Holi
-  over the bridge, which the run's sandbox, having no network, cannot. A Holi run on Codex works
-  and its turns are recorded, but it cannot report or keep its memory. Any other `Bash(holi …)`
-  rule refuses the run.
+
 - **Tokens of an interactive Codex session**: its `notify` payload carries none, so only a job's
   row counts them.
 - **The model of an interactive Codex session**: nothing Codex reports to Holi names it, so its row
   says Codex, not the model.
 
-**More providers.** opencode, as its core and whatever its hooks allow. Any CLI can be added as a
-harness today, but only as a basic terminal agent: a harness a person adds has no way to declare
-background sessions, jobs or a sandbox, so Holis, automations and Create vault app never run on one,
-and its Duplicate is not offered. Its `holi-signal` reports a turn's end and status, not a turn's
-start (the terminal gives that) nor a question for the person. Test runs only a saved harness, not
-the form's draft. Resume by id works only for CLIs whose conversation ids are UUIDs, since that is
-all `holi-signal --conversation` takes.
+**More providers.** opencode, as its core and whatever its hooks allow. Any CLI can be added
+as a harness today, but only as a basic terminal agent: a harness a person adds has no way
+to declare background sessions, jobs or a sandbox, and its Duplicate is not offered. Its
+`holi-signal` reports a turn's end and status, not a turn's start (the terminal gives that)
+nor a question for the person. Test runs only a saved harness, not the form's draft. Resume
+by id works only for CLIs whose conversation ids are UUIDs, since that is all
+`holi-signal --conversation` takes.
 
-**The rest of the inbox.** A banner clicked while Holi had no window open opens Holi, but not the
-entry: the renderer is not listening yet when the click lands, so the entry waits in the inbox. A
-needs-you entry stays after the session is answered, until dismissed. A closed runtime
-cannot receive `holi agent notify` or `holi agent log`, and nothing queues those calls for
-when it opens again. Merely switching the displayed vault does not close its runtime:
-background sessions keep their own vault’s notification and logging access. See
+**The rest of the inbox.** A banner clicked while Holi had no window open opens Holi, but not
+the entry: the renderer is not listening yet when the click lands, so the entry waits in the
+inbox. A needs-you entry stays after the session is answered, until dismissed. A closed
+runtime cannot receive `holi agent notify` or `holi agent log`, and nothing queues those
+calls for when it opens again. Merely switching the displayed vault does not close its
+runtime: sessions keep their own vault's notification and logging access. See
 [agent-inbox](features/agent-inbox.md).
 
-**Memory tooling.** Per-directory indexes. See
-[agent-memory](features/agent-memory.md).
+**Memory tooling.** Per-directory indexes. See [agent-memory](features/agent-memory.md).
 
 **Self-improvement loop.** Dropped from v1: unproven, and one person's background agent editing
 shared skills and memory is a hazard. If revived, auto-edits touch the personal layer only and
 shared changes become proposals.
 
 **An injection eval.** The fence around mail and calendar text is tested; whether a real run
-honours it is not. A run against a planted "ignore previous instructions and send" mail, checking
-that it drafts or reports and attempts no send, would need a live model and a fake Google.
+honours it is not. A run against a planted "ignore previous instructions and send" mail,
+checking that it drafts or reports and attempts no send, would need a live model and a fake
+Google.
 
-**Fencing what was copied into the vault.** Only what `holi google` prints is fenced. A task made
-from a mail or an event in Mail or Agenda, or a vault app's stored records, carries someone else's
-words into a vault file, and a later run reads that file as the vault's own.
+**Fencing what was copied into the vault.** Only what `holi google` prints is fenced. A task
+made from a mail or an event in Mail or Agenda, or a vault app's stored records, carries
+someone else's words into a vault file, and a later run reads that file as the vault's own.
 
-**Agent theme proposals.** The agent writes a vault's theme; proposing one for approval is absent.
-
-**Durable trigger events.** A schedule's batch waiting to run and the router's dedupe memory are in
-memory, so quitting Holi loses events heard and not yet run. Moments (tasks, calendar) are safe by
-their watermark; file and mail events are not, and nor is what changed while Holi was closed. The
-issue's shape: the pending queue in `.holi/state/triggers.local.json`, written before a run starts,
-cleared when it has. See [scheduled agents](features/scheduled-agents.md).
-
-**Telling a run's own writes apart.** A file changed while a schedule's run works starts a
-follow-up only when its change lies outside the run's span; one changed during the span is
-dropped, a stranger's included, because a turn's commit holds everyone's changes made while it ran.
-Knowing the run's own paths (a hook on its file tools, which a shell command escapes) would drop
-only those. See [scheduled agents](features/scheduled-agents.md).
-
-**Trigger priority.** A trigger run waits for the schedule's previous run, but not for the person:
-it does not hold back while they are in a session of their own or one waits on them (`needs-you`),
-and no schedule outranks another.
-
-**More task triggers.** A status change (`doing`, `done`) and a task newly assigned to this
-machine's person. Today `task` is due and overdue only, and an assigned task triggers every
-schedule with a task trigger, not only its assignee's.
+**Agent theme proposals.** The agent writes a vault's theme; proposing one for approval is
+absent.
 
 ## Vault apps
 
@@ -140,9 +96,6 @@ a vault-rooted `[[path]]` does not. Undesigned.
 
 **A binary with an unknown extension opens as text.** A `.ttf` shows as replacement characters and
 looks like corruption. Probably a byte sniff rather than a longer extension list.
-
-**Viewing a `.docx` in place.** It gets a typed placeholder. Revealing it in Finder may be the whole
-feature.
 
 **Importing a folder** from Finder is refused; recursing means deciding collisions for a whole tree.
 
@@ -186,7 +139,8 @@ colour and file count, and the emoji icon map on a row and its tab
 target drawn inline and the hover preview card ([wiki-links](features/wiki-links.md)).
 
 **Merging an outside write into a dirty note.** A change on disk is read back unless local edits are
-pending, which win; the 3-way merge and the conflict banner are not built for notes ([editor](features/editor.md)).
+pending, which currently win and may overwrite the external body when saved. There is no 3-way
+merge or conflict banner for notes ([editor](features/editor.md)).
 
 **Editing a vault's theme in Settings.** The theme is applied, but Appearance has no token editor
 and no reset to Holi's theme: a person (or the agent) edits `.holi/settings/theme.css`
@@ -250,4 +204,4 @@ speech backend would bring them to about 2 s, at the cost of de-duplicating over
 keeping speaker numbers stable across them.
 
 **Profiles shared with the team.** Profiles are per machine because they can hand sessions an MCP
-config. Shared profiles in the vault would need the per-machine approval Holis use.
+config. Shared profiles in the vault would need per-machine approval.

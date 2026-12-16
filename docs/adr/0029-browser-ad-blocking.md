@@ -1,4 +1,4 @@
-# 0022: Offline network ad blocking in Browser
+# 0029: Offline network ad blocking in Browser
 
 - Status: Accepted
 - Date: 2026-12-13
