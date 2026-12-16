@@ -77,6 +77,7 @@ export function createTurnSignals(deps: TurnSignalsDeps): TurnSignals {
     status(state) {
       if (disposed) return
       nativeState = state
+      if (state !== null) stopTimer()
       if (state === 'working') begin()
       else if (state === 'done' || state === 'idle' || state === 'error') finish()
       else if (state === 'blocked') {

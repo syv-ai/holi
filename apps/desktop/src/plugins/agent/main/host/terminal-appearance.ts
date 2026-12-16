@@ -43,13 +43,13 @@ function indexedColor(appearance: TerminalAppearance, index: number): string | n
 
 export interface ProgramStatus {
   state: 'idle' | 'working' | 'blocked' | 'done' | 'error'
-  kind?: 'question' | 'permission'
+  kind?: 'question' | 'permission' | 'auth'
   message?: string
 }
 
 function decodeProgramStatus(body: string): ProgramStatus | null | undefined {
   if (
-    body.length > 2048 ||
+    body.length > 4096 ||
     [...body].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) > 126)
   )
     return undefined
@@ -58,6 +58,7 @@ function decodeProgramStatus(body: string): ProgramStatus | null | undefined {
     const index = pair.indexOf('=')
     if (index < 0) return undefined
     const key = pair.slice(0, index)
+    if (key === 'id') return undefined
     if (['state', 'app', 'kind', 'msg'].includes(key)) fields.set(key, pair.slice(index + 1))
   }
   if (fields.get('app') !== undefined && !/^[A-Za-z0-9_.+-]{1,32}$/.test(fields.get('app')!))
@@ -65,16 +66,14 @@ function decodeProgramStatus(body: string): ProgramStatus | null | undefined {
   const state = fields.get('state')
   if (!['idle', 'working', 'blocked', 'done', 'error', 'clear'].includes(state ?? ''))
     return undefined
-  if (state === 'blocked') {
-    const kind = fields.get('kind')
-    if (kind !== undefined && kind !== 'question' && kind !== 'permission') return undefined
-  }
+  const kind = fields.get('kind')
   let message: string | undefined
   const encoded = fields.get('msg')
   if (encoded) {
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) || encoded.length > 2732) return undefined
     try {
       const decoded = Buffer.from(encoded, 'base64').toString('utf8')
+      if (Buffer.byteLength(decoded, 'utf8') > 2048) return undefined
       if (Buffer.from(decoded, 'utf8').toString('base64') !== encoded) return undefined
       if ([...decoded].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
         return undefined
@@ -86,8 +85,8 @@ function decodeProgramStatus(body: string): ProgramStatus | null | undefined {
   if (state === 'clear') return null
   return {
     state: state as ProgramStatus['state'],
-    ...(state === 'blocked' && fields.has('kind')
-      ? { kind: fields.get('kind') as ProgramStatus['kind'] }
+    ...(state === 'blocked' && ['question', 'permission', 'auth'].includes(kind ?? '')
+      ? { kind: kind as ProgramStatus['kind'] }
       : {}),
     ...(message === undefined ? {} : { message }),
   }
