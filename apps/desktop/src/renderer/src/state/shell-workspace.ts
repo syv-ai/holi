@@ -160,9 +160,16 @@ export function entriesByRecency(ws: ShellWorkspace): string[] {
 
 export function trackRecent(ws: ShellWorkspace): ShellWorkspace {
   const open = new Set(entryIds(ws))
+  const retained = ws.recent.filter((id) => open.has(id) || isDestinationKey(id))
   const recent = [
-    ...(ws.active === null || !open.has(ws.active) ? [] : [ws.active]),
-    ...ws.recent.filter((id) => id !== ws.active && open.has(id)),
+    ...(ws.destination !== null
+      ? [ws.destination]
+      : ws.active === null || !open.has(ws.active)
+        ? []
+        : [ws.active]),
+    ...retained.filter(
+      (id) => id !== ws.destination && (ws.destination !== null || id !== ws.active),
+    ),
   ]
   const same = recent.length === ws.recent.length && recent.every((id, i) => id === ws.recent[i])
   return same ? ws : { ...ws, recent }
@@ -213,13 +220,35 @@ function detach(ws: ShellWorkspace, key: string): ShellWorkspace {
   if (!isSplit(entry)) {
     const entries = ws.entries.filter((_, i) => i !== at)
     const heir = entries[Math.min(at, entries.length - 1)]
-    const active = ws.active === key ? (heir === undefined ? null : entryId(heir)) : ws.active
-    return { ...ws, entries, active }
+    const recent = ws.recent.filter((id) => id !== key)
+    const active =
+      ws.active === key
+        ? (recent.find(
+            (id) => isDestinationKey(id) || entries.some((item) => entryId(item) === id),
+          ) ?? (heir === undefined ? null : entryId(heir)))
+        : ws.active
+    const destination =
+      ws.active === key && active !== null && isDestinationKey(active) ? active : ws.destination
+    return {
+      ...ws,
+      entries,
+      active: destination === null ? active : ws.active,
+      destination,
+      recent,
+    }
   }
   const left = splitWithout(entry, key)
   const entries = replaceEntryAt(ws, at, left)
-  const active = ws.active === entry.id ? entryId(left) : ws.active
-  return { ...ws, entries, active }
+  const recent = ws.recent.filter((id) => id !== entry.id)
+  const active =
+    ws.active === entry.id
+      ? (recent.find(
+          (id) => isDestinationKey(id) || entries.some((item) => entryId(item) === id),
+        ) ?? entryId(left))
+      : ws.active
+  const destination =
+    ws.active === entry.id && active !== null && isDestinationKey(active) ? active : ws.destination
+  return { ...ws, entries, active: destination === null ? active : ws.active, destination, recent }
 }
 
 function insertEntry(
@@ -345,7 +374,14 @@ export function openTab(
   key: string,
   replaces: (active: string) => boolean = isNewKey,
 ): ShellWorkspace {
-  if (isDestinationKey(key)) return ws.destination === key ? ws : { ...ws, destination: key }
+  if (isDestinationKey(key)) {
+    if (ws.destination === key) return ws
+    return {
+      ...ws,
+      destination: key,
+      recent: [key, ...ws.recent.filter((item) => item !== key)],
+    }
+  }
   if (ws.destination !== null) return openTab({ ...ws, destination: null }, key, () => false)
   const holder = entryOf(ws, key)
   if (holder !== null) {
@@ -452,11 +488,21 @@ export function closeEntry(ws: ShellWorkspace, id: string, explicit = false): Sh
   if (!explicit && entryViews(entry).some((key) => ws.sticky.includes(key))) return ws
   const entries = ws.entries.filter((_, i) => i !== at)
   const heir = entries[Math.min(at, entries.length - 1)]
-  const active = ws.active === id ? (heir === undefined ? null : entryId(heir)) : ws.active
+  const recent = ws.recent.filter((key) => key !== id)
+  const active =
+    ws.active === id
+      ? (recent.find(
+          (key) => isDestinationKey(key) || entries.some((item) => entryId(item) === key),
+        ) ?? (heir === undefined ? null : entryId(heir)))
+      : ws.active
+  const destination =
+    ws.active === id && active !== null && isDestinationKey(active) ? active : ws.destination
   return {
     ...ws,
     entries,
-    active,
+    active: destination === null ? active : ws.active,
+    destination,
+    recent,
     sticky: ws.sticky.filter((key) => !entryViews(entry).includes(key)),
     closed: [...ws.closed, closedOf(ws.entries[at]!)],
   }

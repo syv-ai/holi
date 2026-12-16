@@ -7,7 +7,7 @@ import {
   type ShellEntry,
   type ShellWorkspace,
 } from './shell-workspace'
-import { parseTabKey, tabKey } from './tab-descriptor'
+import { isDestinationKey, parseTabKey, tabKey } from './tab-descriptor'
 
 const PREFIX = 'holi.workspace.'
 
@@ -101,6 +101,16 @@ function restore(value: unknown): ShellWorkspace {
           ),
         ]
       : []
+  const recent = Array.isArray(value.recent)
+    ? [
+        ...new Set(
+          value.recent.filter(
+            (key): key is string =>
+              typeof key === 'string' && (open.has(key) || (viewKey(key) && isDestinationKey(key))),
+          ),
+        ),
+      ]
+    : []
   return trackRecent(
     normalizeDestinations({
       ...ws,
@@ -113,7 +123,7 @@ function restore(value: unknown): ShellWorkspace {
             ? entryId(entries[0]!)
             : null,
       seq,
-      recent: uniqueReferences(value.recent, open),
+      recent,
       sticky: uniqueReferences(value.sticky, views),
     }),
   )

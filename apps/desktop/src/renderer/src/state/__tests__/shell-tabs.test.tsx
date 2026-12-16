@@ -321,7 +321,7 @@ test('migration collapses a destination split without closing survivors or losin
     entries: ['First.md', 'Last.md'],
     active: 'Last.md',
     destination: 'holi:app:calendar',
-    recent: ['Last.md', 'First.md'],
+    recent: ['holi:app:calendar', 'Last.md', 'First.md'],
     sticky: ['Last.md'],
     closed: [],
   })

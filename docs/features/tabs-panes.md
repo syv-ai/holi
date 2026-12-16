@@ -41,8 +41,9 @@ key or a split's id. `sticky` holds sticky view keys. `state/shell-tabs.ts` rest
 and keeps one machine-local workspace per vault: switching vaults shows that
 vault's tabs and coming back finds them. `recent` is the open entries'
 ids, the active one first and then each by when it was last active: every write of the workspace
-goes through that atom, which brings it up to date (`trackRecent`), so whatever changes the active
-entry is recorded and a closed entry drops out. A plugin opens a tab through
+goes through that atom, which brings it up to date (`trackRecent`). Destination visits share that
+history, so closing the active tab returns to the most recently active still-open tab or destination;
+closed entries are skipped. Ctrl-Tab continues to cycle regular entries by their relative recency. A plugin opens a tab through
 `openTabAtom` (`@/plugin-api`) with a descriptor, and `{beside: true}` makes a split of the active
 tab and it, or adds it to the active split.
 
