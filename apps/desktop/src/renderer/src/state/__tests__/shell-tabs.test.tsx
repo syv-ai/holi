@@ -68,18 +68,43 @@ test('a fresh store restores every tab kind, sticky split metadata and exact str
 
   const early = launch()
   early.set(openTabAtom, { kind: 'doc', path: 'Early.md' })
-  expect(saved.active).toBe(keys[0])
+  expect(saved.active).toBe(splitId)
   expect(allTabs(early.get(shellWorkspaceAtom))).toEqual([
     keys[10],
     'Beside.md',
     keys[2],
-    keys[0],
     'Early.md',
+    keys[0],
     keys[1],
     ...keys.slice(3, 10),
   ])
   early.set(shellWorkspaceAtom, openNewTab)
   expect(allTabs(early.get(shellWorkspaceAtom))).toContain('holi:new:42')
+})
+
+test('destination migration restores surviving split recency per vault', () => {
+  const splitId = 'holi:split:9'
+  localStorage.setItem(
+    storageKey,
+    JSON.stringify({
+      entries: [
+        { id: splitId, views: ['A.md', 'holi:app:mail'], shares: [1, 1], focused: 'holi:app:mail' },
+        'B.md',
+      ],
+      active: splitId,
+      destination: null,
+      recent: [splitId, 'B.md'],
+      seq: 9,
+    }),
+  )
+  const store = launch()
+  expect(store.get(shellWorkspaceAtom)).toMatchObject({
+    entries: ['A.md', 'B.md'],
+    active: 'A.md',
+    destination: 'holi:app:mail',
+    recent: ['holi:app:mail', 'A.md', 'B.md'],
+  })
+  expect(launch('demo/second').get(shellWorkspaceAtom)).toEqual(emptyWorkspace())
 })
 
 test('explicit remote updates and A→B→A switches keep each vault isolated across restart', () => {
@@ -265,6 +290,7 @@ test('recognized sidebar aliases stay migrated after removal and restart without
   const glyph = () => null
   try {
     expect(allTabs(store.get(shellWorkspaceAtom))).toContain('holi:surface:meetings')
+    expect(store.get(shellWorkspaceAtom).recent).toContain('holi:surface:meetings')
     store.set(installedPluginsAtom, [
       {
         info: { id: 'example', label: 'Example', default: true, description: '', whenOff: '' },
@@ -275,6 +301,7 @@ test('recognized sidebar aliases stay migrated after removal and restart without
       entries: ['Note.md'],
       active: 'Note.md',
       destination: 'holi:app:meetings',
+      recent: ['holi:app:meetings', 'Note.md'],
     })
     store.set(installedPluginsAtom, [])
     expect(store.get(shellWorkspaceAtom)).toMatchObject({

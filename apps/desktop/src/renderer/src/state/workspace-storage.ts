@@ -7,7 +7,7 @@ import {
   type ShellEntry,
   type ShellWorkspace,
 } from './shell-workspace'
-import { isDestinationKey, parseTabKey, tabKey } from './tab-descriptor'
+import { parseTabKey, tabKey } from './tab-descriptor'
 
 const PREFIX = 'holi.workspace.'
 
@@ -105,8 +105,7 @@ function restore(value: unknown): ShellWorkspace {
     ? [
         ...new Set(
           value.recent.filter(
-            (key): key is string =>
-              typeof key === 'string' && (open.has(key) || (viewKey(key) && isDestinationKey(key))),
+            (key): key is string => typeof key === 'string' && (open.has(key) || viewKey(key)),
           ),
         ),
       ]

@@ -112,15 +112,30 @@ export function normalizeDestinations(
     aliases.set(entry.id, entryId(next))
     return [next]
   })
-  const recent = [...new Set(ws.recent.flatMap((key) => aliases.get(key) ?? []))]
-  const active =
-    (ws.active === null ? null : aliases.get(ws.active)) ??
-    recent[0] ??
-    (entries[0] === undefined ? null : entryId(entries[0]))
   const nextDestination = destination !== null && isDestinationKey(destination) ? destination : null
+  const recent = [
+    ...new Set(
+      ws.recent.flatMap((key) => {
+        const mapped = aliases.get(key)
+        if (mapped !== undefined) return [mapped]
+        const resolved = resolve(key)
+        return isDestinationKey(resolved) ? [resolved] : []
+      }),
+    ),
+  ]
+  const activeCandidate = ws.active === null ? null : aliases.get(ws.active)
+  const active =
+    (activeCandidate !== undefined && entries.some((entry) => entryId(entry) === activeCandidate)
+      ? activeCandidate
+      : null) ??
+    recent.find((key) => entries.some((entry) => entryId(entry) === key)) ??
+    (entries[0] === undefined ? null : entryId(entries[0]))
   if (
     entries.length === ws.entries.length &&
     entries.every((entry, i) => entry === ws.entries[i]) &&
+    active === ws.active &&
+    recent.length === ws.recent.length &&
+    recent.every((key, i) => key === ws.recent[i]) &&
     nextDestination === ws.destination
   )
     return ws
@@ -218,37 +233,22 @@ function detach(ws: ShellWorkspace, key: string): ShellWorkspace {
   if (at === -1) return ws
   const entry = ws.entries[at]!
   if (!isSplit(entry)) {
-    const entries = ws.entries.filter((_, i) => i !== at)
-    const heir = entries[Math.min(at, entries.length - 1)]
-    const recent = ws.recent.filter((id) => id !== key)
-    const active =
-      ws.active === key
-        ? (recent.find(
-            (id) => isDestinationKey(id) || entries.some((item) => entryId(item) === id),
-          ) ?? (heir === undefined ? null : entryId(heir)))
-        : ws.active
-    const destination =
-      ws.active === key && active !== null && isDestinationKey(active) ? active : ws.destination
     return {
       ...ws,
-      entries,
-      active: destination === null ? active : ws.active,
-      destination,
-      recent,
+      entries: ws.entries.filter((_, i) => i !== at),
+      recent: ws.recent.filter((id) => id !== key),
     }
   }
   const left = splitWithout(entry, key)
   const entries = replaceEntryAt(ws, at, left)
-  const recent = ws.recent.filter((id) => id !== entry.id)
-  const active =
-    ws.active === entry.id
-      ? (recent.find(
-          (id) => isDestinationKey(id) || entries.some((item) => entryId(item) === id),
-        ) ?? entryId(left))
-      : ws.active
-  const destination =
-    ws.active === entry.id && active !== null && isDestinationKey(active) ? active : ws.destination
-  return { ...ws, entries, active: destination === null ? active : ws.active, destination, recent }
+  const nextId = entryId(left)
+  const recent = ws.recent.map((id) => (id === entry.id ? nextId : id))
+  return {
+    ...ws,
+    entries,
+    active: ws.active === entry.id ? nextId : ws.active,
+    recent: [...new Set(recent)],
+  }
 }
 
 function insertEntry(
@@ -436,9 +436,27 @@ export function stepMember(ws: ShellWorkspace, step: number): ShellWorkspace {
 }
 
 export function closeTab(ws: ShellWorkspace, key: string, explicit = false): ShellWorkspace {
-  if (entryOf(ws, key) === null || (ws.sticky.includes(key) && !explicit)) return ws
+  const entry = entryOf(ws, key)
+  if (entry === null || (ws.sticky.includes(key) && !explicit)) return ws
+  const wasFocusedEntry = ws.active === entryId(entry)
+  const wholeEntry = !isSplit(entry)
+  const detached = detach(ws, key)
+  const entries = detached.entries
+  const recent = detached.recent.filter(
+    (id) => isDestinationKey(id) || entries.some((item) => entryId(item) === id),
+  )
+  const handoff =
+    wholeEntry && wasFocusedEntry && ws.destination === null ? (recent[0] ?? null) : null
+  const destination = handoff !== null && isDestinationKey(handoff) ? handoff : ws.destination
+  const active =
+    wholeEntry && wasFocusedEntry
+      ? (recent.find((id) => entries.some((item) => entryId(item) === id)) ??
+        (entries[0] === undefined ? null : entryId(entries[0])))
+      : detached.active
   return orderSticky({
-    ...detach(ws, key),
+    ...detached,
+    active,
+    destination,
     sticky: ws.sticky.filter((item) => item !== key),
     closed: [...ws.closed, key],
   })
@@ -486,22 +504,28 @@ export function closeEntry(ws: ShellWorkspace, id: string, explicit = false): Sh
   if (at === -1) return closeTab(ws, id, explicit)
   const entry = ws.entries[at]!
   if (!explicit && entryViews(entry).some((key) => ws.sticky.includes(key))) return ws
+  if (!isSplit(entry)) return closeTab(ws, id, explicit)
   const entries = ws.entries.filter((_, i) => i !== at)
   const heir = entries[Math.min(at, entries.length - 1)]
-  const recent = ws.recent.filter((key) => key !== id)
+  const recent = ws.recent.filter(
+    (key) => key !== id && (isDestinationKey(key) || entries.some((item) => entryId(item) === key)),
+  )
   const active =
-    ws.active === id
-      ? (recent.find(
-          (key) => isDestinationKey(key) || entries.some((item) => entryId(item) === key),
-        ) ?? (heir === undefined ? null : entryId(heir)))
+    ws.active === id || !entries.some((item) => entryId(item) === ws.active)
+      ? (recent.find((key) => entries.some((item) => entryId(item) === key)) ??
+        (heir === undefined ? null : entryId(heir)))
       : ws.active
-  const destination =
-    ws.active === id && active !== null && isDestinationKey(active) ? active : ws.destination
   return {
     ...ws,
     entries,
-    active: destination === null ? active : ws.active,
-    destination,
+    active,
+    destination:
+      ws.destination === null &&
+      ws.active === id &&
+      recent[0] !== undefined &&
+      isDestinationKey(recent[0])
+        ? recent[0]
+        : ws.destination,
     recent,
     sticky: ws.sticky.filter((key) => !entryViews(entry).includes(key)),
     closed: [...ws.closed, closedOf(ws.entries[at]!)],
@@ -855,5 +879,20 @@ export function retargetTabs(
 }
 
 export function closeTabsWhere(ws: ShellWorkspace, gone: (key: string) => boolean): ShellWorkspace {
-  return orderSticky(allTabs(ws).filter(gone).reduce(detach, ws))
+  const removed = allTabs(ws).filter(gone)
+  if (removed.length === 0) return ws
+  const activeAt = ws.entries.findIndex((entry) => entryId(entry) === ws.active)
+  const next = removed.reduce(detach, ws)
+  const active = next.entries.some((entry) => entryId(entry) === next.active)
+    ? next.active
+    : next.entries[Math.min(activeAt, next.entries.length - 1)] === undefined
+      ? null
+      : entryId(next.entries[Math.min(activeAt, next.entries.length - 1)]!)
+  return orderSticky({
+    ...next,
+    active,
+    recent: next.recent.filter(
+      (id) => isDestinationKey(id) || next.entries.some((entry) => entryId(entry) === id),
+    ),
+  })
 }
