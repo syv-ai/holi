@@ -19,68 +19,95 @@ public final class HoliFoundationModels: NSObject {
     }
   }
 
-  @objc(startTextPromptCallback:callback:)
-  public class func startTextPromptCallback(_ prompt: String, callback: @escaping (NSDictionary) -> Void) -> NSObject {
-    let requestId = UUID().uuidString
-    let request = HoliFoundationModelsRequest(requestId: requestId)
-    DispatchQueue.main.async {
-      guard !request.isCancelled else {
-        callback(["requestId": requestId, "kind": "cancelled", "mainThread": Thread.isMainThread])
-        return
-      }
-      guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        callback(["requestId": requestId, "kind": "error", "code": "blank-prompt", "mainThread": Thread.isMainThread])
-        return
-      }
-      guard case .available = SystemLanguageModel.default.availability else {
-        callback(["requestId": requestId, "kind": "error", "code": "unavailable", "reason": availabilityReason(), "mainThread": Thread.isMainThread])
-        return
-      }
-      request.start(prompt: prompt, callback: callback)
-    }
+  @objc(startTextPrompt:callback:)
+  public class func startTextPromptCallback(_ prompt: String, callback: @escaping (String) -> Void) -> HoliFoundationModelsRequest {
+    let request = HoliFoundationModelsRequest(callback: callback)
+    DispatchQueue.main.async { request.start(prompt: prompt) }
     return request
   }
 }
 
 @objc(HoliFoundationModelsRequest)
-public final class HoliFoundationModelsRequest: NSObject {
-  @objc public let requestId: String
+public final class HoliFoundationModelsRequest: NSObject, @unchecked Sendable {
+  @objc public let requestId = UUID().uuidString
+  private let lock = NSLock()
   private var task: Task<Void, Never>?
-  private var callback: ((NSDictionary) -> Void)?
+  private var callback: ((String) -> Void)?
   private var cancelled = false
 
-  init(requestId: String) { self.requestId = requestId }
+  init(callback: @escaping (String) -> Void) {
+    self.callback = callback
+    super.init()
+  }
 
   @objc(cancel)
   public func cancel() {
-    DispatchQueue.main.async {
-      guard !self.cancelled else { return }
-      self.cancelled = true
-      self.task?.cancel()
-      self.finish(["requestId": self.requestId, "kind": "cancelled", "mainThread": Thread.isMainThread])
+    let shouldDeliver = lock.withLock {
+      guard callback != nil, !cancelled else { return false }
+      cancelled = true
+      task?.cancel()
+      return true
     }
+    if shouldDeliver { emit(kind: "cancelled") }
   }
 
-  func getCancelled() -> Bool { cancelled }
-
-  func start(prompt: String, callback: @escaping (NSDictionary) -> Void) {
-    self.callback = callback
-    let session = LanguageModelSession(model: SystemLanguageModel.default)
-    task = Task { @MainActor in
+  fileprivate func start(prompt: String) {
+    guard lock.withLock({ callback != nil && !cancelled }) else { return }
+    guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      emit(kind: "error", code: "blank-prompt")
+      return
+    }
+    #if targetEnvironment(simulator)
+    emit(kind: "error", code: "simulator-inference-unavailable")
+    #else
+    guard case .available = SystemLanguageModel.default.availability else {
+      emit(kind: "error", code: "unavailable", reason: HoliFoundationModels.availabilityReason())
+      return
+    }
+    let generation = Task { @MainActor in
       do {
-        let response = try await session.respond(to: prompt)
-        guard !cancelled else { return }
-        finish(["requestId": requestId, "kind": "complete", "text": response.content, "mainThread": Thread.isMainThread])
+        try Task.checkCancellation()
+        let session = LanguageModelSession(model: SystemLanguageModel.default, tools: [])
+        let stream = session.streamResponse(to: prompt)
+        var text = ""
+        for try await snapshot in stream {
+          try Task.checkCancellation()
+          text = snapshot.content
+          self.emit(kind: "snapshot", text: text)
+        }
+        try Task.checkCancellation()
+        self.emit(kind: "complete", text: text)
+      } catch is CancellationError {
+        self.cancel()
       } catch {
-        guard !cancelled else { return }
-        finish(["requestId": requestId, "kind": "error", "code": "generation-failed", "reason": HoliFoundationModels.availabilityReason(), "mainThread": Thread.isMainThread])
+        self.emit(kind: "error", code: "generation-failed")
       }
     }
+    lock.withLock {
+      if cancelled || callback == nil { generation.cancel() }
+      else { task = generation }
+    }
+    #endif
   }
 
-  private func finish(_ event: NSDictionary) {
-    guard let callback else { return }
-    self.callback = nil
-    callback(event)
+  private func emit(kind: String, text: String? = nil, code: String? = nil, reason: String? = nil) {
+    var event = ["requestId": requestId, "kind": kind]
+    event["text"] = text
+    event["code"] = code
+    event["reason"] = reason
+    guard let data = try? JSONSerialization.data(withJSONObject: event),
+          let json = String(data: data, encoding: .utf8) else { return }
+    DispatchQueue.main.async {
+      let deliver: ((String) -> Void)? = self.lock.withLock {
+        guard let callback = self.callback,
+              !self.cancelled || kind == "cancelled" else { return nil }
+        if kind != "snapshot" {
+          self.callback = nil
+          self.task = nil
+        }
+        return callback
+      }
+      deliver?(json)
+    }
   }
 }
