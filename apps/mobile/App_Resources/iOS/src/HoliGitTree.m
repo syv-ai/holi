@@ -424,9 +424,7 @@ BOOL HNGInstallTreeObjects(NSString *snapshot, NSSet *before, int rootFD, int gi
     int rc = git_repository_head(&head, repo);
     if (rc == 0) rc = git_remote_lookup(&origin, repo, "origin");
     NSString *url = origin && git_remote_url(origin) ? [NSString stringWithUTF8String:git_remote_url(origin)] : @"";
-    NSString *https = [@"https://github.com/" stringByAppendingString:remote];
-    NSString *ssh = [@"git@github.com:" stringByAppendingString:remote];
-    BOOL remoteMatches = [url isEqualToString:https] || [url isEqualToString:[https stringByAppendingString:@".git"]] || [url isEqualToString:ssh] || [url isEqualToString:[ssh stringByAppendingString:@".git"]];
+    BOOL remoteMatches = [self matchesWorkingCopyRemote:remote origin:url];
     if (rc < 0 || !policy || !git_reference_is_branch(head) || !branch.length || ![branch isEqualToString:[NSString stringWithUTF8String:git_reference_shorthand(head)]] || !remoteMatches || git_repository_state(repo) != GIT_REPOSITORY_STATE_NONE) { HNGTreeFail(error, @"Tree preparation identity or repository state mismatch"); break; }
     rc = git_repository_index(&original, repo);
     if (rc < 0 || git_index_has_conflicts(original) || git_index_entrycount(original) > 10000) { HNGTreeFail(error, @"Unsupported or conflicted index"); break; }

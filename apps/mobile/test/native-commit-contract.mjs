@@ -48,8 +48,11 @@ async function inventoryPolicy(root, ancestry, gitRoot = root) {
   return json
 }
 
-async function run(binary, args, { timeout = processTimeoutMs, onLine } = {}) {
-  const child = spawn(binary, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+async function run(binary, args, { timeout = processTimeoutMs, onLine, endpoint } = {}) {
+  const child = spawn(binary, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, HOLI_NATIVE_COMMIT_ENDPOINT: endpoint ?? '' },
+  })
   let stdout = '',
     stderr = '',
     settled = false,

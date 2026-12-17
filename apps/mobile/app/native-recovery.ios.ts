@@ -36,6 +36,7 @@ export function recoverGit(root: string, checkpoint?: (phase: string, path: stri
 
 export function createNativeWorkingCopyCommit(
   checkpoint?: (phase: string, path: string) => void,
+  client?: HoliNativeGit,
 ): NativeCommitPublication {
   return {
     async commitWorkingCopy(root, remote, branch, policy, metadata, expectedNativeId) {
@@ -52,25 +53,25 @@ export function createNativeWorkingCopyCommit(
       let result: NSDictionary<string, NSObject>
       try {
         result = checkedNativeGit((error) =>
-          HoliNativeGit.alloc()
-            .init()
-            .commitWorkingCopyRemoteBranchPolicyMetadataExpectedNativeIdCheckpointError(
-              root,
-              remote,
-              branch,
-              (path) => {
-                try {
-                  return policy(path)
-                } catch (error) {
-                  rejection = error
-                  return -1
-                }
-              },
-              JSON.stringify(metadata),
-              expectedNativeId ?? null,
-              guardedCheckpoint,
-              error,
-            ),
+          (
+            client ?? HoliNativeGit.alloc().init()
+          ).commitWorkingCopyRemoteBranchPolicyMetadataExpectedNativeIdCheckpointError(
+            root,
+            remote,
+            branch,
+            (path) => {
+              try {
+                return policy(path)
+              } catch (error) {
+                rejection = error
+                return -1
+              }
+            },
+            JSON.stringify(metadata),
+            expectedNativeId ?? null,
+            guardedCheckpoint,
+            error,
+          ),
         )
       } catch (error) {
         if (rejection !== undefined) {

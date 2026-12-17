@@ -47,6 +47,7 @@ export async function runManagedGitCheck(
       | 'integrate'
       | 'integrate-fetched'
       | 'coordinator-integrate-fetched'
+      | 'coordinator-fetch-and-integrate'
       | 'coordinator-draft-state'
       | 'coordinator-prepare-draft'
       | 'publish'
@@ -100,6 +101,7 @@ export async function runManagedGitCheck(
       'integrate',
       'integrate-fetched',
       'coordinator-integrate-fetched',
+      'coordinator-fetch-and-integrate',
       'coordinator-draft-state',
       'coordinator-prepare-draft',
       'publish',
@@ -321,20 +323,28 @@ export async function runManagedGitCheck(
     }
     const coordinatorDraft = [
       'coordinator-integrate-fetched',
+      'coordinator-fetch-and-integrate',
       'coordinator-draft-state',
       'coordinator-prepare-draft',
     ].includes(request.action)
-    const copy = createManagedWorkingCopyIOS(request.target, offline ? undefined : credential, {
-      ...(coordinatorDraft ? {} : { endpoint: request.endpoint, username: request.username }),
-      runId,
-      async onCheckpoint(phase, paths) {
-        checkpoint(phase, '', paths)
+    const fetchDraft = request.action === 'coordinator-fetch-and-integrate'
+    const copy = createManagedWorkingCopyIOS(
+      request.target,
+      offline && !fetchDraft ? undefined : credential,
+      {
+        ...(coordinatorDraft && !fetchDraft
+          ? {}
+          : { endpoint: request.endpoint, username: request.username }),
+        runId,
+        async onCheckpoint(phase, paths) {
+          checkpoint(phase, '', paths)
+        },
+        onNativeIntegrationCheckpoint(phase: string, path: string) {
+          nativeCheckpoints.push({ phase, path })
+          checkpoint(phase, path)
+        },
       },
-      onNativeIntegrationCheckpoint(phase: string, path: string) {
-        nativeCheckpoints.push({ phase, path })
-        checkpoint(phase, path)
-      },
-    })
+    )
     const display = (message: string) => {
       const root = Application.getRootView()
       if (!root) throw new Error('Missing native diagnostic view')
@@ -365,7 +375,8 @@ export async function runManagedGitCheck(
     else if (request.action === 'integrate-fetched') await copy.integrateFetched(request.metadata)
     else if (
       request.action === 'coordinator-prepare-draft' ||
-      request.action === 'coordinator-integrate-fetched'
+      request.action === 'coordinator-integrate-fetched' ||
+      request.action === 'coordinator-fetch-and-integrate'
     ) {
       const preparing = request.action === 'coordinator-prepare-draft'
       if (preparing) await copy.reopen()
@@ -391,6 +402,7 @@ export async function runManagedGitCheck(
         },
         commitWorkingCopy: (metadata) => copy.commitLocal(metadata),
         integrateFetched: (metadata) => copy.integrateFetched(metadata),
+        fetchWorkingCopy: () => copy.fetch(),
       })
       if (preparing) {
         if (typeof request.path !== 'string' || typeof request.draftBody !== 'string')
@@ -417,7 +429,10 @@ export async function runManagedGitCheck(
         request.retainedRemote !== undefined
       )
         throw new Error('Invalid cold draft integration input')
-      const result = await drafts.integrateFetched(request.metadata)
+      const result =
+        request.action === 'coordinator-fetch-and-integrate'
+          ? await drafts.fetchAndIntegrate(request.metadata)
+          : await drafts.integrateFetched(request.metadata)
       display(
         `Note draft checkpoint: ${result.checkpoint.commit.outcome}\n${result.merge ? `Retained merge ${result.merge.id}` : 'Fetched integration complete'}\nNewer draft pending: ${result.pending}`,
       )

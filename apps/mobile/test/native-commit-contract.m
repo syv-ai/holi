@@ -46,6 +46,13 @@ int main(int argc, const char *argv[]) {
                    recover ? (argc == 4 || argc == 5) : pending && argc == 3)) return 2;
     HoliNativeGit *native = [[HoliNativeGit alloc] init];
     NSError *error = nil;
+    NSString *endpoint = NSProcessInfo.processInfo.environment[@"HOLI_NATIVE_COMMIT_ENDPOINT"];
+    if (commit && endpoint.length) {
+      NSArray<NSString *> *parts = [[NSString stringWithUTF8String:argv[3]] componentsSeparatedByString:@"/"];
+      if (parts.count != 2) return 2;
+      native = [[HoliNativeGit alloc] initWithOwner:parts[0] repositoryName:parts[1] endpoint:endpoint error:&error];
+      if (!native || error) return Failed(error);
+    }
     if (pending) {
       if (![native respondsToSelector:@selector(commitRecoveryPending:error:)]) {
         fprintf(stderr, "native pending selector is not implemented\n"); return 1;

@@ -41,7 +41,11 @@ async function fixture() {
   }))
   const merge = { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
   const integrate = vi.fn(async () => merge)
-  const create = (remote = 'holi/notes', branch = 'main') => {
+  const create = (
+    remote = 'holi/notes',
+    branch = 'main',
+    fetchWorkingCopy: () => Promise<void> = async () => {},
+  ) => {
     const drafts = createNoteDrafts({
       remote,
       branch,
@@ -49,6 +53,7 @@ async function fixture() {
       settings,
       commitWorkingCopy: commit,
       integrateFetched: integrate,
+      fetchWorkingCopy,
     })
     cleanup.push(() => drafts.flushAll())
     return drafts
@@ -166,83 +171,145 @@ it('captures metadata before queued publication and leaves other branches and va
   expect(utf8Decode((await f.storage.read('b.md')).bytes)).toBe('original B')
 })
 
-it('checkpoints cold drafts before applying fetched integration and returns retained conflicts', async () => {
+it.each(['integrateFetched', 'fetchAndIntegrate'] as const)(
+  '%s checkpoints cold drafts before integration and returns retained conflicts',
+  async (operation) => {
+    const f = await fixture()
+    const first = f.create()
+    const draft = await first.open('a.md')
+    draft.change('retained before merge')
+    const save = f.storage.save.bind(f.storage)
+    f.storage.save = async (...args) => {
+      await save(...args)
+      throw new Error('publication receipt lost')
+    }
+    await expect(draft.flush()).rejects.toThrow()
+    f.storage.save = save
+    const cold = f.create()
+    const merge = { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
+    f.integrate.mockImplementationOnce(async () => {
+      expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained before merge')
+      return merge
+    })
+    await expect(cold[operation](metadata)).resolves.toMatchObject({
+      checkpoint: { pending: false },
+      merge,
+      pending: false,
+    })
+    expect(f.commit).toHaveBeenCalledOnce()
+    expect(f.integrate).toHaveBeenCalledOnce()
+  },
+)
+
+it.each(['integrateFetched', 'fetchAndIntegrate'] as const)(
+  '%s retains typing during integration and prevents stale saves',
+  async (operation) => {
+    const f = await fixture()
+    const drafts = f.create()
+    const draft = await drafts.open('a.md')
+    draft.change('confirmed body')
+    let release!: () => void
+    let entered!: () => void
+    const held = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    f.integrate.mockImplementationOnce(async () => {
+      entered()
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const current = await f.storage.read('a.md')
+      await f.storage.save('a.md', utf8Encode('integrated remote bytes'), current.revision)
+      return { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
+    })
+    const integration = drafts[operation](metadata)
+    await held
+    draft.change('newer typed body')
+    release()
+    await expect(integration).resolves.toMatchObject({ pending: true })
+    expect(draft.getState()).toMatchObject({ currentLFBody: 'newer typed body', dirty: true })
+    expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('integrated remote bytes')
+    await expect(draft.flush()).rejects.toThrow()
+    expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('integrated remote bytes')
+  },
+)
+
+it.each(['integrateFetched', 'fetchAndIntegrate'] as const)(
+  '%s refuses integration after checkpoint publication failure and continues the queue',
+  async (operation) => {
+    const f = await fixture()
+    const drafts = f.create()
+    const draft = await drafts.open('a.md')
+    draft.change('retained body')
+    const save = f.storage.save.bind(f.storage)
+    let refuseSave = true
+    f.storage.save = async (...args) => {
+      if (refuseSave) {
+        refuseSave = false
+        throw new Error('revision refused')
+      }
+      return save(...args)
+    }
+    const refused = drafts[operation](metadata)
+    const later = drafts.checkpoint(metadata)
+    await expect(refused).rejects.toThrow()
+    await expect(later).resolves.toMatchObject({ pending: false })
+    expect(f.integrate).not.toHaveBeenCalled()
+    expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained body')
+  },
+)
+
+it('fetches only after checkpoint and never integrates a stale ref after fetch failure', async () => {
   const f = await fixture()
-  const first = f.create()
-  const draft = await first.open('a.md')
-  draft.change('retained before merge')
-  const save = f.storage.save.bind(f.storage)
-  f.storage.save = async (...args) => {
-    await save(...args)
-    throw new Error('publication receipt lost')
-  }
-  await expect(draft.flush()).rejects.toThrow()
-  f.storage.save = save
-  const cold = f.create()
-  const merge = { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
-  f.integrate.mockImplementationOnce(async () => {
-    expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained before merge')
-    return merge
+  let offline = true
+  let checkpointedBody: string | undefined
+  const drafts = f.create('holi/notes', 'main', async () => {
+    checkpointedBody = utf8Decode((await f.storage.read('a.md')).bytes)
+    if (offline) throw new Error('offline')
   })
-  await expect(cold.integrateFetched(metadata)).resolves.toMatchObject({
-    checkpoint: { pending: false },
-    merge,
+  const draft = await drafts.open('a.md')
+  draft.change('checkpoint first')
+  const request = {
+    message: 'captured request',
+    author: { name: 'Captured', email: 'captured@example.test' },
+  }
+  f.commit.mockImplementationOnce(async () => {
+    return {
+      outcome: 'committed',
+      branch: 'main',
+      treeOID: 'a'.repeat(40),
+      parentOID: 'b'.repeat(40),
+      commitOID: 'c'.repeat(40),
+    }
+  })
+  const pending = drafts.fetchAndIntegrate(request)
+  request.message = 'mutated'
+  request.author.name = 'Mutated'
+  await expect(pending).rejects.toThrow('offline')
+  expect(checkpointedBody).toBe('checkpoint first')
+  expect(f.commit).toHaveBeenCalledWith({
+    message: 'captured request',
+    author: { name: 'Captured', email: 'captured@example.test' },
+  })
+  expect(f.integrate).not.toHaveBeenCalled()
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('checkpoint first')
+  offline = false
+  await expect(drafts.fetchAndIntegrate(metadata)).resolves.toMatchObject({
+    merge: { id: 'merge' },
     pending: false,
   })
-  expect(f.commit).toHaveBeenCalledOnce()
-  expect(f.integrate).toHaveBeenCalledOnce()
 })
 
-it('retains typing during fetched integration and prevents stale saves', async () => {
+it('refuses invalid fetch-and-integrate metadata before transport', async () => {
   const f = await fixture()
-  const drafts = f.create()
-  const draft = await drafts.open('a.md')
-  draft.change('confirmed body')
-  let release!: () => void
-  let entered!: () => void
-  const held = new Promise<void>((resolve) => {
-    entered = resolve
-  })
-  f.integrate.mockImplementationOnce(async () => {
-    entered()
-    await new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const current = await f.storage.read('a.md')
-    await f.storage.save('a.md', utf8Encode('integrated remote bytes'), current.revision)
-    return { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
-  })
-  const integration = drafts.integrateFetched(metadata)
-  await held
-  draft.change('newer typed body')
-  release()
-  await expect(integration).resolves.toMatchObject({ pending: true })
-  expect(draft.getState()).toMatchObject({ currentLFBody: 'newer typed body', dirty: true })
-  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('integrated remote bytes')
-  await expect(draft.flush()).rejects.toThrow()
-  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('integrated remote bytes')
-})
-
-it('refuses integration when checkpoint publication fails and continues the queue', async () => {
-  const f = await fixture()
-  const drafts = f.create()
-  const draft = await drafts.open('a.md')
-  draft.change('retained body')
-  const save = f.storage.save.bind(f.storage)
-  let refuseSave = true
-  f.storage.save = async (...args) => {
-    if (refuseSave) {
-      refuseSave = false
-      throw new Error('revision refused')
-    }
-    return save(...args)
-  }
-  const refused = drafts.integrateFetched(metadata)
-  const later = drafts.checkpoint(metadata)
-  await expect(refused).rejects.toThrow()
-  await expect(later).resolves.toMatchObject({ pending: false })
+  const fetchWorkingCopy = vi.fn(async () => {})
+  const drafts = f.create('holi/notes', 'main', fetchWorkingCopy)
+  await expect(
+    drafts.fetchAndIntegrate({ message: '', author: { name: 'Ada', email: 'ada@example.test' } }),
+  ).rejects.toThrow()
+  expect(fetchWorkingCopy).not.toHaveBeenCalled()
+  expect(f.commit).not.toHaveBeenCalled()
   expect(f.integrate).not.toHaveBeenCalled()
-  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained body')
 })
 
 it('refuses corrupt scoped records and dirty missing sources without a commit', async () => {
