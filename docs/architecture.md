@@ -169,8 +169,13 @@ best-effort flush; confirmed draft persistence remains the recovery guarantee. T
 local file writes do not imply a Git commit, push or sync. See the
 [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
-The iOS `HoliFoundationModels` NSObject bridge preserves availability queries and
-exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
+The native note page offers an explicit, read-only on-device summary of the current
+unsaved draft. It shows a compact plain-text response with progress, cancellation and
+dismissal; it never edits notes or adds tools, chat, history, search, persistence or cloud
+fallback. Summary work is scoped to the visible note and is cancelled when that context
+leaves or the app suspends. Opening or resuming a note does not probe availability or
+start generation. The iOS `HoliFoundationModels` NSObject bridge preserves availability
+queries and exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
 onEvent)`. Each request creates a fresh tools-disabled `LanguageModelSession` with
 `SystemLanguageModel.default`, streams cumulative text snapshots (which may revise
 previous text), and ends with completion, error or cancellation. Immutable request IDs

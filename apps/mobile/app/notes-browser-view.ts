@@ -24,6 +24,7 @@ import {
 import { vaultRelPath, type VaultRelPath } from '@holi/shared/mobile-path-safety'
 import { createCancellation } from './device-auth'
 import type { NoteDraftHandle, NoteDraftState, NoteMoveResult } from './note-drafts'
+import type { createNoteSummary } from './note-summary'
 import type { NotesBrowser } from './notes-browser'
 import { createNotesSearch, type NotesSearchState } from './notes-search'
 import { useNoteFormViewport } from './note-form-viewport'
@@ -36,21 +37,36 @@ type Navigation = {
   showSettings: () => void
   failed: () => boolean
   retry: () => void
+  summary?: ReturnType<typeof createNoteSummary>
 }
 
 const dynamicType = { iosAccessibilityAdjustsFontSize: true }
 const name = (path: string) => path.split('/').at(-1) ?? path
 const collectionTitle = { recents: 'Recents', favourites: 'Favourites' }
-const button = (text: string, id: string, onTap: () => void, isEnabled = true) =>
+const button = (text: string, id: string, onTap: () => void, isEnabled = true, symbol?: string) =>
   h('Button', {
-    text,
+    key: symbol ? `${id}:${symbol}` : id,
+    text: symbol ? '' : text,
     automationText: id,
+    accessibilityLabel: text,
+    onLoaded: symbol
+      ? (event: EventData) => {
+          const native = (event.object as unknown as { ios: UIButton }).ios
+          const image = UIImage.systemImageNamed(symbol)
+          if (image) native.setImageForState(image, 0)
+          else native.setTitleForState(text, 0)
+        }
+      : undefined,
     onTap,
     isEnabled,
     accessible: true,
     accessibilityRole: AccessibilityRole.Button,
     accessibilityState: isEnabled ? AccessibilityState.Unchecked : AccessibilityState.Disabled,
-    style: { ...dynamicType, minHeight: 44 },
+    style: {
+      ...dynamicType,
+      minHeight: 44,
+      ...(symbol ? { width: 44, minWidth: 44, maxWidth: 44, height: 44, maxHeight: 44 } : {}),
+    },
   })
 const label = (text: string, id: string) =>
   h('Label', { text, automationText: id, textWrap: true, style: dynamicType })
@@ -430,6 +446,11 @@ export function createNotesBrowserView(navigation: Navigation) {
       const draftOpenError = ref<string | null>(null)
       let draft: NoteDraftHandle | undefined
       let unsubscribeDraft: (() => void) | undefined
+      const summaryState = ref(
+        navigation.summary?.getState() ?? { phase: 'idle' as const, text: '' },
+      )
+      const summaryOwner = {}
+      let unsubscribeSummary: (() => void) | undefined
       const loading = ref(true)
       const contentError = ref(false)
       const metadataLoading = ref(false)
@@ -438,8 +459,20 @@ export function createNotesBrowserView(navigation: Navigation) {
       const favourite = ref<boolean | null>(null)
       const failedFavourite = ref<boolean | null>(null)
       let active = false
+      let mounted = true
+      const eligible = ref(false)
       let controller: ReturnType<typeof createCancellation> | undefined
 
+      const activate = (candidate: Page | undefined) => {
+        if (!candidate || candidate.frame?.currentPage !== candidate) return
+        notePage = candidate
+        active = true
+        eligible.value = true
+        unsubscribeSummary ??= navigation.summary?.subscribe((next) => {
+          summaryState.value = next
+        })
+        if (text.value === null && !contentError.value) void read()
+      }
       const read = async () => {
         if (!active || controller) return
         const request = (controller = createCancellation())
@@ -453,6 +486,7 @@ export function createNotesBrowserView(navigation: Navigation) {
           if (controller !== request) return
           if (initial) text.value = note.text
           if (note.draft) {
+            navigation.summary?.invalidate(summaryOwner)
             unsubscribeDraft?.()
             draft = note.draft
             draftOpenError.value = null
@@ -481,18 +515,21 @@ export function createNotesBrowserView(navigation: Navigation) {
       }
       const leave = () => {
         active = false
+        eligible.value = false
         controller?.abort()
         controller = undefined
         metadataLoading.value = false
       }
       onUnmounted(() => {
         leave()
+        navigation.summary?.invalidate(summaryOwner)
+        unsubscribeSummary?.()
         unsubscribeDraft?.()
         unsubscribeDraft = undefined
       })
 
       let notePage: Page | undefined
-      let mounted = true
+      const noteBodyHeight = ref(0)
       const moveWarning = ref<NoteMoveResult | null>(null)
       const movePending = computed(
         () => !!moveWarning.value || !!draftState.value?.relocationPending,
@@ -548,6 +585,32 @@ export function createNotesBrowserView(navigation: Navigation) {
         })
       }
 
+      const summaryReason = (reason: string | undefined) => {
+        if (reason === 'device-not-eligible')
+          return 'This device does not support on-device summarisation.'
+        if (reason === 'simulator-inference-unavailable')
+          return 'On-device summarisation is unavailable in the iOS simulator.'
+        if (reason === 'apple-intelligence-not-enabled')
+          return 'Turn on Apple Intelligence in Settings to summarise notes.'
+        if (reason === 'model-not-ready')
+          return 'The on-device model is still preparing. Try again shortly.'
+        if (reason === 'unknown') return 'On-device summarisation is currently unavailable.'
+        if (reason === 'Cancelled') return 'Summarisation was cancelled.'
+        return reason === 'Open an editable note with text to summarise.'
+          ? reason
+          : 'The note could not be summarised. Try again.'
+      }
+      const startSummary = () => {
+        const currentDraft = draft
+        const currentPath = path.value
+        if (!active || !currentDraft || !navigation.summary) return
+        navigation.summary.summarise({
+          owner: summaryOwner,
+          draft: currentDraft,
+          isCurrent: () => active && path.value === currentPath && draft === currentDraft,
+        })
+      }
+      const dismissSummary = () => navigation.summary?.cancel(summaryOwner)
       const setFavourite = (desired: boolean) => {
         if (!active || metadataLoading.value || movePending.value || recoveringMove.value) return
         try {
@@ -584,18 +647,27 @@ export function createNotesBrowserView(navigation: Navigation) {
           {
             automationText: 'note-page',
             style: dynamicType,
+            onLoaded: (event: EventData) => {
+              activate(event.object as Page)
+            },
             onNavigatedTo: (event: EventData) => {
-              active = true
-              notePage = event.object as Page
-              if (text.value === null && !contentError.value) void read()
+              activate(event.object as Page)
               if (locationReturned) {
                 locationReturned = false
                 void read()
-                restorePageFocus(notePage, 'note-location', 'note-source')
+                restorePageFocus(event.object as Page, 'note-location', 'note-source')
               }
             },
-            onNavigatedFrom: leave,
-            onUnloaded: leave,
+            onNavigatedFrom: () => {
+              leave()
+              navigation.summary?.invalidate(summaryOwner)
+            },
+            onUnloaded: (event: EventData) => {
+              const page = event.object as Page
+              if (page.frame?.currentPage === page) return
+              leave()
+              navigation.summary?.invalidate(summaryOwner)
+            },
           },
           [
             nav.header(name(path.value), true, 'Vaults'),
@@ -627,31 +699,37 @@ export function createNotesBrowserView(navigation: Navigation) {
                       ),
                     ])
                   : null,
-                text.value !== null && props.browser.canMoveNotes
-                  ? button(
-                      'Title and location',
-                      'note-location',
-                      openLocation,
-                      !draftState.value?.saving && !movePending.value && !recoveringMove.value,
-                    )
+                text.value !== null
+                  ? h('StackLayout', { orientation: 'horizontal' }, [
+                      props.browser.canMoveNotes
+                        ? button(
+                            'Title and location',
+                            'note-location',
+                            openLocation,
+                            !draftState.value?.saving &&
+                              !movePending.value &&
+                              !recoveringMove.value,
+                            'folder',
+                          )
+                        : null,
+                      button(
+                        favourite.value === null
+                          ? 'Favourite unavailable'
+                          : favourite.value
+                            ? 'Remove favourite'
+                            : 'Add favourite',
+                        'note-favourite',
+                        () => {
+                          if (favourite.value !== null) setFavourite(!favourite.value)
+                        },
+                        favourite.value !== null &&
+                          !metadataLoading.value &&
+                          !movePending.value &&
+                          !recoveringMove.value,
+                        favourite.value ? 'star.fill' : 'star',
+                      ),
+                    ])
                   : null,
-                text.value === null
-                  ? null
-                  : button(
-                      favourite.value === null
-                        ? 'Favourite unavailable'
-                        : favourite.value
-                          ? 'Remove favourite'
-                          : 'Add favourite',
-                      'note-favourite',
-                      () => {
-                        if (favourite.value !== null) setFavourite(!favourite.value)
-                      },
-                      favourite.value !== null &&
-                        !metadataLoading.value &&
-                        !movePending.value &&
-                        !recoveringMove.value,
-                    ),
                 metadataErrors.length
                   ? h('StackLayout', [
                       ...metadataErrors.map((message, index) =>
@@ -683,82 +761,191 @@ export function createNotesBrowserView(navigation: Navigation) {
                     ])
                   : null,
               ]),
-              h('GridLayout', { row: 1 }, [
-                loading.value
-                  ? spinner()
-                  : contentError.value
-                    ? h('StackLayout', [
-                        label('This note could not be read.', 'notes-error'),
-                        button('Retry', 'notes-retry', () => void read()),
-                      ])
-                    : h('GridLayout', { rows: 'auto,*' }, [
-                        draftState.value || draftOpenError.value
-                          ? h('StackLayout', { row: 0 }, [
-                              label(saveStatus, 'note-save-status'),
-                              (draftOpenError.value ?? draftState.value?.error) &&
-                              (!draft || draftState.value?.editable)
-                                ? button(
-                                    'Retry save',
-                                    'note-save-retry',
-                                    () =>
-                                      draft ? void draft.retry().catch(() => {}) : void read(),
-                                    !draftState.value?.saving,
-                                  )
-                                : null,
-                              draftState.value && !draftState.value.editable && draft?.reloadSaved
-                                ? button(
-                                    'Keep draft and reload saved note',
-                                    'note-reload-saved',
-                                    () => void draft?.reloadSaved?.().catch(() => {}),
-                                  )
-                                : null,
-                              ...(draftState.value?.recoveredLFBodies ?? []).map((body, index) =>
-                                button(
-                                  `Copy recovered draft ${index + 1}`,
-                                  `note-copy-recovered-${index}`,
-                                  () => void copyToClipboard(body),
-                                ),
-                              ),
-                              (draftOpenError.value ?? draftState.value?.error) &&
-                              draftState.value?.dirty &&
-                              draftState.value.currentLFBody.length > 0
-                                ? button('Copy retained text', 'note-copy-retained', () =>
-                                    copyToClipboard(draftState.value?.currentLFBody ?? ''),
-                                  )
-                                : null,
-                            ])
-                          : null,
-                        h('TextView', {
-                          row: 1,
-                          text: text.value ?? '',
-                          editable: Boolean(draft && draftState.value?.editable),
-                          autocorrect: false,
-                          autocapitalizationType: 'none',
-                          automationText: 'note-source',
-                          accessible: true,
-                          accessibilityLabel: path.value,
-                          style: dynamicType,
-                          padding: 20,
-                          onLoaded: (event: { object: { ios?: UITextView } }) => {
-                            const view = event.object.ios
-                            if (view) {
-                              view.smartQuotesType = 1
-                              view.smartDashesType = 1
-                              view.smartInsertDeleteType = 1
-                            }
-                          },
-                          onTextChange: (event: { value?: string; object?: { text?: string } }) => {
-                            const value = (event.value ?? event.object?.text ?? '').replace(
-                              /\r\n?/g,
-                              '\n',
-                            )
-                            if (!draft || !draftState.value?.editable) return
-                            draft.change(value)
-                            text.value = value
-                          },
-                        }),
-                      ]),
-              ]),
+              h(
+                'GridLayout',
+                {
+                  row: 1,
+                  onLayoutChanged: (event: EventData) => {
+                    const height = (
+                      event.object as unknown as { getActualSize: () => { height: number } }
+                    ).getActualSize().height
+                    if (height > 0) noteBodyHeight.value = height
+                  },
+                },
+                [
+                  loading.value
+                    ? spinner()
+                    : contentError.value
+                      ? h('StackLayout', [
+                          label('This note could not be read.', 'notes-error'),
+                          button('Retry', 'notes-retry', () => void read()),
+                        ])
+                      : h('GridLayout', { rows: 'auto,*' }, [
+                          h('StackLayout', { row: 0 }, [
+                            navigation.summary && summaryState.value.phase === 'idle'
+                              ? button(
+                                  'Summarise note',
+                                  'note-summary-start',
+                                  startSummary,
+                                  eligible.value && Boolean(draft) && !movePending.value,
+                                  'sparkles',
+                                )
+                              : null,
+                            summaryState.value.phase !== 'idle'
+                              ? h(
+                                  'GridLayout',
+                                  {
+                                    rows: 'auto,*,auto',
+                                    automationText: 'note-summary-panel',
+                                    padding: 12,
+                                    maxHeight: Math.max(
+                                      0,
+                                      Math.min(
+                                        noteBodyHeight.value * 0.5,
+                                        noteBodyHeight.value - 72,
+                                      ),
+                                    ),
+                                  },
+                                  [
+                                    summaryState.value.phase === 'running'
+                                      ? h('StackLayout', { row: 0, orientation: 'horizontal' }, [
+                                          h('ActivityIndicator', {
+                                            busy: true,
+                                            automationText: 'note-summary-progress',
+                                          }),
+                                          button(
+                                            'Cancel summary',
+                                            'note-summary-cancel',
+                                            dismissSummary,
+                                            true,
+                                            'stop.fill',
+                                          ),
+                                        ])
+                                      : null,
+                                    summaryState.value.phase === 'unavailable' ||
+                                    summaryState.value.phase === 'error' ||
+                                    summaryState.value.text
+                                      ? h(
+                                          'ScrollView',
+                                          {
+                                            row: 1,
+                                            automationText:
+                                              summaryState.value.phase === 'unavailable' ||
+                                              summaryState.value.phase === 'error'
+                                                ? 'note-summary-reason'
+                                                : 'note-summary-output',
+                                            maxHeight: Math.max(0, noteBodyHeight.value * 0.25),
+                                          },
+                                          [
+                                            summaryState.value.phase === 'unavailable' ||
+                                            summaryState.value.phase === 'error'
+                                              ? label(
+                                                  summaryReason(summaryState.value.reason),
+                                                  'note-summary-status',
+                                                )
+                                              : h('Label', {
+                                                  text: summaryState.value.text,
+                                                  textWrap: true,
+                                                  style: dynamicType,
+                                                }),
+                                          ],
+                                        )
+                                      : null,
+                                    summaryState.value.phase !== 'running'
+                                      ? h('StackLayout', { row: 2 }, [
+                                          button(
+                                            'Dismiss summary',
+                                            'note-summary-dismiss',
+                                            dismissSummary,
+                                            true,
+                                            'xmark',
+                                          ),
+                                        ])
+                                      : null,
+                                  ],
+                                )
+                              : null,
+                            draftState.value || draftOpenError.value
+                              ? h('StackLayout', [
+                                  summaryState.value.phase === 'idle' ||
+                                  draftState.value?.dirty ||
+                                  draftState.value?.saving ||
+                                  draftState.value?.error ||
+                                  draftOpenError.value
+                                    ? label(saveStatus, 'note-save-status')
+                                    : null,
+                                  (draftOpenError.value ?? draftState.value?.error) &&
+                                  (!draft || draftState.value?.editable)
+                                    ? button(
+                                        'Retry save',
+                                        'note-save-retry',
+                                        () =>
+                                          draft ? void draft.retry().catch(() => {}) : void read(),
+                                        !draftState.value?.saving,
+                                      )
+                                    : null,
+                                  draftState.value &&
+                                  !draftState.value.editable &&
+                                  draft?.reloadSaved
+                                    ? button(
+                                        'Keep draft and reload saved note',
+                                        'note-reload-saved',
+                                        () => void draft?.reloadSaved?.().catch(() => {}),
+                                      )
+                                    : null,
+                                  ...(draftState.value?.recoveredLFBodies ?? []).map(
+                                    (body, index) =>
+                                      button(
+                                        `Copy recovered draft ${index + 1}`,
+                                        `note-copy-recovered-${index}`,
+                                        () => void copyToClipboard(body),
+                                      ),
+                                  ),
+                                  (draftOpenError.value ?? draftState.value?.error) &&
+                                  draftState.value?.dirty &&
+                                  draftState.value.currentLFBody.length > 0
+                                    ? button('Copy retained text', 'note-copy-retained', () =>
+                                        copyToClipboard(draftState.value?.currentLFBody ?? ''),
+                                      )
+                                    : null,
+                                ])
+                              : null,
+                          ]),
+                          h('TextView', {
+                            row: 1,
+                            text: text.value ?? '',
+                            editable: Boolean(draft && draftState.value?.editable),
+                            autocorrect: false,
+                            autocapitalizationType: 'none',
+                            automationText: 'note-source',
+                            accessible: true,
+                            accessibilityLabel: path.value,
+                            style: dynamicType,
+                            padding: 20,
+                            onLoaded: (event: { object: { ios?: UITextView } }) => {
+                              const view = event.object.ios
+                              if (view) {
+                                view.smartQuotesType = 1
+                                view.smartDashesType = 1
+                                view.smartInsertDeleteType = 1
+                              }
+                            },
+                            onTextChange: (event: {
+                              value?: string
+                              object?: { text?: string }
+                            }) => {
+                              const value = (event.value ?? event.object?.text ?? '').replace(
+                                /\r\n?/g,
+                                '\n',
+                              )
+                              if (!draft || !draftState.value?.editable) return
+                              draft.change(value)
+                              text.value = value
+                            },
+                          }),
+                        ]),
+                ],
+              ),
             ]),
           ],
         )
