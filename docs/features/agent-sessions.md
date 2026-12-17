@@ -6,6 +6,23 @@ agent with a CLI can be one. Holi opens terminals onto sessions, reads what they
 signals rather than from their text, keeps its own git out of their way, shows what each turn
 changed, and hands them merge conflicts. Configuration is in [agent-config.md](agent-config.md).
 
+## Closing tabs and windows
+
+Settings → General → Agents offers **Kill agent session when closing**, off by default
+and stored only on this machine. When enabled, closing an agent tab stops its session,
+including split members and bulk closes. Closing a window saves editor buffers and
+awaits stops for its open agent tabs, including those hidden behind another tab or
+destination. Sessions with no tab and sessions in other vaults are untouched. Switching
+vaults, rearranging splits and visiting destinations do not count as closes. Explicit
+Quit retains its all-vault shutdown contract.
+
+A failed tab-close stop reports that the session may still run; Sessions provides Stop
+for recovery. Failed or timed-out window preparation keeps the window open. On platforms
+that normally quit after the last window closes, enabling this preference keeps Holi
+and its tray available, even if this vault has no live sessions, so work in other vaults
+is not stopped by an indirect quit. Provider termination remains with the existing
+lifecycle owners. See [ADR 0034](../adr/0034-opt-in-agent-tab-lifetimes.md).
+
 ## Providers
 
 A provider (`agent/main/provider.ts`) is everything one agent owns: the command a terminal runs,
@@ -23,7 +40,7 @@ its per-vault directory, what it seeds. **Its core is enough to run it in a tab*
 **Two kinds of session, one list.** A background provider's sessions are its supervisor's, keyed
 by its job id (the rest of this page). Any other provider's are **sessions Holi runs itself**
 (`host/pty-sessions.ts`): the CLI in a PTY in the clone, named by Holi's id (`p` and twelve hex
-digits), alive exactly as long as that process. Closing its tab leaves it running and its row
+digits), alive exactly as long as that process. By default, closing its tab leaves it running and its row
 brings it back; Stop ends it. Both kinds are one `sessions` event, each summary carrying its
 `provider`, and every `agent.*` verb goes to the kind the id names; one a kind cannot do (Restart
 on a live session Holi runs, Duplicate on one whose agent cannot fork a conversation) is refused in
@@ -35,7 +52,7 @@ conversations are named by Holi (`--session-id`), so Duplicate forks one (`--for
 onboarding's first run, [onboarding](onboarding.md)) starts `claude /login` as one, under Holi's
 id: once signed in that terminal is a working Claude Code session in the vault, so it is in
 Sessions, `agent.sessions` and `holi agent sessions` while its process lives, its row opens it,
-closing its tab leaves it running, Stop ends it, and it leaves the list when it exits. It is the
+closing its tab leaves it running by default, Stop ends it, and it leaves the list when it exits. It is the
 only such session a background provider has, and there is one at a time: a second ask gets the
 first's terminal, and any other start of one is refused. Nothing reports
 its turns (the turn hooks name a background job, and it is none) and its stream is not read for
@@ -49,15 +66,14 @@ it with the stopped background sessions. Opening it (`agent.open`, or the `agent
 background session is brought back with) starts the agent on that conversation again under the
 same id: `codex resume <thread>`, Pi with `--session-id`.
 
-**A session Holi runs is read off its terminal**, unless its hooks say (`host/pty-signals.ts`):
-Enter typed outside a paste begins a turn, five seconds without output ends one (a TUI at work
-redraws its spinner every second), and a bell or an OSC 9 / OSC 777 notification during a turn is
-a question for the person, which the next keystroke answers. Codex runs with
-`-c tui.notifications=["approval-requested"]`, so an approval it waits on is such a notification
-and its row shows needs-you. A turn's end is not one: the `notify` hook reports it, and as a
-notification it would read as a question at the end of every turn. Only those signals are read, never the text. Coarser than a hook by design: right for a status dot and the sync pause, not for
-chaining work on. Its turns go through the same turn bracket as a background session's, so sync
-pauses and the turn is recorded.
+**A session Holi runs reports its native terminal status** through OSC 7501 when supported
+(`host/pty-signals.ts`). A root `blocked` report shows **Needs input** until the agent reports
+resolution; typing, quiet output and completion hooks do not answer its question. Native working
+turns stay in the turn bracket until an explicit resting report, so sync remains paused and
+fenced files are not copied back early. A `clear` report removes the status without completing
+a turn. Without a native report, Enter outside a paste begins an inferred turn and five seconds
+without output ends it. Bells, notifications and assistant prose never establish pending input.
+These signals drive the status dot and sync pause, not chained work.
 
 **Codex**, run as `codex -c notify=[…]`: a command-line override that installs Holi's hook for
 that run and writes nothing into `~/.codex`, whose sign-in and config stay the person's. The hook
@@ -420,7 +436,7 @@ whose process is gone (`agent.history`, pushed as `history`), idle, which openin
 moment it starts until they close it, with the × that shows on its card's hover or the menu's
 **Close session**. Closing stops what it runs, deliberately: through its slot's `close` when a
 plugin owns the row, and a live session with Stop. It is not the tab's ×:
-closing a tab leaves the session open; closing a session also closes its matching tab, active or
+closing a tab leaves the session open by default; closing a session also closes its matching tab, active or
 in the background, without closing other tabs or split members. Opening any row,
 from History, the command menu or the Inbox, puts it back. Which rows are open is this machine's
 (`holi.agents.sessions.open`), counted from when it started keeping track, so conversations from
@@ -607,6 +623,17 @@ sight of a live session after a resume. With no pid known, as from a hook older 
 listing's silence is enough. A reused pid could hold the set past a crash, but only until the cap. Sessions keep running while Holi is closed, so the first read after a vault
 opens puts any session already busy into the set.
 
+**Native terminal status.** Sessions Holi runs may report their root program status
+through OSC 7501. Holi answers the feature query directly to the PTY and accepts
+bounded status reports without treating them as terminal input. `working` and
+`blocked` reports remain authoritative through quiet output, keystrokes and completion
+hooks; a blocked report makes the session need you, with its bounded message as the
+waiting reason. `idle`, `done` and `error` end the turn, while `clear` only removes the
+reported status. Generic bells and desktop notifications never imply that input is
+needed. Authoritative completion still drives the turn bracket and fenced copy-back.
+Status is cleared when its session retires, including retained Pi transcripts. Claude
+Code continues to use its listing state for waiting sessions.
+
 **Turn review.** A turn is a commit range, `base` at start to the settle commit, or, for a turn
 that ended while another session's was still running, to a tree object of the working tree as it
 ended. Records go to `.holi/state/turns.local.json` (50, newest first), keyed by job id; files and
@@ -634,7 +661,7 @@ Process-tree ownership and PTY shutdown semantics are captured in [physically ow
 ## Rules
 
 - Never read session state from a terminal's text. A session Holi runs is read from signals only
-  (a keystroke's Enter, quiet, a notification), and a terminal's title labels and finds a tab,
+  (native program status, or a keystroke's Enter and quiet), and a terminal's title labels and finds a tab,
   never keys a session.
 - Never answer an agent's own prompts or add a prompt system: a session's questions are its
   terminal's.

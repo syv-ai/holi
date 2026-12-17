@@ -1,5 +1,6 @@
 import { createStore } from 'jotai'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { createAgentTabClose } from '../main/host/tab-close'
 import {
   agentSessionsAtom,
   agentHistoryAtom,
@@ -52,6 +53,7 @@ const send = vi.fn()
 const stop = vi.fn()
 const duplicate = vi.fn()
 const detach = vi.fn()
+const closeTabs = vi.fn()
 const pending = () => new Promise<never>(() => {})
 const deferred = <T>() => {
   let resolve!: (value: T) => void
@@ -71,6 +73,7 @@ vi.mock('../renderer/agent-cap', () => ({
     stop: (_remote: string, { id }: { id: string }) => stop(id),
     duplicate: (_remote: string, args: unknown) => duplicate(args),
     detach: (remote: string, { id }: { id: string }) => detach(remote, id),
+    closeTabs: (remote: string, args: unknown) => closeTabs(remote, args),
     history: () => pending(),
     sessions: () => pending(),
     terminals: () => pending(),
@@ -78,7 +81,8 @@ vi.mock('../renderer/agent-cap', () => ({
 }))
 
 beforeEach(() => {
-  for (const fn of [open, start, send, stop, duplicate, detach]) fn.mockReset()
+  for (const fn of [open, start, send, stop, duplicate, detach, closeTabs]) fn.mockReset()
+  closeTabs.mockResolvedValue({ ok: true })
   open.mockResolvedValue({ ok: true, terminalId: 'opened' })
   start.mockResolvedValue({ ok: true, sessionId: 'p0123456789ab', terminalId: 'started' })
   send.mockResolvedValue({ ok: true, terminalId: 'sent' })
@@ -526,14 +530,26 @@ test('a list tab has no session of its own, so the default falls back to the las
   expect(store.get(defaultAgentTargetAtom)).toBe('a')
 })
 
-test('closing a session tab in the strip detaches its terminal', () => {
+test('closing a session tab in the strip detaches its terminal', async () => {
+  closeTabs.mockImplementation((remote, { targets }) =>
+    createAgentTabClose({
+      enabled: () => false,
+      sessions: () => [{ id: 'a' }],
+      terminals: () => [{ id: 't-a', launchedFor: 'a' }],
+      stop,
+      detach: async (id) => {
+        detach(remote, id)
+      },
+    })(targets),
+  )
   const store = storeWith([session({ id: 'a' })], [terminal('t-a', 'a')])
   const stopVault = agentVault('o/vault', store)
   store.set(openSurfaceAtom, 'agent', 't-a')
 
   store.set(closeSurfaceTabAtom, 'agent', 't-a')
 
-  expect(detach).toHaveBeenCalledWith('o/vault', 't-a')
+  await vi.waitFor(() => expect(detach).toHaveBeenCalledWith('o/vault', 't-a'))
+  expect(stop).not.toHaveBeenCalled()
   stopVault()
 })
 
@@ -546,6 +562,7 @@ test('switching vaults detaches none of the old vault’s terminals', () => {
   stopVault()
 
   expect(detach).not.toHaveBeenCalled()
+  expect(closeTabs).not.toHaveBeenCalled()
   store.set(activeRemoteAtom, 'o/vault')
   expect(store.get(surfaceTabIdsAtom('agent'))).toEqual(['t-a'])
 })

@@ -123,6 +123,31 @@ export function useVimEditor(
       view !== null &&
       event.target instanceof Node &&
       view.contentDOM.contains(event.target) &&
+      getCM(view)?.state.vim?.visualMode &&
+      !getCM(view)?.state.vim?.expectLiteralNext &&
+      getCM(view)?.state.vim?.inputState.keyBuffer.length === 0 &&
+      !getCM(view)?.state.vim?.inputState.selectedCharacter &&
+      !getCM(view)?.state.vim?.inputState.operatorShortcut &&
+      event.key.toLowerCase() === 'y' &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      const selection = view.state.selection.main
+      const text = view.state.doc.sliceString(selection.from, selection.to)
+      if (text && typeof navigator !== 'undefined' && navigator.clipboard) {
+        void Promise.resolve()
+          .then(() => navigator.clipboard!.writeText(text))
+          .catch((error: unknown) => console.error(error))
+      }
+    }
+    if (
+      enabled &&
+      view !== null &&
+      event.target instanceof Node &&
+      view.contentDOM.contains(event.target) &&
       event.key === 'f' &&
       !event.metaKey &&
       !event.ctrlKey &&

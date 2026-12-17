@@ -2,6 +2,7 @@ import { createStore } from 'jotai'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   openTabAtom,
+  openTabDescriptorsAtom,
   shellWorkspaceAtom,
   subscribeToWorkspaces,
   updateWorkspaceAtom,
@@ -34,6 +35,22 @@ function launch(selected = remote) {
   store.set(activeRemoteAtom, selected)
   return store
 }
+
+test('live per-vault inventory subscribers observe committed tab removal', () => {
+  const store = launch()
+  const descriptor: TabDescriptor = { kind: 'session', owner: 'agent', id: 'running' }
+  store.set(openTabAtom, descriptor)
+  const inventory = openTabDescriptorsAtom(remote)
+  const changes: Array<readonly TabDescriptor[]> = []
+  const off = store.sub(inventory, () => changes.push(store.get(inventory)))
+  try {
+    store.set(shellWorkspaceAtom, (ws) => closeTab(ws, tabKey(descriptor)))
+    expect(changes).toEqual([[]])
+    expect(store.get(inventory)).toEqual([])
+  } finally {
+    off()
+  }
+})
 
 test('a fresh store restores every tab kind, sticky split metadata and exact strip order before its first write', () => {
   const descriptors: TabDescriptor[] = [

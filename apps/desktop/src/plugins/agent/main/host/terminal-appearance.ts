@@ -41,13 +41,64 @@ function indexedColor(appearance: TerminalAppearance, index: number): string | n
   return `#${gray.toString(16).padStart(2, '0').repeat(3)}`
 }
 
+export interface ProgramStatus {
+  state: 'idle' | 'working' | 'blocked' | 'done' | 'error'
+  kind?: 'question' | 'permission' | 'auth'
+  message?: string
+}
+
+function decodeProgramStatus(body: string): ProgramStatus | null | undefined {
+  if (
+    body.length > 4096 ||
+    [...body].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) > 126)
+  )
+    return undefined
+  const fields = new Map<string, string>()
+  for (const pair of body.split(':')) {
+    const index = pair.indexOf('=')
+    if (index < 0) return undefined
+    const key = pair.slice(0, index)
+    if (key === 'id') return undefined
+    if (['state', 'app', 'kind', 'msg'].includes(key)) fields.set(key, pair.slice(index + 1))
+  }
+  if (fields.get('app') !== undefined && !/^[A-Za-z0-9_.+-]{1,32}$/.test(fields.get('app')!))
+    return undefined
+  const state = fields.get('state')
+  if (!['idle', 'working', 'blocked', 'done', 'error', 'clear'].includes(state ?? ''))
+    return undefined
+  const kind = fields.get('kind')
+  let message: string | undefined
+  const encoded = fields.get('msg')
+  if (encoded) {
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) || encoded.length > 2732) return undefined
+    try {
+      const decoded = Buffer.from(encoded, 'base64').toString('utf8')
+      if (Buffer.byteLength(decoded, 'utf8') > 2048) return undefined
+      if (Buffer.from(decoded, 'utf8').toString('base64') !== encoded) return undefined
+      if ([...decoded].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+        return undefined
+      message = [...decoded].slice(0, 160).join('') || undefined
+    } catch {
+      return undefined
+    }
+  }
+  if (state === 'clear') return null
+  return {
+    state: state as ProgramStatus['state'],
+    ...(state === 'blocked' && ['question', 'permission', 'auth'].includes(kind ?? '')
+      ? { kind: kind as ProgramStatus['kind'] }
+      : {}),
+    ...(message === undefined ? {} : { message }),
+  }
+}
+
 export class TerminalAppearanceProtocol {
   private pending = ''
   private subscribed = false
   private appearance: TerminalAppearance = {}
   private mode: 'dark' | 'light' = 'dark'
 
-  feed(data: string): string[] {
+  feed(data: string, onProgramStatus?: (status: ProgramStatus | null) => void): string[] {
     this.pending += data
     const replies: string[] = []
     let cursor = 0
@@ -88,6 +139,11 @@ export class TerminalAppearanceProtocol {
         if ((fields[0] === '10' || fields[0] === '11') && fields[1] === '?') {
           const color = rgb(this.appearance[fields[0] === '10' ? 'foreground' : 'background'])
           if (color) replies.push(`\x1b]${fields[0]};rgb:${bytes(color)}${terminator}`)
+        } else if (fields[0] === '7501' && fields[1] === '?') {
+          replies.push(`\x1b]7501;?\x1b\\`)
+        } else if (fields[0] === '7501') {
+          const parsed = decodeProgramStatus(fields.slice(1).join(';'))
+          if (parsed !== undefined) onProgramStatus?.(parsed)
         } else if (fields[0] === '4') {
           for (let i = 1; i + 1 < fields.length; i += 2) {
             if (fields[i + 1] !== '?') continue

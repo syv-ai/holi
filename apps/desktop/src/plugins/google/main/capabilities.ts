@@ -717,6 +717,56 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
   let disposed = false
   let connectGeneration = 0
 
+  async function composerAttachments<T>(
+    ctx: CapabilityContext,
+    expectedAccountSub: string,
+    read: (window: Electron.BrowserWindow, assertCurrent: () => void) => Promise<T>,
+  ): Promise<T> {
+    const presentation = deps.presentationLease?.() ?? (() => true)
+    const window = deps.getWindow?.() ?? null
+    if (!window || window.isDestroyed())
+      throw new CapabilityError('UNAVAILABLE', 'The file picker is unavailable.')
+    const contents = window.webContents
+    let documentCurrent = true
+    const onNavigation = (
+      _event: Electron.Event,
+      _url: string,
+      _inPlace: boolean,
+      mainFrame: boolean,
+    ) => {
+      if (mainFrame) documentCurrent = false
+    }
+    const onDestroyed = () => {
+      documentCurrent = false
+    }
+    contents.on('did-start-navigation', onNavigation)
+    contents.once('destroyed', onDestroyed)
+    const current = (binding?: { isCurrent(): boolean }) =>
+      !disposed &&
+      presentation() &&
+      documentCurrent &&
+      !window.isDestroyed() &&
+      !contents.isDestroyed() &&
+      deps.getWindow?.() === window &&
+      (binding === undefined || binding.isCurrent())
+    try {
+      if (!current()) throw new CapabilityError('FORBIDDEN', 'The composer is no longer active.')
+      const binding = await deps.accounts.bindingFor(ctx.remote, expectedAccountSub)
+      if (!binding || !current(binding))
+        throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
+      const attachments = await read(window, () => {
+        if (!current(binding))
+          throw new CapabilityError('FORBIDDEN', 'The composer is no longer active.')
+      })
+      if (!current(binding))
+        throw new CapabilityError('FORBIDDEN', 'The composer is no longer active.')
+      return attachments
+    } finally {
+      contents.removeListener('did-start-navigation', onNavigation)
+      contents.removeListener('destroyed', onDestroyed)
+    }
+  }
+
   const cliRequests = new WeakMap<CapabilityContext, Awaited<ReturnType<typeof cliBinding>>>()
   const cliData = (ctx: CapabilityContext): GoogleData | undefined => {
     const owned = cliRequests.get(ctx)
@@ -1740,52 +1790,32 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
       run: async (ctx, { expectedAccountSub }) => {
         if (expectedAccountSub === undefined)
           throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
-        const presentation = deps.presentationLease?.() ?? (() => true)
         const choose = deps.chooseLocalMailFiles
-        const window = deps.getWindow?.() ?? null
-        if (!choose || !window || window.isDestroyed())
-          throw new CapabilityError('UNAVAILABLE', 'The file picker is unavailable.')
-        const contents = window.webContents
-        let documentCurrent = true
-        const onNavigation = (
-          _event: Electron.Event,
-          _url: string,
-          _inPlace: boolean,
-          mainFrame: boolean,
-        ) => {
-          if (mainFrame) documentCurrent = false
-        }
-        const onDestroyed = () => {
-          documentCurrent = false
-        }
-        contents.on('did-start-navigation', onNavigation)
-        contents.once('destroyed', onDestroyed)
-        const current = (binding?: { isCurrent(): boolean }) =>
-          !disposed &&
-          presentation() &&
-          documentCurrent &&
-          !window.isDestroyed() &&
-          !contents.isDestroyed() &&
-          deps.getWindow?.() === window &&
-          (binding === undefined || binding.isCurrent())
-        try {
-          if (!current())
-            throw new CapabilityError('FORBIDDEN', 'The composer is no longer active.')
-          const binding = await deps.accounts.bindingFor(ctx.remote, expectedAccountSub)
-          if (!binding || !current(binding))
-            throw new CapabilityError('FORBIDDEN', 'Google account changed; reload the composer')
+        if (!choose) throw new CapabilityError('UNAVAILABLE', 'The file picker is unavailable.')
+        return composerAttachments(ctx, expectedAccountSub, async (window, assertCurrent) => {
           const paths = await choose(window)
-          if (!current(binding))
-            throw new CapabilityError('FORBIDDEN', 'The composer is no longer active.')
-          if (paths === null) return null
-          const attachments = await readMailFiles(paths)
-          if (!current(binding))
-            throw new CapabilityError('FORBIDDEN', 'The composer is no longer active.')
-          return attachments
-        } finally {
-          contents.removeListener('did-start-navigation', onNavigation)
-          contents.removeListener('destroyed', onDestroyed)
-        }
+          assertCurrent()
+          return paths === null ? null : readMailFiles(paths)
+        })
+      },
+    }),
+
+    'google.attachVaultMailFiles': cap({
+      doors: ['ui'],
+      params: (raw) => {
+        const p = paramsObject(raw)
+        const paths = p.paths
+        if (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string'))
+          throw new CapabilityError('BAD_REQUEST', 'paths must be an array of file paths')
+        const expectedAccountSub = expectedAccountParam(p)
+        if (expectedAccountSub === undefined)
+          throw new CapabilityError('BAD_REQUEST', 'expectedAccountSub is required')
+        return { paths: paths as string[], expectedAccountSub }
+      },
+      run: async (ctx, { paths, expectedAccountSub }) => {
+        return composerAttachments(ctx, expectedAccountSub, async () =>
+          vaultAttachments(ctx, paths),
+        )
       },
     }),
 
