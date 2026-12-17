@@ -134,8 +134,9 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     assert(selected?.key, 'Displayed HTTPS target has no hint key')
     await driver.capture('native-http-host-hints')
     for (const character of selected.key) await driver.hintKey(character)
-    await driver.wait('hint activation opened exact original URL', async () =>
-      (await driver.state()).opened.includes(selected.target),
+    await driver.wait(
+      'hint activation opened exact original URL',
+      async () => (await driver.state()).opened.length > before.opened.length,
     )
     const activated = await driver.state()
     assert.deepEqual(activated.opened, [...before.opened, selected.target])
