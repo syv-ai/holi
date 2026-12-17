@@ -22,6 +22,15 @@ const store = createStore()
 const remote = 'native-fixture/pi-links'
 const id = 'native-pi-hint-session'
 const terminalId = 'native-pi-hint-terminal'
+const hintEvents: { key: string; trusted: boolean; hints: boolean; targets: number }[] = []
+window.addEventListener('keydown', (event) => {
+  hintEvents.push({
+    key: event.key,
+    trusted: event.isTrusted,
+    hints: Boolean(document.querySelector('[data-host-hints]')),
+    targets: discoverHostHintTargets(document.querySelector('[data-pane]')!).length,
+  })
+})
 const owned = { id, name: 'Native Pi', provider: 'pi' as const, state: 'idle' as const }
 store.set(sessionAtom, { login: 'isolated-native-fixture' })
 store.set(activeRemoteAtom, remote)
@@ -46,6 +55,7 @@ type Controls = {
   terminals: store.get(agentTerminalsAtom),
   vim: store.get(vimCodeEditingAtom),
   focused: document.hasFocus(),
+  hintEvents,
   active: document.activeElement?.outerHTML,
   targets: discoverHostHintTargets(document.querySelector('[data-pane]')!).map((target) => ({
     label: target.label,
