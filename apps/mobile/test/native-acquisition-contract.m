@@ -95,8 +95,8 @@ int main(int argc, const char *argv[]) {
     BOOL marked = [operationError.userInfo[@"HoliGitCancelled"] boolValue];
     return Output(@{@"settled": @YES, @"callbacks": @(callbacks), @"mainCallback": @(mainCallback), @"ticks": @(ticks),
       @"cancelled": @(marked), @"observed": @([token wasObserved]),
-      @"lateCancellationTriggered": @([token isKindOfClass:LateCancellation.class] && [(LateCancellation *)token triggered]),
+      @"lateCancellationTriggered": @((BOOL)([token isKindOfClass:LateCancellation.class] && [(LateCancellation *)token triggered])),
       @"errorDomain": operationError.domain ?: @"", @"errorCode": @(operationError.code),
-      @"hasResult": @(result != nil)}) ? 0 : 1;
+      @"hasResult": @((BOOL)(result != nil))}) ? 0 : 1;
   }
 }
