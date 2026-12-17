@@ -528,8 +528,7 @@ test('removed selection cannot read the surviving default account through Drafts
     ])
     await act(async () => getDefaultStore().set(refreshGoogleAtom))
     await screen.findByRole('button', { name: 'Google account' })
-    await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+    await user.click(await screen.findByRole('tab', { name: 'Drafts' }))
     expect(screen.queryByText('B private draft')).not.toBeInTheDocument()
     expect(draftsMock).not.toHaveBeenCalled()
     expect(contacts).not.toHaveBeenCalled()
@@ -951,8 +950,7 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   await user.hover(unreadRow)
   expect(unreadRow.className).toContain('hover:bg-accent/60')
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+  await user.click(await screen.findByRole('tab', { name: 'Drafts' }))
   const draftList = await screen.findByRole('list', { name: 'Drafts' })
   const draftRow = within(draftList).getByRole('listitem')
   expect(within(draftRow).getByText('Grace Hopper')).toHaveClass('type-body')
@@ -966,8 +964,7 @@ test('readable mail metadata uses opaque semantic colors for rows, drafts, and a
   ).toBe(false)
   expect(draftRow.querySelector('[style*="opacity"]')).toBeNull()
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Drafts' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Inbox' }))
+  await user.click(await screen.findByRole('tab', { name: 'Inbox' }))
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
   const attachment = await screen.findByRole('button', { name: /^q2\.xlsx/ })
   const size = within(attachment).getByText('(20 KB)')
@@ -2150,8 +2147,7 @@ test('search sends Gmail grammar on Enter and escapes the folder', async () => {
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Sent' }))
+  await user.click(await screen.findByRole('tab', { name: 'Sent' }))
   await waitFor(() =>
     expect(searchMock).toHaveBeenLastCalledWith(expect.objectContaining({ mailbox: 'sent' })),
   )
@@ -2257,8 +2253,7 @@ test('drafts come from Gmail and say so when there are none', async () => {
   render(<MailShell />)
   await screen.findByRole('list', { name: 'Inbox' })
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Drafts' }))
+  await user.click(await screen.findByRole('tab', { name: 'Drafts' }))
 
   expect(await screen.findByText('No drafts')).toBeInTheDocument()
   expect(draftsMock).toHaveBeenCalled()
@@ -2321,9 +2316,8 @@ test('a failed composition save blocks thread, folder, compose, and account navi
   expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved words')
   expect(threadMock).not.toHaveBeenCalled()
 
-  await user.click(screen.getByRole('button', { name: 'Mailbox: Inbox' }))
-  await user.click(await screen.findByRole('menuitemradio', { name: 'Sent' }))
-  expect(screen.getByRole('button', { name: 'Mailbox: Inbox' })).toBeInTheDocument()
+  await user.click(await screen.findByRole('tab', { name: 'Sent' }))
+  expect(screen.getByRole('tab', { name: 'Inbox' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('textbox', { name: 'Subject' })).toHaveValue('unsaved words')
 
   await user.click(screen.getByRole('button', { name: 'Compose new email' }))
