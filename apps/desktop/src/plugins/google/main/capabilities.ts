@@ -1537,7 +1537,9 @@ export function googleCapabilities(deps: GoogleCapabilityDeps) {
           return { ...idParams(p), full: flagParam(p, 'full') }
         },
         run: async (ctx, { id, full }) =>
-          google(async () => textOnly(await readThread(apiOf(ctx), id), { full })),
+          google(async () =>
+            textOnly(await readThread(apiOf(ctx), id, { includeInlineImages: false }), { full }),
+          ),
         cliValue: fenceThread,
       },
       true,

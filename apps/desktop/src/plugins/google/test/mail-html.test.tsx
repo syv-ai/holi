@@ -13,6 +13,39 @@ function handlerAttributes(html: string): string[] {
   )
 }
 
+describe('sanitizeMailHtml — inline images', () => {
+  it('resolves only safe, message-provided CID images and removes unresolved CIDs', () => {
+    const { html, blockedRemoteCount } = sanitizeMailHtml(
+      '<img src="cid:logo%40example.test"><img src="cid:missing">',
+      { inlineImages: { 'logo@example.test': { mimeType: 'image/png', data: 'AAEC' } } },
+    )
+    const images = parse(html).querySelectorAll('img')
+    expect(images[0]?.getAttribute('src')).toBe('data:image/png;base64,AAEC')
+    expect(images[1]?.hasAttribute('src')).toBe(false)
+    expect(blockedRemoteCount).toBe(0)
+  })
+
+  it('accepts valid padded base64 inline data', () => {
+    const { html } = sanitizeMailHtml('<img src="cid:logo">', {
+      inlineImages: { logo: { mimeType: 'image/png', data: 'AQI=' } },
+    })
+
+    expect(parse(html).querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AQI=')
+  })
+
+  it('does not admit an unsafe MIME type or malformed payload', () => {
+    const { html } = sanitizeMailHtml('<img src="cid:svg"><img src="cid:bad">', {
+      inlineImages: {
+        svg: { mimeType: 'image/svg+xml', data: 'PHN2Zz4=' },
+        bad: { mimeType: 'image/png', data: 'not base64!' },
+      },
+    })
+    expect(
+      [...parse(html).querySelectorAll('img')].every((image) => !image.hasAttribute('src')),
+    ).toBe(true)
+  })
+})
+
 describe('sanitizeMailHtml — script execution', () => {
   it('removes a script element and its contents', () => {
     const { html } = sanitizeMailHtml('<p>hi</p><script>alert(1)</script>')

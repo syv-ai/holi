@@ -79,9 +79,10 @@ interface MailMessage {
   hasCalendarPayload: boolean
   body: string
   html: string | null
+  inlineImages: Record<string, { mimeType: string; data: string }>
 }
 
-type AgentMailMessage = Omit<MailMessage, 'html' | 'hasCalendarPayload'>
+type AgentMailMessage = Omit<MailMessage, 'html' | 'hasCalendarPayload' | 'inlineImages'>
 
 export interface AgentMailThread {
   id: string
@@ -104,6 +105,14 @@ export function messageUrl(rfc822MessageId: string | null, threadId: string): st
   }
   const bare = rfc822MessageId.replace(/^</, '').replace(/>$/, '')
   return `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(`rfc822msgid:${bare}`)}`
+}
+
+function decodeURIComponentSafe(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
 }
 
 function decodeBody(data: string | undefined): string {
@@ -733,15 +742,34 @@ function isoDate(message: RawMessage): string {
 const isAttachmentPart = (part: RawPart): part is RawPart & { filename: string } =>
   Boolean(part.filename)
 
-export async function readThread(api: GoogleApi, threadId: string): Promise<MailThread> {
+export async function readThread(
+  api: GoogleApi,
+  threadId: string,
+  { includeInlineImages = true }: { includeInlineImages?: boolean } = {},
+): Promise<MailThread> {
   const messages = await fetchFullThread(api, threadId)
   const walk = createMimeWalk()
   let bodyBudget = 16 * 1024 * 1024
-  const projected = messages.map((message): MailMessage => {
+  let inlineImageBudget = 5 * 1024 * 1024
+  let inlineAttempts = 0
+  const projected: MailMessage[] = []
+  for (const message of messages) {
     const preferred: PreferredBody = { plain: null, html: null }
     let hasCalendarPayload = false
     const attachments: MailAttachment[] = []
+    const inlineParts = new Map<string, { part: RawPart; path: string }[]>()
+    const partPaths = new Map<RawPart, string>()
+    const mimeTypes = new Map<string, string>()
     walk(message.payload, (part, location, forwarded) => {
+      const type = part.mimeType?.split(';', 1)[0]?.toLowerCase() ?? ''
+      mimeTypes.set(location.path, type)
+      partPaths.set(part, location.path)
+      const contentId = headerOf(part, 'Content-ID')?.trim().replace(/^<|>$/g, '')
+      if (contentId && /^[\w.+@-]{1,256}$/.test(contentId)) {
+        const parts = inlineParts.get(contentId) ?? []
+        parts.push({ part, path: location.path })
+        inlineParts.set(contentId, parts)
+      }
       if (isAttachmentPart(part)) {
         attachments.push({
           filename: part.filename,
@@ -756,10 +784,96 @@ export async function readThread(api: GoogleApi, threadId: string): Promise<Mail
     for (const part of new Set([plain ?? html ?? fallback, html])) {
       const data = part?.body?.data
       if (data === undefined) continue
-      if (typeof data !== 'string' || (bodyBudget -= data.length) < 0)
+      if (typeof data !== 'string' || (bodyBudget -= Buffer.byteLength(data)) < 0)
         throw new CalendarScanError('Gmail MIME data exceeds the reader limits')
     }
-    return {
+    const htmlText = decodeBody(html?.body?.data)
+    const requestedIds = new Set<string>()
+    const parser = new Parser({
+      onopentag(_name, attributes) {
+        const src = attributes.src
+        const match = typeof src === 'string' ? /^cid:(.+)$/i.exec(src) : null
+        if (match) requestedIds.add(decodeURIComponentSafe(match[1]!))
+      },
+    })
+    parser.end(htmlText)
+    const inlineImages: MailMessage['inlineImages'] = {}
+    const htmlPath = html === null ? null : (partPaths.get(html) ?? null)
+    const relatedPath =
+      htmlPath === null
+        ? null
+        : (() => {
+            const ancestors = htmlPath
+              .split('.')
+              .map((_, index, parts) => parts.slice(0, index + 1).join('.'))
+            return (
+              ancestors.reverse().find((path) => mimeTypes.get(path) === 'multipart/related') ??
+              null
+            )
+          })()
+    for (const id of includeInlineImages ? requestedIds : []) {
+      const matches = (inlineParts.get(id) ?? []).filter(({ path }) => {
+        if (relatedPath === null || !(path === relatedPath || path.startsWith(`${relatedPath}.`)))
+          return false
+        const htmlSegments = htmlPath?.split('.') ?? []
+        const partSegments = path.split('.')
+        return !htmlSegments.slice(0, -1).some((_, index) => {
+          const groupSegments = htmlSegments.slice(0, index + 1)
+          const group = groupSegments.join('.')
+          if (mimeTypes.get(group) !== 'multipart/alternative') return false
+          const insideAlternative = partSegments
+            .slice(0, groupSegments.length)
+            .every((segment, partIndex) => segment === groupSegments[partIndex])
+          return (
+            insideAlternative &&
+            partSegments[groupSegments.length] !== htmlSegments[groupSegments.length]
+          )
+        })
+      })
+      if (matches.length !== 1) continue
+      if (inlineAttempts >= 64) break
+      inlineAttempts += 1
+      const part = matches[0]!.part
+      const mimeType = part.mimeType?.split(';', 1)[0]?.toLowerCase()
+      const attachmentId = part.body?.attachmentId
+      if (!mimeType || !/^image\/(?:png|jpeg|gif|webp)$/.test(mimeType)) continue
+      const declaredSize = part.body?.size
+      if (declaredSize !== undefined && declaredSize > inlineImageBudget) continue
+      let encoded = part.body?.data ?? ''
+      let reservedBytes = 0
+      if (attachmentId !== undefined) {
+        reservedBytes = declaredSize ?? inlineImageBudget
+        if (reservedBytes > inlineImageBudget) continue
+        inlineImageBudget -= reservedBytes
+        try {
+          encoded =
+            (
+              await api.get<{ data?: string }>(
+                `${BASE}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachmentId)}`,
+              )
+            ).data ?? ''
+        } catch (error) {
+          if (error instanceof GoogleApiError && error.code === 'not-found') {
+            inlineImageBudget += reservedBytes
+            continue
+          }
+          throw error
+        }
+      }
+      if (!/^[A-Za-z0-9_-]*={0,2}$/.test(encoded)) continue
+      const bytes = Buffer.from(encoded, 'base64url')
+      const normalized = bytes.toString('base64url')
+      if (normalized !== encoded.replace(/=+$/, '')) continue
+      if (attachmentId === undefined) {
+        if (bytes.length > inlineImageBudget) continue
+        inlineImageBudget -= bytes.length
+      } else {
+        inlineImageBudget += reservedBytes - bytes.length
+        if (bytes.length > (declaredSize ?? reservedBytes) || inlineImageBudget < 0) continue
+      }
+      inlineImages[id] = { mimeType, data: bytes.toString('base64url') }
+    }
+    projected.push({
       id: message.id,
       from: parseAddress(headerOf(message.payload, 'From')),
       to: parseAddresses(headerOf(message.payload, 'To')),
@@ -767,11 +881,12 @@ export async function readThread(api: GoogleApi, threadId: string): Promise<Mail
       bcc: parseAddresses(headerOf(message.payload, 'Bcc')),
       date: isoDate(message),
       body: projectText(plain, html, fallback),
-      html: decodeBody(html?.body?.data) || null,
+      html: htmlText || null,
+      inlineImages,
       attachments,
       hasCalendarPayload: !message.labelIds?.includes('DRAFT') && hasCalendarPayload,
-    }
-  })
+    })
+  }
   const first = messages[0]
   return {
     id: threadId,
@@ -818,16 +933,18 @@ export function textOnly(
     id: thread.id,
     subject: thread.subject,
     webUrl: thread.webUrl,
-    messages: thread.messages.map(({ html: _html, hasCalendarPayload: _calendar, ...message }) => ({
-      ...message,
-      body: full
-        ? message.body
-        : cleanMailText(
-            typeof _html === 'string' && message.body === htmlToText(_html)
-              ? quotedHtmlText(_html)
-              : message.body,
-          ),
-    })),
+    messages: thread.messages.map(
+      ({ html: _html, hasCalendarPayload: _calendar, inlineImages: _images, ...message }) => ({
+        ...message,
+        body: full
+          ? message.body
+          : cleanMailText(
+              typeof _html === 'string' && message.body === htmlToText(_html)
+                ? quotedHtmlText(_html)
+                : message.body,
+            ),
+      }),
+    ),
   }
 }
 
