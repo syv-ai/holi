@@ -699,6 +699,49 @@ describe('managed working copy transport', () => {
     expect(calls.map(({ method }) => method)).toEqual(['fetch'])
   })
 
+  it('leaves lazy credentials untouched offline and refreshes them for every publish', async () => {
+    const credentials = ['first-token', 'second-token']
+    let reads = 0
+    const { native, calls } = transport()
+    const copy = createManagedWorkingCopy(native, vault, () => {
+      reads++
+      return credentials[reads - 1] ?? null
+    })
+    await copy.reopen()
+    await copy.commitLocal({
+      message: 'Local save',
+      author: { name: 'Author', email: 'author@example.invalid' },
+    })
+    expect(reads).toBe(0)
+    await copy.publish()
+    await copy.publish()
+    expect(reads).toBe(2)
+    expect(calls).toEqual([
+      { method: 'publish', credential: 'first-token' },
+      { method: 'publish', credential: 'second-token' },
+    ])
+  })
+
+  it('refuses publish on a replaced checkout after a local checkpoint', async () => {
+    let nativeId = 'checkout-1'
+    let publishes = 0
+    const { native } = transport({
+      binding: async () => ({ remote: vault.remote, branch: vault.branch, nativeId }),
+      reopen: async () => ({ remote: vault.remote, branch: vault.branch, nativeId }),
+      publish: async () => {
+        publishes++
+      },
+    })
+    const copy = createManagedWorkingCopy(native, vault, 'token')
+    await copy.commitLocal({
+      message: 'Local checkpoint',
+      author: { name: 'Author', email: 'author@example.invalid' },
+    })
+    nativeId = 'replacement-checkout'
+    await expect(copy.publish()).rejects.toThrow('Working copy identity does not match vault')
+    expect(publishes).toBe(0)
+  })
+
   it('allows offline construction without credentials and refuses network operations', async () => {
     const { native, calls } = transport()
     expect(() =>
