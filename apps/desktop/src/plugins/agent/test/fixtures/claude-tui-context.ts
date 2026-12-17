@@ -262,6 +262,35 @@ export async function createClaudeTuiContext({
           entry.receipt = await entry.handle.close()
         }),
         async () => {
+          const sparePids = new Set<number>()
+          for (const entry of native) {
+            for (const match of stripVTControlCharacters(entry.handle.output.toString()).matchAll(
+              /bg spare spawned host pid=([1-9][0-9]*)/g,
+            )) {
+              const pid = Number(match[1])
+              if (Number.isSafeInteger(pid)) sparePids.add(pid)
+            }
+          }
+          for (const pid of sparePids) {
+            const identity = processIdentity(pid)
+            if (!identity) continue
+            const census = execFileSync('/bin/ps', ['-Eww', '-p', String(pid), '-o', 'command='], {
+              encoding: 'utf8',
+              timeout: 1000,
+              stdio: ['ignore', 'pipe', 'ignore'],
+            })
+            if (!census.includes(home) || !census.includes(configDir) || !census.includes(vault))
+              throw new Error('Observed native spare identity does not match the isolated profile')
+            if (processIdentity(pid)?.started !== identity.started) continue
+            process.kill(pid, 'SIGTERM')
+            const deadline = Date.now() + 5000
+            while (processIdentity(pid)?.started === identity.started && Date.now() < deadline)
+              await delay(50)
+            if (processIdentity(pid)?.started === identity.started)
+              throw new Error('Observed native spare did not drain')
+          }
+        },
+        async () => {
           const deadline = Date.now() + 5000
           for (;;) {
             const result = execFileSync('/bin/ps', ['-Eww', '-axo', 'pid=,lstart=,command='], {
