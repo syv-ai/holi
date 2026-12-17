@@ -9,6 +9,7 @@ import {
   headYaml,
   holiWebLink,
   isHoliLinkable,
+  isSecretPath,
   isResolved,
   parseTaskFile,
   SCRATCHPAD_PATH,
@@ -53,6 +54,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { useVimField } from '@/hooks/use-vim-field'
+import { useShortcutHandlers } from '@/hooks/use-shortcuts'
 import { useDisplayedRevision } from '@/hooks/use-displayed-revision'
 import { VimFieldMode } from '@/composites/vim-field-mode'
 import { registerBuffer } from '@/lib/buffer-registry'
@@ -179,17 +181,24 @@ export function DocumentView({
   const docs = snapshot.docs
   const mdxFiles = snapshot.files.filter((file) => file.path.toLowerCase().endsWith('.mdx'))
   const docMeta = docs.find((doc) => doc.path === path)
+  const localMarkdownMeta =
+    path !== SCRATCHPAD_PATH &&
+    path.endsWith('.md') &&
+    /\.local\./.test(path) &&
+    !isSecretPath(path)
+      ? snapshot.files.find((file) => file.path === path)
+      : undefined
   const scratchMeta =
     path === SCRATCHPAD_PATH
       ? snapshot.files.find((file) => file.path === SCRATCHPAD_PATH)
       : undefined
   const mtime =
     docMeta?.updatedAt ??
+    localMarkdownMeta?.updatedAt ??
     scratchMeta?.updatedAt ??
     JSON.stringify(snapshot.claimed[TASKS_CLAIM]?.items.find((item) => item.path === path) ?? null)
-  const refreshToken = docMeta
-    ? fileRefreshToken(docMeta)
-    : (fileRefreshToken(scratchMeta) ?? mtime)
+  const refreshMeta = docMeta ?? localMarkdownMeta ?? scratchMeta
+  const refreshToken = fileRefreshToken(refreshMeta) ?? mtime
   const identity = `${remote ?? ''}:${path}`
   const [load, setLoad] = useState<Load>({ kind: 'loading', identity })
   const [attempt, setAttempt] = useState(0)
@@ -277,6 +286,7 @@ function DocumentEditor({
   focused: boolean
 }) {
   const activity = useEditorActivity()
+  useShortcutHandlers({ 'document.reload': focused ? () => void requestReload() : undefined })
   const [displayVersion, setDisplayVersion] = useState(0)
   const agent = useDocumentAgent(path, focused)
   const agentLabel = useAgentLabel(useAtomValue(agentProviderSettingAtom)) ?? 'AI'
@@ -325,6 +335,8 @@ function DocumentEditor({
   const vimModeCallback = useRef<(mode: RichTextVimMode) => void>(() => {})
   vimModeCallback.current = (mode) => setVimMode(mode)
   const findOpenRef = useRef(false)
+  const openFindRef = useRef<() => void>(() => {})
+  const navigateFindRef = useRef<(reverse: boolean) => void>(() => {})
   const closeFindRef = useRef<() => void>(() => {})
   const tableStyle = useAppSetting('tableStyle')
   const propertiesLayout = useAppSetting('propertiesLayout')
@@ -418,6 +430,8 @@ function DocumentEditor({
         onModeChange: (mode) => queueMicrotask(() => vimModeCallback.current(mode)),
         escapeOwned: () => findOpenRef.current,
         onEscapeOwned: () => closeFindRef.current(),
+        onFind: () => openFindRef.current(),
+        onFindNext: (reverse) => navigateFindRef.current(reverse),
         onFeedback: (message) => toast.error(message),
       }),
       Extension.create({
@@ -1116,9 +1130,15 @@ function DocumentEditor({
     setLinkOpen(true)
   }
 
-  const { find, setFind, apple, isFindKey, openFind } = useDocumentFind(editor, viewRef, focused)
+  const { find, setFind, apple, isFindKey, openFind, cancelFind, nextVimMatch } = useDocumentFind(
+    editor,
+    viewRef,
+    focused,
+  )
   findOpenRef.current = find !== null
-  closeFindRef.current = () => setFind(null)
+  openFindRef.current = () => openFind(true)
+  navigateFindRef.current = nextVimMatch
+  closeFindRef.current = cancelFind
 
   async function finishTask() {
     if (doneInFlight.current || lockedRef.current || frozen.current || !editor?.isEditable) return
@@ -1179,7 +1199,7 @@ function DocumentEditor({
       ;(event.shiftKey ? findPrev : findNext)(editor.state, editor.view.dispatch)
     } else if (find && event.key === 'Escape' && editor.view.hasFocus()) {
       event.preventDefault()
-      setFind(null)
+      cancelFind()
     }
   }
 
@@ -1431,7 +1451,13 @@ function DocumentEditor({
                       !focused && 'hidden',
                     )}
                   >
-                    <DocumentFindBar editor={editor} request={find} onClose={() => setFind(null)} />
+                    <DocumentFindBar
+                      key={find.vimSearch ? 'vim' : 'find'}
+                      editor={editor}
+                      request={find}
+                      onClose={cancelFind}
+                      onConfirm={() => setFind(null)}
+                    />
                   </div>
                 ) : null}
                 {}

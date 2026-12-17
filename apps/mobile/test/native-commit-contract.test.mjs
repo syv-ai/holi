@@ -40,7 +40,10 @@ test.skipIf(!available && !required)(
         author: { name: 'Acceptance Actor', email: 'acceptance@example.invalid' },
       }
       const workingBefore = await snapshotCommitFixture(root, workOnly)
-      const invocation = await runNativeCommit(binary, fixture, metadata)
+      const managed = JSON.parse(await readFile(join(root, '.git/holi-managed.json'), 'utf8'))
+      const invocation = await runNativeCommit(binary, fixture, metadata, {
+        expectedNativeId: managed.nativeId,
+      })
       assert.equal(invocation.code, 0, invocation.stderr)
       const committed = await assertCommitFixtureImage(fixture, metadata)
       assert.deepEqual(invocation.stdout.at(-1), {
@@ -51,7 +54,9 @@ test.skipIf(!available && !required)(
       })
       assert.deepEqual(await snapshotCommitFixture(root, workOnly), workingBefore)
       const checkout = await snapshotCommitFixture(root)
-      const unchanged = await runNativeCommit(binary, fixture, metadata)
+      const unchanged = await runNativeCommit(binary, fixture, metadata, {
+        expectedNativeId: managed.nativeId,
+      })
       assert.equal(unchanged.code, 0, unchanged.stderr)
       assert.deepEqual(unchanged.stdout.at(-1), {
         outcome: 'unchanged',
@@ -59,6 +64,11 @@ test.skipIf(!available && !required)(
         parentOID: committed.commitOID,
         treeOID: committed.treeOID,
       })
+      assert.deepEqual(await snapshotCommitFixture(root), checkout)
+      const stale = await runNativeCommit(binary, fixture, metadata, {
+        expectedNativeId: 'stale-native-identity',
+      })
+      assert.equal(stale.code, 1, stale.stderr)
       assert.deepEqual(await snapshotCommitFixture(root), checkout)
     } finally {
       await rm(parent, { recursive: true, force: true })
@@ -131,6 +141,22 @@ const regression = test.skipIf(!available && !required)
 const actor = { name: 'Acceptance Actor', email: 'acceptance@example.invalid' }
 const hostMetadata = { message: 'Save the offline checkout\n', author: actor }
 const workOnly = (path) => path === '.git' || path.startsWith('.git/')
+
+regression('refuses a managed commit when the checkout has no native identity', async () => {
+  assert.ok(available, 'Required native commit host is unavailable')
+  const parent = await mkdtemp(join(tmpdir(), 'holi-commit-missing-identity-'))
+  try {
+    const fixture = await createWorkingCopyCommitFixture(parent, 'missing-identity')
+    const before = await snapshotCommitFixture(fixture.root)
+    const result = await runNativeCommit(binary, fixture, hostMetadata, {
+      expectedNativeId: 'required-native-identity',
+    })
+    assert.equal(result.code, 1, result.stderr)
+    assert.deepEqual(await snapshotCommitFixture(fixture.root), before)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
 
 regression.each(['unmerged index', 'unsafe symlink'])(
   'refuses %s without modifying the checkout',

@@ -130,7 +130,7 @@ int main(int argc, char **argv) {
           result = [native prepareWorkingCopyTree:root remote:expected[@"remote"] branch:expected[@"branch"] policy:^NSInteger(NSString *path) { return 1; } error:&error];
         } else if ([action isEqual:@"commit"]) {
           NSString *metadata = @"{\"message\":\"ordinary commit\",\"author\":{\"name\":\"Fixture\",\"email\":\"fixture@example.invalid\"}}";
-          result = [native commitWorkingCopy:root remote:expected[@"remote"] branch:expected[@"branch"] policy:^NSInteger(NSString *path) { return 1; } metadata:metadata checkpoint:checkpoint error:&error];
+          result = [native commitWorkingCopy:root remote:expected[@"remote"] branch:expected[@"branch"] policy:^NSInteger(NSString *path) { return 1; } metadata:metadata expectedNativeId:nil checkpoint:checkpoint error:&error];
         } else if ([action isEqual:@"identity"]) {
           result = [native managedIdentity:root error:&error];
         } else if ([action isEqual:@"committed-head"] || [action isEqual:@"committed-history"]) {

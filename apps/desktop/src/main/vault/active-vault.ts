@@ -1,4 +1,11 @@
-import { emptyVaultSnapshot, SCRATCHPAD_PATH, syncLabel, vaultRelPath } from '@holi/shared'
+import {
+  emptyVaultSnapshot,
+  isSecretPath,
+  MACHINE_STATE_DIR,
+  SCRATCHPAD_PATH,
+  syncLabel,
+  vaultRelPath,
+} from '@holi/shared'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SyncState, VaultSnapshot } from '@holi/shared'
@@ -756,8 +763,14 @@ export async function openActiveVault(args: {
     watcher = await watchVault({
       root,
       debounceMs: timings.rescanDebounceMs,
-      watches: (rel) =>
-        rel === SCRATCHPAD_PATH || (rel.endsWith('.md') && claimed.some((c) => c.match(rel))),
+      watches: (rel, directory) =>
+        rel === SCRATCHPAD_PATH ||
+        (rel.endsWith('.md') && claimed.some((c) => c.match(rel))) ||
+        (/\.local\./.test(rel) &&
+          !isSecretPath(rel) &&
+          rel !== MACHINE_STATE_DIR &&
+          !rel.startsWith(`${MACHINE_STATE_DIR}/`) &&
+          (directory || rel.endsWith('.md'))),
       onChange: () => {
         void rescan()
         scheduleCommit()

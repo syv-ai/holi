@@ -164,6 +164,40 @@ best-effort flush; confirmed draft persistence remains the recovery guarantee. T
 local file writes do not imply a Git commit, push or sync. See the
 [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
+The iOS `HoliFoundationModels` NSObject bridge preserves availability queries and
+exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
+onEvent)`. Each request creates a fresh tools-disabled `LanguageModelSession` with
+`SystemLanguageModel.default`, streams cumulative text snapshots (which may revise
+previous text), and ends with completion, error or cancellation. Immutable request IDs
+correlate JSON-string envelopes across the native seam. Swift owns the task,
+cancellation arbitration and callback release; delivery is always asynchronously on
+the main thread. The checked TypeScript interface fences terminal/cancelled requests
+and converts malformed native callbacks into a stable integration error while
+cancelling native work. Blank prompts fail before model-session creation; simulator requests
+refuse inference. Requests do not persist prompts or responses, access files, invoke
+cloud services, or start automatically. Normal compatibility diagnostics create an
+explicit text-session handle, pass a blank prompt through it and dispose it, then cancel
+an independent one-shot request before queued model start. Reports retain correlated events and main-thread observations made in
+JavaScript even after later compatibility failures; recovery phases skip the probe.
+This evidence does not verify physical-device inference or cancellation during
+generation. Explicit consumers may instead call `createFoundationModelsTextSession()`
+for a handle with `start(prompt, onEvent)` and synchronous, idempotent `dispose()`.
+Swift alone owns admission and disposal. A handle lazily retains one tools-disabled model
+session for successful sequential turns. Overlap and starts after disposal receive
+asynchronous `session-busy` and `session-disposed` errors. The admitted slot remains owned
+until terminal delivery commits, then becomes available before calling the listener, so
+completion callbacks can start the next turn. Cancelling an admitted turn, including before
+queued start or while completion is queued, permanently closes its session; cancelling a
+rejected request cannot close another turn's session. Disposal fences queued callbacks,
+cancels active work and delivers one asynchronous cancellation. Generation failure closes
+the session, while blank, unavailable (with its reason), and simulator preflight refusals
+preserve it. One-shot requests create independent handles and use the same native generation
+adapter and checked TypeScript request implementation. Compiled native contract tests inject
+a scripted generation adapter to exercise context, isolation, terminal arbitration and
+lifetime release without inference; unsupported hosts explicitly skip that runner. See
+[ADR 0035](adr/0035-mobile-foundation-models-text-requests.md) and
+[ADR 0036](adr/0036-mobile-foundation-models-session-continuity.md).
+
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated
 repository and branch discovery, and native vault acquisition. Views receive sanitized
@@ -191,7 +225,7 @@ symlinks and non-directories. Offline opens never create missing folders, and
 acquisition leaves the checkout leaf absent for native publication. Credentials are
 constructed and read only for network operations. `integrateFetched(metadata)` applies
 the already-fetched selected-branch tracking ref offline through the existing integration
-journal; `fetchAndIntegrate(metadata)` remains serialized fetch-and-integrate. `publish(metadata)`
+journal; `fetchAndIntegrate(metadata)` remains serialized fetch-and-integrate. `commitLocal(metadata)` commits already-saved filesystem content offline under the canonical-root hold after identity-checked recovery; it does not flush drafts or access the network. It rejects retained merges and validates the native commit receipt. The native commit selector requires the pinned managed identity and rechecks it under its mutation lease, including when the tree is unchanged. `publish(metadata)`
 serializes recovery and publication under the canonical-root lock. A structured non-fast-forward
 refusal gets one selected-branch fetch, identity-checked integration, retained-merge check and
 publication retry; retained conflicts stop without discarding work or approving a resolution.

@@ -66,15 +66,14 @@ it with the stopped background sessions. Opening it (`agent.open`, or the `agent
 background session is brought back with) starts the agent on that conversation again under the
 same id: `codex resume <thread>`, Pi with `--session-id`.
 
-**A session Holi runs is read off its terminal**, unless its hooks say (`host/pty-signals.ts`):
-Enter typed outside a paste begins a turn, five seconds without output ends one (a TUI at work
-redraws its spinner every second), and a bell or an OSC 9 / OSC 777 notification during a turn is
-a question for the person, which the next keystroke answers. Codex runs with
-`-c tui.notifications=["approval-requested"]`, so an approval it waits on is such a notification
-and its row shows needs-you. A turn's end is not one: the `notify` hook reports it, and as a
-notification it would read as a question at the end of every turn. Only those signals are read, never the text. Coarser than a hook by design: right for a status dot and the sync pause, not for
-chaining work on. Its turns go through the same turn bracket as a background session's, so sync
-pauses and the turn is recorded.
+**A session Holi runs reports its native terminal status** through OSC 7501 when supported
+(`host/pty-signals.ts`). A root `blocked` report shows **Needs input** until the agent reports
+resolution; typing, quiet output and completion hooks do not answer its question. Native working
+turns stay in the turn bracket until an explicit resting report, so sync remains paused and
+fenced files are not copied back early. A `clear` report removes the status without completing
+a turn. Without a native report, Enter outside a paste begins an inferred turn and five seconds
+without output ends it. Bells, notifications and assistant prose never establish pending input.
+These signals drive the status dot and sync pause, not chained work.
 
 **Codex**, run as `codex -c notify=[…]`: a command-line override that installs Holi's hook for
 that run and writes nothing into `~/.codex`, whose sign-in and config stay the person's. The hook
@@ -624,6 +623,17 @@ sight of a live session after a resume. With no pid known, as from a hook older 
 listing's silence is enough. A reused pid could hold the set past a crash, but only until the cap. Sessions keep running while Holi is closed, so the first read after a vault
 opens puts any session already busy into the set.
 
+**Native terminal status.** Sessions Holi runs may report their root program status
+through OSC 7501. Holi answers the feature query directly to the PTY and accepts
+bounded status reports without treating them as terminal input. `working` and
+`blocked` reports remain authoritative through quiet output, keystrokes and completion
+hooks; a blocked report makes the session need you, with its bounded message as the
+waiting reason. `idle`, `done` and `error` end the turn, while `clear` only removes the
+reported status. Generic bells and desktop notifications never imply that input is
+needed. Authoritative completion still drives the turn bracket and fenced copy-back.
+Status is cleared when its session retires, including retained Pi transcripts. Claude
+Code continues to use its listing state for waiting sessions.
+
 **Turn review.** A turn is a commit range, `base` at start to the settle commit, or, for a turn
 that ended while another session's was still running, to a tree object of the working tree as it
 ended. Records go to `.holi/state/turns.local.json` (50, newest first), keyed by job id; files and
@@ -651,7 +661,7 @@ Process-tree ownership and PTY shutdown semantics are captured in [physically ow
 ## Rules
 
 - Never read session state from a terminal's text. A session Holi runs is read from signals only
-  (a keystroke's Enter, quiet, a notification), and a terminal's title labels and finds a tab,
+  (native program status, or a keystroke's Enter and quiet), and a terminal's title labels and finds a tab,
   never keys a session.
 - Never answer an agent's own prompts or add a prompt system: a session's questions are its
   terminal's.

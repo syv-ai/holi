@@ -52,6 +52,12 @@ describe('managed working copy transport', () => {
         throw new Error('No active merge')
       },
       abortMerge: async () => {},
+      commit: async () => ({
+        outcome: 'unchanged',
+        branch: vault.branch,
+        parentOID: 'a'.repeat(40),
+        treeOID: 'b'.repeat(40),
+      }),
       publish: async (_root, _identity, credential) => {
         calls.push({ method: 'publish', credential })
       },
@@ -60,66 +66,117 @@ describe('managed working copy transport', () => {
     return { native, calls }
   }
 
-  it('validates publication metadata before accessing the checkout', async () => {
-    let accessed = false
-    const { native } = transport({
-      canonicalRoot: async (root) => {
-        accessed = true
-        return root
-      },
-    })
-    await expect(
-      createManagedWorkingCopy(native, vault, 'token').publish({
-        message: 'Publish',
-        author: { name: 'Invalid\nAuthor', email: 'author@example.invalid' },
-      }),
-    ).rejects.toThrow()
-    expect(accessed).toBe(false)
-  })
-
-  it('holds storage behind publication recovery across aliases and releases it after failure', async () => {
-    const { mkdtemp, readFile, realpath, rm, symlink } = await import('node:fs/promises')
-    const { join } = await import('node:path')
-    const parent = await mkdtemp('/tmp/holi-publication-lock-')
-    const root = join(parent, 'vault')
-    const alias = join(parent, 'alias')
-    const { mkdir } = await import('node:fs/promises')
-    await mkdir(root)
-    await symlink(root, alias)
-    let release!: () => void
-    const blocked = new Promise<void>((resolve) => (release = resolve))
-    let enter!: () => void
-    const entered = new Promise<void>((resolve) => (enter = resolve))
-    try {
-      const storage = createVaultStorage(createNodeFiles(), { remote: vault.remote, root })
-      const initial = await storage.create('note.md', new TextEncoder().encode('before'))
+  it.each(['publish', 'commitLocal'] as const)(
+    'validates %s metadata before accessing the checkout',
+    async (action) => {
+      let accessed = false
       const { native } = transport({
-        canonicalRoot: async (path) => (path === '/independent-root' ? path : realpath(path)),
-        publish: async () => ({ code: 'non-fast-forward', message: 'Remote advanced' }),
-        fetch: async () => {
-          enter()
-          await blocked
-          return { code: 'offline', message: 'Connection lost' }
+        canonicalRoot: async (root) => {
+          accessed = true
+          return root
         },
       })
-      const publishing = expect(
-        createManagedWorkingCopy(native, { ...vault, root: alias }, 'token').publish(),
-      ).rejects.toMatchObject({ refusal: { code: 'offline' } })
-      await entered
-      const saving = storage.save('note.md', new TextEncoder().encode('after'), initial.revision)
       await expect(
-        createWorkingCopy(native, { ...vault, root: '/independent-root' }).status(),
-      ).resolves.toEqual({ changes: [], merge: null })
-      expect(await readFile(join(root, 'note.md'), 'utf8')).toBe('before')
-      release()
-      await publishing
-      await saving
-      expect((await storage.read('note.md')).bytes).toEqual(new TextEncoder().encode('after'))
-    } finally {
-      release()
-      await rm(parent, { recursive: true, force: true })
-    }
-  })
+        createManagedWorkingCopy(native, vault, 'token')[action]({
+          message: 'Publish',
+          author: { name: 'Invalid\nAuthor', email: 'author@example.invalid' },
+        }),
+      ).rejects.toThrow()
+      expect(accessed).toBe(false)
+    },
+  )
+
+  it.each(['publish', 'commitLocal'] as const)(
+    'holds storage behind %s across aliases and releases it after failure',
+    async (action) => {
+      const { mkdtemp, readFile, realpath, rm, symlink } = await import('node:fs/promises')
+      const { join } = await import('node:path')
+      const parent = await mkdtemp('/tmp/holi-publication-lock-')
+      const root = join(parent, 'vault')
+      const alias = join(parent, 'alias')
+      const { mkdir } = await import('node:fs/promises')
+      await mkdir(root)
+      await symlink(root, alias)
+      let release!: () => void
+      const blocked = new Promise<void>((resolve) => (release = resolve))
+      let enter!: () => void
+      const entered = new Promise<void>((resolve) => (enter = resolve))
+      try {
+        const storage = createVaultStorage(createNodeFiles(), { remote: vault.remote, root })
+        const initial = await storage.create('note.md', new TextEncoder().encode('before'))
+        const { native } = transport({
+          canonicalRoot: async (path) => (path === '/independent-root' ? path : realpath(path)),
+          publish: async () => ({ code: 'non-fast-forward', message: 'Remote advanced' }),
+          commit: async () => {
+            enter()
+            await blocked
+            throw Object.assign(new Error('Commit publication refused'), {
+              refusal: { code: 'rejected' },
+            })
+          },
+          fetch: async () => {
+            enter()
+            await blocked
+            return { code: 'offline', message: 'Connection lost' }
+          },
+        })
+        const publishing = expect(
+          createManagedWorkingCopy(native, { ...vault, root: alias }, 'token')[action]({
+            message: 'Local save',
+            author: { name: 'Author', email: 'author@example.invalid' },
+          }),
+        ).rejects.toMatchObject({
+          refusal: { code: action === 'publish' ? 'offline' : 'rejected' },
+        })
+        await entered
+        const saving = storage.save('note.md', new TextEncoder().encode('after'), initial.revision)
+        await expect(
+          createWorkingCopy(native, { ...vault, root: '/independent-root' }).status(),
+        ).resolves.toEqual({ changes: [], merge: null })
+        expect(await readFile(join(root, 'note.md'), 'utf8')).toBe('before')
+        release()
+        await publishing
+        await saving
+        expect((await storage.read('note.md')).bytes).toEqual(new TextEncoder().encode('after'))
+      } finally {
+        release()
+        await rm(parent, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.each(['before', 'during'] as const)(
+    'refuses checkout replacement %s local commit recovery',
+    async (when) => {
+      let nativeId = 'checkout-1'
+      let recoveries = 0
+      let commits = 0
+      const binding = async () => ({ remote: vault.remote, branch: vault.branch, nativeId })
+      const { native } = transport({
+        binding,
+        reopen: binding,
+        recover: async () => {
+          recoveries++
+          if (when === 'during') nativeId = 'replacement'
+        },
+        commit: async () => {
+          commits++
+          throw new Error('Must not commit a replacement')
+        },
+      })
+      const copy = createManagedWorkingCopy(native, vault)
+      await copy.abortMerge('00000000-0000-4000-8000-000000000001')
+      if (when === 'before') nativeId = 'replacement'
+      await expect(
+        copy.commitLocal({
+          message: 'Local save',
+          author: { name: 'Author', email: 'author@example.invalid' },
+        }),
+      ).rejects.toThrow()
+      expect(commits).toBe(0)
+      expect(recoveries).toBe(when === 'before' ? 0 : 1)
+    },
+  )
 
   it('recovers one non-fast-forward publication under frozen metadata', async () => {
     const calls: string[] = []
@@ -204,24 +261,36 @@ describe('managed working copy transport', () => {
     expect(calls).toEqual(['publish', 'fetch', 'integrate', 'publish'])
   })
 
-  it('does not publish when a retained merge is active', async () => {
-    const calls: string[] = []
-    const { native } = transport({
-      mergeStatus: async () => ({
-        id: '00000000-0000-4000-8000-000000000001',
-        headOID: 'a'.repeat(40),
-        incomingOID: 'b'.repeat(40),
-        baseOID: 'c'.repeat(40),
-      }),
-      publish: async () => {
-        calls.push('publish')
-      },
-    })
-    await expect(createManagedWorkingCopy(native, vault, 'token').publish()).rejects.toMatchObject({
-      refusal: { code: 'retained-merge' },
-    })
-    expect(calls).toEqual([])
-  })
+  it.each(['publish', 'commitLocal'] as const)(
+    'does not %s when a retained merge is active',
+    async (action) => {
+      const calls: string[] = []
+      const { native } = transport({
+        mergeStatus: async () => ({
+          id: '00000000-0000-4000-8000-000000000001',
+          headOID: 'a'.repeat(40),
+          incomingOID: 'b'.repeat(40),
+          baseOID: 'c'.repeat(40),
+        }),
+        publish: async () => {
+          calls.push('publish')
+        },
+        commit: async () => {
+          calls.push('commit')
+          throw new Error('Must not commit a retained merge')
+        },
+      })
+      await expect(
+        createManagedWorkingCopy(native, vault, 'token')[action]({
+          message: 'Local save',
+          author: { name: 'Author', email: 'author@example.invalid' },
+        }),
+      ).rejects.toMatchObject({
+        refusal: { code: 'retained-merge' },
+      })
+      expect(calls).toEqual([])
+    },
+  )
 
   it('does not recover other refusals and stops after a retained merge', async () => {
     const refusedCalls: string[] = []

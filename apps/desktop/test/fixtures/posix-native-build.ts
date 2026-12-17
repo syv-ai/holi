@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export function buildPosixTestHelper(directory: string, url: URL) {
-  execFileSync('/usr/bin/cc', ['--version'], { timeout: 2000, stdio: 'ignore' })
   const binary = join(directory, url.pathname.split('/').at(-1)!.replace(/\.c$/, ''))
   execFileSync(
     '/usr/bin/cc',

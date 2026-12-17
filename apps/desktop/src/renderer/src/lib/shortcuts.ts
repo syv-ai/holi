@@ -178,6 +178,13 @@ export const SHORTCUTS: readonly Shortcut[] = [
     keys: ['⇧⌘T'],
     whileTyping: true,
   },
+  {
+    id: 'document.reload',
+    label: 'Refresh document',
+    group: 'Files',
+    keys: ['⌘R'],
+    boundBy: 'menu',
+  },
 
   {
     id: 'pane.split',
@@ -451,7 +458,6 @@ const NATIVE_MENU_SHORTCUTS: readonly Shortcut[] = [
     '⌘=',
     '⌘-',
     '⌘0',
-    '⌘R',
     '⌥⌘I',
     '⌘W',
     '⇧⌘W',
