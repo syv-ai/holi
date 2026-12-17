@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { spawn } from 'node:child_process'
 import { constants } from 'node:fs'
 import {
   writeFile,
@@ -24,6 +25,7 @@ import { readOwnedFile } from './ios-acceptance-session.mjs'
 import { validateManagedCheckpoint } from './ios-phase-receipts.mjs'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
 import { runAcquisitionCancellationIOSScenarios } from './acquisition-cancellation-ios-scenarios.mjs'
+import { runNoteDraftIntegrationIOSScenarios } from './note-draft-integration-ios-scenarios.mjs'
 import {
   selectIOSIntegrationCases,
   selectIOSReclamationCases,
@@ -262,6 +264,7 @@ export async function runManagedIOSScenarios({
 }) {
   let finalizationDeadline
   let fixture
+  let noteDraftScenarios
   const documents = join(container, 'Documents')
   const reportPath = join(documents, 'vault-format-report.json')
   const requestPath = join(documents, `managed-request-${runId}.json`)
@@ -492,6 +495,7 @@ export async function runManagedIOSScenarios({
       }
       sessionDeaths++
       assert.equal(session.summary().verifiedDeaths, sessionDeathBaseline + sessionDeaths)
+      await noteDraftScenarios?.afterDeath(marker)
       return receipt
     }
     assert.ok(active, 'No owned app to interrupt')
@@ -512,7 +516,14 @@ export async function runManagedIOSScenarios({
       } catch (error) {
         if (error.code !== 'ESRCH') throw error
         active = undefined
-        return { pid, caseId: marker.caseId, deathObservedAt: Date.now(), signal: 'SIGKILL' }
+        const receipt = {
+          pid,
+          caseId: marker.caseId,
+          deathObservedAt: Date.now(),
+          signal: 'SIGKILL',
+        }
+        await noteDraftScenarios?.afterDeath(marker)
+        return receipt
       }
       await sleep(50)
     }
@@ -564,6 +575,101 @@ export async function runManagedIOSScenarios({
   try {
     fixture = await createManagedGitFixture(artifacts)
     await simctl('keychain', simulator, 'add-root-cert', fixture.cert)
+    noteDraftScenarios = await runNoteDraftIntegrationIOSScenarios({
+      fixture,
+      git: fixture.git,
+      gitBytes: fixture.gitBytes,
+      bare: fixture.bare,
+      targetFor,
+      request,
+      passed,
+      refused,
+      artifacts,
+      async capture(name, action) {
+        signal?.throwIfAborted()
+        const video = join(artifacts, `${name}.mp4`)
+        const recording = spawn(
+          'xcrun',
+          ['simctl', 'io', simulator, 'recordVideo', '--codec=h264', video],
+          { stdio: ['ignore', 'pipe', 'pipe'] },
+        )
+        let output = ''
+        let ready
+        const started = new Promise((resolve) => {
+          ready = resolve
+        })
+        const observe = (data) => {
+          output = `${output}${data}`.slice(-8192)
+          if (/Recording started/i.test(output)) ready()
+        }
+        recording.stdout.on('data', observe)
+        recording.stderr.on('data', observe)
+        const closed = new Promise((resolve) => {
+          recording.once('error', (error) => resolve({ error }))
+          recording.once('close', (code, signal) => resolve({ code, signal }))
+        })
+        const bounded = async (promise, milliseconds, label) => {
+          let timer
+          try {
+            return await Promise.race([
+              promise,
+              new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(label)), milliseconds)
+              }),
+            ])
+          } finally {
+            clearTimeout(timer)
+          }
+        }
+        const interrupt = () => recording.kill('SIGINT')
+        signal?.addEventListener('abort', interrupt, { once: true })
+        const finishRecording = async () => {
+          interrupt()
+          let result
+          try {
+            result = await bounded(closed, 3000, 'Owned video recorder did not stop')
+          } catch (error) {
+            recording.kill('SIGKILL')
+            await bounded(closed, 1000, 'Owned video recorder did not drain')
+            throw error
+          }
+          if (result.error) throw result.error
+          assert.equal(result.code, 0, `Video recorder failed: ${output}`)
+          assert.ok((await stat(video)).size > 0, 'Owned video artifact is empty')
+        }
+        let captureFailure
+        let failed = false
+        try {
+          await bounded(
+            Promise.race([
+              started,
+              closed.then(({ error, code }) => {
+                throw error ?? new Error(`Video recorder exited before readiness: ${code}`)
+              }),
+            ]),
+            5000,
+            'Owned video recorder did not start',
+          )
+          signal?.throwIfAborted()
+          await action()
+          await sleep(250, undefined, { signal })
+          await simctl('io', simulator, 'screenshot', join(artifacts, `${name}.png`))
+          await sleep(750, undefined, { signal })
+        } catch (error) {
+          failed = true
+          throw error
+        } finally {
+          signal?.removeEventListener('abort', interrupt)
+          try {
+            await finishRecording()
+          } catch (error) {
+            captureFailure = error
+            if (failed) console.error('Owned scenario video cleanup failed:', error)
+          }
+        }
+        if (captureFailure) throw captureFailure
+      },
+    })
     const coordinatorOne = coordinatorTarget('one')
     const coordinatorTwo = coordinatorTarget('two', 'main')
     const selectionOf = ({ remote, branch }) => ({ remote, branch })
@@ -3412,7 +3518,9 @@ export async function runManagedIOSScenarios({
     assert.equal(await fixture.git(fixture.bare, 'rev-parse', 'refs/heads/main'), unrelatedBefore)
     assert.equal(fixture.backendFailures, 0)
     if (session) assert.equal(sessionDeaths, deaths.length)
+    const noteDraftIntegration = noteDraftScenarios.complete()
     proof = {
+      noteDraftIntegration,
       runId,
       cases: outcomes.length,
       coordinatorCases: coordinatorCases.length,

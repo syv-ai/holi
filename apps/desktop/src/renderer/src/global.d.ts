@@ -19,7 +19,7 @@ declare global {
         onHeldBack(cb: (event: { remote: string; files: HeldBackFile[] }) => void): () => void
         onCommitted(cb: (event: { remote: string; paths: string[] | null }) => void): () => void
         onCommitAuthors(cb: (event: { remote: string }) => void): () => void
-        onFlushRequest(cb: (request: { id: string }) => void): () => void
+        onFlushRequest(cb: (request: { id: string; purpose?: 'window-close' }) => void): () => void
         onFlushCancelled(cb: (request: { id: string }) => void): () => void
         flushDone(id: string, error?: string): void
         onSkillsUpdated(cb: (notice: SkillsUpdated & { remote: string }) => void): () => void

@@ -5,7 +5,9 @@ export default defineComponent({
   name: 'CompatibilityStatus',
   setup() {
     const status = ref('Running compatibility checks…')
-    void checkCompatibility().then((result) => {
+    void checkCompatibility(undefined, (result) => {
+      status.value = result
+    }).then((result) => {
       status.value = result
     })
     return () =>
