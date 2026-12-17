@@ -178,7 +178,8 @@ export async function createManagedGitFixture(parent) {
     const transport = additionalRemote?.transport ?? transports.get(repositoryPath) ?? 'normal'
     const stalled =
       (transport === 'stall-advertisement' && url.pathname.endsWith('/info/refs')) ||
-      (transport === 'stall-pack' && url.pathname.endsWith('/git-upload-pack'))
+      (transport === 'stall-pack' && url.pathname.endsWith('/git-upload-pack')) ||
+      (transport === 'stall-push' && url.pathname.endsWith('/git-receive-pack'))
     if (transport === 'drop') {
       request.socket.destroy()
       return
@@ -203,6 +204,12 @@ export async function createManagedGitFixture(parent) {
       response.writeHead(404)
       response.end()
       return
+    }
+    const withholdPushResult =
+      transport === 'stall-push-result' && url.pathname.endsWith('/git-receive-pack')
+    if (withholdPushResult) {
+      stalledResponses.add(response)
+      response.once('close', () => stalledResponses.delete(response))
     }
     const child = spawn('git', ['http-backend'], {
       detached: true,
@@ -237,6 +244,7 @@ export async function createManagedGitFixture(parent) {
     let headers = Buffer.alloc(0),
       sent = false
     child.stdout.on('data', (chunk) => {
+      if (withholdPushResult) return
       if (sent) {
         send(chunk)
         return
@@ -270,6 +278,8 @@ export async function createManagedGitFixture(parent) {
     child.on('close', (code) => {
       children.delete(child)
       if (code !== 0) backendFailures++
+      observed.backendCompleted = code === 0
+      if (withholdPushResult) return
       if (!sent && !response.headersSent) response.writeHead(502)
       if (!truncate) response.end()
       else response.destroy()
@@ -357,7 +367,17 @@ export async function createManagedGitFixture(parent) {
       return `${origin}/${remote}.git`
     },
     setTransport(remote, mode) {
-      if (!['normal', 'partial', 'drop', 'stall-advertisement', 'stall-pack'].includes(mode))
+      if (
+        ![
+          'normal',
+          'partial',
+          'drop',
+          'stall-advertisement',
+          'stall-pack',
+          'stall-push',
+          'stall-push-result',
+        ].includes(mode)
+      )
         throw new Error('Invalid disposable Git transport mode')
       const repositoryPath = remote === 'fixture/vault' ? '/fixture/vault.git' : `/${remote}.git`
       if (repositoryPath !== '/fixture/vault.git' && !additionalRemotes.has(repositoryPath))
