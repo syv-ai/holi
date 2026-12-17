@@ -22,7 +22,7 @@ import { coreContributionAtom, installedPluginsAtom } from '@/state/plugins'
 import { shellWorkspaceAtom } from '@/state/shell-tabs'
 import { Input } from '@/components/ui/input'
 import { MailIcon } from 'lucide-react'
-import { AGENTS_HOME_KEY } from '@/state/tab-descriptor'
+import { AGENTS_HOME_KEY, BOARD_KEY } from '@/state/tab-descriptor'
 import {
   activeSplit,
   closeTab,
@@ -314,6 +314,32 @@ function nativeMenuCommand() {
   })
   return (id: string) => listeners.forEach((listener) => listener(id))
 }
+
+test('refreshes the focused document in a split without losing pending edits', async () => {
+  const menuCommand = nativeMenuCommand()
+  const store = fixture()
+  act(() =>
+    store.set(shellWorkspaceAtom, (workspace) => openInSplit(openInSplit(workspace, TWO), ONE)),
+  )
+  const workspace = store.get(shellWorkspaceAtom)
+  const focused = await editor(ONE)
+  const other = await editor(TWO)
+  act(() => focused.commands.insertContentAt(focused.state.doc.content.size, '\nLocal draft'))
+  disk.set(`${REMOTE}:${ONE}`, '# Note\n\nFirst passage\n\nSecond passage\n\nIncoming edit\n')
+  act(() => store.set(shellWorkspaceAtom, (ws) => ({ ...ws, destination: BOARD_KEY })))
+  act(() => store.set(shellWorkspaceAtom, (ws) => ({ ...ws, destination: null })))
+
+  act(() => menuCommand('document.reload'))
+
+  await waitFor(() => {
+    expect(focused.getMarkdown()).toContain('Local draft')
+    expect(focused.getMarkdown()).toContain('Incoming edit')
+  })
+  expect(store.get(shellWorkspaceAtom).entries).toEqual(workspace.entries)
+  expect(store.get(shellWorkspaceAtom).destination).toBeNull()
+  expect(host(ONE).querySelector('.tiptap')).toBe(focused.view.dom)
+  expect(host(TWO).querySelector('.tiptap')).toBe(other.view.dom)
+})
 
 test.each(['tab strip', 'native menu command'])(
   'a deleted retained note does not block closing another dirty note through %s',

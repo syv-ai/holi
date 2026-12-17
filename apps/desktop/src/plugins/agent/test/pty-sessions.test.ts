@@ -8,6 +8,7 @@ import {
   type FenceCopy,
 } from '../main/host/pty-sessions'
 import type { OpenArgs } from '../main/host/terminals'
+import { TerminalAppearanceProtocol } from '../main/host/terminal-appearance'
 import type { AgentProvider, TerminalOpts } from '../main/provider'
 
 const VAULT = { remote: 'syv/vault', root: '/Users/ada/Holi/syv/vault' }
@@ -106,6 +107,138 @@ describe('nameOf', () => {
 })
 
 describe('sessions Holi runs', () => {
+  it('clears retained Pi input status on exit and ignores stale reports after id reuse', async () => {
+    const t = setup('pi')
+    const res = await t.sessions.start('pi', {}, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const first = t.opened[0]!
+    first.onProgramStatus?.({ state: 'blocked', kind: 'question' })
+    await finishExit(first)
+    first.onProgramStatus?.({ state: 'blocked' })
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.stop(res.sessionId)
+    const next = await t.sessions.start('pi', { sessionId: res.sessionId }, () => true)
+    if (!next.ok) throw new Error(next.message)
+    t.opened[1]!.onProgramStatus?.({ state: 'working' })
+    first.onProgramStatus?.({ state: 'blocked' })
+    expect(t.sessions.sessions()[0]?.state).toBe('working')
+    await t.sessions.leave()
+    t.opened[1]!.onProgramStatus?.({ state: 'blocked' })
+    expect(t.sessions.sessions()).toEqual([])
+  })
+
+  it('removes a cleared status without treating the removal as turn completion', async () => {
+    const t = setup()
+    const res = await t.sessions.start('codex', {}, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const term = t.opened[0]!
+    term.onProgramStatus?.({ state: 'blocked', kind: 'question' })
+    term.onProgramStatus?.(null)
+    expect(t.sessions.sessions()[0]?.state).toBe('working')
+    expect(t.edges).toEqual([`begin:${res.sessionId}`])
+    term.onProgramStatus?.({ state: 'idle' })
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.leave()
+  })
+  it('shows a bounded waiting reason for native dialog messages within the producer limit', async () => {
+    const t = setup('pi')
+    const res = await t.sessions.start('pi', {}, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const term = t.opened[0]!
+    const protocol = new TerminalAppearanceProtocol()
+    const message = 'Question '.repeat(200)
+    protocol.feed(
+      `\x1b]7501;state=blocked:kind=question:msg=${Buffer.from(message).toString('base64')}\x07`,
+      term.onProgramStatus,
+    )
+    expect(t.sessions.sessions()[0]).toMatchObject({
+      state: 'needs-you',
+      waitingFor: message.slice(0, 160),
+    })
+    protocol.feed(
+      `\x1b]7501;state=working:msg=${Buffer.from('x'.repeat(2049)).toString('base64')}\x07`,
+      term.onProgramStatus,
+    )
+    expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
+    protocol.feed('\x1b]7501;state=done\x07', term.onProgramStatus)
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.leave()
+  })
+  it.each(['question', 'permission', 'auth', 'future-kind'])(
+    'keeps native %s input pending until resolution',
+    async (kind) => {
+      const t = setup('pi')
+      const res = await t.sessions.start('pi', {}, () => true)
+      if (!res.ok) throw new Error(res.message)
+      const term = t.opened[0]!
+      const protocol = new TerminalAppearanceProtocol()
+      const report = `\x1b]7501;state=blocked:kind=${kind}\x07`
+      protocol.feed(report.slice(0, -1), term.onProgramStatus)
+      protocol.feed(report.slice(-1), term.onProgramStatus)
+      term.onInput?.('answer\r')
+      term.onOutput?.('redraw\x07')
+      t.sessions.noteTurn(res.sessionId, false)
+      vi.advanceTimersByTime(500)
+      expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
+      protocol.feed('\x1b]7501;state=working\x07', term.onProgramStatus)
+      expect(t.sessions.sessions()[0]?.state).toBe('working')
+      protocol.feed('\x1b]7501;state=done\x07', term.onProgramStatus)
+      term.onOutput?.('Would you like anything else?\x1b]9;Turn complete\x07')
+      expect(t.sessions.sessions()[0]?.state).toBe('idle')
+      await t.sessions.leave()
+    },
+  )
+  it('keeps the root question pending when child records report other states', async () => {
+    const t = setup('pi')
+    const res = await t.sessions.start('pi', {}, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const term = t.opened[0]!
+    const protocol = new TerminalAppearanceProtocol()
+    const feed = (body: string) => protocol.feed(`\x1b]7501;${body}\x07`, term.onProgramStatus)
+    feed('state=blocked:kind=question:msg=Um9vdCBxdWVzdGlvbg==')
+    for (const state of ['blocked', 'working', 'idle', 'done', 'clear']) {
+      feed(`id=child:state=${state}`)
+      feed(`id=:state=${state}`)
+      expect(t.sessions.sessions()[0]).toMatchObject({
+        state: 'needs-you',
+        waitingFor: 'Root question',
+      })
+      expect(t.edges).toEqual([`begin:${res.sessionId}`])
+    }
+    feed('state=idle')
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.leave()
+  })
+  it('holds a fenced native turn through quiet and copies back only after completion', async () => {
+    const t = setup('codex', undefined, { fenced: 'sandbox' })
+    const fence = {
+      dir: '/scratch/native',
+      state: '/scratch/native.agent',
+      turnEnded: vi.fn(async () => ({})),
+      exited: async () => ({}),
+    }
+    const res = await t.sessions.start('codex', { prompt: 'Work', fence }, () => true)
+    if (!res.ok) throw new Error(res.message)
+    const term = t.opened[0]!
+    term.onProgramStatus?.({ state: 'working' })
+    vi.advanceTimersByTime(500)
+    t.sessions.noteTurn(res.sessionId, false)
+    expect(fence.turnEnded).not.toHaveBeenCalled()
+    expect(t.edges).toEqual([`begin:${res.sessionId}`])
+    term.onProgramStatus?.({ state: 'blocked', kind: 'permission' })
+    term.onInput?.('yes\r')
+    vi.advanceTimersByTime(500)
+    expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
+    expect(fence.turnEnded).not.toHaveBeenCalled()
+    term.onProgramStatus?.({ state: 'working' })
+    term.onProgramStatus?.({ state: 'done' })
+    await vi.waitFor(() =>
+      expect(t.edges).toEqual([`begin:${res.sessionId}`, `end:${res.sessionId}`]),
+    )
+    expect(fence.turnEnded).toHaveBeenCalledOnce()
+    expect(t.sessions.sessions()[0]?.state).toBe('idle')
+    await t.sessions.leave()
+  })
   it('rejects invalid past ids and providers', () => {
     const rows = parsePastFile({
       'syv/vault': [
@@ -287,7 +420,7 @@ describe('sessions Holi runs', () => {
     expect(t.edges).toEqual([`begin:${res.sessionId}`, `end:${res.sessionId}`])
   })
 
-  it('reads a turn off its terminal, and asks for the person on a notification', async () => {
+  it('does not label generic notifications or final prose as needing input', async () => {
     const t = setup()
     const res = await t.sessions.start('codex', {}, () => true)
     if (!res.ok) throw new Error(res.message)
@@ -295,13 +428,7 @@ describe('sessions Holi runs', () => {
 
     term.onInput?.('do it\r')
     expect(t.sessions.sessions()[0]?.state).toBe('working')
-    term.onOutput?.('\x1b]9;Approve this command?\x07')
-    expect(t.sessions.sessions()[0]).toMatchObject({ state: 'needs-you' })
-
-    vi.advanceTimersByTime(150)
-    expect(t.sessions.sessions()[0]?.state).toBe('needs-you')
-
-    term.onInput?.('y')
+    term.onOutput?.('\x1b]9;Approve this command?\x07Final prose')
     expect(t.sessions.sessions()[0]?.state).toBe('working')
   })
 
