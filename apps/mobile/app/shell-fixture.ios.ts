@@ -767,7 +767,7 @@ export function createFixtureMobileShell() {
                   if (summaryRequestSequence === 1)
                     schedule(520, {
                       kind: 'complete',
-                      text: 'Simulated summary: revised fixture text.',
+                      text: 'Simulated summary: revised fixture text.\n'.repeat(30),
                     })
                   return {
                     cancel() {

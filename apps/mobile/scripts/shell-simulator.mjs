@@ -973,6 +973,7 @@ async function runShellSimulator() {
             name: 'phase-15-native-note-summary',
             tests: [
               'testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation',
+              'testNativeNoteSummaryLargestTypeLandscapeKeepsControlsAndEditorReachable',
               'testNativeNoteSummarySimulatorUnavailableRefusal',
             ],
             before: async () => {

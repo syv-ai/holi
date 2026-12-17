@@ -748,7 +748,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                       ])
                     : h('GridLayout', { rows: 'auto,*' }, [
                         h('StackLayout', { row: 0 }, [
-                          navigation.summary
+                          navigation.summary && summaryState.value.phase === 'idle'
                             ? button(
                                 'Summarise note',
                                 'note-summary-start',
@@ -773,7 +773,6 @@ export function createNotesBrowserView(navigation: Navigation) {
                                           busy: true,
                                           automationText: 'note-summary-progress',
                                         }),
-                                        label('Summarising…', 'note-summary-status'),
                                         button(
                                           'Cancel summary',
                                           'note-summary-cancel',
@@ -784,40 +783,45 @@ export function createNotesBrowserView(navigation: Navigation) {
                                       ])
                                     : null,
                                   summaryState.value.phase === 'unavailable' ||
-                                  summaryState.value.phase === 'error'
-                                    ? label(
-                                        summaryReason(summaryState.value.reason),
-                                        'note-summary-status',
-                                      )
-                                    : null,
-                                  (summaryState.value.phase === 'running' ||
-                                    summaryState.value.phase === 'complete') &&
+                                  summaryState.value.phase === 'error' ||
                                   summaryState.value.text
                                     ? h(
                                         'ScrollView',
                                         {
                                           row: 1,
-                                          automationText: 'note-summary-output',
+                                          automationText:
+                                            summaryState.value.phase === 'unavailable' ||
+                                            summaryState.value.phase === 'error'
+                                              ? 'note-summary-reason'
+                                              : 'note-summary-output',
                                           maxHeight: Math.max(48, noteViewportHeight.value * 0.2),
                                         },
                                         [
-                                          h('Label', {
-                                            text: summaryState.value.text,
-                                            textWrap: true,
-                                            style: dynamicType,
-                                          }),
+                                          summaryState.value.phase === 'unavailable' ||
+                                          summaryState.value.phase === 'error'
+                                            ? label(
+                                                summaryReason(summaryState.value.reason),
+                                                'note-summary-status',
+                                              )
+                                            : h('Label', {
+                                                text: summaryState.value.text,
+                                                textWrap: true,
+                                                style: dynamicType,
+                                              }),
                                         ],
                                       )
                                     : null,
-                                  h('StackLayout', { row: 2 }, [
-                                    button(
-                                      'Dismiss summary',
-                                      'note-summary-dismiss',
-                                      dismissSummary,
-                                      true,
-                                      'xmark',
-                                    ),
-                                  ]),
+                                  summaryState.value.phase !== 'running'
+                                    ? h('StackLayout', { row: 2 }, [
+                                        button(
+                                          'Dismiss summary',
+                                          'note-summary-dismiss',
+                                          dismissSummary,
+                                          true,
+                                          'xmark',
+                                        ),
+                                      ])
+                                    : null,
                                 ],
                               )
                             : null,

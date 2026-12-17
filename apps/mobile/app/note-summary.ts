@@ -42,7 +42,6 @@ export function createNoteSummary(dependencies: Dependencies) {
   const retire = (candidate: Run) => {
     if (run !== candidate) return false
     run = undefined
-    candidate.terminal = true
     const unsubscribe = candidate.unsubscribe
     candidate.unsubscribe = undefined
     candidate.request = undefined
