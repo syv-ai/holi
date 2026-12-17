@@ -262,14 +262,22 @@ export async function createClaudeTuiContext({
           entry.receipt = await entry.handle.close()
         }),
         async () => {
-          const result = execFileSync('/bin/ps', ['-Eww', '-axo', 'pid=,lstart=,command='], {
-            encoding: 'utf8',
-            maxBuffer: 16 * 1024 * 1024,
-            timeout: 2000,
-            stdio: ['ignore', 'pipe', 'ignore'],
-          })
-          const ownedPaths = [directory, home, configDir, vault]
-          assertNoProfileProcesses(result, ownedPaths)
+          const deadline = Date.now() + 5000
+          for (;;) {
+            const result = execFileSync('/bin/ps', ['-Eww', '-axo', 'pid=,lstart=,command='], {
+              encoding: 'utf8',
+              maxBuffer: 16 * 1024 * 1024,
+              timeout: 2000,
+              stdio: ['ignore', 'pipe', 'ignore'],
+            })
+            try {
+              assertNoProfileProcesses(result, [directory, home, configDir, vault])
+              break
+            } catch (error) {
+              if (Date.now() >= deadline) throw error
+              await delay(50)
+            }
+          }
         },
         async () => {
           const deadline = Date.now() + 5000

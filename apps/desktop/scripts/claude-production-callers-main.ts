@@ -294,6 +294,12 @@ async function run() {
           native.statusReplies++
           reply = true
         }
+        if (
+          native &&
+          ['\x1b[I', '\x1b[O'].includes(data) &&
+          native.output.lastIndexOf('\x1b[?1004h') > native.output.lastIndexOf('\x1b[?1004l')
+        )
+          reply = true
         if (!reply) {
           assert(
             pendingInput.startsWith(data),
