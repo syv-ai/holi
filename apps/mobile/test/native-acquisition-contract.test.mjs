@@ -19,8 +19,9 @@ afterAll(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-async function run(mode, endpoint, delay = 300) {
+async function run(mode, endpoint, stalledTransport) {
   const checkout = join(root, `${mode}-${Date.now()}`)
+  const cancellationMarker = `${checkout}.cancel`
   if (mode.startsWith('fetch-') || mode.startsWith('publish-')) {
     await mkdir(checkout)
     const env = {
@@ -49,7 +50,8 @@ async function run(mode, endpoint, delay = 300) {
     await git('config', 'branch.main.remote', 'origin')
     await git('config', 'branch.main.merge', 'refs/heads/main')
   }
-  const child = spawn(host, [mode, checkout, endpoint, String(delay)])
+  const child = spawn(host, [mode, checkout, endpoint, cancellationMarker])
+  const cancellation = stalledTransport?.then(() => writeFile(cancellationMarker, 'cancel'))
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk))
@@ -61,6 +63,7 @@ async function run(mode, endpoint, delay = 300) {
       child.once('close', resolve)
     })
     assert.equal(code, 0, `${stdout}\n${stderr}`)
+    await cancellation
     return JSON.parse(stdout.trim().split('\n').at(-1))
   } finally {
     clearTimeout(timer)
@@ -109,7 +112,7 @@ nativeTest(
     const fixture = await listener(() => {})
     try {
       const accepted = fixture.accepted
-      const outcome = await run('cancel', fixture.endpoint)
+      const outcome = await run('cancel', fixture.endpoint, accepted)
       const socket = await accepted
       assert.equal(outcome.settled, true)
       assert.equal(outcome.cancelled, true)
@@ -176,7 +179,7 @@ for (const operation of ['fetch', 'publish']) {
   nativeTest(`${operation} drains silent native transport and completes once on main`, async () => {
     const fixture = await listener(() => {})
     try {
-      const outcome = await run(`${operation}-cancel`, fixture.endpoint)
+      const outcome = await run(`${operation}-cancel`, fixture.endpoint, fixture.accepted)
       const socket = await fixture.accepted
       assert.equal(outcome.cancelled, true)
       assert.equal(outcome.observed, true)
