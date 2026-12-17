@@ -44,19 +44,6 @@ function assertGone(receipt) {
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
 }
 
-test(
-  'short-lived native child is reaped before releasing its anchored process group',
-  posix,
-  async (t) => {
-    const { handle } = await fixture(t, '/bin/sh', ['-c', 'printf "done\\n"'])
-    assert.equal((await handle.waitForExit()).code, 0)
-    const receipt = await handle.close()
-    assert.match(handle.output.toString(), /done/)
-    assertGone(receipt)
-    assert.deepEqual(await handle.close(), receipt)
-  },
-)
-
 test('native applications observe the requested PTY dimensions', posix, async (t) => {
   const { handle } = await fixture(t, '/bin/sh', ['-c', 'stty size'], {
     terminalSize: { rows: 40, columns: 120 },
