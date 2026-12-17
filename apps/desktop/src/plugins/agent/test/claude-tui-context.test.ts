@@ -1,5 +1,6 @@
+import { getEventListeners } from 'node:events'
 import { createServer } from 'node:http'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { access, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -134,6 +135,166 @@ describe('Claude context admission and cleanup', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+
+  for (const scenario of ['consented', 'cancelled', 'wrong-key', 'unexpected-request'] as const) {
+    nativeOnly(`owns setup consent and cleans up after ${scenario}`, async () => {
+      const root = await mkdtemp(join(tmpdir(), 'claude-context-consent-'))
+      const bridge = createBridgeServer()
+      await bridge.start()
+      const controller = new AbortController()
+      const retain = scenario === 'consented'
+      let owner:
+        | {
+            directory: string | null
+            removed: boolean
+            nativeDrained: boolean
+            diagnostics?: unknown
+          }
+        | undefined
+      let model: Awaited<ReturnType<typeof startModelServer>> | undefined
+      const deliveries: string[] = []
+      const handles: Array<{ closed: boolean }> = []
+      const clear = '\x1b[2J\x1b[H'
+      const workspace = (yes: boolean) =>
+        clear +
+        'Quick safety check: Is this a project you created or one you trust?\r\n' +
+        (yes
+          ? '  No, exit\r\n❯ Yes, I trust this folder\r\n'
+          : '❯ No, exit\r\n  Yes, I trust this folder\r\n')
+      const api = (yes: boolean) =>
+        clear +
+        'Detected a custom API key in your environment\r\n' +
+        'ANTHROPIC_API_KEY: sk-ant-...' +
+        (scenario === 'wrong-key'
+          ? 'a-different-key-value'
+          : 'synthetic-local-fixture-not-a-credential'.slice(-20)) +
+        '\r\nDo you want to use this API key?\r\n' +
+        (yes ? '❯ Yes\r\n  No (recommended)\r\n' : '  Yes\r\n❯ No (recommended)\r\n') +
+        'Enter to confirm · Esc to cancel\r\n'
+      try {
+        await expect(
+          createClaudeTuiContext({
+            root,
+            bin: '/not-launched',
+            bridge,
+            remote: 'fixture/test',
+            setupConsent: 'workspace-and-synthetic-api-key',
+            theme: 'light',
+            responseScenario: 'bash-tool-use',
+            signal: controller.signal,
+            retainDirectoryOnClose: retain,
+            onOwned(value) {
+              owner = value
+            },
+            helpers: {
+              async startModelServer(options) {
+                model = await startModelServer(options)
+                return model
+              },
+              async startOwnedPty(options) {
+                const args = options.args as string[]
+                const env = options.env as Record<string, string>
+                expect(options.cwd).toBe(join(owner!.directory!, 'vault'))
+                expect(env.HOME).toBe(join(owner!.directory!, 'home'))
+                expect(env.ANTHROPIC_API_KEY).toBe('synthetic-local-fixture-not-a-credential')
+                const config = JSON.parse(
+                  await readFile(join(env.CLAUDE_CONFIG_DIR!, '.claude.json'), 'utf8'),
+                )
+                expect(config.theme).toBe('light')
+                expect(config.projects).toBeUndefined()
+                if (args.includes('daemon')) {
+                  expect(handles.every((handle) => handle.closed)).toBe(true)
+                  const settings = JSON.parse(
+                    await readFile(join(options.cwd as string, '.claude/settings.json'), 'utf8'),
+                  )
+                  expect(settings.permissions.ask).toContain('Bash')
+                  expect(settings.permissions.deny).not.toContain('Bash')
+                  throw new Error('daemon allocation refused')
+                }
+                const probe = args.includes('-e')
+                const version = args.includes('--version')
+                if (probe || (!version && scenario === 'unexpected-request'))
+                  await fetch('http://127.0.0.1:' + model!.port + '/probe')
+                const handle = {
+                  closed: false,
+                  output: Buffer.from(
+                    probe
+                      ? '{"loopback":404,"denied":"EPERM"}'
+                      : version
+                        ? '2.1.319 (Claude Code)\r\n'
+                        : workspace(false) + '\x1b[?u\x1b[c\x1b[>0q',
+                  ),
+                  async write(text: string) {
+                    if (this.closed) throw new Error('write after close')
+                    deliveries.push(text)
+                    let repaint = ''
+                    if (text.includes('holi-fixture(1)')) {
+                      if (scenario === 'cancelled') controller.abort(new Error('setup cancelled'))
+                      repaint = '\x1b[>4;2m'
+                    } else if (text === '\x1b[B') repaint = workspace(true)
+                    else if (text === '\x1b[A') repaint = api(true)
+                    else if (text === '\r')
+                      repaint =
+                        deliveries.filter((value) => value === '\r').length === 1
+                          ? api(false)
+                          : clear + 'Native editor ready\r\n'
+                    this.output = Buffer.concat([this.output, Buffer.from(repaint)])
+                  },
+                  async waitForExit() {
+                    return { code: 0, signal: null }
+                  },
+                  async close() {
+                    await access(owner!.directory!)
+                    this.closed = true
+                    return { drained: true }
+                  },
+                }
+                handles.push(handle)
+                return handle
+              },
+            },
+          }),
+        ).rejects.toThrow(
+          scenario === 'consented'
+            ? 'daemon allocation refused'
+            : scenario === 'cancelled'
+              ? 'setup cancelled'
+              : scenario === 'unexpected-request'
+                ? 'Unexpected request before native trust selection'
+                : 'API-key selector',
+        )
+        expect(handles.every((handle) => handle.closed)).toBe(true)
+        expect(model!.server.listening).toBe(false)
+        expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0)
+        expect(owner!.nativeDrained).toBe(true)
+        expect(owner!.removed).toBe(!retain)
+        expect(deliveries.filter((text) => text === '\r')).toHaveLength(
+          scenario === 'consented' ? 2 : scenario === 'wrong-key' ? 1 : 0,
+        )
+        if (scenario === 'consented') {
+          expect(owner!.diagnostics).toMatchObject({
+            setupConsent: {
+              confirmed: true,
+              apiKeyApproved: true,
+              progressedBeyondApiKeyConsent: true,
+            },
+            executableVersion: '2.1.319 (Claude Code)',
+            setupInputs: expect.arrayContaining([
+              expect.objectContaining({
+                action: 'confirm-native-api-key-consent',
+                bytes: [13],
+                delivery: 'delivered',
+              }),
+            ]),
+          })
+          await access(owner!.directory!)
+        } else expect(await readdir(root)).toEqual([])
+      } finally {
+        await bridge.stop()
+        await rm(root, { recursive: true, force: true })
+      }
+    })
+  }
 
   it('rejects unsupported response scenarios before acquiring resources', async () => {
     const acquired: string[] = []
