@@ -543,7 +543,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(app.buttons["note-summary-start"].isEnabled, app.debugDescription)
 
         app.buttons["note-summary-start"].tap()
-        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10), app.debugDescription)
         let source = app.textViews["note-source"]
         source.tap()
         source.typeText(" changed")
@@ -585,7 +585,8 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(app.buttons["note-summary-cancel"].waitForNonExistence(timeout: 10))
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(dismiss.isHittable)
-        XCTAssertTrue(app.scrollViews["note-summary-output"].isHittable)
+        capture("native-note-summary-landscape-layout")
+        XCTAssertTrue(app.scrollViews["note-summary-output"].isHittable, app.debugDescription)
         XCTAssertGreaterThan(app.textViews["note-source"].frame.height, 44)
         capture("native-note-summary-largest-type-landscape-complete")
         dismiss.tap()

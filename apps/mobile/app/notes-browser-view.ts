@@ -516,6 +516,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       }
       onUnmounted(() => {
         leave()
+        navigation.summary?.invalidate(summaryOwner)
         unsubscribeSummary?.()
         unsubscribeDraft?.()
         unsubscribeDraft = undefined
@@ -656,7 +657,9 @@ export function createNotesBrowserView(navigation: Navigation) {
               leave()
               navigation.summary?.invalidate(summaryOwner)
             },
-            onUnloaded: () => {
+            onUnloaded: (event: EventData) => {
+              const page = event.object as Page
+              if (page.frame?.currentPage === page) return
               leave()
               navigation.summary?.invalidate(summaryOwner)
             },
