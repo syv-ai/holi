@@ -163,6 +163,7 @@ test('constructed scenario can complete interruption and links with containment 
   }
   let editor = ''
   let prose = ''
+  let hintsActive = false
   const driver = {
     async state() {
       const lines = [
@@ -180,7 +181,35 @@ test('constructed scenario can complete interruption and links with containment 
     async capture() {},
     async settle() {},
     async hints(scope) {
-      state.hints = scope === 'global' ? [{ target: 'Fixture navigation' }] : []
+      hintsActive = scope === 'terminal'
+      state.hints =
+        scope === 'global'
+          ? [{ target: 'Fixture navigation' }]
+          : [
+              { target: 'http://example.invalid/holi-1169-recovery', key: 'a' },
+              { target: 'https://example.invalid/holi-1169-recovery', key: 'b' },
+            ]
+    },
+    async rememberHint(url) {
+      assert(state.opened.includes(url))
+      this.rememberedPresentation = this.presentation
+    },
+    presentation: 0,
+    async revisit() {
+      this.presentation++
+      hintsActive = false
+      state.hints = []
+    },
+    async activateRememberedHint() {
+      return this.rememberedPresentation === this.presentation
+    },
+    async hintKey(key) {
+      assert(hintsActive)
+      const target = state.hints.find((hint) => hint.key === key)
+      assert(target)
+      state.opened.push(target.target)
+      state.hints = []
+      hintsActive = false
     },
     async clearHints() {
       state.hints = []
@@ -216,6 +245,7 @@ test('constructed scenario can complete interruption and links with containment 
   const outcome = await runClaudeProductionScenario({ scenario: 'native-link-hint', driver })
   assert.equal(outcome.ok, true)
   assert.deepEqual(state.opened, [
+    'https://example.invalid/holi-1169-recovery',
     'http://example.invalid/holi-1169-recovery',
     'https://example.invalid/holi-1169-recovery',
   ])

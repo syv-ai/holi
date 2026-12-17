@@ -200,7 +200,7 @@ export function SessionTerminal({
     const hintsCurrent = () =>
       isLive() &&
       replayed &&
-      (provider === 'pi' || provider === 'codex') &&
+      (provider === 'pi' || provider === 'codex' || provider === 'claude') &&
       Boolean(sessionId) &&
       viewer != null &&
       store.get(sessionAtom) === viewer &&
@@ -215,7 +215,7 @@ export function SessionTerminal({
         .get(agentTerminalsAtom)
         .some((row) => row.id === terminalId && row.launchedFor === sessionId)
     const hintSession =
-      (provider === 'pi' || provider === 'codex') && sessionId
+      (provider === 'pi' || provider === 'codex' || provider === 'claude') && sessionId
         ? createTerminalHintAdapter({
             term,
             mount,
