@@ -38,9 +38,8 @@ int main(int argc, const char *argv[]) {
     NSString *mode = [NSString stringWithUTF8String:argv[1]];
     NSString *root = [NSString stringWithUTF8String:argv[2]];
     NSString *endpoint = [NSString stringWithUTF8String:argv[3]];
-    NSString *delayText = [NSString stringWithUTF8String:argv[4]];
-    double delay = delayText.doubleValue / 1000.0;
-    if (!root.length || !endpoint.length || !delayText.length) return 2;
+    NSString *cancellationMarker = [NSString stringWithUTF8String:argv[4]];
+    if (!root.length || !endpoint.length || !cancellationMarker.length) return 2;
     NSError *error = nil;
     HoliNativeGit *native = [[HoliNativeGit alloc] initWithOwner:@"owner" repositoryName:@"repo" endpoint:endpoint error:&error];
     if (!native || error) return 1;
@@ -72,7 +71,12 @@ int main(int argc, const char *argv[]) {
     NSTimer *tick = [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:YES block:^(__unused NSTimer *timer) { ticks++; }];
     NSTimer *cancel = nil;
     if ([mode hasSuffix:@"cancel"] && ![mode hasSuffix:@"latecancel"]) {
-      cancel = [NSTimer scheduledTimerWithTimeInterval:delay repeats:NO block:^(__unused NSTimer *timer) { [token cancel]; }];
+      cancel = [NSTimer scheduledTimerWithTimeInterval:0.02 repeats:YES block:^(NSTimer *timer) {
+        if ([[NSFileManager defaultManager] fileExistsAtPath:cancellationMarker]) {
+          [token cancel];
+          [timer invalidate];
+        }
+      }];
     }
     void (^completion)(NSDictionary *, NSError *) = ^(NSDictionary *value, NSError *failure) {
       callbacks++;
