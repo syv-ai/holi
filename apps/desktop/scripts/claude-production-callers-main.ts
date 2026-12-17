@@ -28,6 +28,12 @@ let terminalId = ''
 let sessionId = ''
 let remote = ''
 let pendingInput = ''
+let pendingPointer: {
+  row: number
+  minColumn: number
+  maxColumn: number
+  remaining: number
+} | null = null
 let inputAction = ''
 let output = Buffer.alloc(0)
 const protocol = new Map<
@@ -300,6 +306,20 @@ async function run() {
           native.output.lastIndexOf('\x1b[?1004h') > native.output.lastIndexOf('\x1b[?1004l')
         )
           reply = true
+        const mouse = /^\x1b\[<(0|35);([1-9][0-9]{0,2});([1-9][0-9]{0,2})(M|m)$/.exec(data)
+        if (
+          native &&
+          mouse &&
+          pendingPointer &&
+          pendingPointer.remaining > 0 &&
+          Number(mouse[2]) >= pendingPointer.minColumn &&
+          Number(mouse[2]) <= pendingPointer.maxColumn &&
+          Number(mouse[3]) === pendingPointer.row &&
+          native.output.lastIndexOf('\x1b[?1003h') > native.output.lastIndexOf('\x1b[?1003l')
+        ) {
+          pendingPointer.remaining--
+          reply = true
+        }
         if (!reply) {
           assert(
             pendingInput.startsWith(data),
@@ -621,12 +641,22 @@ async function run() {
                 const index=all.indexOf(${JSON.stringify(url)});if(index<0)return null;
                 const first=nodes.find(entry=>entry.start<=index&&entry.start+entry.node.length>index);if(!first)return null;
                 const range=document.createRange();range.setStart(first.node,index-first.start);range.setEnd(first.node,Math.min(first.node.length,index-first.start+4));
-                const r=range.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,width:r.width,height:r.height};
+                const row=first.node.parentElement.closest(".xterm-rows > div");if(!row)return null;
+                const prefix=document.createRange();prefix.selectNodeContents(row);prefix.setEnd(first.node,index-first.start);
+                const column=prefix.toString().length+1;
+                const r=range.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,width:r.width,height:r.height,row:[...row.parentElement.children].indexOf(row)+1,minColumn:column,maxColumn:column+3};
               })()`)
                 assert(
                   point?.width > 0 && point?.height > 0,
                   'Actual painted URL has no pointer target',
                 )
+                assertNativePromptSafe(await text())
+                pendingPointer = {
+                  row: point.row,
+                  minColumn: point.minColumn,
+                  maxColumn: point.maxColumn,
+                  remaining: 4,
+                }
                 for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
                   await win!.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
                     type,
@@ -637,6 +667,8 @@ async function run() {
                   })
                   if (type === 'mouseMoved') await pause(150)
                 }
+                await pause(150)
+                pendingPointer = null
               },
             },
           })
