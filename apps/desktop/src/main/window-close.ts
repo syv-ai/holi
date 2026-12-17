@@ -2,6 +2,7 @@ export function prepareWindowClose(deps: {
   isQuitting: () => boolean
   isDestroyed: () => boolean
   request: () => Promise<'flushed' | 'failed' | 'timeout'>
+  cancel?: () => void
   close: () => void
   lastWindow?: { isLast: () => boolean; quit: () => Promise<boolean> }
   showFailure: (result: 'failed' | 'timeout') => void
@@ -13,32 +14,27 @@ export function prepareWindowClose(deps: {
     event.preventDefault()
     if (pending) return
     pending = true
-    void deps.request().then(
-      (result) => {
-        pending = false
+    void (async () => {
+      try {
+        const result = await deps.request()
         if (deps.isDestroyed()) return
         if (result !== 'flushed') {
           deps.showFailure(result)
           return
         }
         if (deps.lastWindow?.isLast()) {
-          void deps.lastWindow.quit().then(
-            (quit) => {
-              if (quit && !deps.isDestroyed()) approved = true
-            },
-            () => {
-              if (!deps.isDestroyed()) deps.showFailure('failed')
-            },
-          )
+          if (await deps.lastWindow.quit()) approved = true
+          else deps.cancel?.()
           return
         }
         approved = true
         deps.close()
-      },
-      () => {
-        pending = false
+      } catch {
+        deps.cancel?.()
         if (!deps.isDestroyed()) deps.showFailure('failed')
-      },
-    )
+      } finally {
+        pending = false
+      }
+    })()
   }
 }

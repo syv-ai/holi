@@ -29,13 +29,15 @@ existing authenticated close preparation and closes only that window. Once the l
 has flushed its buffers and completed its optional close preparation, it requests the
 existing confirmed quit flow. Quit cancellation or failed cleanup keeps Holi open and
 usable. Explicit Quit is unchanged. Every platform, including macOS, quits after last
-window closure; login startup may still create its initial window hidden as before.
+window closure. Login startup opens its initial application window visibly too. Hidden
+rendering workers are not application windows and do not postpone last-window quit.
 
 ## Consequences
 
 Background workers and vault processes no longer preserve a hidden Holi process. Closing
 the last window can run plugin confirmation and global cleanup after its window-close
 flush, while the renderer remains available for the quit flow's authenticated flush. A
-cancelled confirmation or cleanup refusal leaves the current window available to retry.
+cancelled confirmation or cleanup refusal releases the window-close renderer freeze and
+leaves the current window available to edit and retry.
 The agent's opt-in tab-close policy remains unchanged, but its former tray lease is
 removed. This supersedes the last-window keep-alive consequence in [ADR 0034](0034-opt-in-agent-tab-lifetimes.md).

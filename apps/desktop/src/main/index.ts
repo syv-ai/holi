@@ -124,6 +124,7 @@ const { origins: FRAME_ORIGINS, acquire: acquireFrameOrigin } = createFrameOrigi
 
 const CORE_SEEDS = [coreSeed(MAIN_PLUGINS.map((p) => p.info))]
 
+const applicationWindows = new Set<BrowserWindow>()
 let mainWindow: BrowserWindow | null = null
 let quitting = false
 let quitFromLastWindow: () => Promise<boolean> = async () => false
@@ -243,18 +244,25 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     },
   })
   mainWindow = win
+  applicationWindows.add(win)
+  let closeChannel: ReturnType<typeof createRendererFlushChannel> | undefined
   win.on(
     'close',
     prepareWindowClose({
       isQuitting: () => quitting,
       isDestroyed: () => win.isDestroyed(),
-      request: () =>
-        requestFlush(createRendererFlushChannel(win, authorizeApplicationSender, 'window-close')),
+      request: () => {
+        closeChannel = createRendererFlushChannel(
+          win,
+          (event) => isApplicationSender(event, win.webContents, mainEntryDocument),
+          'window-close',
+        )
+        return requestFlush(closeChannel)
+      },
+      cancel: () => closeChannel?.cancel?.(),
       close: () => win.close(),
       lastWindow: {
-        isLast: () =>
-          BrowserWindow.getAllWindows().filter((candidate) => !candidate.isDestroyed()).length ===
-          1,
+        isLast: () => applicationWindows.size === 1,
         quit: () => {
           mainWindow = win
           return quitFromLastWindow()
@@ -332,8 +340,9 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
   }
   if (liquid) applyLiquidGlass(win)
   win.on('closed', () => {
+    applicationWindows.delete(win)
     if (mainWindow !== win) return
-    mainWindow = null
+    mainWindow = [...applicationWindows].at(-1) ?? null
     mdxDocumentReady = () => false
     invalidateMdxDiagnostics()
   })
@@ -1217,8 +1226,7 @@ async function main(): Promise<void> {
     .catch((error) => console.error('[vault] startup registry failed:', error))
 
   quitFromLastWindow = teardownAndQuit
-  const atLogin = process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin
-  const win = createWindow({ show: !atLogin })
+  const win = createWindow()
   void loginPath.then(() => plugins.syncBackground())
   win.on('focus', () => host.active()?.onFocus())
 

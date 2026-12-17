@@ -78,6 +78,55 @@ describe('prepareWindowClose', () => {
     expect(close).not.toHaveBeenCalled()
   })
 
+  it.each(['cancelled', 'failed'])(
+    'releases close preparation after a %s last-window quit',
+    async (outcome) => {
+      const cancel = vi.fn()
+      const guard = prepareWindowClose({
+        isQuitting: () => false,
+        isDestroyed: () => false,
+        request: async () => 'flushed',
+        cancel,
+        close: vi.fn(),
+        lastWindow: {
+          isLast: () => true,
+          quit: async () => {
+            if (outcome === 'failed') throw new Error('cleanup failed')
+            return false
+          },
+        },
+        showFailure: vi.fn(),
+      })
+      guard({ preventDefault: vi.fn() })
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce())
+    },
+  )
+
+  it('coalesces window closure while quit confirmation remains open', async () => {
+    let answer!: (accepted: boolean) => void
+    const request = vi.fn(async () => 'flushed' as const)
+    const quit = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answer = resolve
+        }),
+    )
+    const guard = prepareWindowClose({
+      isQuitting: () => false,
+      isDestroyed: () => false,
+      request,
+      close: vi.fn(),
+      lastWindow: { isLast: () => true, quit },
+      showFailure: vi.fn(),
+    })
+    guard({ preventDefault: vi.fn() })
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce())
+    guard({ preventDefault: vi.fn() })
+    await Promise.resolve()
+    expect(request).toHaveBeenCalledOnce()
+    answer(false)
+  })
+
   it('allows quit and ignores a stale successful completion after destruction', async () => {
     let resolve!: (value: 'flushed' | 'failed' | 'timeout') => void
     let quitting = true
