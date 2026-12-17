@@ -33,12 +33,16 @@ export function MailLabelIndicators({
       {labels.map((label) => {
         const Icon = LABEL_ICONS[label]
         const name = MAIL_LABEL_NAMES[label]
+        const color =
+          label === 'reply-needed' || label === 'action-needed' || label === 'decision-needed'
+            ? 'text-destructive'
+            : 'text-muted-foreground'
         return (
           <Tooltip key={`${label}:${visible}`}>
             <TooltipTrigger asChild>
               <span
                 aria-label={name}
-                className="text-muted-foreground focus-visible:ring-ring flex size-4 shrink-0 cursor-help items-center justify-center rounded-sm outline-none focus-visible:ring-1"
+                className={`${color} focus-visible:ring-ring flex size-4 shrink-0 cursor-help items-center justify-center rounded-sm outline-none focus-visible:ring-1`}
                 role="img"
                 tabIndex={0}
                 onClick={(event) => event.stopPropagation()}
