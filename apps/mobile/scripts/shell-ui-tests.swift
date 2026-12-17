@@ -497,6 +497,83 @@ final class HoliShellAcceptance: XCTestCase {
         return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
     }
 
+    func testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation() throws {
+        launchOffline("notes-summary-deterministic")
+        notesHome("fixture/shell")
+        try notesRow("note-Note 01.md").tap()
+        expectSource("Note 01.md", "Public root fixture.\n")
+        XCTAssertTrue(app.buttons["note-summary-start"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        capture("native-note-summary-idle-no-generation")
+
+        app.buttons["note-summary-start"].tap()
+        let simulated = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Simulated summary:")
+        ).firstMatch
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        let revised = app.staticTexts["Simulated summary: revised fixture text."]
+        XCTAssertTrue(revised.waitForExistence(timeout: 10))
+        capture("native-note-summary-simulated-complete")
+        app.buttons["note-summary-dismiss"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        app.buttons["note-summary-cancel"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        let lateOutput = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true"),
+            object: revised,
+        )
+        lateOutput.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [lateOutput], timeout: 1), .completed)
+
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        let source = app.textViews["note-source"]
+        source.tap()
+        source.typeText(" changed")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        for _ in 0..<8 { app.keyboards.keys["delete"].tap() }
+        XCTAssertEqual(source.value as? String, "Public root fixture.\n")
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        returnFromNotes()
+        try notesRow("note-Note 02.md").tap()
+        expectSource("Note 02.md", "Public note 02.\n")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        showVaults()
+        let otherVault = app.buttons["vault-open-fixture-vault"]
+        XCTAssertTrue(otherVault.waitForExistence(timeout: 20))
+        swipeUntilHittable(otherVault)
+        otherVault.tap()
+        notesHome("fixture/vault")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        openRememberedVault("fixture/shell")
+    }
+
+    func testNativeNoteSummarySimulatorUnavailableRefusal() throws {
+        launchOffline("notes-summary-native")
+        notesHome("fixture/shell")
+        try notesRow("note-Note 03.md").tap()
+        expectSource("Note 03.md", "Public note 03.\n")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        app.buttons["note-summary-start"].tap()
+        let status = app.staticTexts["note-summary-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        XCTAssertTrue(status.label.contains("does not support on-device summarisation"))
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-output"].exists)
+        capture("native-note-summary-simulator-refusal")
+    }
+
     func testNativeNotesBrowserReadsNestedNotesAndPreservesNavigationContext() throws {
         app.launchEnvironment["HOLI_MOBILE_SHELL_FIXTURE_RESPONSE"] = "notes-cancelled-back"
         app.launchEnvironment["HOLI_MOBILE_SHELL_OBSERVE_FOCUS"] = "1"
