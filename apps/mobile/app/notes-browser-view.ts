@@ -580,11 +580,12 @@ export function createNotesBrowserView(navigation: Navigation) {
       }
       const startSummary = () => {
         const currentDraft = draft
+        const currentPath = path.value
         if (!active || !currentDraft || !navigation.summary) return
         navigation.summary.summarise({
           owner: summaryOwner,
           draft: currentDraft,
-          isCurrent: () => active && path.value === props.path && draft === currentDraft,
+          isCurrent: () => active && path.value === currentPath && draft === currentDraft,
         })
       }
       const dismissSummary = () => navigation.summary?.cancel(summaryOwner)
@@ -753,11 +754,19 @@ export function createNotesBrowserView(navigation: Navigation) {
                             : null,
                           summaryState.value.phase !== 'idle'
                             ? h(
-                                'StackLayout',
-                                { automationText: 'note-summary-panel', padding: 12 },
+                                'GridLayout',
+                                {
+                                  rows: 'auto,*,auto',
+                                  automationText: 'note-summary-panel',
+                                  padding: 12,
+                                  maxHeight: Math.max(
+                                    112,
+                                    UIScreen.mainScreen.bounds.size.height * 0.35,
+                                  ),
+                                },
                                 [
                                   summaryState.value.phase === 'running'
-                                    ? h('StackLayout', { orientation: 'horizontal' }, [
+                                    ? h('StackLayout', { row: 0, orientation: 'horizontal' }, [
                                         h('ActivityIndicator', {
                                           busy: true,
                                           automationText: 'note-summary-progress',
@@ -784,7 +793,14 @@ export function createNotesBrowserView(navigation: Navigation) {
                                   summaryState.value.text
                                     ? h(
                                         'ScrollView',
-                                        { automationText: 'note-summary-output', maxHeight: 180 },
+                                        {
+                                          row: 1,
+                                          automationText: 'note-summary-output',
+                                          maxHeight: Math.max(
+                                            48,
+                                            UIScreen.mainScreen.bounds.size.height * 0.2,
+                                          ),
+                                        },
                                         [
                                           h('Label', {
                                             text: summaryState.value.text,
@@ -794,13 +810,15 @@ export function createNotesBrowserView(navigation: Navigation) {
                                         ],
                                       )
                                     : null,
-                                  button(
-                                    'Dismiss summary',
-                                    'note-summary-dismiss',
-                                    dismissSummary,
-                                    true,
-                                    'xmark',
-                                  ),
+                                  h('StackLayout', { row: 2 }, [
+                                    button(
+                                      'Dismiss summary',
+                                      'note-summary-dismiss',
+                                      dismissSummary,
+                                      true,
+                                      'xmark',
+                                    ),
+                                  ]),
                                 ],
                               )
                             : null,

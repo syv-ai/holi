@@ -78,6 +78,26 @@ describe('createNoteSummary', () => {
     expect(note.handle.flush).not.toHaveBeenCalled()
   })
 
+  it('abandons a restart superseded by a synchronous idle subscriber', () => {
+    const f = fixture()
+    const note = draft()
+    f.summary.summarise({ owner, draft: note.handle, isCurrent: () => true })
+    const previous = f.starts[0]!
+    let restarted = false
+    const unsubscribe = f.summary.subscribe((state) => {
+      if (state.phase !== 'idle' || restarted) return
+      restarted = true
+      f.summary.summarise({ owner, draft: note.handle, isCurrent: () => true })
+    })
+    f.summary.summarise({ owner, draft: note.handle, isCurrent: () => true })
+    unsubscribe()
+    expect(f.starts).toHaveLength(2)
+    expect(previous.cancel).toHaveBeenCalledOnce()
+    expect(f.summary.getState().phase).toBe('running')
+    f.starts[1]!.event({ requestId: 'current', kind: 'snapshot', text: 'current result' })
+    expect(f.summary.getState()).toEqual({ phase: 'running', text: 'current result' })
+  })
+
   it('replaces cumulative snapshots and fences a superseded request, including same-owner restarts', () => {
     const f = fixture()
     const note = draft()
