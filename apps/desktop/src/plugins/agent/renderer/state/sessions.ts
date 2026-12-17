@@ -8,11 +8,11 @@ import {
   activeVaultSettingsAtom,
   activeSurfaceIdAtom,
   closeSurfaceTabsAtom,
-  surfaceTabIdsAtom,
   type PluginEventHandler,
   type PluginStore,
 } from '@/plugin-api'
 import { resetTurnReviewAtom, turnReviewOpenAtom } from './turns'
+import { observeAgentTabCloses } from './tab-close'
 
 export const AGENT_SURFACE = 'agent'
 
@@ -210,13 +210,7 @@ export function agentVault(remote: string, store: PluginStore): () => void {
     prune()
   })
 
-  const tabs = surfaceTabIdsAtom(AGENT_SURFACE, remote)
-  let open = new Set(store.get(tabs))
-  const offTabs = store.sub(tabs, () => {
-    const now = new Set(store.get(tabs))
-    for (const id of open) if (!now.has(id)) void agentCap.detach(remote, { id })
-    open = now
-  })
+  const offTabs = observeAgentTabCloses(remote, store)
 
   return () => {
     disposed = true

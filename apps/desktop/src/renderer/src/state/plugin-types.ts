@@ -338,6 +338,11 @@ export interface RendererPlugin {
   titleBarItem?: { visible: Atom<boolean>; Component: ComponentType }
   leaveGuard?: Atom<string | null>
   vault?(remote: string, store: PluginStore): () => void
+  windowClosing?(
+    remote: string,
+    tabs: readonly import('./tab-descriptor').TabDescriptor[],
+    store: PluginStore,
+  ): Promise<void>
   slashCommands?: Atom<readonly SlashCommand[]>
   agent?: AgentServiceSource
   commandMenu?: {
