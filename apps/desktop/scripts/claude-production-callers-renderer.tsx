@@ -92,6 +92,7 @@ function Fixture() {
       <header
         className="flex h-12 shrink-0 items-center gap-4 border-b border-divider px-4"
         data-panel-terminal="global"
+        data-pane="fixture-global"
       >
         <Button data-fixture-global variant="ghost" onClick={() => {}}>
           Fixture navigation
