@@ -26,6 +26,7 @@ import { cn, openExternal } from '@/plugin-api'
 import { MailMarkerStatus } from '../mail-marker-icon'
 import { isMailLabelId } from '../../shared/mail-labels'
 import { MAIL_LABEL_FILTERS, isNoReply } from './data'
+import { replyAllAddsRecipients } from '../compose-intent'
 import { replyTarget, type MailState } from './use-mail'
 
 export interface ThreadCommands {
@@ -59,7 +60,10 @@ export function AppHeader({
   const row = mail.openRow
   const subject = thread?.subject ?? row?.subject ?? ''
   const sender = thread === null ? undefined : replyTarget(thread, mail.sendAs)?.from.email
-  const repliesAll = sender === undefined || !isNoReply(sender)
+  const parent = thread === null ? null : replyTarget(thread, mail.sendAs)
+  const repliesAll =
+    sender === undefined ||
+    (!isNoReply(sender) && parent !== null && replyAllAddsRecipients(parent, mail.sendAs))
   const openId = mail.openId
   const intent = openId === null ? undefined : mail.markerActions.get(openId)
   const starred = intent === undefined ? row?.starred === true : intent.starred
