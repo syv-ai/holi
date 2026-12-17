@@ -91,7 +91,8 @@ export function createFixtureMobileShell() {
   const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as string | undefined
   const config = readFixtureConfig(runId)
   const offline = mode === 'offline' || mode?.startsWith('notes-')
-  const summaryFixture = mode === 'notes-summary-deterministic'
+  const summaryFixture =
+    mode === 'notes-summary-deterministic' || mode === 'notes-summary-deterministic-large'
   const summaryNative = mode === 'notes-summary-native'
   const summaryTimers = new Set<ReturnType<typeof setTimeout>>()
   const summaryEvidence: Array<{ event: string; detail?: string }> = []
@@ -809,7 +810,9 @@ export function createFixtureMobileShell() {
               },
         )
       : undefined
+  summary?.subscribe((state) => summaryRecord('state', state.phase))
   Application.on(Application.suspendEvent, () => {
+    if (summary) summaryRecord('suspend')
     summary?.invalidate()
     void Promise.all(
       [...fixtureDraftRegistry.values()].map((coordinator) => coordinator.flushAll()),

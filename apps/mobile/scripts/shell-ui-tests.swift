@@ -575,7 +575,7 @@ final class HoliShellAcceptance: XCTestCase {
 
     func testNativeNoteSummaryLargestTypeLandscapeKeepsControlsAndEditorReachable() throws {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        launchOffline("notes-summary-deterministic")
+        launchOffline("notes-summary-deterministic-large")
         openShellBrowser()
         try notesRow("note-Note 04.md", swipingUp: true).tap()
         expectSource("Note 04.md", "Public note 04.\n")

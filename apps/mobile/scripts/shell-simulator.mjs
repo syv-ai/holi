@@ -993,8 +993,22 @@ async function runShellSimulator() {
                   'utf8',
                 ),
               )
-              assert.ok(deterministicEvidence.some(({ event }) => event === 'start'))
-              assert.ok(deterministicEvidence.some(({ event }) => event === 'cancel'))
+              assert.equal(deterministicEvidence.filter(({ event }) => event === 'start').length, 6)
+              assert.equal(
+                deterministicEvidence.filter(({ event }) => event === 'cancel').length,
+                5,
+              )
+              const largeEvidence = JSON.parse(
+                await readFile(
+                  join(
+                    appData,
+                    `shell-note-summary-notes-summary-deterministic-large-${runId}.txt`,
+                  ),
+                  'utf8',
+                ),
+              )
+              assert.equal(largeEvidence.filter(({ event }) => event === 'start').length, 2)
+              assert.equal(largeEvidence.filter(({ event }) => event === 'cancel').length, 1)
               const nativeEvidence = JSON.parse(
                 await readFile(
                   join(appData, `shell-note-summary-notes-summary-native-${runId}.txt`),
@@ -1230,7 +1244,11 @@ async function runShellSimulator() {
             phaseError = error
           }
           if (phase.name === 'phase-15-native-note-summary')
-            for (const mode of ['notes-summary-deterministic', 'notes-summary-native']) {
+            for (const mode of [
+              'notes-summary-deterministic',
+              'notes-summary-deterministic-large',
+              'notes-summary-native',
+            ]) {
               try {
                 const events = JSON.parse(
                   await readFile(join(appData, `shell-note-summary-${mode}-${runId}.txt`), 'utf8'),
