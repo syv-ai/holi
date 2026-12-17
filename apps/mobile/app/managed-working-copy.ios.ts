@@ -110,10 +110,11 @@ export function createManagedWorkingCopyIOS(
         target: String(receipt.objectForKey('targetPath')),
       })
   }
-  const acquireStage = (
-    path: string,
-    selected: string,
-    token: string,
+  const transport = (
+    start: (
+      cancellation: HoliGitCancellation,
+      completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
+    ) => void,
     signal?: AcquisitionSignal,
   ) => {
     const cancellation = HoliGitCancellation.alloc().init()
@@ -122,29 +123,38 @@ export function createManagedWorkingCopyIOS(
     if (signal?.aborted) cancel()
     return new Promise<void>((resolve, reject) => {
       try {
-        client.acquireAtRootBranchUsernamePasswordCancellationCompletion(
-          path,
-          selected,
-          username,
-          token,
-          cancellation,
-          (result, error) => {
-            try {
-              checked((ref) => {
-                if (error) ref.value = error
-                return result
-              })
-              resolve()
-            } catch (failure) {
-              reject(failure)
-            }
-          },
-        )
+        start(cancellation, (result, error) => {
+          try {
+            checked((ref) => {
+              if (error) ref.value = error
+              return result
+            })
+            resolve()
+          } catch (failure) {
+            reject(failure)
+          }
+        })
       } catch (error) {
         reject(error)
       }
     }).finally(() => signal?.removeEventListener('abort', cancel))
   }
+  const acquireStage = (
+    path: string,
+    selected: string,
+    token: string,
+    signal?: AcquisitionSignal,
+  ) =>
+    transport((cancellation, completion) => {
+      client.acquireAtRootBranchUsernamePasswordCancellationCompletion(
+        path,
+        selected,
+        username,
+        token,
+        cancellation,
+        completion,
+      )
+    }, signal)
   const finishReceipt = (receipt: NSDictionary<string, NSObject>, signal?: AcquisitionSignal) => {
     const cancellation = HoliGitCancellation.alloc().init()
     let checkpointFailure: unknown
@@ -189,22 +199,6 @@ export function createManagedWorkingCopyIOS(
         reject(error)
       }
     }).finally(() => signal?.removeEventListener('abort', cancel))
-  }
-  const run = (operation: 'clone' | 'fetch', path: string, selected: string, token: string) => {
-    if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
-    return checked((error) =>
-      client.runSelectedBranchOperationRootRemoteOwnerRepositoryNameBranchUsernamePasswordError(
-        operation,
-        path,
-        endpoint,
-        owner,
-        repository,
-        selected,
-        username,
-        token,
-        error,
-      ),
-    )
   }
   const native: ManagedWorkingCopyNative = {
     ...nativeWorkingCopy,
@@ -322,10 +316,23 @@ export function createManagedWorkingCopyIOS(
     async reopen(path) {
       return reopen(path)
     },
-    async fetch(path, binding, token) {
+    async fetch(path, binding, token, signal) {
       if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
       if (binding.remote !== remote) throw new TransportFailure('rejected', 'Fetch remote mismatch')
-      run('fetch', path, binding.branch, token)
+      const expected = NSDictionary.dictionaryWithObjectsForKeys(
+        [binding.remote, binding.branch, binding.nativeId],
+        ['remote', 'branch', 'nativeId'],
+      )
+      await transport((cancellation, completion) => {
+        client.fetchManagedIdentityUsernamePasswordCancellationCompletion(
+          path,
+          expected,
+          username,
+          token,
+          cancellation,
+          completion,
+        )
+      }, signal)
     },
     async integrate(path, binding, metadata) {
       integrateNativeWorkingCopy(
@@ -366,15 +373,25 @@ export function createManagedWorkingCopyIOS(
         options.onNativeIntegrationCheckpoint,
       )
     },
-    async publish(path, binding, token) {
+    async publish(path, binding, token, signal) {
       if (!token) throw new TransportFailure('rejected', 'GitHub credential is required')
       if (binding.remote !== remote)
         throw new TransportFailure('rejected', 'Publication remote mismatch')
       const plan = checked((error) => client.committedEntriesHistoryError(path, true, error))
       authorizeCommittedTree(plan)
-      checked((error) =>
-        client.publishManagedPlanUsernamePasswordError(path, plan, username, token, error),
-      )
+      for (const key of ['remote', 'branch', 'nativeId'] as const)
+        if (String(plan.objectForKey(key)) !== binding[key])
+          throw new TransportFailure('stale', 'Publication plan identity changed')
+      await transport((cancellation, completion) => {
+        client.publishManagedPlanUsernamePasswordCancellationCompletion(
+          path,
+          plan,
+          username,
+          token,
+          cancellation,
+          completion,
+        )
+      }, signal)
     },
   }
   return {

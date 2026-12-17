@@ -568,6 +568,53 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
   });
 }
 
+- (void)managedTransport:(NSString *)operation root:(NSString *)root plan:(NSDictionary *)plan username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary *, NSError *))completion {
+  NSString *rootCopy = [root copy];
+  NSString *usernameCopy = [username copy];
+  NSString *passwordCopy = [password copy];
+  NSError *copyError = nil;
+  NSData *data = [NSPropertyListSerialization dataWithPropertyList:plan format:NSPropertyListBinaryFormat_v1_0 options:0 error:&copyError];
+  NSDictionary *planCopy = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:&copyError] : nil;
+  HoliGitCancellation *token = cancellation;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    @autoreleasepool {
+      NSError *error = copyError;
+      NSDictionary *result = nil;
+      if (!error && [token isCancelled]) {
+        error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git transport cancelled", @"HoliGitCancelled": @YES}];
+      } else if (!error && planCopy) {
+        HNGInitializeLibgit2();
+        HNGActiveCancellation = (__bridge void *)token;
+        git_socket_stream_set_holi_cancellation(HNGObserveCancellation, HNGActiveCancellation);
+        @try {
+          NSDictionary *record = [self managedIdentity:rootCopy error:&error];
+          BOOL matches = record != nil;
+          for (NSString *key in @[@"remote", @"branch", @"nativeId"])
+            if (![record[key] isEqual:planCopy[key]]) matches = NO;
+          if (matches) {
+            NSString *endpoint = self->_configuredEndpoint ?: [NSString stringWithFormat:@"https://github.com/%@.git", record[@"remote"]];
+            result = [self runNativeOperation:operation root:rootCopy remote:endpoint username:usernameCopy password:passwordCopy selectedBranch:record[@"branch"] plan:planCopy error:&error];
+          } else if (record) error = HNGPathError(EINVAL, @"Managed transport identity changed");
+        } @finally {
+          git_socket_stream_set_holi_cancellation(NULL, NULL);
+          HNGActiveCancellation = NULL;
+        }
+        if (!result && [token wasObserved])
+          error = [NSError errorWithDomain:HoliNativeGitErrorDomain code:ECANCELED userInfo:@{NSLocalizedDescriptionKey: @"Git transport cancelled", @"HoliGitCancelled": @YES}];
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{ completion(result, error); });
+    }
+  });
+}
+
+- (void)fetchManaged:(NSString *)root identity:(NSDictionary *)identity username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary *, NSError *))completion {
+  [self managedTransport:@"fetch" root:root plan:identity username:username password:password cancellation:cancellation completion:completion];
+}
+
+- (void)publishManaged:(NSString *)root plan:(NSDictionary *)plan username:(NSString *)username password:(NSString *)password cancellation:(HoliGitCancellation *)cancellation completion:(void (^)(NSDictionary *, NSError *))completion {
+  [self managedTransport:@"push" root:root plan:plan username:username password:password cancellation:cancellation completion:completion];
+}
+
 - (NSString *)embeddedVersion {
   HNGInitializeLibgit2();
   int major = 0, minor = 0, revision = 0;
@@ -618,6 +665,18 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
       if (!identity || ![managedIdentity identity:identity matchesRemote:identityRemote branch:selectedBranch endpoint:remote error:error]) return nil;
       repository = [self openSelectedRepository:root remote:remote branch:selectedBranch snapshot:&operationSnapshot error:error];
       if (!repository) return nil;
+      if (plan) {
+        NSDictionary *current = [managedIdentity readIdentityAtRoot:root error:error];
+        BOOL matches = current != nil;
+        for (NSString *key in @[@"remote", @"branch", @"nativeId"])
+          if (![current[key] isEqual:plan[key]]) matches = NO;
+        if (!matches) {
+          if (current && error) *error = HNGPathError(EINVAL, @"Managed transport identity changed");
+          git_repository_free(repository);
+          [operationSnapshot close];
+          return nil;
+        }
+      }
     } else {
       result = git_repository_open_ext(&repository, rootPath, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL);
       if (result < 0) { HNGError(error, result); return nil; }

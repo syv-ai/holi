@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createCancellation } from '../app/device-auth'
 import { createNoteDrafts } from '../app/note-drafts'
 import { createVaultStorage } from '../app/vault-storage'
 import { utf8Decode, utf8Encode } from '../app/utf8'
@@ -450,3 +451,88 @@ it('refuses corrupt scoped records and dirty missing sources without a commit', 
   expect(f.commit).not.toHaveBeenCalled()
   f.storage.read = read
 })
+
+it.each(['publish', 'fetchAndIntegrate'] as const)(
+  '%s preserves checkpointed and newer draft work when cancelled during commit',
+  async (operation) => {
+    const f = await fixture()
+    const drafts = f.create()
+    const draft = await drafts.open('a.md')
+    draft.change('checkpointed body')
+    const cancellation = createCancellation()
+    f.commit.mockImplementationOnce(async () => {
+      cancellation.abort()
+      draft.change('newer retained body')
+      return {
+        outcome: 'committed',
+        branch: 'main',
+        treeOID: 'a'.repeat(40),
+        parentOID: 'b'.repeat(40),
+        commitOID: 'c'.repeat(40),
+      }
+    })
+    await expect(
+      drafts[operation](metadata, { signal: cancellation.signal }),
+    ).rejects.toMatchObject({ cancelled: true })
+    expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('checkpointed body')
+    expect(draft.getState()).toMatchObject({ currentLFBody: 'newer retained body', dirty: true })
+    expect(f.publish).not.toHaveBeenCalled()
+    expect(f.integrate).not.toHaveBeenCalled()
+    await draft.flush()
+    expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('newer retained body')
+  },
+)
+
+it('does not integrate an older fetched ref after cancellation of the current fetch', async () => {
+  const f = await fixture()
+  const cancellation = createCancellation()
+  const drafts = f.create('holi/notes', 'main', async () => {
+    cancellation.abort()
+  })
+  await expect(
+    drafts.fetchAndIntegrate(metadata, { signal: cancellation.signal }),
+  ).rejects.toMatchObject({ cancelled: true })
+  expect(f.integrate).not.toHaveBeenCalled()
+})
+
+it.each(['publish', 'fetchAndIntegrate'] as const)(
+  '%s cancels queued work without publishing a draft or starting another checkpoint',
+  async (operation) => {
+    const f = await fixture()
+    const drafts = f.create()
+    let release!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let enter!: () => void
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve
+    })
+    const receipt = {
+      outcome: 'committed' as const,
+      branch: 'main',
+      treeOID: 'a'.repeat(40),
+      parentOID: 'b'.repeat(40),
+      commitOID: 'c'.repeat(40),
+    }
+    f.commit.mockImplementationOnce(async () => {
+      enter()
+      await blocked
+      return receipt
+    })
+    const owner = drafts.checkpoint(metadata)
+    await entered
+    const cancellation = createCancellation()
+    const options = { signal: cancellation.signal }
+    const queued = drafts[operation](metadata, options)
+    const rejected = expect(queued).rejects.toMatchObject({ cancelled: true })
+    options.signal = createCancellation().signal
+    cancellation.abort()
+    release()
+    await owner
+    await rejected
+    expect(f.commit).toHaveBeenCalledTimes(1)
+    expect(f.publish).not.toHaveBeenCalled()
+    expect(f.integrate).not.toHaveBeenCalled()
+  },
+)

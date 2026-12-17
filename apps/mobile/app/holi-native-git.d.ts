@@ -8,6 +8,22 @@ declare class HoliNativeGit extends NSObject {
     cancellation: HoliGitCancellation,
     completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
   ): void
+  fetchManagedIdentityUsernamePasswordCancellationCompletion(
+    root: string,
+    identity: NSDictionary<string, NSObject>,
+    username: string,
+    password: string,
+    cancellation: HoliGitCancellation,
+    completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
+  ): void
+  publishManagedPlanUsernamePasswordCancellationCompletion(
+    root: string,
+    plan: NSDictionary<string, NSObject>,
+    username: string,
+    password: string,
+    cancellation: HoliGitCancellation,
+    completion: (result: NSDictionary<string, NSObject> | null, error: NSError | null) => void,
+  ): void
   static alloc(): HoliNativeGit
   init(): this
   initWithOwnerRepositoryNameEndpointError(
