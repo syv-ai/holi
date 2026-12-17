@@ -335,6 +335,8 @@ function DocumentEditor({
   const vimModeCallback = useRef<(mode: RichTextVimMode) => void>(() => {})
   vimModeCallback.current = (mode) => setVimMode(mode)
   const findOpenRef = useRef(false)
+  const openFindRef = useRef<() => void>(() => {})
+  const navigateFindRef = useRef<(reverse: boolean) => void>(() => {})
   const closeFindRef = useRef<() => void>(() => {})
   const tableStyle = useAppSetting('tableStyle')
   const propertiesLayout = useAppSetting('propertiesLayout')
@@ -428,6 +430,8 @@ function DocumentEditor({
         onModeChange: (mode) => queueMicrotask(() => vimModeCallback.current(mode)),
         escapeOwned: () => findOpenRef.current,
         onEscapeOwned: () => closeFindRef.current(),
+        onFind: () => openFindRef.current(),
+        onFindNext: (reverse) => navigateFindRef.current(reverse),
         onFeedback: (message) => toast.error(message),
       }),
       Extension.create({
@@ -1126,9 +1130,15 @@ function DocumentEditor({
     setLinkOpen(true)
   }
 
-  const { find, setFind, apple, isFindKey, openFind } = useDocumentFind(editor, viewRef, focused)
+  const { find, setFind, apple, isFindKey, openFind, cancelFind, nextVimMatch } = useDocumentFind(
+    editor,
+    viewRef,
+    focused,
+  )
   findOpenRef.current = find !== null
-  closeFindRef.current = () => setFind(null)
+  openFindRef.current = () => openFind(true)
+  navigateFindRef.current = nextVimMatch
+  closeFindRef.current = cancelFind
 
   async function finishTask() {
     if (doneInFlight.current || lockedRef.current || frozen.current || !editor?.isEditable) return
@@ -1189,7 +1199,7 @@ function DocumentEditor({
       ;(event.shiftKey ? findPrev : findNext)(editor.state, editor.view.dispatch)
     } else if (find && event.key === 'Escape' && editor.view.hasFocus()) {
       event.preventDefault()
-      setFind(null)
+      cancelFind()
     }
   }
 
@@ -1441,7 +1451,13 @@ function DocumentEditor({
                       !focused && 'hidden',
                     )}
                   >
-                    <DocumentFindBar editor={editor} request={find} onClose={() => setFind(null)} />
+                    <DocumentFindBar
+                      key={find.vimSearch ? 'vim' : 'find'}
+                      editor={editor}
+                      request={find}
+                      onClose={cancelFind}
+                      onConfirm={() => setFind(null)}
+                    />
                   </div>
                 ) : null}
                 {}

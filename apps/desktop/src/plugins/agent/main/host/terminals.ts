@@ -28,6 +28,7 @@ export interface OpenArgs {
   retainOnExit?: boolean
   onInput?(data: string): void
   onOutput?(data: string): void
+  onProgramStatus?(status: import('./terminal-appearance').ProgramStatus | null): void
   onDraining?(physical?: Promise<void>): void
   onStartupCleanup?(work: Promise<void>): void
   onExit?(title?: string, signal?: AbortSignal, nonAdmission?: true): void | Promise<void>
@@ -172,6 +173,7 @@ export function createAgentTerminals(deps: AgentTerminalsDeps): AgentTerminals &
       retainOnExit,
       onInput,
       onOutput,
+      onProgramStatus,
       onDraining,
       onStartupCleanup,
       onExit,
@@ -238,7 +240,9 @@ export function createAgentTerminals(deps: AgentTerminalsDeps): AgentTerminals &
       })
       runtime.onData((data) => {
         hasOutput = true
-        if (!t.draining) for (const reply of t.appearance.feed(data)) runtime.write(reply)
+        if (!t.draining)
+          for (const reply of t.appearance.feed(data, (status) => onProgramStatus?.(status)))
+            runtime.write(reply)
         const sequence = mirror.write(data)
         onOutput?.(data)
         const attachment = t.attachment

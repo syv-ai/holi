@@ -1,11 +1,8 @@
 const IDLE_MS = 5_000
 
-const OSC_MAX = 256
-
 export interface TurnSignalsDeps {
   onBegin(): void
   onEnd(): void
-  onAttention(): void
   idleMs?: number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
@@ -17,6 +14,8 @@ export interface TurnSignals {
   begin(): void
   end(): void
   readonly inTurn: boolean
+  readonly native: boolean
+  status(state: 'idle' | 'working' | 'blocked' | 'done' | 'error' | null): void
   dispose(): void
 }
 
@@ -27,53 +26,6 @@ export function submits(data: string): boolean {
   return data.replace(PASTE, '').includes('\r')
 }
 
-/** @public */
-export function isNotification(body: string): boolean {
-  if (body.startsWith('9;')) return !body.startsWith('9;4;')
-  return body.startsWith('777;notify')
-}
-
-type ScanState = 'text' | 'esc' | 'osc' | 'osc-esc'
-
-/** @public */
-export function createNotificationScanner(onNotify: () => void): (data: string) => void {
-  let state: ScanState = 'text'
-  let body = ''
-  const closeOsc = (): void => {
-    if (isNotification(body)) onNotify()
-    body = ''
-    state = 'text'
-  }
-  return (data) => {
-    for (const ch of data) {
-      switch (state) {
-        case 'text':
-          if (ch === '\x1b') state = 'esc'
-          else if (ch === '\x07') onNotify()
-          break
-        case 'esc':
-          if (ch === ']') {
-            state = 'osc'
-            body = ''
-          } else state = ch === '\x1b' ? 'esc' : 'text'
-          break
-        case 'osc':
-          if (ch === '\x07') closeOsc()
-          else if (ch === '\x1b') state = 'osc-esc'
-          else if (body.length < OSC_MAX) body += ch
-          break
-        case 'osc-esc':
-          if (ch === '\\') closeOsc()
-          else {
-            body = ''
-            state = ch === ']' ? 'osc' : 'text'
-          }
-          break
-      }
-    }
-  }
-}
-
 export function createTurnSignals(deps: TurnSignalsDeps): TurnSignals {
   const idleMs = deps.idleMs ?? IDLE_MS
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
@@ -81,6 +33,7 @@ export function createTurnSignals(deps: TurnSignalsDeps): TurnSignals {
   let inTurn = false
   let timer: unknown = null
   let disposed = false
+  let nativeState: 'idle' | 'working' | 'blocked' | 'done' | 'error' | null = null
 
   const stopTimer = (): void => {
     if (timer !== null) clearTimer(timer)
@@ -88,6 +41,7 @@ export function createTurnSignals(deps: TurnSignalsDeps): TurnSignals {
   }
   const arm = (): void => {
     stopTimer()
+    if (nativeState !== null) return
     timer = setTimer(() => {
       timer = null
       finish()
@@ -99,10 +53,6 @@ export function createTurnSignals(deps: TurnSignalsDeps): TurnSignals {
     inTurn = false
     deps.onEnd()
   }
-  const scan = createNotificationScanner(() => {
-    if (!disposed) deps.onAttention()
-  })
-
   const begin = (): void => {
     if (disposed || inTurn) return
     inTurn = true
@@ -112,17 +62,34 @@ export function createTurnSignals(deps: TurnSignalsDeps): TurnSignals {
 
   return {
     input(data) {
+      if (nativeState === 'working' || nativeState === 'blocked') return
+      if (nativeState === 'idle') nativeState = null
       if (submits(data)) begin()
     },
     begin,
-    output(data) {
-      if (disposed) return
-      scan(data)
+    output() {
+      if (disposed || nativeState !== null) return
       if (inTurn) arm()
     },
-    end: finish,
+    end() {
+      if (nativeState !== 'working' && nativeState !== 'blocked') finish()
+    },
+    status(state) {
+      if (disposed) return
+      nativeState = state
+      if (state !== null) stopTimer()
+      if (state === 'working') begin()
+      else if (state === 'done' || state === 'idle' || state === 'error') finish()
+      else if (state === 'blocked') {
+        begin()
+        stopTimer()
+      } else if (inTurn) arm()
+    },
     get inTurn() {
       return inTurn
+    },
+    get native() {
+      return nativeState !== null
     },
     dispose() {
       disposed = true

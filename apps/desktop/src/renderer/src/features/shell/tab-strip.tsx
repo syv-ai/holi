@@ -97,7 +97,7 @@ export type HeaderTab = {
 
 const STATUS_WORDS: Record<NonNullable<HeaderTab['status']>, string> = {
   working: 'working',
-  'needs-you': 'needs you',
+  'needs-you': 'needs input',
   done: 'done, unread',
   updated: 'changed since you last looked',
 }
@@ -859,7 +859,7 @@ function EntryMenu({
 
 const TAB_STATUS = {
   working: { variant: 'info', label: 'Working' },
-  'needs-you': { variant: 'warning', label: 'Needs you' },
+  'needs-you': { variant: 'warning', label: 'Needs input' },
   done: { variant: 'success', label: 'Done' },
   updated: { variant: 'default', label: 'Updated' },
 } as const
@@ -867,7 +867,10 @@ const TAB_STATUS = {
 function TabStatus({ status }: { status: NonNullable<HeaderTab['status']> }) {
   const { variant, label } = TAB_STATUS[status]
   return (
-    <span className="ms-auto group-hover/tab:opacity-0 group-has-[button:focus-visible]/tab:opacity-0">
+    <span
+      aria-label={status === 'needs-you' ? 'Needs input' : undefined}
+      className="ms-auto group-hover/tab:opacity-0 group-has-[button:focus-visible]/tab:opacity-0"
+    >
       <Badge aria-hidden="true" variant={variant} data-tab-status={status}>
         {status === 'working' ? (
           <Spinner className="size-3" />
