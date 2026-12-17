@@ -104,6 +104,9 @@ export async function createClaudeTuiContext({
   helpers,
   signal,
   responseScenario = 'default',
+  theme = 'dark',
+  holdFirstResponse = false,
+  retainDirectoryOnClose = false,
 }: {
   root: string
   bin: string
@@ -115,6 +118,9 @@ export async function createClaudeTuiContext({
   helpers?: Helpers
   signal?: AbortSignal
   responseScenario?: 'default' | 'native-link-hint' | 'bash-tool-use'
+  theme?: 'dark' | 'light'
+  holdFirstResponse?: boolean
+  retainDirectoryOnClose?: boolean
 }) {
   if (!['default', 'native-link-hint', 'bash-tool-use'].includes(responseScenario))
     throw new TypeError('Unknown response scenario')
@@ -137,6 +143,7 @@ export async function createClaudeTuiContext({
           '../../../../../../../scripts/claude-native-model.mjs',
       ),
     } as Helpers)
+  if (!['dark', 'light'].includes(theme)) throw new TypeError('Unknown Claude theme')
   const owner: {
     directory: string | null
     removed: boolean
@@ -282,8 +289,10 @@ export async function createClaudeTuiContext({
         !remainingWorkers().length
       if (!owner.nativeDrained)
         throw new AggregateError(failures, 'Native Claude cleanup is incomplete')
-      await rm(directory, { recursive: true, force: true })
-      removed = owner.removed = true
+      if (!retainDirectoryOnClose) {
+        await rm(directory, { recursive: true, force: true })
+        removed = owner.removed = true
+      }
     })())
   try {
     throwIfAborted()
@@ -296,12 +305,12 @@ export async function createClaudeTuiContext({
     throwIfAborted()
     await writeFile(
       join(configDir, '.claude.json'),
-      JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', autoUpdates: false }),
+      JSON.stringify({ hasCompletedOnboarding: true, theme, autoUpdates: false }),
       { mode: 0o600, flag: 'wx' },
     )
     await ensureSeeded(vault, [coreSeed([]), claudeSeed])
     throwIfAborted()
-    model = await nativeHelpers.startModelServer({ responseScenario })
+    model = await nativeHelpers.startModelServer({ responseScenario, holdFirstResponse })
     throwIfAborted()
     const port = bridge.port()
     if (!port) throw new Error('Production bridge is not listening')
@@ -426,7 +435,7 @@ export async function createClaudeTuiContext({
     const provider = claudeProvider({
       userData,
       holiBin: () => nodeBin,
-      systemPrefersDark: () => true,
+      systemPrefersDark: () => theme === 'dark',
       resolveBin: () => bin,
     })
     provider.configure = async () => ({ dir: configDir })
