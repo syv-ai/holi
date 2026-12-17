@@ -441,6 +441,17 @@ static NSDictionary *HNGIntegrationMetadataImages(git_repository *repo, NSString
   NSString *_configuredEndpoint;
 }
 
+- (BOOL)matchesWorkingCopyRemote:(NSString *)remote origin:(NSString *)origin {
+  if (_configuredOwner) {
+    return [remote isEqualToString:[_configuredOwner stringByAppendingFormat:@"/%@", _configuredRepositoryName]] &&
+        [origin isEqualToString:_configuredEndpoint];
+  }
+  NSString *https = [@"https://github.com/" stringByAppendingString:remote];
+  NSString *ssh = [@"git@github.com:" stringByAppendingString:remote];
+  return [origin isEqualToString:https] || [origin isEqualToString:[https stringByAppendingString:@".git"]] ||
+      [origin isEqualToString:ssh] || [origin isEqualToString:[ssh stringByAppendingString:@".git"]];
+}
+
 - (NSDictionary *)integrateManaged:(NSString *)root identity:(NSString *)identity authorize:(HoliGitIntegrationAuthorizer)authorize checkpoint:(HoliGitIntegrationCheckpoint)checkpoint error:(NSError **)error {
   return HGIIntegrateManaged(self, root, identity, authorize, checkpoint, error);
 }
