@@ -24,6 +24,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { readOwnedFile } from './ios-acceptance-session.mjs'
 import { validateManagedCheckpoint } from './ios-phase-receipts.mjs'
 import { createManagedGitFixture } from './managed-git-fixture.mjs'
+import { runTransportCancellationIOSScenarios } from './transport-cancellation-ios-scenarios.mjs'
 import { runAcquisitionCancellationIOSScenarios } from './acquisition-cancellation-ios-scenarios.mjs'
 import { runNoteDraftIntegrationIOSScenarios } from './note-draft-integration-ios-scenarios.mjs'
 import {
@@ -264,6 +265,7 @@ export async function runManagedIOSScenarios({
 }) {
   let finalizationDeadline
   let fixture
+  let transportCancellationScenarios
   let noteDraftScenarios
   const documents = join(container, 'Documents')
   const reportPath = join(documents, 'vault-format-report.json')
@@ -495,6 +497,7 @@ export async function runManagedIOSScenarios({
       }
       sessionDeaths++
       assert.equal(session.summary().verifiedDeaths, sessionDeathBaseline + sessionDeaths)
+      await transportCancellationScenarios?.afterDeath()
       await noteDraftScenarios?.afterDeath(marker)
       return receipt
     }
@@ -522,6 +525,7 @@ export async function runManagedIOSScenarios({
           deathObservedAt: Date.now(),
           signal: 'SIGKILL',
         }
+        await transportCancellationScenarios?.afterDeath()
         await noteDraftScenarios?.afterDeath(marker)
         return receipt
       }
@@ -896,6 +900,15 @@ export async function runManagedIOSScenarios({
       coordinatorRequest,
       coordinatorEndpoints,
       previous: coordinatorTwo,
+      documents,
+      runId,
+      signal,
+    })
+    transportCancellationScenarios = await runTransportCancellationIOSScenarios({
+      fixture,
+      coordinatorTarget,
+      coordinatorEndpoints,
+      request,
       documents,
       runId,
       signal,
@@ -3526,6 +3539,7 @@ export async function runManagedIOSScenarios({
       cases: outcomes.length,
       coordinatorCases: coordinatorCases.length,
       cancellationCases,
+      transportCancellationCases: transportCancellationScenarios.scenarios,
       coordinatorDeaths: deaths.filter(({ name }) => name.startsWith('coordinator-')).length,
       coordinatorOfflineCredentialRefusal: true,
       coordinatorPublishedActivationRecovery: true,

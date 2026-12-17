@@ -263,6 +263,27 @@ intact. Successful selection persistence is the commit point; later cancellation
 not change its success. DNS resolution remains OS-bounded on the worker. See the
 [cancellation decision](adr/0006-cancellable-mobile-vault-acquisition.md).
 
+Managed `fetch(options?)`, `fetchAndIntegrate(metadata?, options?)` and
+`publish(metadata?, options?)` accept the same cancellation signal. Production fetch
+and authorized plan-based push copy their inputs onto native utility workers and
+complete once on the main thread. Push tree authorization remains in JavaScript;
+workers revalidate remote, branch and native identity, and retain the existing
+head/base plan, remote advertisement and selected-branch restrictions. Transport uses
+the acquisition token and socket cancellation machinery, not a second transport or journal.
+
+Signals are captured at invocation. Pre-aborted and queued-aborted requests start no
+transport. Aborting only cancels the native token: the Promise, listener and canonical-root
+hold remain until native completion, while other roots remain usable. Between phases,
+cancellation prevents further checkpoint, fetch, integration or publication work,
+including the bounded non-fast-forward retry. A started draft checkpoint or journaled
+integration finishes without interruption; cancellation never discards drafts, commits
+or retained conflicts. A confirmed final native success is not relabeled by a late
+abort, and unrelated failures retain their classification. A push accepted remotely
+before its response is interrupted is not rolled back; cancellation is not proof of
+synchronization. Explicit retry revalidates the remote through the existing publication
+flow. The draft coordinator's network operations forward the same options without
+releasing its queue between checkpoint and transport.
+
 ## 2. Build only what Claude Code does not do
 
 The agent is a coding agent's own CLI, unmodified: Claude Code, Codex, Pi or a
