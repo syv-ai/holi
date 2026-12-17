@@ -295,7 +295,10 @@ async function run() {
           reply = true
         }
         if (!reply) {
-          assert(pendingInput.startsWith(data), 'Unarmed native input refused')
+          assert(
+            pendingInput.startsWith(data),
+            'Unarmed native input refused: ' + Buffer.from(data).toString('hex'),
+          )
           pendingInput = pendingInput.slice(data.length)
         }
         inputs.push({

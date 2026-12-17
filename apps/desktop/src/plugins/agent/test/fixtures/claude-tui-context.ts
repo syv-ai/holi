@@ -296,6 +296,7 @@ export async function createClaudeTuiContext({
         }
       }
       owner.diagnostics = {
+        failures: failures.map((error) => String(error)),
         setupConsent: workspaceConsent,
         setupInputs: [...setupInputs],
         executableVersion,
