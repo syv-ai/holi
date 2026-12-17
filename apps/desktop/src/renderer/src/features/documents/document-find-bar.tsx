@@ -20,10 +20,12 @@ export function DocumentFindBar({
   editor,
   request,
   onClose,
+  onConfirm,
 }: {
   editor: Editor
   request: FindRequest
   onClose: () => void
+  onConfirm: () => void
 }) {
   const activity = useEditorActivity(editor)
   const [options, setOptions] = useState<FindOptions>({
@@ -32,7 +34,7 @@ export function DocumentFindBar({
   })
   const [replacing, setReplacing] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
-  const anchor = useRef(editor.state.selection.from)
+  const anchor = useRef(editor.state.selection.from + (request.vimSearch ? 1 : 0))
 
   const count = useRichTextSelector(editor, (current) =>
     current ? findCount(current.state) : { total: 0, current: null },
@@ -42,7 +44,7 @@ export function DocumentFindBar({
 
   useEffect(() => {
     if (!activity.focused) return
-    anchor.current = editor.state.selection.from
+    anchor.current = editor.state.selection.from + (request.vimSearch ? 1 : 0)
     if (request.text !== null) {
       const text = request.text
       setOptions((current) => ({ ...current, search: text }))
@@ -67,10 +69,10 @@ export function DocumentFindBar({
 
   useEffect(
     () => () => {
-      if (editor.isDestroyed) return
+      if (editor.isDestroyed || request.vimSearch) return
       editor.view.dispatch(setSearchState(editor.state.tr, findQuery({ ...EMPTY_FIND_OPTIONS })))
     },
-    [editor],
+    [editor, request.vimSearch],
   )
 
   const run = (command: typeof findNext) => command(editor.state, editor.view.dispatch)
@@ -94,6 +96,14 @@ export function DocumentFindBar({
         onClose()
         if (activity.focused) editor.commands.focus()
       }}
+      onConfirm={
+        request.vimSearch
+          ? () => {
+              onConfirm()
+              if (activity.focused) editor.commands.focus()
+            }
+          : undefined
+      }
     />
   )
 }
