@@ -1,4 +1,5 @@
-import { File, knownFolders } from '@nativescript/core'
+import { Application, File, Label, knownFolders } from '@nativescript/core'
+import { eachDescendant } from '@nativescript/core/ui/core/view-base'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createCancellation } from './device-auth'
 import { createNativeVaultSelectionRegistry } from './vault-selection-settings.ios'
@@ -8,6 +9,8 @@ import { nativeFiles } from './native-files.ios'
 import { withVaultOperation } from './operation-gate'
 import { createNativeWorkingCopyCommit } from './native-recovery.ios'
 import { nativeWorkingCopy } from './native-working-copy.ios'
+import { noteMetadataSettings } from './note-metadata-settings.ios'
+import { createNoteDrafts } from './note-drafts'
 import {
   commitWorkingCopy,
   prepareWorkingCopyTree,
@@ -43,6 +46,9 @@ export async function runManagedGitCheck(
       | 'fetch'
       | 'integrate'
       | 'integrate-fetched'
+      | 'coordinator-integrate-fetched'
+      | 'coordinator-draft-state'
+      | 'coordinator-prepare-draft'
       | 'publish'
       | 'readonly-status'
       | 'offline-storage-recovery'
@@ -62,6 +68,8 @@ export async function runManagedGitCheck(
     acknowledgmentId?: string
     resultEntries?: MergeResultEntries
     path?: string
+    draftBody?: string
+    retainedRemote?: string
     bytes?: number[]
     holdAt?: string
     holdPath?: string
@@ -91,6 +99,9 @@ export async function runManagedGitCheck(
       'fetch',
       'integrate',
       'integrate-fetched',
+      'coordinator-integrate-fetched',
+      'coordinator-draft-state',
+      'coordinator-prepare-draft',
       'publish',
       'readonly-status',
       'offline-storage-recovery',
@@ -123,7 +134,13 @@ export async function runManagedGitCheck(
   )
     throw new Error('Invalid managed Git request identity')
   const credential = suppliedCredential ?? environment.objectForKey('HOLI_MANAGED_GIT_CREDENTIAL')
-  if (request.action !== 'integrate-fetched' && (typeof credential !== 'string' || !credential))
+  const offline = [
+    'integrate-fetched',
+    'coordinator-integrate-fetched',
+    'coordinator-draft-state',
+    'coordinator-prepare-draft',
+  ].includes(request.action)
+  if (!offline && (typeof credential !== 'string' || !credential))
     throw new Error('Missing fixture credential')
   const generation = environment.objectForKey('HOLI_ACCEPTANCE_GENERATION')
   const context = {
@@ -302,25 +319,110 @@ export async function runManagedGitCheck(
       )
       return { ...context, ok: true, result }
     }
-    const copy = createManagedWorkingCopyIOS(
-      request.target,
-      request.action === 'integrate-fetched' ? undefined : credential,
-      {
-        endpoint: request.endpoint,
-        username: request.username,
-        runId,
-        async onCheckpoint(phase, paths) {
-          checkpoint(phase, '', paths)
-        },
-        onNativeIntegrationCheckpoint(phase: string, path: string) {
-          nativeCheckpoints.push({ phase, path })
-          checkpoint(phase, path)
-        },
+    const coordinatorDraft = [
+      'coordinator-integrate-fetched',
+      'coordinator-draft-state',
+      'coordinator-prepare-draft',
+    ].includes(request.action)
+    const copy = createManagedWorkingCopyIOS(request.target, offline ? undefined : credential, {
+      ...(coordinatorDraft ? {} : { endpoint: request.endpoint, username: request.username }),
+      runId,
+      async onCheckpoint(phase, paths) {
+        checkpoint(phase, '', paths)
       },
-    )
+      onNativeIntegrationCheckpoint(phase: string, path: string) {
+        nativeCheckpoints.push({ phase, path })
+        checkpoint(phase, path)
+      },
+    })
+    const display = (message: string) => {
+      const root = Application.getRootView()
+      if (!root) throw new Error('Missing native diagnostic view')
+      let displayed = false
+      eachDescendant(root, (view) => {
+        if (
+          view instanceof Label &&
+          /^(Running compatibility checks|Persistent iOS acceptance session ready|Managed Git request|Note draft)/.test(
+            view.text,
+          )
+        ) {
+          view.text = message
+          displayed = true
+        }
+        return true
+      })
+      if (!displayed) throw new Error('Missing native diagnostic status label')
+    }
+    if (request.action === 'coordinator-draft-state') {
+      await copy.reopen()
+      const status = await copy.status()
+      display(
+        `Note draft recovery: retained merge ${status.merge?.id ?? 'none'}\nOffline working files preserved`,
+      )
+      return { ...context, ok: true, status }
+    }
     if (request.action === 'integrate') await copy.fetchAndIntegrate(request.metadata)
     else if (request.action === 'integrate-fetched') await copy.integrateFetched(request.metadata)
-    else if (request.action === 'abort-merge') {
+    else if (
+      request.action === 'coordinator-prepare-draft' ||
+      request.action === 'coordinator-integrate-fetched'
+    ) {
+      const preparing = request.action === 'coordinator-prepare-draft'
+      if (preparing) await copy.reopen()
+      const storage = createVaultStorage(nativeFiles, request.target)
+      let saveRefused = false
+      const drafts = createNoteDrafts({
+        remote: preparing
+          ? (request.retainedRemote ?? request.target.remote)
+          : request.target.remote,
+        branch: request.target.branch,
+        storage: preparing
+          ? {
+              ...storage,
+              async save() {
+                saveRefused = true
+                throw new Error('Controlled draft publication refusal')
+              },
+            }
+          : storage,
+        settings: noteMetadataSettings,
+        recoverBeforeCheckpoint: async () => {
+          await copy.reopen()
+        },
+        commitWorkingCopy: (metadata) => copy.commitLocal(metadata),
+        integrateFetched: (metadata) => copy.integrateFetched(metadata),
+      })
+      if (preparing) {
+        if (typeof request.path !== 'string' || typeof request.draftBody !== 'string')
+          throw new Error('Missing draft preparation input')
+        const draft = await drafts.open(request.path)
+        draft.change(request.draftBody)
+        await draft.flush().catch((error: unknown) => {
+          if (!saveRefused) throw error
+        })
+        const state = draft.getState()
+        if (
+          !saveRefused ||
+          !state.dirty ||
+          state.saving ||
+          state.durability !== 'durable-draft' ||
+          !state.error
+        )
+          throw new Error('Draft preparation did not retain confirmed dirty work')
+        return { ...context, ok: true, state }
+      }
+      if (
+        !request.metadata ||
+        request.draftBody !== undefined ||
+        request.retainedRemote !== undefined
+      )
+        throw new Error('Invalid cold draft integration input')
+      const result = await drafts.integrateFetched(request.metadata)
+      display(
+        `Note draft checkpoint: ${result.checkpoint.commit.outcome}\n${result.merge ? `Retained merge ${result.merge.id}` : 'Fetched integration complete'}\nNewer draft pending: ${result.pending}`,
+      )
+      return { ...context, ok: true, result, nativeCheckpoints }
+    } else if (request.action === 'abort-merge') {
       if (typeof request.mergeId !== 'string') throw new Error('Missing merge identity')
       await copy.abortMerge(request.mergeId)
     } else if (request.action === 'acknowledge-merge') {

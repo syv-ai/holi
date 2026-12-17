@@ -21,6 +21,8 @@ import { readSeedState } from '../src/main/vault/seed/state'
 import { readVaultSettings, writeVaultSettings } from '../src/main/vault/settings'
 import { createPtySessions } from '../src/plugins/agent/main/host/pty-sessions'
 import { createAgentTerminals } from '../src/plugins/agent/main/host/terminals'
+import { createAgentClosePreference } from '../src/plugins/agent/main/host/close-preference'
+import { prepareWindowClose } from '../src/main/window-close'
 import {
   createManagedTurnBrackets,
   createTurnCoordinator,
@@ -75,6 +77,7 @@ function rig(
     frameOrigin?: (origin: string) => () => void
     navigate?: (plugin: string, remote: string, name: string, payload: unknown) => void
     notify?: (notice: import('../src/main/plugin-api').Notice) => boolean
+    background?: Parameters<typeof createPluginHost>[0]['background']
   } = {},
 ) {
   const calls = { started: 0, stopped: 0 }
@@ -140,6 +143,7 @@ function rig(
     focused: () => false,
     window: opts.window,
     activity: (entry) => activity.push(entry),
+    background: opts.background,
     call:
       opts.call ??
       (async (remote, name, params, beforeInvoke, finalization) =>
@@ -210,6 +214,114 @@ function rig(
 
 const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
+
+describe('runtime keep-alive ownership', () => {
+  it('keeps untabbed work in a default-off vault alive when an empty opted-in vault closes its window', async () => {
+    const rootA = await tempDir()
+    const rootB = await tempDir()
+    await writeVaultSettings(rootA, { local: { killAgentSessionWhenClosing: true } })
+    let reasons: readonly string[] = []
+    let backgroundSessionAlive = false
+    const preferences = new Map<string, () => Promise<boolean>>()
+    const plugin: MainPlugin = {
+      info: { id: 'fake', label: 'Fake', default: true },
+      async activate(ctx) {
+        if (ctx.remote === 'o/b') backgroundSessionAlive = true
+        const preference = createAgentClosePreference({
+          enabled: async () => (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing,
+          active: () => !ctx.activationSignal.aborted,
+          keepAlive: () => ctx.keepAlive('Preserve untabbed work'),
+        })
+        preferences.set(ctx.remote, preference)
+        await preference()
+        return () => {
+          if (ctx.remote === 'o/b') backgroundSessionAlive = false
+        }
+      },
+    }
+    const { host } = rig({
+      plugins: [plugin],
+      background: {
+        registered: async () => [],
+        scan: async () => ({}) as never,
+        open: () => {},
+        viewerLogin: () => null,
+        notify: () => {},
+        onChange: (next) => {
+          reasons = next
+        },
+      },
+    })
+    await host.reconcile(openVault('o/a', rootA), 'open')
+    await host.reconcile(openVault('o/b', rootB), 'open')
+    expect(await preferences.get('o/b')!()).toBe(false)
+    let closed = false
+    const close = prepareWindowClose({
+      isQuitting: () => false,
+      isDestroyed: () => false,
+      request: async () => {
+        await preferences.get('o/a')!()
+        return 'flushed'
+      },
+      close: () => {
+        closed = true
+        if (reasons.length === 0) void host.stopAll()
+      },
+      showFailure: () => {
+        throw new Error('Close should succeed')
+      },
+    })
+    close({ preventDefault: () => {} })
+    await vi.waitFor(() => expect(closed).toBe(true))
+    expect(backgroundSessionAlive).toBe(true)
+    await host.stopAll()
+    expect(backgroundSessionAlive).toBe(false)
+    expect(reasons).toEqual([])
+  })
+
+  it.each([false, true])(
+    'preserves active leases through background reconciliation and cleanup failure=%s',
+    async (fail) => {
+      const root = await tempDir()
+      let context!: PluginCtx
+      let reasons: readonly string[] = []
+      const plugin: MainPlugin = {
+        info: { id: 'fake', label: 'Fake', default: true },
+        activate(ctx) {
+          context = ctx
+          return () => {
+            if (fail) throw new Error('cleanup unconfirmed')
+          }
+        },
+      }
+      const rigged = rig({
+        plugins: [plugin],
+        background: {
+          registered: async () => [],
+          scan: async () => ({}) as never,
+          open: () => {},
+          viewerLogin: () => null,
+          notify: () => {},
+          onChange: (next) => {
+            reasons = next
+          },
+        },
+      })
+      await rigged.enter(openVault('o/r', root))
+      const release = context.keepAlive('Session in progress')
+      await rigged.host.syncBackground()
+      expect(reasons).toContain('Session in progress')
+      await rigged.host.stopBackground()
+      expect(reasons).toContain('Session in progress')
+      if (fail) {
+        await expect(rigged.host.stopAll()).rejects.toThrow()
+        expect(reasons).toContain('Session in progress')
+        release()
+      } else await rigged.host.stopAll()
+      expect(reasons).toEqual([])
+    },
+  )
+})
 
 describe('quit coordination with plugin shutdown', () => {
   it('does not reactivate stopped lifetimes when a later shutdown step fails', async () => {

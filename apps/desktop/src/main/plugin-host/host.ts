@@ -248,6 +248,12 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
   }
 
   const inBackground = new Map<string, { why: string; dispose: Disposer; retire(): void }>()
+  const keepAliveReasons = new Map<() => void, string>()
+  const reportBackground = (): void =>
+    deps.background?.onChange([
+      ...[...inBackground.values()].map((item) => item.why),
+      ...new Set(keepAliveReasons.values()),
+    ])
   let backgroundQueue: Promise<void> = Promise.resolve()
   let activationPrevented = false
 
@@ -318,7 +324,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         }
       }
     }
-    bg.onChange([...inBackground.values()].map((b) => b.why))
+    reportBackground()
   }
 
   function queuedBackground(job: () => Promise<void>): Promise<void> {
@@ -566,6 +572,16 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       },
       validateAppFrameLease: ({ token, nonce, window: frameWindow, bundle }) =>
         appFrames.validate({ token, nonce, window: frameWindow, remote, bundle }),
+      keepAlive: (why) => {
+        if (!valid()) throw new Error()
+        const release = keep(() => {
+          keepAliveReasons.delete(release)
+          reportBackground()
+        }, true)
+        keepAliveReasons.set(release, why)
+        reportBackground()
+        return release
+      },
       guardQuit: (check) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         const guarded = (): QuitQuestion | null => (valid() ? check() : null)
@@ -1250,7 +1266,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
             .then(b.dispose)
             .catch((err) => console.error(`[plugins] ${id} background stop failed:`, err))
         }
-        deps.background?.onChange([])
+        reportBackground()
       }),
 
     snapshot(remote, snapshot) {

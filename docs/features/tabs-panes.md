@@ -53,10 +53,17 @@ bundle), `activeSurfaceIdAtom(surface)` is the view in front when it is one of t
 `closeSurfaceTabsAtom` and `closeSurfaceTabAtom` close them. A plugin watching for closes reads its
 own vault's strip by passing its remote, because the strip changes with the vault before the
 plugin's `vault()` is torn down; read through the open vault instead, a switch would look like
-every tab closing. So closing an agent or browser tab from the strip or with ⌘W detaches its
-terminal or closes its page, an exited terminal's or a gone page's tab leaves the strip, and a
-vault switch does neither. A plugin opens a document through `openDocumentAtom`, which the shell
-answers.
+every tab closing. Closing a browser tab closes its page; an agent tab detaches its terminal
+by default, or stops the session with the opt-in close preference. Exited terminals and gone
+pages leave the strip, while a vault switch does neither. Plugins needing session descriptors
+as well as surfaces use `openTabDescriptorsAtom(remote)`, including hidden tabs and every
+split member. Layout changes keep the same membership. A plugin opens a document through
+`openDocumentAtom`, which the shell answers.
+
+Native window close first saves editor buffers, then awaits each running plugin’s optional
+`windowClosing(remote, tabs, store)` hook over the captured inventory. Failure or timeout
+leaves the window open; a changed vault or newly opened tab invalidates preparation. Ordinary
+Quit keeps its separate all-vault shutdown path. See [agent session lifetimes](agent-sessions.md#closing-tabs-and-windows).
 
 **The view in front** is `focusedView(workspace)`: the destination, otherwise the
 active regular tab or focused split member. `presentedEntry` describes the actual

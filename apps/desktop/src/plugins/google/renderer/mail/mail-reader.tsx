@@ -29,10 +29,9 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { PaneToolbar } from '@/composites/pane-toolbar'
-import { LabelBadge } from '@/composites/label-badge'
 import { MailLabelsMenu } from '../mail-labels-menu'
 import { useMailLabels } from '../use-mail-labels'
-import { MAIL_LABEL_NAMES } from '../../shared/mail-labels'
+import { MailLabelIndicators } from './mail-label-indicators'
 import { messageStamp } from '../mail-stamp'
 import type { MailAddress, MailAttachment, ThreadMessage } from '../mail-types'
 import { SandboxedHtml } from '../sandboxed-html'
@@ -157,11 +156,7 @@ export function MailReader({
           control={labels}
           threadId={thread.id}
         />
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          {labels.get(thread.id)?.labels.map((label) => (
-            <LabelBadge key={label} name={MAIL_LABEL_NAMES[label]} />
-          ))}
-        </div>
+        <MailLabelIndicators labels={labels.get(thread.id)?.labels ?? []} visible={visible} />
       </PaneToolbar>
       <div className="flex flex-col px-4 pb-8">
         {mail.threadRefreshing ? (
