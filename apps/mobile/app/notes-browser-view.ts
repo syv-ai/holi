@@ -1,7 +1,6 @@
 import {
   AccessibilityRole,
   AccessibilityState,
-  Application,
   type EventData,
   type Frame,
   type ItemEventData,
@@ -521,16 +520,7 @@ export function createNotesBrowserView(navigation: Navigation) {
         controller = undefined
         metadataLoading.value = false
       }
-      const resume = () => {
-        void nextTick(() => {
-          if (!mounted) return
-          const currentPage = notePage?.frame?.currentPage
-          if (currentPage === notePage) activate(currentPage)
-        })
-      }
-      Application.on(Application.resumeEvent, resume)
       onUnmounted(() => {
-        Application.off(Application.resumeEvent, resume)
         leave()
         navigation.summary?.invalidate(summaryOwner)
         unsubscribeSummary?.()

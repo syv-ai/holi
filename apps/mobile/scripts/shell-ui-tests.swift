@@ -145,6 +145,12 @@ final class HoliShellAcceptance: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        if name.hasPrefix("native-note-summary") {
+            let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            screen.name = name + "-screen"
+            screen.lifetime = .keepAlways
+            add(screen)
+        }
     }
 
     func testDefaultLaunchIsShell() {
@@ -539,6 +545,12 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(simulated.waitForExistence(timeout: 10))
         XCUIDevice.shared.press(.home)
         app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        expectation(
+            for: NSPredicate(format: "value == %@", "active"),
+            evaluatedWith: app.otherElements["shell-root"]
+        )
+        waitForExpectations(timeout: 10)
         XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
         XCTAssertTrue(app.buttons["note-summary-start"].isEnabled, app.debugDescription)
 

@@ -810,6 +810,19 @@ export function createFixtureMobileShell() {
               },
         )
       : undefined
+  if (summary) {
+    const foreground = (value: string) => {
+      const root = Application.getRootView()?.nativeViewProtected as UIView | undefined
+      if (root) root.accessibilityValue = value
+      summaryRecord('foreground', value)
+    }
+    Application.ios.addNotificationObserver(UIApplicationDidBecomeActiveNotification, () =>
+      foreground('active'),
+    )
+    Application.ios.addNotificationObserver(UIApplicationWillResignActiveNotification, () =>
+      foreground('inactive'),
+    )
+  }
   summary?.subscribe((state) => summaryRecord('state', state.phase))
   Application.on(Application.suspendEvent, () => {
     if (summary) summaryRecord('suspend')
