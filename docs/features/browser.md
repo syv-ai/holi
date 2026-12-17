@@ -52,6 +52,11 @@ are in [ADR 0023](../adr/0023-maintained-isolated-browser-consent.md).
 back and forward; the editing keys (⌘A, ⌘C, ⌘V, ⌘X, ⌘Z, ⌘Y) are the page's; any other ⌘ key is
 pressed again in Holi's window, so ⌘K and the rest work from a page. Plain ⌘W stays with the
 native menu's Close Tab accelerator; Alt-⌘W is replayed to Holi. Ctrl stands for ⌘ off macOS.
+The current split focus chords (Alt arrows, or Alt H/L in Vim mode) also work from
+native pages, starting from the page's own split member. Only live, visible split
+bindings are intercepted; modal, stale and composing input is not admitted. Native
+presentation leases and shell revisions guard queued delivery
+([ADR 0034](../adr/0034-native-split-focus-admission.md)).
 A right-click has a small menu of its own: open a link in a new tab or the system browser, copy,
 paste, back, forward, reload.
 

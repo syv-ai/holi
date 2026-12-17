@@ -19,6 +19,7 @@ import type { VaultSelection } from './vault-selection-registry'
 import type { NotesBrowser } from './notes-browser'
 import type { createMobileShell, ShellState } from './shell-model'
 import { createNotesBrowserView, restorePageFocus } from './notes-browser-view'
+import type { createNoteSummary } from './note-summary'
 
 type Secondary = 'chooser' | 'settings'
 type NotesRoot = { browser: NotesBrowser; remote: string; branch: string }
@@ -41,6 +42,7 @@ const label = (text: string, id: string) =>
 
 export function createShellView(
   factory: (publish: (state: ShellState) => void) => ReturnType<typeof createMobileShell>,
+  summary?: ReturnType<typeof createNoteSummary>,
 ) {
   return defineComponent({
     name: 'HoliMobileShell',
@@ -56,6 +58,14 @@ export function createShellView(
       let attemptedVault: VaultSelection | undefined
 
       const model = factory((next) => {
+        const previous = state.value
+        if (
+          next.screen !== 'notes' ||
+          next.browser !== previous?.browser ||
+          next.vault?.remote !== previous?.vault?.remote ||
+          next.vault?.branch !== previous?.vault?.branch
+        )
+          summary?.invalidate()
         state.value = next
         scheduleReconcile()
       })
@@ -202,6 +212,7 @@ export function createShellView(
         showSettings: () => showSecondary('settings'),
         failed: () => navigationError.value,
         retry: scheduleReconcile,
+        summary,
       })
 
       const openVault = (selection: VaultSelection) => {
@@ -478,6 +489,7 @@ export function createShellView(
       void model.restore()
       onUnmounted(() => {
         disposed = true
+        summary?.invalidate()
         model.dispose()
       })
       return () =>

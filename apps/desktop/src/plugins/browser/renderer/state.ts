@@ -1,7 +1,9 @@
+import type { NativeSplitFocus } from '@holi/shared'
 import { atom } from 'jotai'
 import { GlobeIcon } from 'lucide-react'
 import {
   activeRemoteAtom,
+  dispatchNativeSplitFocusAtom,
   closeSurfaceTabsAtom,
   openSurfaceAtom,
   surfaceTabIdsAtom,
@@ -92,7 +94,8 @@ export const runBrowserMenuEntryAtom = atom(null, (_get, set, id: string): void 
 
 function replayKey(payload: unknown): void {
   const k = payload as Partial<
-    Record<'key' | 'code', string> & Record<'meta' | 'ctrl' | 'shift' | 'alt', boolean>
+    Record<'key' | 'code', string> &
+      Record<'meta' | 'ctrl' | 'shift' | 'alt' | 'isComposing' | 'repeat', boolean>
   >
   if (typeof k.key !== 'string') return
   const event = new KeyboardEvent('keydown', {
@@ -102,6 +105,8 @@ function replayKey(payload: unknown): void {
     ctrlKey: k.ctrl === true,
     shiftKey: k.shift === true,
     altKey: k.alt === true,
+    isComposing: k.isComposing === true,
+    repeat: k.repeat === true,
     bubbles: true,
     cancelable: true,
   })
@@ -140,7 +145,10 @@ export const browserEvents: Readonly<Record<string, PluginEventHandler>> = {
     }
   },
   key: ({ remote, payload }, store) => {
-    if (remote === store.get(activeRemoteAtom)) replayKey(payload)
+    if (remote !== store.get(activeRemoteAtom)) return
+    const split = (payload as { splitFocus?: NativeSplitFocus }).splitFocus
+    if (split) store.set(dispatchNativeSplitFocusAtom, split)
+    else replayKey(payload)
   },
   hints: ({ remote, payload }, store) => {
     if (remote === store.get(activeRemoteAtom)) dispatchBrowserHintEvent(remote, payload)

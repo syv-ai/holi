@@ -98,8 +98,11 @@ describe('plugin sidebar shortcuts', () => {
 
   it('allows a free shifted arrow without taking the unshifted split action', () => {
     const accepted = pluginSidebarShortcuts([
-      { id: 'next', label: 'Next', shortcut: '⇧⌃⌥ArrowRight' },
+      { id: 'next', label: 'Next', shortcut: '⇧⌥ArrowRight' },
+      { id: 'split', label: 'Split override', shortcut: '⌥ArrowRight' },
+      { id: 'vim', label: 'Vim override', shortcut: '⌥L' },
     ])
+    expect(accepted).toHaveLength(1)
     const table = [...SHORTCUTS, ...accepted]
     const context = {
       mac: true,
@@ -107,13 +110,14 @@ describe('plugin sidebar shortcuts', () => {
       dialogOpen: false,
       live: new Set(['split.next', 'plugin.sidebar.next']),
     }
-    const key = { key: 'ArrowRight', code: 'ArrowRight', ctrlKey: true, altKey: true }
+    const key = { key: 'ArrowRight', code: 'ArrowRight', altKey: true }
     expect(
       resolveShortcut(new KeyboardEvent('keydown', { ...key, shiftKey: true }), context, table)
         ?.shortcut.id,
     ).toBe('plugin.sidebar.next')
-    expect(resolveShortcut(new KeyboardEvent('keydown', key), context, table)?.shortcut.id).toBe(
-      'split.next',
-    )
+    expect(
+      resolveShortcut(new KeyboardEvent('keydown', key), { ...context, capture: true }, table)
+        ?.shortcut.id,
+    ).toBe('split.next')
   })
 })

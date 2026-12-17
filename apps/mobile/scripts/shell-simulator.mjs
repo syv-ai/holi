@@ -405,7 +405,7 @@ async function runShellSimulator() {
           `"${runId}"`,
         )
         await writeFile(join(projectRoot, 'ShellAcceptanceTests.swift'), swift)
-        const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.test_action.xml_element.attributes['systemAttachmentLifetime']='keepAlways'; s.test_action.xml_element.attributes['preferredScreenCaptureFormat']='video'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
+        const ruby = `require 'xcodeproj'\np= Xcodeproj::Project.new('ShellAcceptance.xcodeproj')\nt=p.new_target(:ui_test_bundle, 'ShellAcceptance', :ios, '26.0')\nt.build_configurations.each { |c| c.build_settings['SWIFT_VERSION']='5.0'; c.build_settings['GENERATE_INFOPLIST_FILE']='YES'; c.build_settings['CODE_SIGN_IDENTITY']='-'; c.build_settings['CODE_SIGN_STYLE']='Manual'; c.build_settings['DEVELOPMENT_TEAM']=''; c.build_settings['IPHONEOS_DEPLOYMENT_TARGET']='26.0'; c.build_settings['PRODUCT_BUNDLE_IDENTIFIER']='ai.syv.holi.shell-acceptance' }\nf=p.new_file('ShellAcceptanceTests.swift'); t.source_build_phase.add_file_reference(f)\ns=Xcodeproj::XCScheme.new; s.add_build_target(t); s.add_test_target(t); s.test_action.build_configuration='Debug'; s.save_as(Dir.pwd, 'ShellAcceptance')\np.save\n`
         await writeFile(join(projectRoot, 'generate.rb'), ruby)
         await command('ruby', ['generate.rb'], { cwd: projectRoot, drainProcessGroup: true })
         let partialEvidence
@@ -492,6 +492,7 @@ async function runShellSimulator() {
           return bytes
         }
         let relocationBefore
+        let summaryBefore
         let offlineSnapshot
         let offlineRequestCount
         const phases = [
@@ -969,6 +970,90 @@ async function runShellSimulator() {
             },
           },
           {
+            name: 'phase-15-native-note-summary',
+            tests: [
+              'testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation',
+              'testNativeNoteSummaryLargestTypeLandscapeKeepsControlsAndEditorReachable',
+              'testNativeNoteSummarySimulatorUnavailableRefusal',
+            ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+              summaryBefore = await vaultByteSnapshot()
+            },
+            after: async () => {
+              const actual = await vaultByteSnapshot()
+              const mutationPaths = validateNoteMutations(summaryBefore, actual, {})
+              await offlineAssertion()
+              assert.deepEqual(await ownedNoteHashes(), offlineSnapshot.shell.notes)
+              const deterministicEvidence = JSON.parse(
+                await readFile(
+                  join(appData, `shell-note-summary-notes-summary-deterministic-${runId}.txt`),
+                  'utf8',
+                ),
+              )
+              assert.equal(deterministicEvidence.filter(({ event }) => event === 'start').length, 6)
+              assert.equal(
+                deterministicEvidence.filter(({ event }) => event === 'cancel').length,
+                5,
+              )
+              const largeEvidence = JSON.parse(
+                await readFile(
+                  join(
+                    appData,
+                    `shell-note-summary-notes-summary-deterministic-large-${runId}.txt`,
+                  ),
+                  'utf8',
+                ),
+              )
+              assert.equal(largeEvidence.filter(({ event }) => event === 'start').length, 2)
+              assert.equal(largeEvidence.filter(({ event }) => event === 'cancel').length, 1)
+              const nativeEvidence = JSON.parse(
+                await readFile(
+                  join(appData, `shell-note-summary-notes-summary-native-${runId}.txt`),
+                  'utf8',
+                ),
+              )
+              const availability = nativeEvidence.find(
+                ({ event }) => event === 'availability-probe',
+              )?.detail
+              assert.ok(availability)
+              const bridgeRequests = nativeEvidence.filter(
+                ({ event }) => event === 'native-request-start',
+              ).length
+              if (availability === 'available') {
+                assert.equal(bridgeRequests, 1)
+                assert.ok(
+                  nativeEvidence.some(
+                    ({ event, detail }) =>
+                      event === 'native-error' && detail === 'simulator-inference-unavailable',
+                  ),
+                )
+              } else {
+                assert.equal(bridgeRequests, 0)
+                assert.notEqual(availability, 'unknown')
+              }
+              assert.ok(
+                nativeEvidence.every(
+                  ({ event }) => event !== 'native-snapshot' && event !== 'native-complete',
+                ),
+              )
+              await receipt('native-note-summary.json', {
+                sourceHead: provenance.sourceHead,
+                binaryHash: provenance.binaryHash,
+                bundleHash: provenance.bundleHash,
+                deterministicFixture: 'Simulated summary; no model generation',
+                nativeBridge: 'availability and simulator refusal only; no model inference',
+                availability,
+                bridgeRequests,
+                noteHashesUnchanged: true,
+                mutationPaths,
+                networkRequests: 0,
+              })
+            },
+          },
+          {
             name: 'phase-14-native-note-relocation',
             tests: [
               'testNativeNoteRelocationCreationRenameNestedAndRoot',
@@ -1109,7 +1194,8 @@ async function runShellSimulator() {
               name.startsWith('phase-11') ||
               name.startsWith('phase-12') ||
               name.startsWith('phase-13') ||
-              name.startsWith('phase-14'),
+              name.startsWith('phase-14') ||
+              name.startsWith('phase-15'),
           )
         )
           assert.ok(
@@ -1157,6 +1243,21 @@ async function runShellSimulator() {
           } catch (error) {
             phaseError = error
           }
+          if (phase.name === 'phase-15-native-note-summary')
+            for (const mode of [
+              'notes-summary-deterministic',
+              'notes-summary-deterministic-large',
+              'notes-summary-native',
+            ]) {
+              try {
+                const events = JSON.parse(
+                  await readFile(join(appData, `shell-note-summary-${mode}-${runId}.txt`), 'utf8'),
+                )
+                await receipt(`note-summary-${mode}-events.json`, events)
+              } catch (error) {
+                if (error.code !== 'ENOENT') throw error
+              }
+            }
           const captures = join(privateArtifacts, `${phase.name}-captures`)
           try {
             await command(

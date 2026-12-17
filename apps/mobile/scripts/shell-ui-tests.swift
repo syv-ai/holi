@@ -141,7 +141,9 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let screenshot = name.hasPrefix("native-note-summary")
+            ? XCUIScreen.main.screenshot() : app.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -495,6 +497,135 @@ final class HoliShellAcceptance: XCTestCase {
             if swipingUp { app.tables[table].swipeUp() } else { app.tables[table].swipeDown() }
         }
         return try XCTUnwrap(nil as XCUIElement?, "No visible notes row: \(identifier)")
+    }
+
+    func testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation() throws {
+        launchOffline("notes-summary-deterministic")
+        openShellBrowser()
+        notesHome("fixture/shell")
+        try notesRow("note-Note 01.md").tap()
+        expectSource("Note 01.md", "Public root fixture.\n")
+        XCTAssertTrue(app.buttons["note-summary-start"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        capture("native-note-summary-idle-no-generation")
+
+        app.buttons["note-summary-start"].tap()
+        let simulated = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Simulated summary:")
+        ).firstMatch
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        let revised = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Simulated summary: revised fixture text.")
+        ).firstMatch
+        XCTAssertTrue(revised.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["note-summary-cancel"].waitForNonExistence(timeout: 10))
+        capture("native-note-summary-after-action")
+        XCTAssertTrue(app.buttons["note-summary-dismiss"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertGreaterThan(revised.label.count, 1000, revised.label + "\n" + app.debugDescription)
+        capture("native-note-summary-simulated-complete")
+        app.buttons["note-summary-dismiss"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        app.buttons["note-summary-cancel"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        let lateOutput = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true"),
+            object: revised,
+        )
+        lateOutput.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [lateOutput], timeout: 1), .completed)
+
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        expectation(
+            for: NSPredicate(format: "value == %@", "active"),
+            evaluatedWith: app.otherElements["shell-root"]
+        )
+        waitForExpectations(timeout: 10)
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        XCTAssertTrue(app.buttons["note-summary-start"].isEnabled, app.debugDescription)
+
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10), app.debugDescription)
+        let source = app.textViews["note-source"]
+        source.tap()
+        typeNativeKeyboardText(" changed")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        for _ in 0..<8 { app.keyboards.keys["delete"].tap() }
+        XCTAssertEqual(source.value as? String, "Public root fixture.\n")
+        let saved = app.staticTexts["note-save-status"]
+        let restored = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "Saved on this device"), object: saved
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 20), .completed)
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        returnFromNotes()
+        try notesRow("note-Note 02.md").tap()
+        expectSource("Note 02.md", "Public note 02.\n")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        app.buttons["note-summary-start"].tap()
+        XCTAssertTrue(simulated.waitForExistence(timeout: 10))
+        showVaults()
+        let otherVault = app.buttons["vault-open-fixture-vault"]
+        XCTAssertTrue(otherVault.waitForExistence(timeout: 20))
+        swipeUntilHittable(otherVault)
+        otherVault.tap()
+        notesHome("fixture/vault")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        openRememberedVault("fixture/shell")
+    }
+
+    func testNativeNoteSummaryLargestTypeLandscapeKeepsControlsAndEditorReachable() throws {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        launchOffline("notes-summary-deterministic-large")
+        openShellBrowser()
+        try notesRow("note-Note 04.md", swipingUp: true).tap()
+        expectSource("Note 04.md", "Public note 04.\n")
+        app.buttons["note-summary-start"].tap()
+        let dismiss = app.buttons["note-summary-dismiss"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["note-summary-cancel"].waitForNonExistence(timeout: 10))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(dismiss.isHittable)
+        capture("native-note-summary-landscape-layout")
+        XCTAssertTrue(app.scrollViews["note-summary-output"].isHittable, app.debugDescription)
+        XCTAssertGreaterThan(app.textViews["note-source"].frame.height, 44)
+        capture("native-note-summary-largest-type-landscape-complete")
+        dismiss.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        app.buttons["note-summary-start"].tap()
+        let cancel = app.buttons["note-summary-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        XCTAssertTrue(cancel.isHittable)
+        capture("native-note-summary-largest-type-landscape-running")
+        cancel.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+    }
+
+    func testNativeNoteSummarySimulatorUnavailableRefusal() throws {
+        launchOffline("notes-summary-native")
+        openShellBrowser()
+        notesHome("fixture/shell")
+        try notesRow("note-Note 03.md").tap()
+        expectSource("Note 03.md", "Public note 03.\n")
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        app.buttons["note-summary-start"].tap()
+        let status = app.staticTexts["note-summary-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        capture("native-note-summary-native-after-action")
+        XCTAssertTrue(
+            status.label.contains("does not support on-device summarisation") ||
+                status.label.contains("unavailable in the iOS simulator"),
+            status.label + "\n" + app.debugDescription
+        )
+        XCTAssertFalse(app.descendants(matching: .any)["note-summary-output"].exists)
+        capture("native-note-summary-simulator-refusal")
     }
 
     func testNativeNotesBrowserReadsNestedNotesAndPreservesNavigationContext() throws {

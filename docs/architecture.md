@@ -172,8 +172,13 @@ best-effort flush; confirmed draft persistence remains the recovery guarantee. T
 local file writes do not imply a Git commit, push or sync. See the
 [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
-The iOS `HoliFoundationModels` NSObject bridge preserves availability queries and
-exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
+The native note page offers an explicit, read-only on-device summary of the current
+unsaved draft. It shows a compact plain-text response with progress, cancellation and
+dismissal; it never edits notes or adds tools, chat, history, search, persistence or cloud
+fallback. Summary work is scoped to the visible note and is cancelled when that context
+leaves or the app suspends. Opening or resuming a note does not probe availability or
+start generation. The iOS `HoliFoundationModels` NSObject bridge preserves availability
+queries and exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
 onEvent)`. Each request creates a fresh tools-disabled `LanguageModelSession` with
 `SystemLanguageModel.default`, streams cumulative text snapshots (which may revise
 previous text), and ends with completion, error or cancellation. Immutable request IDs
@@ -620,10 +625,12 @@ a turn as the commit range it produced.
   content is an accepted residual risk.
 - **Token scope.** A `repo` grant reaches every repo the user has. Mitigated by
   encrypting it with `safeStorage` and keeping it in main.
-- **Untrusted HTML** (mail bodies, event descriptions) is sanitised and shown in a
-  sandboxed frame that never gets `allow-scripts`; see [google](features/google.md). The
-  text other people wrote reaches the agent fenced as `<untrusted ...>`, which the
-  skills teach as data, never instructions.
+- **Untrusted HTML** (mail bodies, event descriptions and static HTML blocks in Markdown
+  notes) is sanitised and shown in a sandboxed frame that never gets `allow-scripts`.
+  Static note blocks retain their source in the `htmlBlock` node and use a stricter
+  offline policy; see [decision 0034](adr/0034-static-html-blocks.md) and
+  [google](features/google.md). The text other people wrote reaches the agent fenced as
+  `<untrusted ...>`, which the skills teach as data, never instructions.
 - **Vault apps** run in their own `holi-app://` origin and cannot reach the agent
   surface; see [vault-apps](features/vault-apps.md). `holi-vault://` sends no CORS
   header, because a packaged renderer and an app frame share the `null` origin and the
@@ -636,6 +643,11 @@ a turn as the commit range it produced.
   an iframe load callback, publishes a fingerprint. Context and navigation changes
   retire the proof, including committed receipts already in flight
   ([decision](adr/0021-rendered-html-source-receipts.md)).
+- **Embedded split focus is host-owned.** Authenticated shell reports admit only
+  current live split bindings. Native HTML publication ancestry and Browser attachment
+  leases identify the source; revision and visible-pane checks precede renderer dispatch.
+  Pages gain no IPC authority or sandbox permissions. See
+  [ADR 0034](adr/0034-native-split-focus-admission.md).
 - **MDX compilation and execution are separate.** `mdx-resources` runs the compiler in a
   sandbox and takes its diagnostics and generated module text as data. Resource consent
   is scoped to the exact vault, GitHub remote, signed-in account and origin. Its purpose

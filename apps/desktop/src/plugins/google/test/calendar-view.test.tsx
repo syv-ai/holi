@@ -295,7 +295,7 @@ beforeEach(async () => {
   store.set(activeRemoteAtom, NOTES)
   await vaultWorkflow(store).open(NOTES)
   // @ts-expect-error — the preload bridge is not typed onto window in tests.
-  window.holi = { openExternal: vi.fn() }
+  window.holi = { openExternal: vi.fn(), plugin: { on: () => () => {} } }
 })
 afterEach(() => {
   // @ts-expect-error — as above.
