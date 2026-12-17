@@ -72,7 +72,7 @@ function Fixture() {
       store.set(agentSessionsAtom, [{ ...owned, provider: value.provider }])
     if (value.owner !== undefined)
       store.set(agentTerminalsAtom, [
-        { id: terminalId, launchedFor: value.owner ?? undefined, title: 'Native Pi' },
+        { id: terminalId, launchedFor: value.owner, title: 'Native Pi' },
       ])
     if (value.account !== undefined) store.set(sessionAtom, { login: value.account })
     if (value.remote !== undefined) store.set(activeRemoteAtom, value.remote)

@@ -445,57 +445,80 @@ try {
   ws?.close()
   bridge.closeAllConnections()
   if (bridge.listening) await new Promise((resolve) => bridge.close(resolve))
-  if (frames.length) {
-    const lines = ['ffconcat version 1.0']
-    for (let n = 0; n < frames.length; n++) {
-      const file = join(root, 'frames', `${n}.png`)
-      await writeFile(file, frames[n].bytes)
-      lines.push(
-        `file '${file}'`,
-        `duration ${Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 250) - frames[n].at) / 1000)}`,
-      )
-    }
-    await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
-    const rendered = spawnSync(
-      'ffmpeg',
-      [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'concat',
-        '-safe',
-        '0',
-        '-i',
-        join(root, 'frames.ffconcat'),
-        '-vf',
-        'fps=12,format=yuv420p',
-        '-movflags',
-        '+faststart',
-        join(evidence, 'interaction.mp4'),
-      ],
-      { encoding: 'utf8', timeout: 60000 },
-    )
-    if (rendered.status === 0 && (await readFile(join(evidence, 'interaction.mp4'))).length > 1000)
-      video = {
-        file: 'interaction.mp4',
-        sha256: createHash('sha256')
-          .update(await readFile(join(evidence, 'interaction.mp4')))
-          .digest('hex'),
+  try {
+    if (frames.length) {
+      const lines = ['ffconcat version 1.0']
+      for (let n = 0; n < frames.length; n++) {
+        const file = join(root, 'frames', `${n}.png`)
+        await writeFile(file, frames[n].bytes)
+        lines.push(
+          `file '${file}'`,
+          `duration ${Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 250) - frames[n].at) / 1000)}`,
+        )
       }
-    else {
-      outcome = 'unverified'
-      error ??= new Error(`interaction encoding failed: ${rendered.stderr}`)
+      await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
+      const rendered = spawnSync(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          join(root, 'frames.ffconcat'),
+          '-vf',
+          'fps=12,format=yuv420p',
+          '-movflags',
+          '+faststart',
+          join(evidence, 'interaction.mp4'),
+        ],
+        { encoding: 'utf8', timeout: 60000 },
+      )
+      if (
+        rendered.status === 0 &&
+        (await readFile(join(evidence, 'interaction.mp4'))).length > 1000
+      )
+        video = {
+          file: 'interaction.mp4',
+          sha256: createHash('sha256')
+            .update(await readFile(join(evidence, 'interaction.mp4')))
+            .digest('hex'),
+        }
+      else {
+        outcome = 'unverified'
+        error ??= new Error(`interaction encoding failed: ${rendered.stderr}`)
+      }
     }
+  } catch (caught) {
+    outcome = 'unverified'
+    error ??= caught
   }
   if (outcome === 'pass' && !video) {
     outcome = 'unverified'
     error ??= new Error('required native interaction video missing or empty')
   }
-  await writeFile(join(evidence, 'electron.log'), log)
-  await rm(root, { recursive: true, force: true })
+  try {
+    await writeFile(join(evidence, 'electron.log'), log)
+  } catch (caught) {
+    outcome = 'unverified'
+    error ??= caught
+  }
+  try {
+    await rm(root, { recursive: true, force: true })
+  } catch (caught) {
+    outcome = 'unverified'
+    error ??= caught
+  }
   const scratchRemoved = await readdir(tmpdir()).then(
     (entries) => !entries.includes(basename(root)),
+    (caught) => {
+      outcome = 'unverified'
+      error ??= caught
+      return false
+    },
   )
   if (outcome === 'pass' && (shutdown?.code !== 0 || bridge.listening || !scratchRemoved)) {
     outcome = 'unverified'
