@@ -801,7 +801,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                                     maxHeight: Math.max(
                                       0,
                                       Math.min(
-                                        noteBodyHeight.value * 0.45,
+                                        noteBodyHeight.value * 0.5,
                                         noteBodyHeight.value - 72,
                                       ),
                                     ),
@@ -867,7 +867,13 @@ export function createNotesBrowserView(navigation: Navigation) {
                               : null,
                             draftState.value || draftOpenError.value
                               ? h('StackLayout', [
-                                  label(saveStatus, 'note-save-status'),
+                                  summaryState.value.phase === 'idle' ||
+                                  draftState.value?.dirty ||
+                                  draftState.value?.saving ||
+                                  draftState.value?.error ||
+                                  draftOpenError.value
+                                    ? label(saveStatus, 'note-save-status')
+                                    : null,
                                   (draftOpenError.value ?? draftState.value?.error) &&
                                   (!draft || draftState.value?.editable)
                                     ? button(
