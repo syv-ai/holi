@@ -11,7 +11,7 @@ import { undo, redo } from '@codemirror/commands'
 import { getCM } from '@replit/codemirror-vim'
 import { EditorView } from '@codemirror/view'
 import { MailComposer, type MailComposerHandle } from '../renderer/mail-composer'
-import { activeRemoteAtom, saveBeforeClosing, vimCodeEditingAtom } from '@/plugin-api'
+import { activeRemoteAtom, snapshotAtom, saveBeforeClosing, vimCodeEditingAtom } from '@/plugin-api'
 import type { ComposeIntent } from '../renderer/compose-intent'
 import type { ThreadMessage } from '../renderer/mail-types'
 
@@ -20,6 +20,7 @@ const send = vi.fn()
 const discardDraft = vi.fn()
 const draftQuery = vi.fn()
 const chooseMailAttachments = vi.fn()
+const attachVaultMailFiles = vi.fn()
 const forwardAttachments = vi.fn()
 
 Range.prototype.getBoundingClientRect ??= () => new DOMRect()
@@ -47,6 +48,7 @@ const google: Record<string, (params: unknown) => unknown> = {
   'google.send': (p) => send(p),
   'google.discardDraft': (p) => discardDraft(p),
   'google.draftBody': (p) => draftQuery(p),
+  'google.attachVaultMailFiles': (p) => attachVaultMailFiles(p),
   'google.chooseMailAttachments': (p) => chooseMailAttachments(p),
   'google.forwardAttachments': (p) => forwardAttachments(p),
 }
@@ -101,6 +103,13 @@ async function mount(
   const store = createStore()
   store.set(activeRemoteAtom, 'syv-ai/vault')
   await vaultWorkflow(store).open('syv-ai/vault')
+  store.set(snapshotAtom, {
+    ...emptyVaultSnapshot(),
+    files: ['notes.txt', 'other.pdf', 'private.local.txt', '.env'].map((path) => ({
+      path,
+      updatedAt: '',
+    })),
+  })
   store.set(vimCodeEditingAtom, vimEnabled)
   const { unmount } = render(
     <Provider store={store}>
@@ -130,6 +139,7 @@ beforeEach(async () => {
   send.mockResolvedValue({ id: 'm-9' })
   discardDraft.mockResolvedValue(undefined)
   chooseMailAttachments.mockResolvedValue([])
+  attachVaultMailFiles.mockResolvedValue([])
   forwardAttachments.mockResolvedValue([])
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })
@@ -262,6 +272,7 @@ describe('forwarded attachment snapshots', () => {
       expect(screen.getByRole('button', { name: 'Attach files' })).not.toBeDisabled(),
     )
     await user.click(screen.getByRole('button', { name: 'Attach files' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'From computer' }))
     await screen.findByRole('button', { name: 'Remove local.txt' })
     expect(await handle.current!.prepareToLeave()).toBe(true)
     expect(saveDraft.mock.calls.at(-1)?.[0]).toMatchObject({
@@ -288,6 +299,7 @@ describe('forwarded attachment snapshots', () => {
       resolveOriginal([{ filename: 'original.txt', mimeType: 'text/plain', data: 'b3JpZ2luYWw=' }])
     })
     await user.click(await screen.findByRole('button', { name: 'Attach files' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'From computer' }))
     await user.click(screen.getByRole('combobox', { name: /to/i }))
     await user.type(screen.getByRole('combobox', { name: /to/i }), 'ada@example.com{Enter}')
     await user.click(await screen.findByRole('button', { name: 'Send' }))
@@ -301,6 +313,92 @@ describe('forwarded attachment snapshots', () => {
         ],
       },
     })
+  })
+})
+
+describe('vault attachments', () => {
+  const part = { filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }
+
+  async function openPicker() {
+    const user = setup()
+    await user.click(screen.getByRole('button', { name: 'Attach files' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'From vault' }))
+    return user
+  }
+
+  it('searches eligible files and sends copied bytes, not a link', async () => {
+    attachVaultMailFiles.mockResolvedValueOnce([part])
+    await mount()
+    const user = await openPicker()
+    expect(screen.queryByRole('option', { name: 'private.local.txt' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: '.env' })).not.toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText('Search vault files'), 'notes')
+    expect(screen.queryByRole('option', { name: 'other.pdf' })).not.toBeInTheDocument()
+    await user.keyboard('{Enter}')
+    await screen.findByRole('button', { name: 'Remove notes.txt' })
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(attachVaultMailFiles).toHaveBeenCalledWith({
+      paths: ['notes.txt'],
+      expectedAccountSub: 'sub-1',
+    })
+    expect(chooseMailAttachments).not.toHaveBeenCalled()
+    expect(send.mock.calls[0]![0]).toMatchObject({
+      mail: { attachments: [part], body: expect.not.stringContaining('notes.txt') },
+    })
+  })
+
+  it('cancels without creating a draft or adding an attachment', async () => {
+    const handle = createRef<MailComposerHandle>()
+    await mount({ ref: handle })
+    const user = await openPicker()
+    await user.keyboard('{Escape}')
+    expect(await handle.current!.prepareToLeave()).toBe(true)
+    expect(attachVaultMailFiles).not.toHaveBeenCalled()
+    expect(saveDraft).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Remove notes.txt' })).not.toBeInTheDocument()
+  })
+
+  it('does not choose files from the next vault snapshot', async () => {
+    const { store } = await mount()
+    await openPicker()
+    act(() => store.set(activeRemoteAtom, 'other/vault'))
+    expect(screen.queryByRole('option', { name: 'notes.txt' })).not.toBeInTheDocument()
+    expect(attachVaultMailFiles).not.toHaveBeenCalled()
+  })
+
+  it('drops pending vault bytes when the originating vault departs', async () => {
+    let release!: (parts: (typeof part)[]) => void
+    attachVaultMailFiles.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve
+        }),
+    )
+    const handle = createRef<MailComposerHandle>()
+    const { store } = await mount({ ref: handle })
+    const user = await openPicker()
+    await user.click(await screen.findByRole('option', { name: 'notes.txt' }))
+    await waitFor(() => expect(attachVaultMailFiles).toHaveBeenCalledOnce())
+    await act(async () => {
+      store.set(activeRemoteAtom, 'other/vault')
+      release([part])
+    })
+    expect(await handle.current!.prepareToLeave()).toBe(true)
+    expect(saveDraft).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Remove notes.txt' })).not.toBeInTheDocument()
+  })
+
+  it('does not retain refused files', async () => {
+    attachVaultMailFiles.mockRejectedValueOnce(new Error('File cannot be attached'))
+    const handle = createRef<MailComposerHandle>()
+    await mount({ ref: handle })
+    const user = await openPicker()
+    await user.click(await screen.findByRole('option', { name: 'notes.txt' }))
+    await screen.findByText('File cannot be attached')
+    expect(await handle.current!.prepareToLeave()).toBe(true)
+    expect(saveDraft).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Remove notes.txt' })).not.toBeInTheDocument()
   })
 })
 
@@ -327,35 +425,42 @@ describe('the pristine guard', () => {
 })
 
 describe('leaving the composer', () => {
-  it('flushes a file selection admitted before departure', async () => {
-    const handle = createRef<MailComposerHandle>()
-    let release!: (parts: { filename: string; mimeType: string; data: string }[]) => void
-    chooseMailAttachments.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          release = resolve
+  it.each(['computer', 'vault'] as const)(
+    'flushes a %s selection admitted before departure',
+    async (source) => {
+      const handle = createRef<MailComposerHandle>()
+      let release!: (parts: { filename: string; mimeType: string; data: string }[]) => void
+      const select = source === 'computer' ? chooseMailAttachments : attachVaultMailFiles
+      select.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = resolve
+          }),
+      )
+      await mount({ ref: handle })
+
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Attach files' }))
+      await userEvent.setup().click(await screen.findByRole('menuitem', { name: `From ${source}` }))
+      if (source === 'vault')
+        await userEvent.setup().click(await screen.findByRole('option', { name: 'notes.txt' }))
+      await waitFor(() => expect(select).toHaveBeenCalledOnce())
+      const leaving = handle.current!.prepareToLeave()
+      expect(saveDraft).not.toHaveBeenCalled()
+
+      await act(async () => {
+        release([{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }])
+      })
+
+      expect(await leaving).toBe(true)
+      expect(saveDraft).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mail: expect.objectContaining({
+            attachments: [{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }],
+          }),
         }),
-    )
-    await mount({ ref: handle })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Attach files' }))
-    await waitFor(() => expect(chooseMailAttachments).toHaveBeenCalledOnce())
-    const leaving = handle.current!.prepareToLeave()
-    expect(saveDraft).not.toHaveBeenCalled()
-
-    await act(async () => {
-      release([{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }])
-    })
-
-    expect(await leaving).toBe(true)
-    expect(saveDraft).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mail: expect.objectContaining({
-          attachments: [{ filename: 'notes.txt', mimeType: 'text/plain', data: 'bm90ZXM=' }],
-        }),
-      }),
-    )
-  })
+      )
+    },
+  )
 
   it('pristine leave creates no draft; dirty leave waits for the latest content', async () => {
     const user = setup()

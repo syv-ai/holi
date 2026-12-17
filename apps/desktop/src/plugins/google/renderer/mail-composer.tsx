@@ -1,4 +1,5 @@
-import { useAtomValue } from 'jotai'
+import { useAtomValue, useStore } from 'jotai'
+import { isLocalOnlyPath } from '@holi/shared'
 import { createPortal } from 'react-dom'
 import { PaperclipIcon } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -16,6 +17,20 @@ import { useGoogleAccount } from './account'
 import { Compartment, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { Button } from '@/components/ui/button'
+import {
+  Command,
+  CommandDialog,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { ConfirmDialog } from '@/composites/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -24,6 +39,8 @@ import { ChipInput } from './chip-input'
 import { SandboxedHtml } from './sandboxed-html'
 import {
   activeRemoteAtom,
+  activeRemoteRevisionValueAtom,
+  snapshotAtom,
   cn,
   plainMarkdownExtensions,
   registerBuffer,
@@ -104,7 +121,11 @@ export function MailComposer({
   accountSub: accountSubProp,
   sendActionTarget,
 }: MailComposerProps): React.JSX.Element {
-  const [remote] = useState(useAtomValue(activeRemoteAtom))
+  const store = useStore()
+  const activeRemote = useAtomValue(activeRemoteAtom)
+  const remoteRevision = useAtomValue(activeRemoteRevisionValueAtom)
+  const [originRevision] = useState(remoteRevision)
+  const [remote] = useState(activeRemote)
   const vimEnabled = useAtomValue(vimCodeEditingAtom)
   const { currentSub } = useGoogleAccount()
   const accountSubRef = useRef<string | null>(accountSubProp ?? currentSub)
@@ -139,6 +160,16 @@ export function MailComposer({
   const [forwardLoadAttempt, setForwardLoadAttempt] = useState(0)
   const [forwardLoadFailed, setForwardLoadFailed] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  const [vaultPickerOpen, setVaultPickerOpen] = useState(false)
+  const snapshot = useAtomValue(snapshotAtom)
+  const contextRef = useRef({ remote: activeRemote, accountSub: currentSub })
+  if (contextRef.current.remote !== activeRemote || contextRef.current.accountSub !== currentSub)
+    contextRef.current = { remote: activeRemote, accountSub: currentSub }
+  const attachmentContextCurrent = (): boolean =>
+    store.get(activeRemoteAtom) === remote &&
+    store.get(activeRemoteRevisionValueAtom) === originRevision &&
+    contextRef.current.remote === remote &&
+    contextRef.current.accountSub === accountSubRef.current
   const attachButtonRef = useRef<HTMLButtonElement | null>(null)
   const selectingAttachmentsRef = useRef(false)
   const selectionBarrierRef = useRef<Promise<void> | null>(null)
@@ -590,6 +621,60 @@ export function MailComposer({
           : undefined,
   })
 
+  const selectAttachments = async (paths?: string[]): Promise<void> => {
+    if (
+      selectingAttachmentsRef.current ||
+      accountSubRef.current === null ||
+      !attachmentContextCurrent()
+    )
+      return
+    let releaseSelection!: () => void
+    const selectionBarrier = new Promise<void>((resolve) => {
+      releaseSelection = resolve
+    })
+    selectionBarrierRef.current = selectionBarrier
+    selectingAttachmentsRef.current = true
+    setSelectingAttachments(true)
+    const ownerVersion = editVersion.current
+    const ownerContext = contextRef.current
+    try {
+      const params = { expectedAccountSub: accountSubRef.current }
+      const selected =
+        paths === undefined
+          ? await googleCap.chooseMailAttachments(vault(), params)
+          : await googleCap.attachVaultMailFiles(vault(), { ...params, paths })
+      if (
+        selected === null ||
+        selected.length === 0 ||
+        contextRef.current !== ownerContext ||
+        !attachmentContextCurrent() ||
+        !mountedRef.current ||
+        discardingRef.current ||
+        sendingRef.current
+      )
+        return
+      const next = [...latest.current.attachments, ...selected]
+      setAttachmentError(null)
+      if (markDirty({ attachments: next }, true)) {
+        setAttachments(next)
+        attachmentsEditedRef.current = true
+      }
+    } catch (error) {
+      if (
+        mountedRef.current &&
+        contextRef.current === ownerContext &&
+        attachmentContextCurrent() &&
+        editVersion.current === ownerVersion
+      )
+        setAttachmentError(error instanceof Error ? error.message : 'Files could not be attached.')
+    } finally {
+      selectingAttachmentsRef.current = false
+      if (selectionBarrierRef.current === selectionBarrier) selectionBarrierRef.current = null
+      releaseSelection()
+      if (mountedRef.current) setSelectingAttachments(false)
+    }
+  }
+
   return (
     <section
       ref={sectionRef}
@@ -758,70 +843,72 @@ export function MailComposer({
           </div>
         ))}
         <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              ref={attachButtonRef}
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Attach files"
-              aria-busy={loadingForwardAttachments || selectingAttachments}
-              disabled={
-                loadingRef.current ||
-                selectingAttachments ||
-                loadingForwardAttachments ||
-                forwardLoadFailed ||
-                sending ||
-                departing ||
-                discarding
-              }
-              onClick={async () => {
-                if (selectingAttachmentsRef.current || accountSubRef.current === null) return
-                let releaseSelection!: () => void
-                const selectionBarrier = new Promise<void>((resolve) => {
-                  releaseSelection = resolve
-                })
-                selectionBarrierRef.current = selectionBarrier
-                selectingAttachmentsRef.current = true
-                setSelectingAttachments(true)
-                const ownerVersion = editVersion.current
-                try {
-                  const selected = await googleCap.chooseMailAttachments(vault(), {
-                    expectedAccountSub: accountSubRef.current,
-                  })
-                  if (
-                    selected === null ||
-                    !mountedRef.current ||
-                    discardingRef.current ||
-                    sendingRef.current
-                  )
-                    return
-                  const next = [...latest.current.attachments, ...selected]
-                  setAttachmentError(null)
-                  if (markDirty({ attachments: next }, true)) {
-                    setAttachments(next)
-                    attachmentsEditedRef.current = true
+          <DropdownMenu>
+            <TooltipTrigger asChild>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  ref={attachButtonRef}
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Attach files"
+                  aria-busy={loadingForwardAttachments || selectingAttachments}
+                  disabled={
+                    loadingRef.current ||
+                    selectingAttachments ||
+                    loadingForwardAttachments ||
+                    forwardLoadFailed ||
+                    sending ||
+                    departing ||
+                    discarding
                   }
-                } catch (error) {
-                  if (mountedRef.current && editVersion.current === ownerVersion) {
-                    setAttachmentError(
-                      error instanceof Error ? error.message : 'Files could not be attached.',
-                    )
-                  }
-                } finally {
-                  selectingAttachmentsRef.current = false
-                  if (selectionBarrierRef.current === selectionBarrier)
-                    selectionBarrierRef.current = null
-                  releaseSelection()
-                  if (mountedRef.current) setSelectingAttachments(false)
-                }
-              }}
-            >
-              <PaperclipIcon aria-hidden="true" />
-            </Button>
-          </TooltipTrigger>
+                >
+                  <PaperclipIcon aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+            </TooltipTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => setVaultPickerOpen(true)}>
+                From vault
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={async () => {
+                  await selectAttachments()
+                }}
+              >
+                From computer
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <TooltipContent>Attach files</TooltipContent>
         </Tooltip>
+        <CommandDialog
+          open={vaultPickerOpen}
+          onOpenChange={setVaultPickerOpen}
+          title="Choose vault files"
+          description="Search files in this vault to attach."
+        >
+          <Command>
+            <CommandInput placeholder="Search vault files" />
+            <CommandList>
+              <CommandEmpty>No files found.</CommandEmpty>
+              {(attachmentContextCurrent() ? snapshot.files : [])
+                .filter((file) => !isLocalOnlyPath(file.path))
+                .map((file) => (
+                  <CommandItem
+                    key={file.path}
+                    value={file.path}
+                    onSelect={() => {
+                      setVaultPickerOpen(false)
+                      void selectAttachments([file.path])
+                    }}
+                  >
+                    {file.path}
+                  </CommandItem>
+                ))}
+            </CommandList>
+          </Command>
+        </CommandDialog>
         {(loadingForwardAttachments || selectingAttachments) && (
           <span role="status" className="type-caption">
             {loadingForwardAttachments ? 'Loading attachments…' : 'Reading files…'}
