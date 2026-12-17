@@ -114,7 +114,6 @@ export interface PluginCtx extends LiveVault, SchemeContext {
     bundle: string
   }): AppFrameLease | null
   guardQuit(check: () => QuitQuestion | null): () => void
-  keepAlive(why: string): () => void
   route(path: string, route: BridgeRoute): () => void
   privateRoute(path: string, handler: PrivateRouteHandler): PrivateRouteLease
   binDir(): string
@@ -182,7 +181,6 @@ export interface MainPlugin {
   transforms?: readonly Transform[]
   activate?(ctx: PluginCtx): Disposer | Promise<Disposer>
   background?: {
-    why: string
     start(ctx: AppCtx): Disposer | Promise<Disposer>
   }
 }

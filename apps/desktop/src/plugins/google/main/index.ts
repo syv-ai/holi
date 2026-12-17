@@ -22,7 +22,6 @@ export const googleMain: MainPlugin = {
   info: GOOGLE_INFO,
   seed: googleSeed,
   background: {
-    why: 'Google Calendar reminders',
     async start(ctx) {
       const owner = await getGoogleOwner(ctx.userData)
       const reminders = startCalendarReminders({
