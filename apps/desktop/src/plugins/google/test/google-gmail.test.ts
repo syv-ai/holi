@@ -64,19 +64,21 @@ function gmail(
     seen.push(url)
     const path = new URL(url).pathname
     const isIcs = queryParam(url).includes('filename:ics')
-    let body = path.endsWith('/labels')
-      ? { labels }
-      : path.endsWith('/threads')
-        ? isIcs
-          ? { threads: invites }
-          : { threads: list, nextPageToken }
-        : path.includes('/messages/')
-          ? (messageData[path.split('/').pop()!] ??
-            Object.values(threads)
-              .flatMap((thread) => (thread as { messages?: unknown[] }).messages ?? [])
-              .find((message) => (message as { id?: string }).id === path.split('/').pop()) ??
-            {})
-          : (threads[path.split('/').pop()!] ?? {})
+    let body = path.includes('/attachments/')
+      ? { data: 'AAEC' }
+      : path.endsWith('/labels')
+        ? { labels }
+        : path.endsWith('/threads')
+          ? isIcs
+            ? { threads: invites }
+            : { threads: list, nextPageToken }
+          : path.includes('/messages/')
+            ? (messageData[path.split('/').pop()!] ??
+              Object.values(threads)
+                .flatMap((thread) => (thread as { messages?: unknown[] }).messages ?? [])
+                .find((message) => (message as { id?: string }).id === path.split('/').pop()) ??
+              {})
+            : (threads[path.split('/').pop()!] ?? {})
     if (path.includes('/messages/') && new URL(url).searchParams.get('format') === 'metadata') {
       const message = body as Record<string, unknown>
       const payload = message.payload as Record<string, unknown> | undefined
@@ -1434,6 +1436,162 @@ describe('readThread', () => {
     ])
   })
 
+  it('resolves entity-escaped CID references', async () => {
+    const { api } = gmail([], {
+      t1: {
+        id: 't1',
+        messages: [
+          {
+            id: 'm1',
+            threadId: 't1',
+            payload: {
+              headers: [],
+              mimeType: 'multipart/related',
+              parts: [
+                {
+                  mimeType: 'text/html',
+                  body: { data: b64('<img src="cid:logo&#64;example.test">') },
+                },
+                {
+                  mimeType: 'image/png',
+                  headers: [header('Content-ID', '<logo@example.test>')],
+                  body: { data: 'AAEC', size: 3 },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+
+    expect((await readThread(api, 't1')).messages[0]!.inlineImages).toHaveProperty(
+      'logo@example.test',
+    )
+  })
+
+  it('does not fetch inline image bytes for a prose-only thread read', async () => {
+    const { api, seen } = gmail([], {
+      t1: {
+        id: 't1',
+        messages: [
+          {
+            id: 'm1',
+            threadId: 't1',
+            payload: {
+              headers: [],
+              mimeType: 'multipart/related',
+              parts: [
+                { mimeType: 'text/html', body: { data: b64('<img src="cid:logo@example.test">') } },
+                {
+                  mimeType: 'image/png',
+                  headers: [header('Content-ID', '<logo@example.test>')],
+                  body: { size: 3, attachmentId: 'inline-1' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+
+    const thread = await readThread(api, 't1', { includeInlineImages: false })
+
+    expect(thread.messages[0]!.html).toContain('cid:logo@example.test')
+    expect(seen.some((url) => url.includes('/attachments/inline-1'))).toBe(false)
+  })
+
+  it('resolves CIDs only inside the selected HTML related scope', async () => {
+    const { api } = gmail([], {
+      t1: {
+        id: 't1',
+        messages: [
+          {
+            id: 'm1',
+            threadId: 't1',
+            payload: {
+              headers: [],
+              mimeType: 'multipart/mixed',
+              parts: [
+                {
+                  mimeType: 'multipart/related',
+                  parts: [
+                    {
+                      mimeType: 'text/html',
+                      body: { data: b64('<img src="cid:logo@example.test">') },
+                    },
+                    {
+                      mimeType: 'image/png',
+                      headers: [header('Content-ID', '<logo@example.test>')],
+                      body: { data: 'AAEC', size: 3 },
+                    },
+                  ],
+                },
+                {
+                  mimeType: 'multipart/related',
+                  parts: [
+                    { mimeType: 'text/html', body: { data: b64('<p>other</p>') } },
+                    {
+                      mimeType: 'image/png',
+                      headers: [header('Content-ID', '<logo@example.test>')],
+                      body: { data: 'AQID', size: 3 },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+
+    expect((await readThread(api, 't1')).messages[0]!.inlineImages).toEqual({
+      'logo@example.test': { mimeType: 'image/png', data: 'AAEC' },
+    })
+  })
+
+  it('resolves referenced inline image parts without changing attachment indexes', async () => {
+    const { api, seen } = gmail([], {
+      t1: {
+        id: 't1',
+        messages: [
+          {
+            id: 'm1',
+            threadId: 't1',
+            payload: {
+              headers: [],
+              mimeType: 'multipart/related',
+              parts: [
+                { mimeType: 'text/html', body: { data: b64('<img src="cid:logo@example.test">') } },
+                {
+                  mimeType: 'image/png',
+                  filename: 'logo.png',
+                  headers: [header('Content-ID', '<logo@example.test>')],
+                  body: { size: 3, attachmentId: 'inline-1' },
+                },
+                {
+                  mimeType: 'image/png',
+                  filename: 'unused.png',
+                  headers: [header('Content-ID', '<unused@example.test>')],
+                  body: { size: 3, attachmentId: 'unused' },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+    const thread = await readThread(api, 't1')
+    expect(thread.messages[0]!.inlineImages).toEqual({
+      'logo@example.test': { mimeType: 'image/png', data: 'AAEC' },
+    })
+    expect(thread.messages[0]!.attachments).toEqual([
+      { filename: 'logo.png', mimeType: 'image/png', size: 3 },
+      { filename: 'unused.png', mimeType: 'image/png', size: 3 },
+    ])
+    expect(seen.some((url) => url.includes('/attachments/inline-1'))).toBe(true)
+    expect(seen.some((url) => url.includes('/attachments/unused'))).toBe(false)
+  })
+
   it('lists a message’s attachments', async () => {
     const { api } = gmail([], {
       t1: {
@@ -1732,6 +1890,7 @@ describe('textOnly', () => {
           date: '2026-08-04T09:00:00.000Z',
           body: 'the plain one',
           html: '<p>the html one</p>',
+          inlineImages: { logo: { mimeType: 'image/png', data: 'AAEC' } },
         },
       ],
     } as never)
@@ -1744,6 +1903,7 @@ describe('textOnly', () => {
       body: 'the plain one',
     })
     expect('html' in projected.messages[0]!).toBe(false)
+    expect('inlineImages' in projected.messages[0]!).toBe(false)
   })
 })
 

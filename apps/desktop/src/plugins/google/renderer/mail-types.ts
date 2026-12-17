@@ -18,6 +18,7 @@ export interface ThreadMessage {
   date: string
   body: string
   html: string | null
+  inlineImages?: Record<string, { mimeType: string; data: string }>
   attachments: MailAttachment[]
   hasCalendarPayload: boolean
 }

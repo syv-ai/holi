@@ -1,7 +1,15 @@
 import { advanceNavigationEpochAtom } from '@/state/navigation'
 // Adapted from ReUI's app-shell-21 block (`npx shadcn@latest view @reui/app-shell-21` shows the published source).
 import { SCRATCHPAD_PATH, VAULT_SETTING_DEFAULTS } from '@holi/shared'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai'
 import { toast } from 'sonner'
 import { BufferWriteError } from '@/lib/buffer-registry'
@@ -403,12 +411,41 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
 
   useDocChangeMarks()
   useClaudeFirstRun(openTabKey)
+  const pendingSplitFocus = useRef<{ remote: string | null; key: string | null } | null>(null)
+  useLayoutEffect(() => {
+    const requested = pendingSplitFocus.current
+    pendingSplitFocus.current = null
+    if (
+      !requested ||
+      store.get(activeRemoteAtom) !== requested.remote ||
+      focusedView(ws) !== requested.key ||
+      focusedView(store.get(shellWorkspaceAtom)) !== requested.key
+    )
+      return
+    const pane = document.querySelector<HTMLElement>('[data-pane-focused]')
+    if (pane?.getAttribute('data-pane') !== requested.key) return
+    const target =
+      pane.querySelector<HTMLElement>('.cm-content, .tiptap, .xterm-helper-textarea') ??
+      pane.querySelector<HTMLElement>(
+        'input:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex="0"], iframe',
+      ) ??
+      pane
+    target.focus({ preventScroll: true })
+    if (!pane.contains(document.activeElement)) pane.focus({ preventScroll: true })
+  }, [ws, store])
+
+  function stepSplitMember(step: number) {
+    const next = stepMember(store.get(shellWorkspaceAtom), step)
+    pendingSplitFocus.current = { remote, key: focusedView(next) }
+    setWs(next)
+  }
+
   useShellShortcuts({
     tabIds: entryIds(ws),
     activeTabId: focusedKey,
     newTab: openNewTab,
     separate: split === null ? undefined : () => setWs((w) => separate(w, split.id)),
-    stepMember: split === null ? undefined : (step) => setWs((w) => stepMember(w, step)),
+    stepMember: split === null ? undefined : stepSplitMember,
     app,
     apps,
     open: openTabKey,
@@ -485,6 +522,7 @@ export function AppShell({ onAddVault }: { onAddVault: () => void }) {
       <section
         aria-label={multi ? `View ${members.findIndex((m) => m.key === key) + 1}` : undefined}
         data-pane={key}
+        tabIndex={-1}
         data-pane-focused={(multi && isFocused) || undefined}
         onPointerDownCapture={focus}
         onFocusCapture={focus}

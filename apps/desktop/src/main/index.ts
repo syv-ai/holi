@@ -1,3 +1,5 @@
+import { SPLIT_FOCUS_EVENTS, type SplitFocusContext, type NativeSplitFocus } from '@holi/shared'
+import { createSplitFocusInput } from './split-focus-input'
 import { applyLiquidGlass, wantsLiquidGlass } from './liquid-glass'
 import { createOpenIntentQueue, type OpenIntent } from './open-intents'
 import { createOpenReceipts } from './open-receipts'
@@ -215,6 +217,14 @@ const TITLE_BAND_HEIGHT = 44
 const TRAFFIC_LIGHT_HEIGHT = 16
 const TRAFFIC_LIGHTS = { x: 14, y: (TITLE_BAND_HEIGHT - TRAFFIC_LIGHT_HEIGHT) / 2 }
 
+let splitFocusReport: { owner: number; remote: string; context: SplitFocusContext } | null = null
+let splitFocusRemote: () => string | null = () => null
+let emitSplitFocus: (
+  remote: string,
+  event: NativeSplitFocus,
+  valid: () => boolean,
+) => void = () => {}
+
 function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
   const liquid = wantsLiquidGlass()
   const win = new BrowserWindow({
@@ -260,6 +270,39 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
     }),
   )
   htmlPages.track(win.webContents, win.id)
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument && splitFocusReport?.owner === win.id)
+      splitFocusReport = null
+  })
+  win.webContents.on('render-process-gone', () => {
+    if (splitFocusReport?.owner === win.id) splitFocusReport = null
+  })
+  win.webContents.on('before-input-event', (event, input) => {
+    const source = htmlPages.source(win.webContents.focusedFrame, win.id)
+    if (!source) return
+    const handle = createSplitFocusInput({
+      context: () => {
+        const report = splitFocusReport
+        return mainWindow === win &&
+          !win.isDestroyed() &&
+          report?.owner === win.id &&
+          report.remote === source.remote &&
+          splitFocusRemote() === source.remote
+          ? report.context
+          : null
+      },
+      source: () => {
+        const current = htmlPages.source(win.webContents.focusedFrame, win.id)
+        return current?.nonce === source.nonce
+          ? source.path.startsWith('holi:')
+            ? `holi:doc:${source.path}`
+            : source.path
+          : null
+      },
+      deliver: (payload, valid) => emitSplitFocus(source.remote, payload, valid),
+    })
+    if (handle(input)) event.preventDefault()
+  })
   mdxDocumentReady = trackMdxDocument(win.webContents, (retireDocument) => {
     if (mainWindow === win) invalidateMdxDiagnostics(retireDocument)
   })
@@ -404,6 +447,9 @@ async function main(): Promise<void> {
     liveRemote: () => plugins.displayed(),
   }
   const mdxEvents = pluginEvents(eventsDeps, MDX_RESOURCE_EVENTS)
+  const splitEvents = pluginEvents(eventsDeps, SPLIT_FOCUS_EVENTS)
+  splitFocusRemote = () => plugins.displayed()
+  emitSplitFocus = (remote, payload, valid) => splitEvents.emit(remote, 'key', payload, valid)
   const notifyMdxResourcesChanged = (remote: string) => {
     if (!mdxDocumentReady() || mdxAdmission.isPaused() || !mainWindow || mainWindow.isDestroyed())
       return
@@ -691,7 +737,10 @@ async function main(): Promise<void> {
   }
 
   const openReceipts = createOpenReceipts()
-  plugins.onDisplayChange(() => openReceipts.invalidate())
+  plugins.onDisplayChange(() => {
+    splitFocusReport = null
+    openReceipts.invalidate()
+  })
   ipcMain.on('vault:opened', (event, answer: unknown) => {
     if (authorizeApplicationSender(event)) openReceipts.acknowledge(event.sender, answer)
   })
@@ -1047,6 +1096,10 @@ async function main(): Promise<void> {
     commitAuthors,
     onCommitAuthors: (remote) => gate.run(remote, () => send('vault:authors', { remote })),
     reportUi: (remote, report) => {
+      if (remote === plugins.displayed() && mainWindow && !mainWindow.isDestroyed())
+        splitFocusReport = report.splitFocus
+          ? { owner: mainWindow.id, remote, context: report.splitFocus }
+          : null
       uiReports.set(remote, report)
       plugins.report(remote, report)
     },

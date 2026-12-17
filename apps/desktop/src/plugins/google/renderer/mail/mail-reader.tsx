@@ -383,6 +383,7 @@ function MessageBody({ message, hintOwner }: { message: ThreadMessage; hintOwner
   return (
     <SandboxedHtml
       html={message.html}
+      inlineImages={message.inlineImages}
       label={`Message from ${message.from.name}`}
       identity={{ key: message.id, sender: message.from.email }}
       hintScope={`${hintOwner}:message:${message.id}`}

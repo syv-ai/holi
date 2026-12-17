@@ -1,3 +1,4 @@
+import { SPLIT_FOCUS_BINDINGS } from '@holi/shared'
 import { hotkeyLabels, matchShortcutKey, parseHotkey } from './hotkey'
 
 export type ShortcutGroup =
@@ -205,16 +206,22 @@ export const SHORTCUTS: readonly Shortcut[] = [
     id: 'split.next',
     label: 'Focus next view in split',
     group: 'Split view',
-    keys: ['⌃⌥→'],
+    keys: SPLIT_FOCUS_BINDINGS.filter((binding) => binding.id === 'split.next').map(
+      (binding) => binding.spec,
+    ),
     whileTyping: true,
+    capture: true,
     repeats: true,
   },
   {
     id: 'split.previous',
     label: 'Focus previous view in split',
     group: 'Split view',
-    keys: ['⌃⌥←'],
+    keys: SPLIT_FOCUS_BINDINGS.filter((binding) => binding.id === 'split.previous').map(
+      (binding) => binding.spec,
+    ),
     whileTyping: true,
+    capture: true,
     repeats: true,
   },
   {
