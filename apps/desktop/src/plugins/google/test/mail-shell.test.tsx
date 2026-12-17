@@ -2159,6 +2159,61 @@ test('search sends Gmail grammar on Enter and escapes the folder', async () => {
   )
 })
 
+test('mail views collapse together and return after resizing without losing selection', async () => {
+  const user = userEvent.setup()
+  let availableWidth = 1000
+  let intrinsicWidth = 340
+  const callbacks = new Set<ResizeObserverCallback>()
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.add(callback)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => availableWidth)
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() => intrinsicWidth)
+  try {
+    render(<MailShell />)
+    await screen.findByRole('list', { name: 'Inbox' })
+    const names = ['Inbox', 'Sent', 'Drafts', 'Unread', 'Starred']
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(names)
+    const resize = async () => {
+      await act(async () => {
+        for (const callback of callbacks) callback([], {} as ResizeObserver)
+      })
+    }
+    availableWidth = 200
+    await resize()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Mail view: Inbox' }))
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual(names)
+    await user.click(screen.getByRole('menuitemradio', { name: 'Unread' }))
+    expect(await screen.findByRole('button', { name: 'Mail view: Unread' })).toBeVisible()
+    await waitFor(() =>
+      expect(searchMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ mailbox: 'inbox', unread: true }),
+      ),
+    )
+    availableWidth = 1000
+    await resize()
+    expect(screen.queryByRole('button', { name: 'Mail view: Unread' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Unread' })).toHaveAttribute('aria-selected', 'true')
+    intrinsicWidth = 1200
+    await resize()
+    expect(screen.getByRole('button', { name: 'Mail view: Unread' })).toBeVisible()
+    intrinsicWidth = 340
+    await resize()
+    expect(screen.getByRole('tab', { name: 'Unread' })).toBeVisible()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 test('starred is one atomic navigation from Inbox and clears unread', async () => {
   const user = userEvent.setup()
   render(<MailShell />)
