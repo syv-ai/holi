@@ -279,7 +279,10 @@ export async function createClaudeTuiContext({
               timeout: 1000,
               stdio: ['ignore', 'pipe', 'ignore'],
             })
-            if (!census.includes(home) || !census.includes(configDir) || !census.includes(vault))
+            if (
+              !census.includes('HOME=' + home) ||
+              !census.includes('CLAUDE_CONFIG_DIR=' + configDir)
+            )
               throw new Error('Observed native spare identity does not match the isolated profile')
             if (processIdentity(pid)?.started !== identity.started) continue
             process.kill(pid, 'SIGTERM')
