@@ -554,9 +554,25 @@ async function run() {
               capture,
               settle: () => pause(350),
               type: (value: string) =>
-                input('type', value, () =>
-                  win!.webContents.debugger.sendCommand('Input.insertText', { text: value }),
-                ),
+                input('type', value, async () => {
+                  for (const character of value) {
+                    const code = character === ' ' ? 'Space' : 'Key' + character.toUpperCase()
+                    await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                      type: 'keyDown',
+                      key: character,
+                      code,
+                      text: character,
+                      unmodifiedText: character,
+                      windowsVirtualKeyCode: character.toUpperCase().charCodeAt(0),
+                    })
+                    await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                      type: 'keyUp',
+                      key: character,
+                      code,
+                      windowsVirtualKeyCode: character.toUpperCase().charCodeAt(0),
+                    })
+                  }
+                }),
               key: (key: string) =>
                 input(key, key === 'Enter' ? '\r' : '\x1b', async () => {
                   assert(['Enter', 'Escape'].includes(key))
@@ -568,8 +584,19 @@ async function run() {
                       windowsVirtualKeyCode: key === 'Enter' ? 13 : 27,
                     })
                 }),
-              hints: (scope: string) =>
-                evaluate(`window.claudeProductionCallers.hints(${JSON.stringify(scope)})`),
+              hints: async (scope: string) => {
+                if (scope !== 'global')
+                  return evaluate(`window.claudeProductionCallers.hints(${JSON.stringify(scope)})`)
+                await evaluate('document.querySelector("[data-fixture-global]").focus()')
+                for (const type of ['keyDown', 'keyUp'])
+                  await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                    type,
+                    key: 'f',
+                    code: 'KeyF',
+                    windowsVirtualKeyCode: 70,
+                    ...(type === 'keyDown' ? { text: 'f', unmodifiedText: 'f' } : {}),
+                  })
+              },
               clearHints: () => evaluate('window.dispatchEvent(new Event("blur"))'),
               pointer: async (url: string, modified: boolean) => {
                 const point = await evaluate(`(() => {
