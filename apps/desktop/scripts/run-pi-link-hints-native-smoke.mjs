@@ -259,19 +259,38 @@ try {
       'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
     )
     await evaluate(`document.getElementById('host-focus').focus()`)
-    await key('f')
-    const label = await waitFor(`${link}?.getAttribute('data-hint-key')`, 'native link hint')
-    await evaluate(
-      'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
-    )
-    const labels = await evaluate(
-      `Array.from(document.querySelectorAll('[data-hint-target]')).map(e=>e.getAttribute('data-hint-target'))`,
-    )
-    assert(
-      !labels.some((label) => /allow this tool|Yes|No\./.test(label)),
-      'native-looking prose became a target',
-    )
-    return label
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const targets = await evaluate('window.piHintFixtureState().targets')
+      const generation = JSON.stringify(targets)
+      await key('f')
+      const prepared = await waitFor(
+        `(() => {
+          const changed = JSON.stringify(window.piHintFixtureState().targets) !== ${JSON.stringify(generation)};
+          const label = ${link}?.getAttribute('data-hint-key');
+          return changed ? {invalidated:true} : label ? {label} : null;
+        })()`,
+        'native link hint or observed presentation invalidation',
+      )
+      await evaluate(
+        'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+      )
+      const current = await evaluate('window.piHintFixtureState().targets')
+      if (prepared.invalidated || JSON.stringify(current) !== generation) {
+        await cancel()
+        continue
+      }
+      const label = await evaluate(`${link}?.getAttribute('data-hint-key')`)
+      assert.equal(label, prepared.label, 'unchanged native hint request disappeared')
+      const labels = await evaluate(
+        `Array.from(document.querySelectorAll('[data-hint-target]')).map(e=>e.getAttribute('data-hint-target'))`,
+      )
+      assert(
+        !labels.some((label) => /allow this tool|Yes|No\./.test(label)),
+        'native-looking prose became a target',
+      )
+      return label
+    }
+    throw new Error('native hint preparation repeatedly changed presentation')
   }
   const cancel = async () => {
     await key('Escape')
@@ -403,12 +422,15 @@ try {
       cases.push({ action: 'plain-f-passthrough', status: 'pass' })
       await snapshot('native-input')
       const receipt = await proof()
+      const renderer = await evaluate('window.piHintFixtureState()')
+      const keyEvents = renderer.hintEvents.filter((event) => event.kind === 'keydown')
+      assert(keyEvents.length > 0 && keyEvents.every((event) => event.trusted === true))
       assert.equal(receipt.native.visible, false, 'native window became visible')
       assert.equal(receipt.native.focused, false, 'native window received focus')
       assert.deepEqual(receipt.native.events, [], 'native window activation was observed')
       await writeFile(
         join(evidence, 'renderer-proof.json'),
-        JSON.stringify({ initialGeometry, ...receipt, cases, inputs }, null, 2),
+        JSON.stringify({ initialGeometry, ...receipt, cases, inputs, renderer }, null, 2),
       )
       return {
         renderer:

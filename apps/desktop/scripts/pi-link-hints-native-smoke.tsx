@@ -76,6 +76,7 @@ type Controls = {
   active: document.activeElement?.outerHTML,
   targets: discoverHostHintTargets(document.querySelector('[data-pane]')!).map((target) => ({
     label: target.label,
+    token: target.token,
     x: target.x,
     y: target.y,
   })),
