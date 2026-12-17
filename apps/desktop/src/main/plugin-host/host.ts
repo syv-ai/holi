@@ -79,7 +79,6 @@ export interface PluginHostDeps {
   activity?: ActivityWrite
   background?: Omit<AppCtx, 'userData' | 'vaults' | 'navigate'> & {
     registered(): Promise<LiveVault[]>
-    onChange(whys: readonly string[]): void
   }
 }
 
@@ -247,13 +246,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
     return going.length === 0 ? on : new Set([...on, ...going])
   }
 
-  const inBackground = new Map<string, { why: string; dispose: Disposer; retire(): void }>()
-  const keepAliveReasons = new Map<() => void, string>()
-  const reportBackground = (): void =>
-    deps.background?.onChange([
-      ...[...inBackground.values()].map((item) => item.why),
-      ...new Set(keepAliveReasons.values()),
-    ])
+  const inBackground = new Map<string, { dispose: Disposer; retire(): void }>()
   let backgroundQueue: Promise<void> = Promise.resolve()
   let activationPrevented = false
 
@@ -288,7 +281,7 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
           .then(running.dispose)
           .catch((err) => console.error(`[plugins] ${id} background stop failed:`, err))
       } else if (wanted && running === undefined) {
-        let backgroundContext: { why: string; dispose: Disposer; retire(): void } | null = null
+        let backgroundContext: { dispose: Disposer; retire(): void } | null = null
         let active = true
         const ctx: AppCtx = {
           userData: deps.userData,
@@ -306,7 +299,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         try {
           const dispose = await work.start(ctx)
           backgroundContext = {
-            why: work.why,
             dispose,
             retire: () => {
               active = false
@@ -324,7 +316,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
         }
       }
     }
-    reportBackground()
   }
 
   function queuedBackground(job: () => Promise<void>): Promise<void> {
@@ -572,16 +563,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
       },
       validateAppFrameLease: ({ token, nonce, window: frameWindow, bundle }) =>
         appFrames.validate({ token, nonce, window: frameWindow, remote, bundle }),
-      keepAlive: (why) => {
-        if (!valid()) throw new Error()
-        const release = keep(() => {
-          keepAliveReasons.delete(release)
-          reportBackground()
-        }, true)
-        keepAliveReasons.set(release, why)
-        reportBackground()
-        return release
-      },
       guardQuit: (check) => {
         if (!valid()) throw new Error(`${remote} plugin activation was cancelled`)
         const guarded = (): QuitQuestion | null => (valid() ? check() : null)
@@ -1266,7 +1247,6 @@ export function createPluginHost(deps: PluginHostDeps): PluginHost {
             .then(b.dispose)
             .catch((err) => console.error(`[plugins] ${id} background stop failed:`, err))
         }
-        reportBackground()
       }),
 
     snapshot(remote, snapshot) {

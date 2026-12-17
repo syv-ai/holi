@@ -17,5 +17,5 @@ export const tasksMain: MainPlugin = {
     ctx.register(TASKS_NAMESPACES, taskCapabilities({ today: () => localDate(new Date()) }))
     return startTaskTriggers(ctx)
   },
-  background: { why: 'Holi stays open for reminders', start: startReminders },
+  background: { start: startReminders },
 }
