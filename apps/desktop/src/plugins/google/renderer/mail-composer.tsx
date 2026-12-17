@@ -160,6 +160,7 @@ export function MailComposer({
   const [forwardLoadAttempt, setForwardLoadAttempt] = useState(0)
   const [forwardLoadFailed, setForwardLoadFailed] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false)
   const [vaultPickerOpen, setVaultPickerOpen] = useState(false)
   const snapshot = useAtomValue(snapshotAtom)
   const contextRef = useRef({ remote: activeRemote, accountSub: currentSub })
@@ -170,7 +171,6 @@ export function MailComposer({
     store.get(activeRemoteRevisionValueAtom) === originRevision &&
     contextRef.current.remote === remote &&
     contextRef.current.accountSub === accountSubRef.current
-  const attachButtonRef = useRef<HTMLButtonElement | null>(null)
   const selectingAttachmentsRef = useRef(false)
   const selectionBarrierRef = useRef<Promise<void> | null>(null)
   const [loads, setLoads] = useState(0)
@@ -810,7 +810,7 @@ export function MailComposer({
             onClick={() =>
               forwardLoadFailed
                 ? setForwardLoadAttempt((attempt) => attempt + 1)
-                : attachButtonRef.current?.click()
+                : setAttachmentMenuOpen(true)
             }
           >
             Retry
@@ -843,11 +843,10 @@ export function MailComposer({
           </div>
         ))}
         <Tooltip>
-          <DropdownMenu>
+          <DropdownMenu open={attachmentMenuOpen} onOpenChange={setAttachmentMenuOpen}>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
                 <Button
-                  ref={attachButtonRef}
                   type="button"
                   size="icon-sm"
                   variant="ghost"
@@ -892,7 +891,17 @@ export function MailComposer({
             <CommandInput placeholder="Search vault files" />
             <CommandList>
               <CommandEmpty>No files found.</CommandEmpty>
-              {(attachmentContextCurrent() ? snapshot.files : [])
+              {(attachmentContextCurrent()
+                ? [
+                    ...snapshot.docs,
+                    ...snapshot.files,
+                    ...Object.values(snapshot.claimed).flatMap(({ items, broken }) => [
+                      ...items,
+                      ...broken,
+                    ]),
+                  ]
+                : []
+              )
                 .filter((file) => !isLocalOnlyPath(file.path))
                 .map((file) => (
                   <CommandItem

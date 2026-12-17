@@ -105,6 +105,13 @@ async function mount(
   await vaultWorkflow(store).open('syv-ai/vault')
   store.set(snapshotAtom, {
     ...emptyVaultSnapshot(),
+    docs: [{ path: 'notes.md', kind: 'note', updatedAt: '' }],
+    claimed: {
+      tasks: {
+        items: [{ path: 'tasks/report.todo.md' }],
+        broken: [{ path: 'tasks/broken.todo.md', error: 'Invalid task metadata' }],
+      },
+    },
     files: ['notes.txt', 'other.pdf', 'private.local.txt', '.env'].map((path) => ({
       path,
       updatedAt: '',
@@ -332,7 +339,7 @@ describe('vault attachments', () => {
     const user = await openPicker()
     expect(screen.queryByRole('option', { name: 'private.local.txt' })).not.toBeInTheDocument()
     expect(screen.queryByRole('option', { name: '.env' })).not.toBeInTheDocument()
-    await user.type(screen.getByPlaceholderText('Search vault files'), 'notes')
+    await user.type(screen.getByPlaceholderText('Search vault files'), 'notes.txt')
     expect(screen.queryByRole('option', { name: 'other.pdf' })).not.toBeInTheDocument()
     await user.keyboard('{Enter}')
     await screen.findByRole('button', { name: 'Remove notes.txt' })
@@ -346,6 +353,39 @@ describe('vault attachments', () => {
     expect(send.mock.calls[0]![0]).toMatchObject({
       mail: { attachments: [part], body: expect.not.stringContaining('notes.txt') },
     })
+  })
+
+  it.each(['notes.md', 'tasks/report.todo.md', 'tasks/broken.todo.md'])(
+    'attaches %s from the full vault inventory',
+    async (path) => {
+      const selected = { ...part, filename: path.split('/').pop()! }
+      attachVaultMailFiles.mockResolvedValueOnce([selected])
+      const handle = createRef<MailComposerHandle>()
+      await mount({ ref: handle })
+      const user = await openPicker()
+      await user.type(screen.getByPlaceholderText('Search vault files'), path)
+      await user.keyboard('{Enter}')
+      await screen.findByRole('button', { name: `Remove ${selected.filename}` })
+      expect(await handle.current!.prepareToLeave()).toBe(true)
+      expect(saveDraft.mock.calls.at(-1)?.[0]).toMatchObject({
+        mail: { attachments: [selected] },
+      })
+    },
+  )
+
+  it('reopens source selection after an attachment failure', async () => {
+    attachVaultMailFiles
+      .mockRejectedValueOnce(new Error('File cannot be attached'))
+      .mockResolvedValueOnce([part])
+    await mount()
+    const user = await openPicker()
+    await user.click(await screen.findByRole('option', { name: 'notes.txt' }))
+    await screen.findByText('File cannot be attached')
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'From vault' }))
+    await user.click(await screen.findByRole('option', { name: 'notes.txt' }))
+    await screen.findByRole('button', { name: 'Remove notes.txt' })
+    expect(screen.queryByText('File cannot be attached')).not.toBeInTheDocument()
   })
 
   it('cancels without creating a draft or adding an attachment', async () => {
