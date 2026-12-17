@@ -67,6 +67,29 @@ export function validateReport(report, context) {
       ].includes(report.foundationModels),
       'Foundation Models availability evidence is missing or invalid',
     )
+    const diagnostic = report.foundationModelsDiagnostic
+    assert.ok(
+      diagnostic && typeof diagnostic === 'object',
+      'Foundation Models callback evidence is missing',
+    )
+    assert.equal(diagnostic.runId, runId, 'Unrelated Foundation Models diagnostic')
+    for (const name of ['blank', 'cancelled']) {
+      const probe = diagnostic[name]
+      assert.ok(probe && typeof probe === 'object', 'Foundation Models probe is missing')
+      assert.ok(typeof probe.requestId === 'string' && probe.requestId.trim().length > 0)
+      assert.equal(
+        probe.mainThread,
+        true,
+        'Foundation Models JavaScript callback was not on main thread',
+      )
+      assert.deepEqual(
+        probe.event,
+        name === 'blank'
+          ? { requestId: probe.requestId, kind: 'error', code: 'blank-prompt' }
+          : { requestId: probe.requestId, kind: 'cancelled' },
+      )
+    }
+    assert.notEqual(diagnostic.blank.requestId, diagnostic.cancelled.requestId)
     const git = report.git
     assert.ok(git && typeof git === 'object', 'Native Git transport proof is missing')
     assert.equal(git.schemaVersion, 1)
