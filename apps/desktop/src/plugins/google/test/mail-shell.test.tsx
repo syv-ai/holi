@@ -3204,10 +3204,12 @@ test('reply actions expose identifying tooltips on hover and keyboard focus', as
   expect(await screen.findByRole('tooltip', { name: 'Reply all' })).toBeVisible()
 })
 
-test('hides Reply all when it would not add recipients', async () => {
+test('keeps Reply and hides Reply all when it would not add recipients', async () => {
   const user = userEvent.setup()
   render(<MailShell />)
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await screen.findByRole('heading', { name: 'Q2 budget' })
+  expect(screen.getByRole('button', { name: 'Reply' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Reply all' })).not.toBeInTheDocument()
 })
 
