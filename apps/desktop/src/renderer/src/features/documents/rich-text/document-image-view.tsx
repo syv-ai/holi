@@ -128,7 +128,7 @@ export function DocumentImageView({
                 </Button>
               </p>
             ) : (
-              <div className="relative flex min-h-24 min-w-0 items-center justify-center">
+              <div className="relative flex min-h-24 w-full min-w-0 items-center justify-center">
                 {image(true)}
                 {loadedSrc !== src ? (
                   <Skeleton aria-label="Loading image" className="absolute inset-0" />
