@@ -1080,7 +1080,7 @@ function invitations(
 }
 
 test.each(
-  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply all' }].flatMap((surface) =>
+  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply' }].flatMap((surface) =>
     [503].map((status) => ({ ...surface, status })),
   ),
 )(
@@ -1204,7 +1204,7 @@ test.each(
 )
 
 test.each(
-  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply all' }].flatMap((surface) =>
+  [{ name: 'MailShell', Reader: MailShell, reply: 'Reply' }].flatMap((surface) =>
     (['cached delta refresh', 'off-page retry'] as const).map((path) => ({ ...surface, path })),
   ),
 )(
@@ -1379,7 +1379,7 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 'Reply all' }])(
+test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 'Reply' }])(
   '$name keeps healthy rows and honors exact absence when a history scan cannot finish',
   async ({ Reader, control, reply }) => {
     const selected = summary({ hasInvite: true, unread: false, snippet: 'Workshop invitation' })
@@ -1478,7 +1478,7 @@ test.each([{ Reader: MailShell, name: 'MailShell', control: 'Try again', reply: 
   },
 )
 
-test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply all', hasInvite: true }])(
+test.each([{ name: 'MailShell', Reader: MailShell, reply: 'Reply', hasInvite: true }])(
   '$name recovers an open invitation after a failed Google account read',
   { retry: 2 },
   async ({ Reader, reply, hasInvite }) => {
@@ -2453,7 +2453,7 @@ test.each(['reply', 'forward'] as const)(
     render(<MailShell />)
     await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
     if (mode === 'reply') {
-      await user.click(await screen.findByRole('button', { name: 'Reply all' }))
+      await user.click(await screen.findByRole('button', { name: 'Reply' }))
     } else {
       await user.click(screen.getByRole('button', { name: 'More actions' }))
       await user.click(await screen.findByRole('menuitem', { name: 'Forward' }))
@@ -3185,6 +3185,13 @@ test('Mail reopens its saved layout and can restore split without remounting its
 })
 
 test('reply actions expose identifying tooltips on hover and keyboard focus', async () => {
+  threadMock.mockResolvedValue({
+    ...thread,
+    messages: thread.messages.map((message) => ({
+      ...message,
+      to: [...message.to, { name: 'Grace Hopper', email: 'grace@example.com' }],
+    })),
+  })
   const user = userEvent.setup()
   render(<MailShell />)
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
@@ -3195,6 +3202,41 @@ test('reply actions expose identifying tooltips on hover and keyboard focus', as
   const replyAll = screen.getByRole('button', { name: 'Reply all' })
   act(() => replyAll.focus())
   expect(await screen.findByRole('tooltip', { name: 'Reply all' })).toBeVisible()
+})
+
+test('keeps Reply and hides Reply all when it would not add recipients', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Reply' })).toBeEnabled())
+  expect(screen.getByRole('button', { name: 'Reply' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Reply all' })).not.toBeInTheDocument()
+})
+
+test('hides Reply all for self aliases and duplicate sender addresses', async () => {
+  vi.spyOn(google, 'sendAs').mockReturnValue(['ada@syv.ai', 'ada.holm@syv.ai'])
+  threadMock.mockResolvedValue({
+    ...thread,
+    messages: thread.messages.map((message) => ({
+      ...message,
+      to: [
+        { name: 'Ada', email: 'ADA@SYV.AI' },
+        { name: 'Alias', email: 'ada.holm@syv.ai' },
+      ],
+      cc: [
+        { name: 'Sender again', email: 'JANE@EXAMPLE.COM' },
+        { name: 'Alias again', email: 'ADA.HOLM@SYV.AI' },
+        { name: 'Missing address', email: '' },
+      ],
+    })),
+  })
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Reply' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Reply all' })).not.toBeInTheDocument()
+  })
 })
 
 test('sender-only Reply excludes other participants while Reply all includes them', async () => {
@@ -3225,7 +3267,7 @@ test('reply Send lives in the thread toolbar and disables while sending', async 
   sendMock.mockReturnValue(new Promise((resolve) => (finishSend = resolve)))
   render(<MailShell />)
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
-  await user.click(await screen.findByRole('button', { name: 'Reply all' }))
+  await user.click(await screen.findByRole('button', { name: 'Reply' }))
   const toolbar = screen.getByRole('toolbar', { name: 'Thread actions' })
   const send = within(toolbar).getByRole('button', { name: 'Send' })
   expect(send).toBeVisible()
@@ -3257,6 +3299,13 @@ test('header Send asks in a dialog before sending a reply without a subject', as
 })
 
 test('reply all opens the focused composer before the thread messages', async () => {
+  threadMock.mockResolvedValue({
+    ...thread,
+    messages: thread.messages.map((message) => ({
+      ...message,
+      cc: [{ name: 'Grace Hopper', email: 'grace@example.com' }],
+    })),
+  })
   const user = userEvent.setup()
   render(<MailShell />)
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
