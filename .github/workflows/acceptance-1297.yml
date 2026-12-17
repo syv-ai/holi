@@ -1,0 +1,48 @@
+name: Task 1297 native acceptance
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ended-codex:
+    if: github.head_ref == 'test/1297-ended-codex-inbox'
+    name: Task 1297 real ended Codex Inbox
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Preflight nonprivileged containment and desktop tools
+        run: |
+          test "$(id -u)" != 0
+          uname -a
+          for command in unshare ip cc Xvfb xauth ffmpeg ffprobe; do command -v "$command"; done
+          unshare --user --map-current-user --net --pid --fork --mount-proc --keep-caps /bin/bash -c 'ip link set lo up && readlink /proc/self/ns/net'
+          ffmpeg -hide_banner -encoders | grep -F libvpx-vp9
+      - run: pnpm install --frozen-lockfile
+      - run: node apps/desktop/node_modules/electron/install.js
+      - run: pnpm --filter @holi/desktop run rebuild:natives
+      - name: Run real ended Codex Inbox acceptance
+        run: pnpm smoke:production-app --scenario codex-inbox --evidence "$RUNNER_TEMP/holi-1297-ended"
+      - name: Verify live-session cancellation cleanup
+        run: pnpm smoke:production-app --scenario codex-inbox --cancel-when-native-ready --evidence "$RUNNER_TEMP/holi-1297-cancel"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: task-1297-native-evidence
+          path: |
+            ${{ runner.temp }}/holi-1297-ended/
+            ${{ runner.temp }}/holi-1297-cancel/
+          if-no-files-found: warn
+          retention-days: 7

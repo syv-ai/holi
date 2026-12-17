@@ -1001,6 +1001,12 @@ export async function runProductionInboxScenario({
         /^(notified|added to the inbox)$/,
       )
       const endedNotice = await notice(endedTitle, sessionId)
+      const originalNotice = (await cap('inbox')).entries.find(
+        (entry) => entry.title === endedTitle && entry.session === sessionId,
+      )
+      const liveSession = (await cap('sessions')).find((entry) => entry.id === sessionId)
+      assert(liveSession, 'Codex target must still be a live session')
+      assert.equal(liveSession.conversationId, undefined, 'Codex target must not be resumable')
       await openInbox()
       await wait('exact rendered notice for the running Codex session', () =>
         evaluate(`(() => {
@@ -1042,6 +1048,8 @@ export async function runProductionInboxScenario({
         sessionId,
         terminalId,
         nativeIdentity,
+        resumable: false,
+        notice: originalNotice,
         beforeClickDrainage: drained,
       }
       await capture('codex-stopped-notice')
@@ -1065,6 +1073,19 @@ export async function runProductionInboxScenario({
         (entry) => entry.title === endedTitle && entry.session === sessionId,
       )
       assert.equal(retainedNotice.length, 1, 'Stopped notice was lost from the Inbox')
+      assert.equal(retainedNotice[0].id, originalNotice.id)
+      const eventsAfterRefusal = await observed()
+      assert(!eventsAfterRefusal.overflow)
+      assert.deepEqual(eventsAfterRefusal.sessions, [sessionId])
+      assert.deepEqual(eventsAfterRefusal.terminals, [terminalId])
+      assert.deepEqual(eventsAfterRefusal.exits, [terminalId])
+      assert.equal(
+        await evaluate(
+          `document.querySelectorAll('[data-tab-key^="holi:session:agent:session:"]').length`,
+        ),
+        0,
+        'Stopped notice created a different session tab',
+      )
       result.endedCodex.refusal = refusal
       result.endedCodex.selectedVault = selectedVault
       result.endedCodex.afterClick = {
