@@ -141,16 +141,12 @@ final class HoliShellAcceptance: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let screenshot = name.hasPrefix("native-note-summary")
+            ? XCUIScreen.main.screenshot() : app.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        if name.hasPrefix("native-note-summary") {
-            let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            screen.name = name + "-screen"
-            screen.lifetime = .keepAlways
-            add(screen)
-        }
     }
 
     func testDefaultLaunchIsShell() {
@@ -558,7 +554,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCTAssertTrue(simulated.waitForExistence(timeout: 10), app.debugDescription)
         let source = app.textViews["note-source"]
         source.tap()
-        source.typeText(" changed")
+        typeNativeKeyboardText(" changed")
         XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
         for _ in 0..<8 { app.keyboards.keys["delete"].tap() }
         XCTAssertEqual(source.value as? String, "Public root fixture.\n")
