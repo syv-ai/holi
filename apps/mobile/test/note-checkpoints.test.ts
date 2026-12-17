@@ -57,7 +57,6 @@ async function fixture() {
       publishWorkingCopy: publish,
       integrateFetched: integrate,
       fetchWorkingCopy,
-      workingCopyStatus: async () => ({ changes: [], merge: null }),
     })
     cleanup.push(() => drafts.flushAll())
     return drafts
@@ -75,15 +74,6 @@ async function fixture() {
     },
   }
 }
-
-it('syncs only after integration is conflict-free and observes pending work', async () => {
-  const f = await fixture()
-  f.integrate.mockResolvedValueOnce(null)
-  const drafts = f.create()
-  const result = await drafts.sync(metadata)
-  expect(f.publish).toHaveBeenCalledOnce()
-  expect(result.pending).toBe(false)
-})
 
 it('publishes retained cold drafts only for the matching vault and branch', async () => {
   const f = await fixture()

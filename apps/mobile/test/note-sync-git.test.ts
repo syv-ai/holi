@@ -7,6 +7,7 @@ import { afterEach, expect, it } from 'vitest'
 import { createNoteDrafts } from '../app/note-drafts'
 import { createVaultStorage } from '../app/vault-storage'
 import { nodeFiles } from './native-files-node'
+import { vaultRelPath } from '@holi/shared/mobile-path-safety'
 
 const exec = promisify(execFile)
 const cleanups: Array<() => Promise<void>> = []
@@ -25,7 +26,7 @@ async function git(cwd: string, ...args: string[]) {
     ['-c', 'user.name=Holi Test', '-c', 'user.email=holi@example.test', ...args],
     { cwd },
   )
-  return result.stdout.trim()
+  return result.stdout.trimEnd()
 }
 
 async function fixture() {
@@ -85,7 +86,12 @@ async function fixture() {
       } catch (error) {
         const status = await git(local, 'status', '--porcelain')
         if (!status || !status.includes('UU')) throw error
-        return { conflicts: ['note.md'] } as never
+        return {
+          id: '00000000-0000-4000-8000-000000000001',
+          headOID: await git(local, 'rev-parse', 'HEAD'),
+          incomingOID: await git(local, 'rev-parse', 'FETCH_HEAD'),
+          baseOID: await git(local, 'merge-base', 'HEAD', 'FETCH_HEAD'),
+        }
       }
     },
     publishWorkingCopy: async () => {
@@ -96,7 +102,15 @@ async function fixture() {
       await git(local, 'push', 'origin', 'HEAD:main')
     },
     workingCopyStatus: async () => ({
-      changes: (await git(local, 'status', '--porcelain')).split('\n').filter(Boolean),
+      changes: (await git(local, 'status', '--porcelain'))
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => ({
+          path: vaultRelPath(line.slice(3)),
+          staged: line[0] !== ' ',
+          worktree: line[1] !== ' ',
+          conflict: line.includes('U'),
+        })),
       merge: null,
     }),
   })
@@ -152,6 +166,8 @@ it('retains a conflicting merge and its local checkpoint for recovery', async ()
     await git(f.bare, 'rev-parse', 'refs/heads/main'),
   )
   expect(await readFile(join(f.local, 'note.md'), 'utf8')).toContain('local draft')
+  expect(await git(f.local, 'show', 'HEAD:note.md')).toContain('local draft')
+  expect(await git(f.local, 'show', ':3:note.md')).toContain('peer draft')
   expect(await git(f.local, 'rev-parse', 'MERGE_HEAD')).toBe(
     await git(f.local, 'rev-parse', 'FETCH_HEAD'),
   )
@@ -208,4 +224,5 @@ it('retains a checkpoint after publication failure and cold-retries both contrib
   await git(f.peer, 'fetch', 'origin', 'main')
   await git(f.peer, 'reset', '--hard', 'FETCH_HEAD')
   expect(await readFile(join(f.peer, 'other.md'), 'utf8')).toContain('peer contribution')
+  expect(await readFile(join(f.peer, 'note.md'), 'utf8')).toContain('local draft')
 })

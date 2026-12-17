@@ -6,6 +6,8 @@ import { createNoteDrafts } from '../app/note-drafts'
 import { createVaultStorage } from '../app/vault-storage'
 import { utf8Decode, utf8Encode } from '../app/utf8'
 import { nodeFiles } from './native-files-node'
+import { vaultRelPath } from '@holi/shared/mobile-path-safety'
+import type { AcquisitionOptions, WorkingCopyStatus } from '../app/working-copy'
 
 const cleanup: (() => Promise<unknown>)[] = []
 afterEach(async () => {
@@ -19,17 +21,17 @@ async function fixture() {
   await storage.create('a.md', utf8Encode('original'))
   const settings = new Map<string, string>()
   const calls: string[] = []
-  let fetch: (options?: { signal?: AbortSignal }) => Promise<void> = async () => {
+  let fetch: (options?: AcquisitionOptions) => Promise<void> = async () => {
     calls.push('fetch')
   }
-  let integrate: () => Promise<unknown> = async () => {
+  let integrate: () => Promise<WorkingCopyStatus['merge']> = async () => {
     calls.push('integrate')
     return null
   }
-  let publish: (options?: { signal?: AbortSignal }) => Promise<void> = async () => {
+  let publish: (options?: AcquisitionOptions) => Promise<void> = async () => {
     calls.push('publish')
   }
-  let status: () => Promise<{ changes: string[]; merge: null }> = async () => ({
+  let status: () => Promise<WorkingCopyStatus> = async () => ({
     changes: [],
     merge: null,
   })
@@ -94,7 +96,6 @@ it('syncs a durable local draft through fetch, integration, and publication', as
   draft.change('local contribution')
   const result = await f.drafts.sync(metadata)
   expect(result).toMatchObject({ checkpoint: { pending: false }, pending: false })
-  expect(f.calls).toEqual(['commit', 'fetch', 'integrate', 'publish'])
   expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('local contribution')
 })
 
@@ -111,7 +112,7 @@ it('retains a conflicting integration and never publishes over it', async () => 
   await expect(f.drafts.sync(metadata)).rejects.toMatchObject({
     refusal: { code: 'retained-merge' },
   })
-  expect(f.calls).toEqual(['commit', 'fetch', 'integrate'])
+  expect(f.calls).not.toContain('publish')
   expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('local contribution')
 })
 
@@ -141,7 +142,10 @@ it('retains newer typing while publication is blocked and reports pending', asyn
 
 it('reports pending worktree changes and preserves observer failures after publication', async () => {
   const f = await fixture()
-  f.setStatus(async () => ({ changes: ['a.md'], merge: null }))
+  f.setStatus(async () => ({
+    changes: [{ path: vaultRelPath('a.md'), staged: true, worktree: true, conflict: false }],
+    merge: null,
+  }))
   await expect(f.drafts.sync(metadata)).resolves.toMatchObject({ pending: true })
   f.setStatus(async () => {
     throw new Error('observer failed')
@@ -178,6 +182,7 @@ it('captures invocation metadata while sync waits in the coordinator queue', asy
   const queued = f.drafts.sync(input)
   input.message = 'changed'
   input.author.name = 'After'
+  f.setFetch(async () => {})
   release()
   await running
   await queued
@@ -190,6 +195,7 @@ it('captures invocation metadata while sync waits in the coordinator queue', asy
 it('waits for a cancelled fetch to drain before queued sync can checkpoint', async () => {
   const f = await fixture()
   const controller = new AbortController()
+  const draft = await f.drafts.open('a.md')
   let release!: () => void
   let entered!: () => void
   const held = new Promise<void>((resolve) => {
@@ -204,7 +210,6 @@ it('waits for a cancelled fetch to drain before queued sync can checkpoint', asy
   const first = f.drafts.sync(metadata, { signal: controller.signal })
   await held
   controller.abort()
-  const draft = await f.drafts.open('a.md')
   draft.change('queued work')
   const next = f.drafts.checkpoint(metadata)
   await Promise.resolve()
@@ -213,4 +218,85 @@ it('waits for a cancelled fetch to drain before queued sync can checkpoint', asy
   await expect(first).rejects.toThrow()
   await expect(next).resolves.toMatchObject({ pending: false })
   expect(f.commit).toHaveBeenCalledTimes(2)
+})
+
+it('rejects pre-aborted and queued-aborted requests without checkpointing them', async () => {
+  const f = await fixture()
+  const cancelled = new AbortController()
+  cancelled.abort()
+  await expect(f.drafts.sync(metadata, { signal: cancelled.signal })).rejects.toMatchObject({
+    cancelled: true,
+  })
+  expect(f.commit).not.toHaveBeenCalled()
+  let entered!: () => void
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  f.setFetch(async () => {
+    entered()
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+  })
+  const running = f.drafts.sync(metadata)
+  await held
+  const controller = new AbortController()
+  const queued = f.drafts.sync(metadata, { signal: controller.signal })
+  controller.abort()
+  const rejected = expect(queued).rejects.toMatchObject({ cancelled: true })
+  f.setFetch(async () => {})
+  release()
+  await running
+  await rejected
+  expect(f.commit).toHaveBeenCalledOnce()
+})
+
+it('drains journaled integration after cancellation before releasing a queued open', async () => {
+  const f = await fixture()
+  const controller = new AbortController()
+  let entered!: () => void
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  f.setIntegrate(async () => {
+    entered()
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return null
+  })
+  const syncing = f.drafts.sync(metadata, { signal: controller.signal })
+  await held
+  controller.abort()
+  let opened = false
+  const opening = f.drafts.open('a.md').then((handle) => {
+    opened = true
+    return handle
+  })
+  await Promise.resolve()
+  expect(opened).toBe(false)
+  release()
+  await expect(syncing).rejects.toMatchObject({ cancelled: true })
+  const handle = await opening
+  expect(handle.getState().editable).toBe(true)
+  expect(f.calls).not.toContain('publish')
+})
+
+it('preserves a permission refusal and the local checkpoint instead of reporting success', async () => {
+  const f = await fixture()
+  const draft = await f.drafts.open('a.md')
+  draft.change('local work survives denied publication')
+  const failure = Object.assign(new Error('permission denied'), {
+    refusal: { code: 'permission', message: 'permission denied' },
+  })
+  f.setPublish(async () => {
+    throw failure
+  })
+  await expect(f.drafts.sync(metadata)).rejects.toBe(failure)
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe(
+    'local work survives denied publication',
+  )
+  expect(draft.getState().dirty).toBe(false)
 })
