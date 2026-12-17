@@ -5,7 +5,11 @@ import { Button } from '../src/renderer/src/components/ui/button'
 import { TooltipProvider } from '../src/renderer/src/components/ui/tooltip'
 import { HostHintLayer } from '../src/renderer/src/features/shell/host-hint-layer'
 import { useShortcutDispatcher } from '../src/renderer/src/hooks/use-shortcuts'
-import { HOST_HINT_REQUEST } from '../src/renderer/src/lib/host-hints'
+import {
+  activateHostHint,
+  discoverHostHintTargets,
+  type HostHintTarget,
+} from '../src/renderer/src/lib/host-hints'
 import { activeRemoteAtom, vaultsAtom } from '../src/renderer/src/state/vaults'
 import { sessionAtom } from '../src/renderer/src/state/session'
 import { vimCodeEditingAtom } from '../src/renderer/src/state/preferences'
@@ -29,6 +33,7 @@ type Presentation = {
 }
 const store = createStore()
 const presentationAtom = atom<Presentation | null>(null)
+const visibleAtom = atom(true)
 store.set(sessionAtom, { login: 'synthetic-fixture' })
 store.set(vimCodeEditingAtom, true)
 window.holi.plugin.on('agent', (raw) => {
@@ -36,6 +41,7 @@ window.holi.plugin.on('agent', (raw) => {
   if (event.remote !== store.get(activeRemoteAtom)) return
   agentEvents[event.name]?.(event, store)
 })
+let rememberedHint: HostHintTarget | undefined
 const api = {
   async present(value: Presentation | null) {
     store.set(presentationAtom, null)
@@ -71,14 +77,25 @@ const api = {
     store.set(viewTerminalsAtom, { [value.sessionId]: value.terminalId })
     store.set(presentationAtom, value)
   },
-  hints(scope: 'global' | 'terminal') {
-    const source = document.querySelector<HTMLElement>(
-      scope === 'terminal'
-        ? '[data-session-terminal] .xterm-helper-textarea'
-        : '[data-fixture-global]',
+  rememberHint(url: string) {
+    const pane = document.querySelector<HTMLElement>('[data-pane="fixture"]')!
+    rememberedHint = discoverHostHintTargets(pane).find((target) => target.label === url)
+    if (!rememberedHint) throw new Error('No current link target')
+  },
+  activateRememberedHint() {
+    return rememberedHint ? activateHostHint(rememberedHint) : false
+  },
+  async revisit(): Promise<void> {
+    const value = store.get(presentationAtom)
+    if (!value) throw new Error('No current presentation')
+    store.set(visibleAtom, false)
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     )
-    if (!source) throw new Error('No hint source')
-    window.dispatchEvent(new CustomEvent(HOST_HINT_REQUEST, { detail: { source, scoped: true } }))
+    store.set(visibleAtom, true)
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    )
   },
   ready: true,
 }
@@ -87,6 +104,7 @@ const api = {
 function Fixture() {
   useShortcutDispatcher()
   const value = useAtomValue(presentationAtom)
+  const visible = useAtomValue(visibleAtom)
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <header
@@ -105,16 +123,17 @@ function Fixture() {
       </header>
       <main
         data-pane="fixture"
+        tabIndex={-1}
         data-panel-terminal="terminal"
-        className="flex min-h-0 flex-1 flex-col"
+        className={visible ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}
       >
         {value?.caller === 'AgentSurface' ? (
-          <AgentSurface key={value.terminalId} id={value.terminalId} visible />
+          <AgentSurface key={value.terminalId} id={value.terminalId} visible={visible} />
         ) : value ? (
           <AgentsView
             key={value.sessionId}
             selection={{ owner: 'agent', id: `session:${value.sessionId}` }}
-            visible
+            visible={visible}
           />
         ) : null}
       </main>

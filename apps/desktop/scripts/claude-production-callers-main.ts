@@ -588,6 +588,24 @@ async function run() {
               wait,
               capture,
               settle: () => pause(350),
+              rememberHint: (url: string) =>
+                evaluate(
+                  'window.claudeProductionCallers.rememberHint(' + JSON.stringify(url) + ')',
+                ),
+              revisit: () => evaluate('window.claudeProductionCallers.revisit()'),
+              activateRememberedHint: () =>
+                evaluate('window.claudeProductionCallers.activateRememberedHint()'),
+              hintKey: async (key: string) => {
+                assert(/^[a-z]$/.test(key), 'Invalid displayed hint key')
+                for (const type of ['keyDown', 'keyUp'])
+                  await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                    type,
+                    key,
+                    code: 'Key' + key.toUpperCase(),
+                    windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0),
+                    ...(type === 'keyDown' ? { text: key, unmodifiedText: key } : {}),
+                  })
+              },
               type: (value: string) =>
                 input('type', value, async () => {
                   for (const character of value) {
@@ -621,8 +639,8 @@ async function run() {
                 }),
               hints: async (scope: string) => {
                 if (scope !== 'global')
-                  return evaluate(`window.claudeProductionCallers.hints(${JSON.stringify(scope)})`)
-                await evaluate('document.querySelector("[data-fixture-global]").focus()')
+                  await evaluate('document.querySelector("[data-pane=fixture]").focus()')
+                else await evaluate('document.querySelector("[data-fixture-global]").focus()')
                 for (const type of ['keyDown', 'keyUp'])
                   await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
                     type,

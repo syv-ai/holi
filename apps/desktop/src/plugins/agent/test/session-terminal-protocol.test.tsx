@@ -377,7 +377,7 @@ test('Pi fullscreen wheel routing sends accumulated native SGR events only in mo
 })
 
 test.each(['pi', 'codex', 'claude', 'unknown'] as const)(
-  'only a proven Pi or Codex session exposes HTTP links, not native-looking prose (%s)',
+  'only a proven session exposes HTTP links, not native-looking prose (%s)',
   async (provider) => {
     vi.stubGlobal('holi', { plugin: { send: fixture.send }, openExternal: fixture.openExternal })
     const store = createStore()
@@ -421,7 +421,7 @@ test.each(['pi', 'codex', 'claude', 'unknown'] as const)(
         (target) => target.label === 'https://example.test/pi-link',
       )
     }
-    if (provider === 'pi' || provider === 'codex') {
+    if (provider === 'pi' || provider === 'codex' || provider === 'claude') {
       await waitFor(() => expect(discover()).toHaveLength(1))
       const target = discover()[0]!
       expect(activateHostHint(target)).toBe(true)
@@ -442,7 +442,7 @@ test.each(['pi', 'codex', 'claude', 'unknown'] as const)(
           {
             id: 'hint-session',
             name: 'Other provider',
-            provider: provider === 'pi' ? 'codex' : 'pi',
+            provider: provider === 'claude' ? 'pi' : provider === 'pi' ? 'codex' : 'pi',
             state: 'idle',
           },
         ]),
