@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -183,20 +183,10 @@ try {
     ws.addEventListener('open', resolve, { once: true })
     ws.addEventListener('error', reject, { once: true })
   })
-  let serial = 0
   const pending = new Map()
   ws.addEventListener('message', (event) => {
     const message = JSON.parse(event.data)
-    if (message.method === 'Page.screencastFrame') {
-      frames.push({ at: Date.now(), bytes: Buffer.from(message.params.data, 'base64') })
-      ws.send(
-        JSON.stringify({
-          id: --serial,
-          method: 'Page.screencastFrameAck',
-          params: { sessionId: message.params.sessionId },
-        }),
-      )
-    } else if (pending.has(message.id)) {
+    if (pending.has(message.id)) {
       const call = pending.get(message.id)
       pending.delete(message.id)
       clearTimeout(call.timer)
@@ -286,8 +276,11 @@ try {
     await waitFor(`!document.querySelector('[data-host-hints]')`, 'cancel hints')
   }
   const snapshot = async (name) => {
-    const image = await cdp('Page.captureScreenshot', { format: 'png' })
-    await writeFile(join(evidence, `${name}.png`), Buffer.from(image.data, 'base64'))
+    const image = await evaluate(`window.holi.trpc({path:'fixture.capture'}).then(r=>r.data)`)
+    const bytes = Buffer.from(image, 'base64')
+    assert(bytes.length > 100, 'native capture was empty')
+    await writeFile(join(evidence, `${name}.png`), bytes)
+    frames.push({ at: Date.now(), bytes })
   }
   await cdp('Page.enable')
   await cdp('Runtime.enable')
@@ -303,12 +296,6 @@ try {
     terminalSize: { columns: initialGeometry.cols, rows: initialGeometry.rows },
     observeTerminal: async (handle) => {
       terminal = handle
-      await cdp('Page.startScreencast', {
-        format: 'jpeg',
-        quality: 75,
-        maxWidth: 980,
-        maxHeight: 680,
-      })
       for (const path of ['surface', 'agents']) {
         await evaluate(`window.piHintFixture({path:${JSON.stringify(path)}})`)
         if (path === 'agents')
@@ -401,8 +388,10 @@ try {
       await cancel()
       cases.push({ action: 'plain-f-passthrough', status: 'pass' })
       await snapshot('native-input')
-      await cdp('Page.stopScreencast')
       const receipt = await proof()
+      assert.equal(receipt.native.visible, false, 'native window became visible')
+      assert.equal(receipt.native.focused, false, 'native window received focus')
+      assert.deepEqual(receipt.native.events, [], 'native window activation was observed')
       await writeFile(
         join(evidence, 'renderer-proof.json'),
         JSON.stringify({ initialGeometry, ...receipt, cases, inputs }, null, 2),
@@ -445,7 +434,7 @@ try {
   if (frames.length) {
     const lines = ['ffconcat version 1.0']
     for (let n = 0; n < frames.length; n++) {
-      const file = join(root, 'frames', `${n}.jpg`)
+      const file = join(root, 'frames', `${n}.png`)
       await writeFile(file, frames[n].bytes)
       lines.push(
         `file '${file}'`,
@@ -473,7 +462,7 @@ try {
       ],
       { encoding: 'utf8', timeout: 60000 },
     )
-    if (rendered.status === 0)
+    if (rendered.status === 0 && (await readFile(join(evidence, 'interaction.mp4'))).length > 1000)
       video = {
         file: 'interaction.mp4',
         sha256: createHash('sha256')
@@ -485,8 +474,19 @@ try {
       error ??= new Error(`interaction encoding failed: ${rendered.stderr}`)
     }
   }
+  if (outcome === 'pass' && !video) {
+    outcome = 'unverified'
+    error ??= new Error('required native interaction video missing or empty')
+  }
   await writeFile(join(evidence, 'electron.log'), log)
   await rm(root, { recursive: true, force: true })
+  const scratchRemoved = await readdir(tmpdir()).then(
+    (entries) => !entries.includes(basename(root)),
+  )
+  if (outcome === 'pass' && (shutdown?.code !== 0 || bridge.listening || !scratchRemoved)) {
+    outcome = 'unverified'
+    error ??= new Error('Electron or isolated profile cleanup was not confirmed')
+  }
   await writeFile(
     join(evidence, 'result.json'),
     JSON.stringify(
@@ -496,7 +496,7 @@ try {
         nativeOutcome: native?.outcome,
         cases,
         video,
-        cleanup: { electron: shutdown, bridgeClosed: !bridge.listening, scratchRemoved: true },
+        cleanup: { electron: shutdown, bridgeClosed: !bridge.listening, scratchRemoved },
       },
       null,
       2,
