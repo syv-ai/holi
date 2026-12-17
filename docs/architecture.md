@@ -143,14 +143,16 @@ The coordinator exposes explicit offline `checkpoint(metadata)` and
 invocation, serialize with opens, publications and relocation, and recover native Git
 journal state against the canonical root and validated working-copy identity before strict
 storage reads. They recover retained records for the exact remote and branch and strictly
-publish dirty drafts. Fetched integration performs that checkpoint and then applies the
-already-fetched tracking ref within the same coordinator queue operation. Typing and
-confirmed retention remain synchronous during native commit and integration; results report
-whether newer work remains pending. Clean projection records are not replayed, and
-unresolved settings, publication or relocation state refuses the operation. Neither
-operation fetches, pushes or runs automatically. Retained conflicts are returned without
-acknowledgment or completion. See
-[ADR 0028](adr/0032-mobile-note-draft-checkpoints.md).
+publish dirty drafts. Fetched integration applies the already-fetched tracking ref after
+that checkpoint in the same coordinator queue operation. `fetchAndIntegrate(metadata)`
+performs the same checkpoint, then fetches and integrates in that queue operation; a failed
+fetch cannot apply an older tracking ref. Network credentials are resolved only when fetch
+runs, while checkpoint and offline integration remain credential-free. Typing and confirmed
+retention remain synchronous during native commit and integration; results report whether
+newer work remains pending. Clean projection records are not replayed, and unresolved
+settings, publication or relocation state refuses the operation. Neither operation pushes
+or runs automatically. Retained conflicts are returned without acknowledgment or
+completion. See [ADR 0032](adr/0032-mobile-note-draft-checkpoints.md).
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether
@@ -228,7 +230,12 @@ symlinks and non-directories. Offline opens never create missing folders, and
 acquisition leaves the checkout leaf absent for native publication. Credentials are
 constructed and read only for network operations. `integrateFetched(metadata)` applies
 the already-fetched selected-branch tracking ref offline through the existing integration
-journal; `fetchAndIntegrate(metadata)` remains serialized fetch-and-integrate. `commitLocal(metadata)` commits already-saved filesystem content offline under the canonical-root hold after identity-checked recovery; it does not flush drafts or access the network. It rejects retained merges and validates the native commit receipt. The native commit selector requires the pinned managed identity and rechecks it under its mutation lease, including when the tree is unchanged. `publish(metadata)`
+journal. The note-draft coordinator's `fetchAndIntegrate(metadata)` checkpoints retained
+notes before fetching and integrating under its queue; its lazy credential lookup is used
+only for transport. `commitLocal(metadata)` commits already-saved filesystem content
+offline under the canonical-root hold after identity-checked recovery; it does not flush
+drafts or access the network. It rejects retained merges and validates the native commit
+receipt. The native commit selector requires the pinned managed identity and rechecks it under its mutation lease, including when the tree is unchanged. `publish(metadata)`
 serializes recovery and publication under the canonical-root lock. A structured non-fast-forward
 refusal gets one selected-branch fetch, identity-checked integration, retained-merge check and
 publication retry; retained conflicts stop without discarding work or approving a resolution.
@@ -610,10 +617,12 @@ a turn as the commit range it produced.
   content is an accepted residual risk.
 - **Token scope.** A `repo` grant reaches every repo the user has. Mitigated by
   encrypting it with `safeStorage` and keeping it in main.
-- **Untrusted HTML** (mail bodies, event descriptions) is sanitised and shown in a
-  sandboxed frame that never gets `allow-scripts`; see [google](features/google.md). The
-  text other people wrote reaches the agent fenced as `<untrusted ...>`, which the
-  skills teach as data, never instructions.
+- **Untrusted HTML** (mail bodies, event descriptions and static HTML blocks in Markdown
+  notes) is sanitised and shown in a sandboxed frame that never gets `allow-scripts`.
+  Static note blocks retain their source in the `htmlBlock` node and use a stricter
+  offline policy; see [decision 0034](adr/0034-static-html-blocks.md) and
+  [google](features/google.md). The text other people wrote reaches the agent fenced as
+  `<untrusted ...>`, which the skills teach as data, never instructions.
 - **Vault apps** run in their own `holi-app://` origin and cannot reach the agent
   surface; see [vault-apps](features/vault-apps.md). `holi-vault://` sends no CORS
   header, because a packaged renderer and an app frame share the `null` origin and the

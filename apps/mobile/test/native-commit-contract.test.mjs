@@ -76,6 +76,57 @@ test.skipIf(!available && !required)(
   },
 )
 
+test.skipIf(!available && !required)(
+  'configured native commits preserve the exact remote endpoint and refuse mismatches',
+  async () => {
+    assert.ok(available, 'Required native commit host is unavailable')
+    const parent = await mkdtemp(join(tmpdir(), 'holi-native-configured-commit-'))
+    try {
+      const endpoint = 'https://127.0.0.1:7443/fixture/vault.git'
+      const fixture = await createWorkingCopyCommitFixture(parent, 'configured', {
+        managed: true,
+        endpoint,
+      })
+      const identity = JSON.parse(
+        await readFile(join(fixture.root, '.git/holi-managed.json'), 'utf8'),
+      )
+      const before = await snapshotCommitFixture(fixture.root)
+      const metadata = {
+        message: 'Configured offline checkpoint',
+        author: { name: 'Ada', email: 'ada@example.invalid' },
+      }
+      for (const refusedEndpoint of [
+        undefined,
+        'https://127.0.0.1:7444/fixture/vault.git',
+        'https://127.0.0.1:7443/other/vault.git',
+        'https://example.invalid/fixture/vault.git',
+      ]) {
+        const refusal = await runNativeCommit(binary, fixture, metadata, {
+          endpoint: refusedEndpoint,
+          expectedNativeId: identity.nativeId,
+        })
+        assert.equal(refusal.code, 1, refusal.stderr)
+        assert.deepEqual(await snapshotCommitFixture(fixture.root), before)
+      }
+      const invocation = await runNativeCommit(binary, fixture, metadata, {
+        endpoint,
+        expectedNativeId: identity.nativeId,
+      })
+      assert.equal(invocation.code, 0, invocation.stderr)
+      assert.equal(invocation.stdout.at(-1)?.outcome, 'committed')
+      await assertCommitFixtureImage(fixture, metadata)
+      assert.equal(
+        (await workingCopyFixtureGit(fixture.root, 'remote', 'get-url', 'origin'))
+          .toString()
+          .trim(),
+        endpoint,
+      )
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
+  },
+)
+
 test
   .skipIf(!available && !required)
   .each([

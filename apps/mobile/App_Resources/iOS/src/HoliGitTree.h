@@ -14,6 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface HoliNativeGit (TreePreparationInternal)
+- (BOOL)matchesWorkingCopyRemote:(NSString *)remote origin:(NSString *)origin;
 - (nullable HoliPreparedGitTree *)captureWorkingCopyTree:(NSString *)root
                                                   remote:(NSString *)remote
                                                   branch:(NSString *)branch

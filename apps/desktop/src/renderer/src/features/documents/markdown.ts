@@ -1,6 +1,7 @@
 import { Markdown } from '@tiptap/markdown'
 import { installFootnoteMarkdown } from './footnotes'
 import { Lexer, Marked, Tokenizer, type TokensList } from 'marked'
+import { installHtmlBlockMarkdown } from './html-block-markdown'
 import {
   isPortableInlineCaption,
   readMarkdownCaptionEnvelopes,
@@ -42,6 +43,7 @@ function referenceMarkdown(references?: () => TokensList['links']) {
     ],
   })
   installFootnoteMarkdown(instance)
+  installHtmlBlockMarkdown(instance)
   return instance
 }
 const sourceMarkdown = referenceMarkdown()
