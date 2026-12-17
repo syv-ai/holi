@@ -41,6 +41,8 @@
         "scripts/agent-inbox-claude-native-main.ts",
         "scripts/ipc-sender-native-smoke.ts",
         "scripts/terminal-hints-native-smoke-main.ts",
+        "scripts/pi-link-hints-native-smoke-main.ts",
+        "scripts/pi-link-hints-native-smoke.tsx",
         "scripts/codex-link-hints-native-smoke-main.ts",
         "scripts/codex-link-hints-native-smoke.tsx",
         "scripts/terminal-hints-native-smoke.tsx",
