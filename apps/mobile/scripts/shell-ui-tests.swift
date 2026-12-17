@@ -517,7 +517,9 @@ final class HoliShellAcceptance: XCTestCase {
         ).firstMatch
         XCTAssertTrue(revised.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["note-summary-cancel"].waitForNonExistence(timeout: 10))
-        XCTAssertTrue(revised.label.contains("\n"))
+        capture("native-note-summary-after-action")
+        XCTAssertTrue(app.buttons["note-summary-dismiss"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertGreaterThan(revised.label.count, 1000, revised.label + "\n" + app.debugDescription)
         capture("native-note-summary-simulated-complete")
         app.buttons["note-summary-dismiss"].tap()
         XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
@@ -574,7 +576,7 @@ final class HoliShellAcceptance: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         launchOffline("notes-summary-deterministic")
         openShellBrowser()
-        try notesRow("note-Note 04.md").tap()
+        try notesRow("note-Note 04.md", swipingUp: true).tap()
         expectSource("Note 04.md", "Public note 04.\n")
         app.buttons["note-summary-start"].tap()
         let dismiss = app.buttons["note-summary-dismiss"]
@@ -606,7 +608,8 @@ final class HoliShellAcceptance: XCTestCase {
         app.buttons["note-summary-start"].tap()
         let status = app.staticTexts["note-summary-status"]
         XCTAssertTrue(status.waitForExistence(timeout: 15))
-        XCTAssertTrue(status.label.contains("does not support on-device summarisation"))
+        capture("native-note-summary-native-after-action")
+        XCTAssertTrue(status.label.contains("does not support on-device summarisation"), status.label + "\n" + app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["note-summary-output"].exists)
         capture("native-note-summary-simulator-refusal")
     }
