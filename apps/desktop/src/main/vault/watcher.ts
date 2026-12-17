@@ -35,7 +35,7 @@ export async function watchVault(args: {
   root: string
   onChange: () => void
   debounceMs?: number
-  watches?: (rel: string) => boolean
+  watches?: (rel: string, directory: boolean) => boolean
 }): Promise<VaultWatcher> {
   const debounceMs = args.debounceMs ?? 200
   let timer: NodeJS.Timeout | null = null
@@ -43,12 +43,12 @@ export async function watchVault(args: {
 
   const watcher: FSWatcher = watch(args.root, {
     ignoreInitial: true,
-    ignored: (abs: string) => {
+    ignored: (abs: string, stats) => {
       if (abs === args.root) return false
       const rel = toVaultRel(args.root, abs)
       if (rel === null) return true
       if (!isWatchIgnoredPath(rel)) return false
-      return isNonContentPath(rel) || args.watches?.(rel) !== true
+      return isNonContentPath(rel) || args.watches?.(rel, stats?.isDirectory() ?? true) !== true
     },
   })
 

@@ -1811,6 +1811,31 @@ function changeOnDisk(text: string, updatedAt: string, contentVersion?: string) 
   )
 }
 
+test('refreshes an open local Markdown document when its snapshot metadata changes', async () => {
+  const path = 'notes/Draft.local.md'
+  files.set(path, '# Draft\n\nOriginal\n')
+  store.set(snapshotAtom, {
+    ...emptyVaultSnapshot(),
+    files: [{ path, updatedAt: '2026-10-23T10:00:00Z' }],
+  } as never)
+  render(
+    <Provider store={store}>
+      <DocumentView path={path} onOpen={() => undefined} />
+    </Provider>,
+  )
+  const editor = (await screen.findByRole('textbox', {
+    name: 'Draft.local document',
+  })) as WithEditor
+  files.set(path, '# Draft\n\nUpdated externally\n')
+  act(() =>
+    store.set(snapshotAtom, {
+      ...emptyVaultSnapshot(),
+      files: [{ path, updatedAt: '2026-10-23T10:00:05Z' }],
+    } as never),
+  )
+  await waitFor(() => expect(editor.editor.getMarkdown()).toContain('Updated externally'))
+})
+
 test('merges disjoint edits from disk into a dirty note before saving', async () => {
   open('First line\n\nSecond line\n')
   const editor = ((await editorBox()) as WithEditor).editor

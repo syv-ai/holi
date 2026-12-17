@@ -18,7 +18,12 @@ import {
 import { runWorkingCopyCommitCheck } from './working-copy-commit-check.ios'
 import { runManagedGitCheck } from './managed-git-check.ios'
 import { runCredentialCheck } from './credential-check.ios'
-import { foundationModelsAvailability } from './foundation-models.ios'
+import {
+  foundationModelsAvailability,
+  createFoundationModelsTextSession,
+  startFoundationModelsText,
+  type FoundationModelsEvent,
+} from './foundation-models.ios'
 import { createIOSAcceptanceMailbox } from './ios-acceptance-loop.ios'
 import type { IOSAcceptanceCommand, IOSAcceptanceRequest } from './ios-acceptance-protocol'
 
@@ -103,6 +108,7 @@ export async function checkCompatibility(
   let prefixNamespace: Record<string, unknown>
   let git: Awaited<ReturnType<typeof runGitCompatibilityCheck>> | undefined
   let foundationModels: string | undefined
+  let foundationModelsDiagnostic: Record<string, unknown> | undefined
   let workingCopy:
     | (Awaited<ReturnType<typeof runWorkingCopyCheck>> & {
         cases?: Awaited<ReturnType<typeof runWorkingCopyCheck>>[]
@@ -168,6 +174,63 @@ export async function checkCompatibility(
       phase = 'foundation-models-availability'
       operation = 'foundationModelsAvailability'
       foundationModels = foundationModelsAvailability()
+      phase = 'foundation-models-text-diagnostic'
+      operation = 'startFoundationModelsText'
+      foundationModelsDiagnostic = { runId }
+      const probe = (name: 'blank' | 'cancelled', start = startFoundationModelsText) =>
+        new Promise<void>((resolve, reject) => {
+          let request: ReturnType<typeof startFoundationModelsText> | undefined
+          let settled = false
+          const timer = setTimeout(() => {
+            settled = true
+            request?.cancel()
+            reject(new Error('Foundation Models diagnostic callback timed out'))
+          }, 5000)
+          try {
+            request = start(
+              name === 'blank' ? ' \n' : 'Compatibility cancellation probe',
+              (event: FoundationModelsEvent) => {
+                if (settled) return
+                settled = true
+                clearTimeout(timer)
+                try {
+                  const mainThread = NSThread.isMainThread
+                  foundationModelsDiagnostic![name] = {
+                    requestId: request!.requestId,
+                    event,
+                    mainThread,
+                  }
+                  if (
+                    mainThread !== true ||
+                    event.requestId !== request!.requestId ||
+                    (name === 'blank'
+                      ? event.kind !== 'error' || event.code !== 'blank-prompt'
+                      : event.kind !== 'cancelled')
+                  ) {
+                    request!.cancel()
+                    reject(new Error('Foundation Models diagnostic returned invalid evidence'))
+                  } else resolve()
+                } catch (error) {
+                  request!.cancel()
+                  reject(error)
+                }
+              },
+            )
+            if (name === 'cancelled') request.cancel()
+          } catch (error) {
+            clearTimeout(timer)
+            reject(error)
+          }
+        })
+      operation = 'createFoundationModelsTextSession'
+      const session = createFoundationModelsTextSession()
+      try {
+        await probe('blank', (prompt, onEvent) => session.start(prompt, onEvent))
+      } finally {
+        session.dispose()
+      }
+      operation = 'startFoundationModelsText'
+      await probe('cancelled')
     }
     phase = 'note-metadata'
     operation = 'persist/reconstruct/remove'
@@ -521,6 +584,12 @@ export async function checkCompatibility(
       ...(git ? { git } : {}),
     }
   }
-  persist({ rawNames, workingCopy, ...(foundationModels ? { foundationModels } : {}), ...evidence })
+  persist({
+    rawNames,
+    workingCopy,
+    ...(foundationModels ? { foundationModels } : {}),
+    ...(foundationModelsDiagnostic ? { foundationModelsDiagnostic } : {}),
+    ...evidence,
+  })
   return status
 }

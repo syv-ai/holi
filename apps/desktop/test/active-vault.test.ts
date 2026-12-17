@@ -113,6 +113,33 @@ async function vault(timings?: Parameters<typeof openActiveVault>[0]['timings'])
 }
 
 describe('ActiveVault — snapshot', () => {
+  it.each(['Draft.local.md', 'private.local.notes/Draft.md'])(
+    'rescans after %s changes without watching private runtime state',
+    async (path) => {
+      const { snaps, dir } = await vault({
+        rescanDebounceMs: 40,
+        commitQuietMs: 60_000,
+        healIntervalMs: 60_000,
+        pullIntervalMs: 60_000,
+        pushQuietMs: 60_000,
+      })
+      await waitFor('initial snapshot', () => snaps.count > 0)
+      await mkdir(join(dir, '.holi', 'state'), { recursive: true })
+      await sleep(250)
+      await mkdir(join(dir, path, '..'), { recursive: true })
+      await sleep(250)
+      const initialCount = snaps.count
+      await writeFile(join(dir, path), '# Draft\n')
+      await waitFor('local Markdown snapshot', () => snaps.count > initialCount, 5_000)
+
+      const afterLocalNote = snaps.count
+      await writeFile(join(dir, '.holi', 'state', 'private.local.json'), '{}')
+      await writeFile(join(dir, '.holi', 'state', 'private.local.md'), '# Runtime\n')
+      await writeFile(join(dir, '.env.local.md'), '# Secret\n')
+      await sleep(250)
+      expect(snaps.count).toBe(afterLocalNote)
+    },
+  )
   it('records the real autosave and held-back override paths', async () => {
     const origin = await makeRemote()
     const dir = await makeClone(origin)

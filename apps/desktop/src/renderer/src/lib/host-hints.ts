@@ -23,6 +23,7 @@ const PRESSABLE = [
   '[role="combobox"]:not(input)',
   '[role="option"]',
   '[cmdk-item]',
+  '[data-host-hint]',
 ].join(',')
 const OVERLAY =
   '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="hover-card-content"]'

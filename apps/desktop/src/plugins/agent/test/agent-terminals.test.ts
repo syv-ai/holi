@@ -69,6 +69,17 @@ afterEach(() => {
 })
 
 describe('agent terminals', () => {
+  it('answers native status discovery directly without treating it as user input', async () => {
+    const t = setup()
+    const onInput = vi.fn()
+    const opened = t.terminals.open({ ...on('pi-status'), onInput })
+    if (!opened.ok) throw new Error(opened.message)
+    t.spawns[0]!.pty.emit('\x1b]7501;?\x1b\\')
+    expect(t.spawns[0]!.pty.writes).toContain('\x1b]7501;?\x1b\\')
+    expect(onInput).not.toHaveBeenCalled()
+    t.spawns[0]!.pty.exit()
+    await t.terminals.closeAll()
+  })
   it('reclaims a retained exited transcript after returning without reopening input', async () => {
     let epoch = 0
     const original = () => epoch === 0
