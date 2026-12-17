@@ -1,0 +1,784 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { app, BrowserWindow, ipcMain, session } from 'electron'
+import { createBridgeServer } from '../src/main/bridge/server'
+import { createClaudeTuiContext } from '../src/plugins/agent/test/fixtures/claude-tui-context'
+import { agentCapabilities } from '../src/plugins/agent/main/host/capabilities'
+import {
+  runClaudeProductionScenario,
+  assertNativePromptSafe,
+} from './claude-production-callers-scenarios.mjs'
+
+const root = process.env.HOLI_542_ROOT!
+const evidence = process.env.HOLI_542_EVIDENCE!
+const nonce = process.env.HOLI_928_NONCE!
+const bridge = createBridgeServer()
+const abort = new AbortController()
+const owners: Array<{ directory: string | null; removed: boolean; nativeDrained: boolean }> = []
+const scenarios: Record<string, unknown>[] = []
+const rejected: string[] = []
+const opened: string[] = []
+const inputs: Array<{ action: string; id: string; data: string }> = []
+const captures: Record<string, unknown>[] = []
+let context: Awaited<ReturnType<typeof createClaudeTuiContext>> | undefined
+let win: BrowserWindow | undefined
+let terminalId = ''
+let sessionId = ''
+let remote = ''
+let pendingInput = ''
+let pendingPointer: {
+  row: number
+  minColumn: number
+  maxColumn: number
+  remaining: number
+} | null = null
+let inputAction = ''
+let output = Buffer.alloc(0)
+const protocol = new Map<
+  string,
+  { output: string; cursorReplies: number; secondaryReplies: number; statusReplies: number }
+>()
+let stopped = false
+let runWork: Promise<void> | undefined
+let cleanupWork: Promise<boolean> | undefined
+let frameWork: Promise<void> = Promise.resolve()
+let frames = 0
+let frameTimer: ReturnType<typeof setInterval> | undefined
+let result: Record<string, unknown> = {
+  ok: false,
+  issue: 1208,
+  nonce,
+  scenarios,
+  captures,
+  rejected,
+  opened,
+  inputs,
+  scope: 'live native Claude, unchanged production callers and preload; not full app acceptance',
+}
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const lease = () => !stopped && !cleanupWork && Boolean(win && !win.isDestroyed())
+const persist = (name: string, value: unknown) =>
+  writeFile(join(evidence, name), JSON.stringify(value, null, 2) + '\n')
+const ensureRunning = () => {
+  assert(!stopped && !abort.signal.aborted, 'Live fixture cancelled')
+  assert.equal(rejected.length, 0, 'Fixture rejected unexpected activity: ' + rejected.join('; '))
+  if (win) {
+    assert(!win.isVisible(), 'Fixture became visible')
+    assert(!win.isFocused(), 'Fixture acquired foreground focus')
+  }
+}
+const authorizedSender = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) => {
+  assert(win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame)
+  assert.equal(event.senderFrame?.url, new URL('file://' + join(root, 'renderer.html')).href)
+  assert(lease())
+}
+async function cleanup() {
+  return (cleanupWork ??= (async () => {
+    clearInterval(frameTimer)
+    await runWork?.catch(() => {})
+    const failures: string[] = []
+    for (const work of [
+      async () => {
+        await frameWork
+      },
+      async () => {
+        await context?.close()
+      },
+      async () => {
+        await bridge.stop()
+      },
+      async () => {
+        if (win && !win.isDestroyed()) win.destroy()
+      },
+    ]) {
+      try {
+        await work()
+      } catch (error) {
+        failures.push(String(error))
+      }
+    }
+    const settled =
+      !failures.length &&
+      owners.every((owner) => owner.nativeDrained && !owner.removed) &&
+      bridge.port() === null
+    const receipt = {
+      nonce,
+      root,
+      settled,
+      runSettled: runWork !== undefined,
+      contextCreated: context !== undefined,
+      owners,
+      processesDrained: settled,
+      contextsRetained: owners.every((owner) => !owner.removed),
+      bridgeClosed: bridge.port() === null,
+      processes: context?.snapshot().native ?? [],
+      failures,
+    }
+    await Promise.all([
+      persist('native-cleanup.json', receipt),
+      writeFile(join(root, 'native-cleanup.json'), JSON.stringify(receipt, null, 2)),
+    ])
+    return settled
+  })())
+}
+async function run() {
+  assert(root && evidence && nonce && process.env.HOLI_928_BIN)
+  assert.equal(process.env.HOLI_1208_CONSENT, 'workspace-and-synthetic-api-key')
+  app.setName('Holi contained live Claude callers')
+  app.setPath('userData', join(root, 'user-data'))
+  app.setPath('appData', join(root, 'app-data'))
+  app.setPath('sessionData', join(root, 'session-data'))
+  app.setActivationPolicy('prohibited')
+  process.env.HOLI_VAULT_ROOT = join(root, 'vaults')
+  await app.whenReady()
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    const allowed = /^(file|data):/.test(details.url)
+    if (!allowed) rejected.push('renderer network: ' + details.url)
+    callback(allowed ? {} : { cancel: true })
+  })
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
+    callback(false),
+  )
+  session.defaultSession.setPermissionCheckHandler(() => false)
+  session.defaultSession.on('will-download', (event) => {
+    event.preventDefault()
+    rejected.push('download')
+  })
+  await bridge.start()
+  result.resources = {
+    bridge: { host: '127.0.0.1', port: bridge.port() },
+    userData: app.getPath('userData'),
+    appData: app.getPath('appData'),
+    sessionData: app.getPath('sessionData'),
+  }
+  win = new BrowserWindow({
+    width: 1400,
+    height: 1000,
+    show: false,
+    focusable: false,
+    paintWhenInitiallyHidden: true,
+    webPreferences: {
+      preload: join(root, 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webgl: false,
+      backgroundThrottling: false,
+      webSecurity: true,
+    },
+  })
+  win.webContents.setWindowOpenHandler(() => {
+    rejected.push('popup')
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (event) => {
+    event.preventDefault()
+    rejected.push('navigation')
+  })
+  win.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault()
+    rejected.push('webview')
+  })
+  win.webContents.on('render-process-gone', (_event, details) => {
+    rejected.push('renderer gone: ' + details.reason)
+    stop()
+  })
+  win.webContents.on('console-message', (details) => {
+    if (details.level === 'error') rejected.push('renderer console: ' + details.message)
+  })
+  ipcMain.handle('window:is-visible', (event) => {
+    authorizedSender(event)
+    return false
+  })
+  ipcMain.handle('holi:openExternal', (event, url: unknown) => {
+    authorizedSender(event)
+    assert(
+      typeof url === 'string' &&
+        [
+          'http://example.invalid/holi-1169-recovery',
+          'https://example.invalid/holi-1169-recovery',
+        ].includes(url),
+    )
+    opened.push(url)
+  })
+  let capabilities: ReturnType<typeof agentCapabilities> | undefined
+  ipcMain.handle('holi:trpc', async (event, raw: unknown) => {
+    try {
+      authorizedSender(event)
+      const op = raw as {
+        path: string
+        type: string
+        input: { remote: string; name: string; paramsJson: string }
+      }
+      assert(
+        op &&
+          op.path === 'cap.run' &&
+          ['query', 'mutation'].includes(op.type) &&
+          op.input?.remote === remote,
+      )
+      const name = op.input.name
+      assert(
+        [
+          'agent.sessions',
+          'agent.terminals',
+          'agent.attach',
+          'agent.detach',
+          'agent.open',
+          'agent.turns',
+        ].includes(name),
+      )
+      assert(
+        op.input.paramsJson === undefined ||
+          (typeof op.input.paramsJson === 'string' && op.input.paramsJson.length <= 2048),
+      )
+      const params = JSON.parse(op.input.paramsJson ?? '{}')
+      if (['agent.attach', 'agent.detach'].includes(name))
+        assert.deepEqual(params, { id: terminalId })
+      if (name === 'agent.open') {
+        assert.equal(params.attach, sessionId)
+        assert(Object.keys(params).every((key) => ['attach', 'cols', 'rows'].includes(key)))
+      }
+      let data: unknown
+      if (name === 'agent.sessions') data = context!.sessions.sessions()
+      else if (name === 'agent.terminals') data = context!.terminals.list()
+      else if (name === 'agent.turns') data = []
+      else {
+        const capability = (
+          capabilities as unknown as Record<
+            string,
+            { params(raw: unknown): unknown; run(ctx: unknown, params: unknown): unknown }
+          >
+        )[name]!
+        data = await capability.run({ remote, root: context!.vault }, capability.params(params))
+      }
+      return { ok: true, data }
+    } catch (error) {
+      rejected.push('IPC: ' + String(error))
+      return { ok: false, message: String(error) }
+    }
+  })
+  ipcMain.on('plugin:agent', (event, raw: unknown) => {
+    try {
+      authorizedSender(event)
+      const message = raw as {
+        remote: string
+        name: string
+        payload: { id: string; data?: string; cols?: number; rows?: number }
+      }
+      assert.equal(message.remote, remote)
+      assert.equal(message.payload.id, terminalId)
+      const { id } = message.payload
+      if (message.name === 'pty-write') {
+        const data = message.payload.data
+        assert(typeof data === 'string' && data.length > 0)
+        const native = protocol.get(id)
+        const cursor = /^\x1b\[([1-9][0-9]{0,2});([1-9][0-9]{0,2})R$/.exec(data)
+        let reply = false
+        if (
+          native &&
+          cursor &&
+          Number(cursor[1]) <= 200 &&
+          Number(cursor[2]) <= 500 &&
+          native.cursorReplies < (native.output.match(/\x1b\[6n/g)?.length ?? 0)
+        ) {
+          native.cursorReplies++
+          reply = true
+        } else if (
+          native &&
+          data === '\x1b[>0;276;0c' &&
+          native.secondaryReplies < (native.output.match(/\x1b\[>0?c/g)?.length ?? 0)
+        ) {
+          native.secondaryReplies++
+          reply = true
+        } else if (
+          native &&
+          data === '\x1b[0n' &&
+          native.statusReplies < (native.output.match(/\x1b\[5n/g)?.length ?? 0)
+        ) {
+          native.statusReplies++
+          reply = true
+        }
+        if (
+          native &&
+          ['\x1b[I', '\x1b[O'].includes(data) &&
+          native.output.lastIndexOf('\x1b[?1004h') > native.output.lastIndexOf('\x1b[?1004l')
+        )
+          reply = true
+        const mouse = /^\x1b\[<(0|35);([1-9][0-9]{0,2});([1-9][0-9]{0,2})(M|m)$/.exec(data)
+        if (
+          native &&
+          mouse &&
+          pendingPointer &&
+          pendingPointer.remaining > 0 &&
+          Number(mouse[2]) >= pendingPointer.minColumn &&
+          Number(mouse[2]) <= pendingPointer.maxColumn &&
+          Number(mouse[3]) === pendingPointer.row &&
+          native.output.lastIndexOf('\x1b[?1003h') > native.output.lastIndexOf('\x1b[?1003l')
+        ) {
+          pendingPointer.remaining--
+          reply = true
+        }
+        if (!reply) {
+          assert(
+            pendingInput.startsWith(data),
+            'Unarmed native input refused: ' + Buffer.from(data).toString('hex'),
+          )
+          pendingInput = pendingInput.slice(data.length)
+        }
+        inputs.push({
+          action: reply ? 'solicited-native-terminal-protocol' : inputAction,
+          id,
+          data,
+        })
+        context!.terminals.write(id, data, lease)
+      } else if (message.name === 'pty-resize') {
+        const { cols, rows } = message.payload
+        assert(
+          Number.isInteger(cols) &&
+            Number.isInteger(rows) &&
+            cols! > 0 &&
+            rows! > 0 &&
+            cols! <= 500 &&
+            rows! <= 200,
+        )
+        context!.terminals.resize(id, cols!, rows!, lease)
+      } else if (message.name === 'pty-appearance')
+        context!.terminals.setAppearance(id, message.payload, lease)
+      else throw new Error('Unsupported terminal event')
+    } catch (error) {
+      rejected.push('terminal input: ' + String(error))
+      stop()
+    }
+  })
+  await win.loadFile(join(root, 'renderer.html'))
+  win.webContents.debugger.attach('1.3')
+  const evaluate = (expression: string) => win!.webContents.executeJavaScript(expression)
+  const wait = async (label: string, predicate: () => boolean | Promise<boolean>) => {
+    const deadline = Date.now() + 30_000
+    while (!(await predicate())) {
+      ensureRunning()
+      if (Date.now() > deadline) throw new Error('Live Claude deadline: ' + label)
+      await pause(50)
+    }
+    ensureRunning()
+  }
+  await wait('production renderer', () =>
+    evaluate('window.claudeProductionCallers?.ready === true'),
+  )
+  await mkdir(join(evidence, 'frames'), { mode: 0o700 })
+  const frame = async () => {
+    if (!win || win.isDestroyed()) return
+    ensureRunning()
+    assert(frames < 600, 'Frame budget exhausted')
+    const image = await win.webContents.capturePage(undefined, {
+      stayHidden: true,
+      stayAwake: true,
+    })
+    assert(!image.isEmpty(), 'Actual hidden-window capture is empty')
+    await writeFile(
+      join(evidence, 'frames', `frame-${String(frames++).padStart(5, '0')}.png`),
+      image.toPNG(),
+    )
+  }
+  frameTimer = setInterval(() => {
+    frameWork = frameWork.then(frame).catch((error) => {
+      rejected.push('capture: ' + String(error))
+      stop()
+    })
+  }, 1000)
+  for (const caller of ['AgentSurface', 'AgentsView'] as const) {
+    for (const theme of ['light', 'dark'] as const) {
+      for (const scenario of ['native-link-hint', 'bash-tool-use'] as const) {
+        ensureRunning()
+        const label = `${caller}-${theme}-${scenario}`
+        const entry: Record<string, unknown> = { caller, theme, scenario, ok: false }
+        scenarios.push(entry)
+        remote = 'fixture/1208-' + scenarios.length
+        output = Buffer.alloc(0)
+        protocol.clear()
+        context = await createClaudeTuiContext({
+          root,
+          bin: process.env.HOLI_928_BIN!,
+          bridge,
+          remote,
+          nodeBin: process.env.HOLI_INBOX_NATIVE_NODE!,
+          signal: abort.signal,
+          theme,
+          responseScenario: scenario,
+          holdFirstResponse: scenario === 'native-link-hint',
+          retainDirectoryOnClose: true,
+          setupConsent: 'workspace-and-synthetic-api-key',
+          onOwned: (owner) => owners.push(owner),
+          emit: (origin, name, payload, guard) => {
+            if (guard && !guard()) return
+            if (name === 'pty-data') {
+              const data = payload as { id: string; data: string | Uint8Array }
+              const observed = protocol.get(data.id) ?? {
+                output: '',
+                cursorReplies: 0,
+                secondaryReplies: 0,
+                statusReplies: 0,
+              }
+              observed.output +=
+                typeof data.data === 'string' ? data.data : Buffer.from(data.data).toString('utf8')
+              if (observed.output.length > 1_048_576) {
+                rejected.push('native query output budget')
+                stop()
+                return
+              }
+              protocol.set(data.id, observed)
+              if (data.id === terminalId) {
+                output = Buffer.concat([output, Buffer.from(data.data)])
+                if (output.length > 1_048_576) {
+                  rejected.push('terminal output budget')
+                  stop()
+                  return
+                }
+              }
+            }
+            if (win && !win.isDestroyed())
+              win.webContents.send('plugin:agent', { remote: origin, name, payload })
+          },
+        })
+        const ctx = context
+        entry.model = {
+          host: '127.0.0.1',
+          port: ctx.model.port,
+          listeningBeforeClose: ctx.model.server.listening,
+        }
+        capabilities = agentCapabilities({
+          sessions: ctx.sessions,
+          own: ctx.ptySessions,
+          terminals: ctx.terminals,
+          liveRemote: () => (lease() ? remote : null),
+          presentationLease: () => lease,
+          providers: () => [ctx.provider],
+          defaultProvider: async () => 'claude',
+          commitNow: async () => {},
+          jobs: {
+            sessions: () => [],
+            reply: () => null,
+            has: () => false,
+            start: async () => {
+              throw new Error('Jobs disabled')
+            },
+            message: () => {},
+            stop: async () => ({ ok: false }) as never,
+          },
+          fenced: {
+            start: async () => {
+              throw new Error('Fenced sessions disabled')
+            },
+          },
+        })
+        assert.equal(ctx.snapshot().executableVersion, '2.1.319 (Claude Code)')
+        const started = await ctx.sessions.start({ name: label, cols: 120, rows: 40 }, lease)
+        assert(started.ok, 'Production native session failed to start')
+        sessionId = started.sessionId
+        terminalId = started.terminalId
+        output = Buffer.from(await ctx.terminals.attach(terminalId, lease))
+        protocol.set(terminalId, {
+          output: output.toString('utf8'),
+          cursorReplies: 0,
+          secondaryReplies: 0,
+          statusReplies: 0,
+        })
+        await ctx.sessions.refresh()
+        const listing = (await ctx.listing()).find((row) => row.id === sessionId)
+        assert(listing?.pid && listing.sessionId, 'Native worker identity unavailable')
+        await wait('exact native SessionStart owner', () =>
+          ctx.identities.some(
+            (identity) =>
+              identity.event === 'SessionStart' &&
+              identity.job === sessionId &&
+              identity.pid === listing.pid &&
+              identity.sessionId === listing.sessionId,
+          ),
+        )
+        const identity = await ctx.terminalIdentity(sessionId)
+        entry.identity = {
+          remote,
+          sessionId,
+          terminalId,
+          listing,
+          terminalOwner: identity,
+          observations: ctx.identities,
+        }
+        await evaluate(
+          `window.claudeProductionCallers.present(${JSON.stringify({ caller, theme, remote, vault: ctx.vault, sessionId, terminalId })})`,
+        )
+        const text = () =>
+          evaluate(
+            '[...document.querySelectorAll("[data-session-terminal] .xterm-rows > div")].map(row=>row.textContent ?? "").join("\\n")',
+          ) as Promise<string>
+        const state = async () => ({
+          text: await text(),
+          lines: await evaluate(
+            '[...document.querySelectorAll("[data-session-terminal] .xterm-rows > div")].map(row=>row.textContent ?? "")',
+          ),
+          identityReady: ctx.identities.some(
+            (identity) => identity.event === 'SessionStart' && identity.job === sessionId,
+          ),
+          prompts: ctx.identities
+            .filter(
+              (identity) =>
+                identity.event === 'UserPromptSubmit' &&
+                identity.job === sessionId &&
+                identity.pid === listing.pid &&
+                identity.sessionId === listing.sessionId,
+            )
+            .map((identity) => identity.prompt),
+          requests: ctx.model.requests,
+          streams: ctx.snapshot().streams,
+          inputCount: inputs.length,
+          opened: [...opened],
+          hints: await evaluate(
+            '[...document.querySelectorAll("[data-host-hints] [data-hint-target]")].map(e=>({target:e.dataset.hintTarget,key:e.dataset.hintKey}))',
+          ),
+          terminalControls: await evaluate(
+            'document.querySelector("[data-session-terminal]")?.querySelectorAll("button,a,[role=button],[data-hint-target]").length ?? 0',
+          ),
+        })
+        const focusEditor = () =>
+          evaluate(
+            'document.querySelector("[data-session-terminal] .xterm-helper-textarea")?.focus()',
+          )
+        const input = async (action: string, bytes: string, dispatch: () => Promise<unknown>) => {
+          ensureRunning()
+          assertNativePromptSafe(await text(), {
+            bash: scenario === 'bash-tool-use' && action === 'Escape',
+          })
+          assert.equal(pendingInput, '')
+          inputAction = label + ':' + action
+          pendingInput = bytes
+          await focusEditor()
+          await dispatch()
+          await wait('production input delivery ' + action, () => pendingInput === '')
+        }
+        const capture = async (stage: string) => {
+          ensureRunning()
+          const image = await win!.webContents.capturePage(undefined, {
+            stayHidden: true,
+            stayAwake: true,
+          })
+          assert(!image.isEmpty())
+          const filename = `${label}-${stage}.png`
+          await writeFile(join(evidence, filename), image.toPNG())
+          const snapshot = await state()
+          captures.push({
+            label,
+            stage,
+            filename,
+            at: Date.now(),
+            terminalId,
+            sessionId,
+            outputBytes: output.length,
+            outputSha256: createHash('sha256').update(output).digest('hex'),
+            snapshot,
+          })
+          await persist('partial-result.json', { ...result, owners, context: ctx.snapshot() })
+        }
+        try {
+          const outcome = await runClaudeProductionScenario({
+            scenario,
+            driver: {
+              state,
+              wait,
+              capture,
+              settle: () => pause(350),
+              type: (value: string) =>
+                input('type', value, async () => {
+                  for (const character of value) {
+                    const code = character === ' ' ? 'Space' : 'Key' + character.toUpperCase()
+                    await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                      type: 'keyDown',
+                      key: character,
+                      code,
+                      text: character,
+                      unmodifiedText: character,
+                      windowsVirtualKeyCode: character.toUpperCase().charCodeAt(0),
+                    })
+                    await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                      type: 'keyUp',
+                      key: character,
+                      code,
+                      windowsVirtualKeyCode: character.toUpperCase().charCodeAt(0),
+                    })
+                  }
+                }),
+              key: (key: string) =>
+                input(key, key === 'Enter' ? '\r' : '\x1b', async () => {
+                  assert(['Enter', 'Escape'].includes(key))
+                  for (const type of ['keyDown', 'keyUp'])
+                    await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                      type,
+                      key,
+                      code: key,
+                      windowsVirtualKeyCode: key === 'Enter' ? 13 : 27,
+                    })
+                }),
+              hints: async (scope: string) => {
+                if (scope !== 'global')
+                  return evaluate(`window.claudeProductionCallers.hints(${JSON.stringify(scope)})`)
+                await evaluate('document.querySelector("[data-fixture-global]").focus()')
+                for (const type of ['keyDown', 'keyUp'])
+                  await win!.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+                    type,
+                    key: 'f',
+                    code: 'KeyF',
+                    windowsVirtualKeyCode: 70,
+                    ...(type === 'keyDown' ? { text: 'f', unmodifiedText: 'f' } : {}),
+                  })
+              },
+              clearHints: () => evaluate('window.dispatchEvent(new Event("blur"))'),
+              pointer: async (url: string, modified: boolean) => {
+                const point = await evaluate(`(() => {
+                const root=document.querySelector('[data-session-terminal] .xterm-rows');if(!root)return null;
+                const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);const nodes=[];let all='',node;
+                while(node=walker.nextNode()){nodes.push({node,start:all.length});all+=node.textContent;}
+                const index=all.indexOf(${JSON.stringify(url)});if(index<0)return null;
+                const first=nodes.find(entry=>entry.start<=index&&entry.start+entry.node.length>index);if(!first)return null;
+                const range=document.createRange();range.setStart(first.node,index-first.start);range.setEnd(first.node,Math.min(first.node.length,index-first.start+4));
+                const row=first.node.parentElement.closest(".xterm-rows > div");if(!row)return null;
+                const prefix=document.createRange();prefix.selectNodeContents(row);prefix.setEnd(first.node,index-first.start);
+                const column=prefix.toString().length+1;
+                const r=range.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,width:r.width,height:r.height,row:[...row.parentElement.children].indexOf(row)+1,minColumn:column,maxColumn:column+3};
+              })()`)
+                assert(
+                  point?.width > 0 && point?.height > 0,
+                  'Actual painted URL has no pointer target',
+                )
+                assertNativePromptSafe(await text())
+                pendingPointer = {
+                  row: point.row,
+                  minColumn: point.minColumn,
+                  maxColumn: point.maxColumn,
+                  remaining: 4,
+                }
+                for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+                  await win!.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+                    type,
+                    x: point.x,
+                    y: point.y,
+                    modifiers: modified ? 4 : 0,
+                    ...(type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 }),
+                  })
+                  if (type === 'mouseMoved') await pause(150)
+                }
+                await pause(150)
+                pendingPointer = null
+              },
+            },
+          })
+          Object.assign(entry, outcome)
+        } catch (error) {
+          entry.error = String(error)
+          await capture('native-failure').catch((captureError) => {
+            entry.captureError = String(captureError)
+          })
+          throw error
+        } finally {
+          entry.context = ctx.snapshot()
+          entry.rawOutput = {
+            source: 'production-attach-replay-and-live-pty-data',
+            bytes: output.length,
+            sha256: createHash('sha256').update(output).digest('hex'),
+            base64: output.toString('base64'),
+          }
+          await evaluate('window.claudeProductionCallers.present(null)').catch(() => {})
+          await pause(100)
+          await ctx.close()
+          entry.closedContext = ctx.snapshot()
+          entry.closedModel = {
+            port: ctx.model.port,
+            listening: ctx.model.server.listening,
+            connections: await new Promise<number>((resolve, reject) =>
+              ctx.model.server.getConnections((error, count) =>
+                error ? reject(error) : resolve(count),
+              ),
+            ),
+          }
+          assert.equal((entry.closedModel as { listening: boolean }).listening, false)
+          assert.equal((entry.closedModel as { connections: number }).connections, 0)
+          await persist('partial-result.json', { ...result, owners })
+        }
+      }
+    }
+  }
+  ensureRunning()
+  clearInterval(frameTimer)
+  await frameWork
+  await frame()
+  result = {
+    ...result,
+    ok: true,
+    electron: process.versions.electron,
+    chromium: process.versions.chrome,
+    frames,
+    nonactivating: {
+      visible: win.isVisible(),
+      focused: win.isFocused(),
+      paintWhenInitiallyHidden: true,
+      backgroundThrottling: false,
+    },
+    owners,
+  }
+}
+function stop() {
+  if (stopped) return
+  stopped = true
+  abort.abort(new Error('Live fixture interrupted'))
+  void cleanup().catch(() => {})
+}
+process.on('SIGINT', stop)
+process.on('SIGTERM', stop)
+const shutdownPoll = setInterval(() => {
+  void readFile(join(root, 'shutdown.request'), 'utf8')
+    .then((text) => {
+      if (JSON.parse(text).nonce === nonce) stop()
+    })
+    .catch(() => {})
+}, 100)
+shutdownPoll.unref()
+app.on('window-all-closed', () => {})
+app.on('before-quit', (event) => {
+  event.preventDefault()
+  stop()
+})
+runWork = run()
+void runWork
+  .catch(async (error) => {
+    result = { ...result, ok: false, error: String(error), context: context?.snapshot(), owners }
+    if (win && !win.isDestroyed()) {
+      try {
+        const image = await win.webContents.capturePage(undefined, {
+          stayHidden: true,
+          stayAwake: true,
+        })
+        if (!image.isEmpty()) await writeFile(join(evidence, 'failure.png'), image.toPNG())
+        result.failureScreen = await win.webContents.executeJavaScript('document.body.innerText')
+      } catch (captureError) {
+        result.captureError = String(captureError)
+      }
+    }
+  })
+  .finally(async () => {
+    clearInterval(shutdownPoll)
+    const settled = await cleanup().catch((error) => {
+      result.cleanupError = String(error)
+      return false
+    })
+    result = {
+      ...result,
+      owners,
+      ok: result.ok === true && settled && !stopped && !rejected.length,
+    }
+    try {
+      await persist('result.json', result)
+    } catch {
+      result.ok = false
+    }
+    app.exit(result.ok === true ? 0 : 1)
+  })
