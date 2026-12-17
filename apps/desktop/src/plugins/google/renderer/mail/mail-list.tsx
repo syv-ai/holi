@@ -95,6 +95,7 @@ function MailRow({
       id={id}
       ref={measureRef}
       role="listitem"
+      data-host-hint
       aria-current={isSelected ? 'true' : undefined}
       tabIndex={0}
       onClick={onClick}

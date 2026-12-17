@@ -20,6 +20,7 @@ import { installedPluginsAtom } from '@/state/plugins'
 import type { ConversationStart } from '@/state/plugin-types'
 import { tabDragAtom } from '../use-tab-drag'
 import { isMac } from '@/lib/platform'
+import { sessionKey } from '@/state/tab-descriptor'
 
 vi.mock('@/lib/trpc', () => {
   const procedure = {
@@ -29,6 +30,36 @@ vi.mock('@/lib/trpc', () => {
   }
   const router = () => new Proxy({}, { get: () => procedure })
   return { trpc: new Proxy({}, { get: () => router() }) }
+})
+
+test('a session tab keeps its input indicator when visited and clears it on resolution', () => {
+  const key = sessionKey({ owner: 'agent', id: 'session:pending' })
+  const { store } = setup(openTab(openTab(emptyWorkspace(), key), 'A.md'))
+  const status = atom<'working' | 'needs-you' | 'idle'>('working')
+  act(() =>
+    store.set(installedPluginsAtom, [
+      {
+        info: { id: 'agent', label: 'Agent', default: true },
+        agentsMode: {
+          tabLook: atom((get) => {
+            const state = get(status)
+            return () => ({ title: 'Native session', state })
+          }),
+        },
+      },
+    ] as never),
+  )
+  expect(screen.queryByLabelText('Needs input')).not.toBeInTheDocument()
+  act(() => store.set(status, 'needs-you'))
+  expect(screen.getByLabelText('Needs input')).toBeVisible()
+  fireEvent.click(screen.getByRole('tab', { name: /Native session/ }))
+  expect(screen.getByLabelText('Needs input')).toBeVisible()
+  fireEvent.click(screen.getByRole('tab', { name: 'A' }))
+  expect(screen.getByLabelText('Needs input')).toBeVisible()
+  act(() => store.set(status, 'working'))
+  expect(screen.queryByLabelText('Needs input')).not.toBeInTheDocument()
+  act(() => store.set(status, 'idle'))
+  expect(screen.queryByLabelText('Needs input')).not.toBeInTheDocument()
 })
 
 const MIME = 'application/x-holi-tab'

@@ -49,6 +49,19 @@ const report = {
   runId,
   platform: 'ios',
   foundationModels: 'available',
+  foundationModelsDiagnostic: {
+    runId,
+    blank: {
+      requestId: 'native-blank',
+      event: { requestId: 'native-blank', kind: 'error', code: 'blank-prompt' },
+      mainThread: true,
+    },
+    cancelled: {
+      requestId: 'native-cancel',
+      event: { requestId: 'native-cancel', kind: 'cancelled' },
+      mainThread: true,
+    },
+  },
   osVersion: '26.2',
   startedAt: 110,
   finishedAt: 120,
@@ -853,4 +866,46 @@ test('native move checkpoint states reject interchangeable pre/post evidence', (
     'back-a.md': images.backA,
     'back-b.md': images.backB,
   })
+})
+
+test('host rejects absent, mismatched, malformed or off-main native prompt diagnostic evidence', () => {
+  for (const mutate of [
+    (value) => {
+      delete value.foundationModelsDiagnostic
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.runId = 'other-run'
+    },
+    (value) => {
+      delete value.foundationModelsDiagnostic.blank
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.blank.mainThread = false
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.cancelled.mainThread = 'true'
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.blank.requestId = ''
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.blank.event.requestId = 'unrelated'
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.blank.event.code = 'unavailable'
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.cancelled.event.kind = 'complete'
+    },
+    (value) => {
+      value.foundationModelsDiagnostic.cancelled.requestId =
+        value.foundationModelsDiagnostic.blank.requestId
+      value.foundationModelsDiagnostic.cancelled.event.requestId =
+        value.foundationModelsDiagnostic.blank.requestId
+    },
+  ]) {
+    const candidate = structuredClone(report)
+    mutate(candidate)
+    assert.throws(() => validateReport(candidate, context))
+  }
 })

@@ -44,6 +44,7 @@ export const EMPTY_FIND_OPTIONS: FindOptions = {
 export interface FindRequest {
   token: number
   text: string | null
+  vimSearch?: boolean
 }
 
 export interface FindCount {
@@ -66,6 +67,7 @@ export function FindBar({
   onReplace,
   onReplaceAll,
   onClose,
+  onConfirm,
 }: {
   label: string
   inputRef: Ref<HTMLInputElement>
@@ -81,8 +83,11 @@ export function FindBar({
   onReplace: () => void
   onReplaceAll: () => void
   onClose: () => void
+  onConfirm?: () => void
 }) {
-  const findVim = useVimField('find', options.search)
+  const findVim = useVimField('find', options.search, {
+    allowEscapePropagation: onConfirm !== undefined,
+  })
   const replaceVim = useVimField('replace', options.replace)
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return
@@ -109,7 +114,8 @@ export function FindBar({
   function handleFieldKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
     event.preventDefault()
-    if (event.shiftKey) onPrev()
+    if (onConfirm) onConfirm()
+    else if (event.shiftKey) onPrev()
     else onNext()
   }
 
@@ -153,6 +159,7 @@ export function FindBar({
                 onChange={(event) => onOptionsChange({ search: event.target.value })}
                 {...findVim.vimFieldProps}
                 onKeyDown={(event) => {
+                  if (onConfirm && event.key === 'Escape') return
                   findVim.vimFieldProps.onKeyDown?.(event)
                   if (!event.defaultPrevented) handleFieldKeyDown(event)
                 }}

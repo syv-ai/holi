@@ -30,6 +30,8 @@ type VimSettings = {
   onModeChange?: (mode: RichTextVimMode) => void
   onHints?: (view: EditorView) => void
   onFeedback?: (message: string) => void
+  onFind?: () => void
+  onFindNext?: (reverse: boolean) => void
   escapeOwned?: () => boolean
   onEscapeOwned?: () => void
 }
@@ -332,6 +334,18 @@ function executeVimOperator(
   }
   const latest = KEY.getState(view.state) ?? current
   if (operator === 'y' || !plan.mutation) {
+    if (operator === 'y' && typeof navigator !== 'undefined' && navigator.clipboard) {
+      const selection = view.state.selection
+      const { from, to } = current.visualAnchor === null ? plan.contentRange : selection
+      const text = view.state.doc.textBetween(from, to, '\n', (node) => {
+        if (node.type.name === 'wikiLink') return node.attrs.label ?? node.attrs.target
+        if (node.type.name === 'hardBreak') return '\n'
+        return ''
+      })
+      void Promise.resolve()
+        .then(() => navigator.clipboard!.writeText(text))
+        .catch((error: unknown) => console.error(error))
+    }
     if (operator === 'c') closeHistoryBoundary(view)
     const tr = view.state.tr.setSelection(
       TextSelection.near(view.state.doc.resolve(plan.caret.position), plan.caret.bias),
@@ -663,6 +677,16 @@ function handleNormal(
       view.state.tr.setMeta(KEY, { ...current, prefix: true }).setMeta('addToHistory', false),
     )
     event.preventDefault()
+    return true
+  }
+  if (key === '/') {
+    event.preventDefault()
+    if (!event.repeat) settings.onFind?.()
+    return true
+  }
+  if (key === 'n' || key === 'N') {
+    event.preventDefault()
+    if (!event.repeat) settings.onFindNext?.(key === 'N')
     return true
   }
   if (key === 'f') {

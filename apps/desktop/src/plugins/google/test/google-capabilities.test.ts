@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { emptyVaultSnapshot } from '@holi/shared'
+import { emptyVaultSnapshot, type VaultSnapshot } from '@holi/shared'
 import type { MailMarkerPreferences } from '../shared/mail-markers'
 import { resolveArgv } from '../../../main/bridge/cli'
 import { projectJsonFields } from '../../../main/bridge/json-fields'
@@ -19,7 +19,7 @@ import { openGoogleCache } from '../main/cache'
 import { createGoogleData } from '../main/data'
 import { createMailMarkerStore } from '../main/markers'
 import { createPermissionReceipts } from '../main/permission-receipts'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fenceThread } from '../main/untrusted'
@@ -30,6 +30,8 @@ import type { StoredGoogleAuth } from '../main/token-store'
 const MAIL = { to: ['bo@example.com'], subject: 'Q2 budget', body: 'Here it is.' }
 
 interface RigOptions {
+  root?: string
+  snapshot?: () => Promise<VaultSnapshot>
   data?: Partial<GoogleData> | null
   accounts?: Partial<GoogleAccountsManager>
   settings?: {
@@ -55,6 +57,8 @@ interface RigOptions {
 }
 
 function rig({
+  root,
+  snapshot,
   data = {},
   accounts = {},
   dataForSession,
@@ -126,9 +130,9 @@ function rig({
       door,
       {
         remote,
-        root: remote,
+        root: root ?? remote,
         bundle: null,
-        snapshot: async () => emptyVaultSnapshot(),
+        snapshot: snapshot ?? (async () => emptyVaultSnapshot()),
         claims: async () => [],
         core: noCoreServices(),
       },
@@ -192,6 +196,134 @@ it('retires a selected file when the renderer navigates before it is read', asyn
   expect(contents.listenerCount('did-start-navigation')).toBe(0)
   expect(contents.listenerCount('destroyed')).toBe(0)
   subject.dispose()
+})
+
+describe('vault mail attachment selection', () => {
+  let root: string
+  const parts = [
+    {
+      filename: 'report.txt',
+      mimeType: 'text/plain',
+      data: Buffer.from('copied report').toString('base64'),
+    },
+  ]
+  const snapshot = async () => ({
+    ...emptyVaultSnapshot(),
+    files: ['report.txt', 'private.local.txt', '.env', 'alias.txt'].map((path) => ({
+      path,
+      updatedAt: '',
+    })),
+  })
+  const params = { paths: ['report.txt'], expectedAccountSub: 'sub-1' }
+  function windowForComposer() {
+    const contents = Object.assign(new EventEmitter(), { isDestroyed: () => false })
+    const window = Object.assign(new EventEmitter(), {
+      webContents: contents,
+      isDestroyed: () => false,
+    }) as unknown as Electron.BrowserWindow
+    return { contents, getWindow: () => window }
+  }
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'holi-vault-mail-'))
+    await writeFile(join(root, 'report.txt'), 'copied report')
+    await writeFile(join(root, 'private.local.txt'), 'private')
+    await writeFile(join(root, '.env'), 'secret')
+    await symlink(join(root, 'report.txt'), join(root, 'alias.txt'))
+  })
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it('copies real vault bytes through the UI door and preserves them in a draft and send', async () => {
+    const subject = rig({ root, snapshot, ...windowForComposer() })
+    try {
+      const attachments = await subject.call('attachVaultMailFiles', params)
+      expect(attachments).toEqual(parts)
+      await subject.call('saveDraft', {
+        expectedAccountSub: 'sub-1',
+        mail: { ...MAIL, attachments },
+      })
+      await subject.call('send', { expectedAccountSub: 'sub-1', mail: { ...MAIL, attachments } })
+      expect(subject.calls).toEqual([
+        {
+          name: 'saveDraft',
+          input: expect.objectContaining({ mail: expect.objectContaining({ attachments: parts }) }),
+        },
+        {
+          name: 'sendMail',
+          input: expect.objectContaining({ mail: expect.objectContaining({ attachments: parts }) }),
+        },
+      ])
+      await expect(subject.cli('attachVaultMailFiles', params)).rejects.toMatchObject({
+        code: 'BAD_REQUEST',
+      })
+    } finally {
+      subject.dispose()
+    }
+  })
+
+  it.each(['private.local.txt', '.env', 'alias.txt', '../report.txt', 'missing.txt'])(
+    'refuses %s without returning attachment bytes',
+    async (path) => {
+      const subject = rig({ root, snapshot, ...windowForComposer() })
+      try {
+        await expect(
+          subject.call('attachVaultMailFiles', { ...params, paths: [path] }),
+        ).rejects.toBeDefined()
+        expect(subject.calls).toEqual([])
+      } finally {
+        subject.dispose()
+      }
+    },
+  )
+
+  it.each(['presentation', 'account', 'vault', 'document'] as const)(
+    'rejects bytes when the %s retires during selection',
+    async (retirement) => {
+      let release!: () => void
+      let reading!: () => void
+      const started = new Promise<void>((resolve) => {
+        reading = resolve
+      })
+      const pending = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let active = true
+      let accountCurrent = true
+      const window = windowForComposer()
+      const subject = rig({
+        root,
+        snapshot: async () => {
+          reading()
+          await pending
+          return snapshot()
+        },
+        ...window,
+        presentationLease: () => () => active,
+        accounts: {
+          bindingFor: async () => ({
+            session: {} as GoogleSession,
+            revision: 'binding-1',
+            isCurrent: () => accountCurrent,
+          }),
+        },
+      })
+      const selection = subject.call('attachVaultMailFiles', params)
+      await started
+      if (retirement === 'presentation') active = false
+      if (retirement === 'account') accountCurrent = false
+      if (retirement === 'vault') subject.dispose()
+      if (retirement === 'document')
+        window.contents.emit('did-start-navigation', {}, 'https://holi.test', false, true)
+      release()
+      try {
+        await expect(selection).rejects.toMatchObject({ code: 'FORBIDDEN' })
+        expect(subject.calls).toEqual([])
+      } finally {
+        subject.dispose()
+      }
+    },
+  )
 })
 
 it('accepts and persists an attachment at the selectable file-size limit', async () => {
