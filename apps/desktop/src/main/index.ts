@@ -27,7 +27,6 @@ import {
   webFrameMain,
   session as electronSession,
   shell,
-  type Tray,
 } from 'electron'
 import { HOLI_LINK_SCHEME, MDX_RESOURCE_EVENTS, holiLinkInArgv } from '@holi/shared'
 import { openHoliLink as openCheckedHoliLink } from './holi-link-opener'
@@ -106,7 +105,6 @@ import { formatAppLogDiagnostic } from './logs/diagnostic'
 import { VaultRegistry, vaultRoot } from './vault/registry'
 import { scanVault } from './vault/vault-store'
 import { showNotification, type NativeNotice } from './notifications'
-import { createTray } from './tray'
 import { createUpdater, type Updater } from './updates/updater'
 import { installAppMenu } from './menu'
 import { createBridgeEnv } from './bridge/env-file'
@@ -128,6 +126,7 @@ const CORE_SEEDS = [coreSeed(MAIN_PLUGINS.map((p) => p.info))]
 
 let mainWindow: BrowserWindow | null = null
 let quitting = false
+let quitFromLastWindow: () => Promise<boolean> = async () => false
 let openCommunityLink: (win: BrowserWindow, url: string, current: () => boolean) => void = () => {}
 let mdxDocumentReady = () => false
 let invalidateMdxDiagnostics = (_retireDocument?: boolean): void => {}
@@ -143,10 +142,6 @@ const authorizeApplicationSender = (
     mainWindow?.isDestroyed() ? null : (mainWindow?.webContents ?? null),
     mainEntryDocument,
   )
-
-let tray: Tray | null = null
-
-let inBackground: readonly string[] = []
 
 const htmlPages = createHtmlPages({
   frameFromId: (process, routing) => webFrameMain.fromId(process, routing) ?? null,
@@ -256,6 +251,15 @@ function createWindow({ show = true }: { show?: boolean } = {}): BrowserWindow {
       request: () =>
         requestFlush(createRendererFlushChannel(win, authorizeApplicationSender, 'window-close')),
       close: () => win.close(),
+      lastWindow: {
+        isLast: () =>
+          BrowserWindow.getAllWindows().filter((candidate) => !candidate.isDestroyed()).length ===
+          1,
+        quit: () => {
+          mainWindow = win
+          return quitFromLastWindow()
+        },
+      },
       showFailure: (result) => {
         void dialog.showMessageBox(win, {
           type: 'warning',
@@ -527,17 +531,6 @@ async function main(): Promise<void> {
       open: (remote, path) => showPath(remote, path, { provenance: 'user' }),
       viewerLogin: () => session.viewer?.login ?? null,
       notify: (notice) => showNotification(notice),
-      onChange: (whys) => {
-        inBackground = whys
-        if (whys.length === 0) {
-          tray?.destroy()
-          tray = null
-        } else if (tray === null) {
-          tray = createTray({ openWindow: () => openWindow(), tooltip: whys.join('; ') })
-        } else {
-          tray.setToolTip(whys.join('; '))
-        }
-      },
     },
   })
 
@@ -1223,6 +1216,7 @@ async function main(): Promise<void> {
     })
     .catch((error) => console.error('[vault] startup registry failed:', error))
 
+  quitFromLastWindow = teardownAndQuit
   const atLogin = process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin
   const win = createWindow({ show: !atLogin })
   void loginPath.then(() => plugins.syncBackground())
@@ -1311,9 +1305,10 @@ async function main(): Promise<void> {
     return accepted
   }
 
-  async function teardownAndQuit(): Promise<void> {
-    if (!(await prepareQuit())) return
+  async function teardownAndQuit(): Promise<boolean> {
+    if (!(await prepareQuit())) return false
     await finishQuit({ installOnQuit: updater.installOnQuit, quit: () => app.quit() })
+    return true
   }
 
   async function teardown(): Promise<boolean> {
@@ -1381,6 +1376,4 @@ async function main(): Promise<void> {
   }
 }
 
-app.on('window-all-closed', () => {
-  if (inBackground.length === 0 && process.platform !== 'darwin') app.quit()
-})
+app.on('window-all-closed', () => app.quit())

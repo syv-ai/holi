@@ -1,6 +1,6 @@
 # 0034: Opt-in agent tab lifetimes
 
-- Status: Accepted
+- Status: Superseded by [ADR 0038](0038-quit-on-last-window.md)
 - Date: 2026-12-16
 
 ## Context
@@ -41,6 +41,9 @@ that unrelated work through last-window quit. Failed cleanup retains that lease 
 confirms termination.
 
 ## Consequences
+
+The keep-alive/tray consequence is superseded by [ADR 0038](0038-quit-on-last-window.md):
+closing the last window now follows confirmed quit on every platform.
 
 Default detach-and-reopen behavior is unchanged. Explicit tab close can report a stop
 failure after the tab has gone; Sessions remains the recovery surface. Window closure
