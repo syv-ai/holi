@@ -149,6 +149,7 @@ export function createNoteDrafts(options: {
   settings: Settings
   metadataFor?: () => NoteMetadata
   commitWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyCommitResult>
+  publishWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<void>
   integrateFetched?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyStatus['merge']>
   recoverBeforeCheckpoint?: () => Promise<void>
 }) {
@@ -1037,6 +1038,50 @@ export function createNoteDrafts(options: {
     return enqueue(() => checkpointQueued(captured))
   }
 
+  const publish = async (input: WorkingCopyCommitMetadata) => {
+    const metadata = {
+      message: input?.message,
+      author: { name: input?.author?.name, email: input?.author?.email },
+    }
+    if (
+      !options.publishWorkingCopy ||
+      !options.commitWorkingCopy ||
+      !validWorkingCopyCommitMetadata(metadata)
+    )
+      throw new Error('Invalid publication request')
+    const captured = {
+      message: metadata.message,
+      author: { name: metadata.author.name, email: metadata.author.email },
+    }
+    return enqueue(async () => {
+      const checkpoint = await checkpointQueued(captured)
+      await options.publishWorkingCopy!(captured)
+      let pending = [...handles.values()].some((handle) => {
+        const state = handle.getState()
+        return state.dirty || state.saving || state.error !== undefined
+      })
+      try {
+        const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
+        for (const settingKey of options.settings.keys!()) {
+          if (!settingKey.startsWith(prefixForSelection)) continue
+          const path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
+          const raw = options.settings.get(settingKey)
+          if (raw === undefined) continue
+          const record = parseRecord(raw, remote, options.branch, path)
+          if (
+            record.body !== record.savedBody ||
+            record.candidate ||
+            record.recovered?.includes(record.body)
+          )
+            pending = true
+        }
+      } catch {
+        pending = true
+      }
+      return { checkpoint, pending }
+    })
+  }
+
   const integrateFetched = async (input: WorkingCopyCommitMetadata) => {
     const metadata = {
       message: input?.message,
@@ -1082,6 +1127,7 @@ export function createNoteDrafts(options: {
   }
   return {
     checkpoint,
+    publish,
     integrateFetched,
     async open(path: string): Promise<NoteDraftHandle> {
       const safe = vaultRelPath(path)

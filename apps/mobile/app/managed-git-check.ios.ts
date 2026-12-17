@@ -47,6 +47,7 @@ export async function runManagedGitCheck(
       | 'integrate'
       | 'integrate-fetched'
       | 'coordinator-integrate-fetched'
+      | 'coordinator-publish-draft'
       | 'coordinator-draft-state'
       | 'coordinator-prepare-draft'
       | 'publish'
@@ -100,6 +101,7 @@ export async function runManagedGitCheck(
       'integrate',
       'integrate-fetched',
       'coordinator-integrate-fetched',
+      'coordinator-publish-draft',
       'coordinator-draft-state',
       'coordinator-prepare-draft',
       'publish',
@@ -321,6 +323,7 @@ export async function runManagedGitCheck(
     }
     const coordinatorDraft = [
       'coordinator-integrate-fetched',
+      'coordinator-publish-draft',
       'coordinator-draft-state',
       'coordinator-prepare-draft',
     ].includes(request.action)
@@ -365,9 +368,11 @@ export async function runManagedGitCheck(
     else if (request.action === 'integrate-fetched') await copy.integrateFetched(request.metadata)
     else if (
       request.action === 'coordinator-prepare-draft' ||
-      request.action === 'coordinator-integrate-fetched'
+      request.action === 'coordinator-integrate-fetched' ||
+      request.action === 'coordinator-publish-draft'
     ) {
       const preparing = request.action === 'coordinator-prepare-draft'
+      const publishing = request.action === 'coordinator-publish-draft'
       if (preparing) await copy.reopen()
       const storage = createVaultStorage(nativeFiles, request.target)
       let saveRefused = false
@@ -391,6 +396,12 @@ export async function runManagedGitCheck(
         },
         commitWorkingCopy: (metadata) => copy.commitLocal(metadata),
         integrateFetched: (metadata) => copy.integrateFetched(metadata),
+        publishWorkingCopy: (metadata) =>
+          createManagedWorkingCopyIOS(request.target, credential, {
+            endpoint: request.endpoint,
+            username: request.username,
+            runId,
+          }).publish(metadata),
       })
       if (preparing) {
         if (typeof request.path !== 'string' || typeof request.draftBody !== 'string')
@@ -417,9 +428,11 @@ export async function runManagedGitCheck(
         request.retainedRemote !== undefined
       )
         throw new Error('Invalid cold draft integration input')
-      const result = await drafts.integrateFetched(request.metadata)
+      const result = publishing
+        ? await drafts.publish(request.metadata)
+        : await drafts.integrateFetched(request.metadata)
       display(
-        `Note draft checkpoint: ${result.checkpoint.commit.outcome}\n${result.merge ? `Retained merge ${result.merge.id}` : 'Fetched integration complete'}\nNewer draft pending: ${result.pending}`,
+        `Note draft checkpoint: ${result.checkpoint.commit.outcome}\n${publishing ? 'Managed publication complete' : 'Fetched integration complete'}\nNewer draft pending: ${result.pending}`,
       )
       return { ...context, ok: true, result, nativeCheckpoints }
     } else if (request.action === 'abort-merge') {
