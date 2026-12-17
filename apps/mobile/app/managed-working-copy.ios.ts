@@ -46,7 +46,7 @@ function identity(value: NSDictionary<string, NSObject>): ManagedWorkingCopyIden
 
 export function createManagedWorkingCopyIOS(
   target: { remote: string; root: string; branch: string },
-  credential?: string,
+  credential?: string | (() => string | undefined),
   options: Options = {},
 ) {
   const { remote, root, branch } = target
@@ -235,7 +235,10 @@ export function createManagedWorkingCopyIOS(
       }
     },
     async commit(path, binding, metadata) {
-      return createNativeWorkingCopyCommit(options.onNativeIntegrationCheckpoint).commitWorkingCopy(
+      return createNativeWorkingCopyCommit(
+        options.onNativeIntegrationCheckpoint,
+        client,
+      ).commitWorkingCopy(
         path,
         binding.remote,
         binding.branch,
