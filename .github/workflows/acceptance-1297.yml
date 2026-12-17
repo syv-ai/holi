@@ -27,9 +27,25 @@ jobs:
         run: |
           test "$(id -u)" != 0
           uname -a
-          for command in unshare ip cc Xvfb xauth ffmpeg ffprobe; do command -v "$command"; done
+          for command in unshare ip cc Xvfb xauth; do command -v "$command"; done
           unshare --user --map-current-user --net --pid --fork --mount-proc --keep-caps /bin/bash -c 'ip link set lo up && readlink /proc/self/ns/net'
-          ffmpeg -hide_banner -encoders | grep -F libvpx-vp9
+      - name: Stage recording tools without privilege elevation
+        working-directory: ${{ runner.temp }}
+        run: |
+          TOOLS="$RUNNER_TEMP/holi-1297-tools"
+          mkdir -p "$TOOLS/packages" "$TOOLS/root" "$TOOLS/lists/partial" "$TOOLS/cache/archives/partial" "$TOOLS/log"
+          APT_OPTIONS=(-o "Dir::State::lists=$TOOLS/lists" -o "Dir::Cache=$TOOLS/cache" -o "Dir::Log=$TOOLS/log")
+          apt-get "${APT_OPTIONS[@]}" update
+          PLAN=$(apt-get "${APT_OPTIONS[@]}" --simulate --no-install-recommends install ffmpeg)
+          mapfile -t DEPENDENCIES < <(printf '%s\n' "$PLAN" | awk '/^Inst / {print $2}')
+          apt-get "${APT_OPTIONS[@]}" download ffmpeg "${DEPENDENCIES[@]}"
+          for package in ./*.deb; do
+            dpkg-deb --extract "$package" "$TOOLS/root"
+            mv "$package" "$TOOLS/packages/"
+          done
+          echo "$TOOLS/root/usr/bin" >> "$GITHUB_PATH"
+          echo "LD_LIBRARY_PATH=$TOOLS/root/lib/x86_64-linux-gnu:$TOOLS/root/usr/lib/x86_64-linux-gnu:$TOOLS/root/usr/lib/x86_64-linux-gnu/pulseaudio" >> "$GITHUB_ENV"
+      - run: ffmpeg -hide_banner -encoders | grep -F libvpx-vp9
       - run: pnpm install --frozen-lockfile
       - run: node apps/desktop/node_modules/electron/install.js
       - run: pnpm --filter @holi/desktop run rebuild:natives
