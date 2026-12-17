@@ -994,7 +994,109 @@ export async function runProductionInboxScenario({
     if (native.provider !== 'claude')
       await capture(native.provider === 'pi' ? 'trust-cancelled-editor' : 'quit-highlighted')
 
-    if (native.provider !== 'claude') {
+    if (native.provider === 'codex') {
+      const endedTitle = `Ended Codex ${randomUUID()}`
+      assert.match(
+        await notify(endedTitle, 'Notice for the stopped native Codex session', sessionId),
+        /^(notified|added to the inbox)$/,
+      )
+      const endedNotice = await notice(endedTitle, sessionId)
+      const originalNotice = (await cap('inbox')).entries.find(
+        (entry) => entry.title === endedTitle && entry.session === sessionId,
+      )
+      const liveSession = (await cap('sessions')).find((entry) => entry.id === sessionId)
+      assert(liveSession, 'Codex target must still be a live session')
+      assert.equal(liveSession.conversationId, undefined, 'Codex target must not be resumable')
+      await openInbox()
+      await wait('exact rendered notice for the running Codex session', () =>
+        evaluate(`(() => {
+          const rows = [...document.querySelectorAll('li[data-inbox-entry]')].filter(e => e.checkVisibility() && [...e.querySelectorAll('button span')].some(s => s.children.length === 0 && s.textContent === ${JSON.stringify(endedTitle)}));
+          return rows.length === 1 && [...rows[0].children].some(button => button.matches(${JSON.stringify(endedNotice.selector)}));
+        })()`),
+      )
+      await click('close canonical Codex view before stopping', {
+        selector: `${tab} button[aria-label^="Close "]`,
+      })
+      await wait(
+        'canonical Codex view closed before stopping',
+        async () =>
+          (await countTabs()) === 0 &&
+          !(await evaluate(`document.querySelector(${JSON.stringify(surface)}) !== null`)),
+      )
+      const stopped = await cap('stop', { id: sessionId })
+      assert(stopped?.ok, `Production Codex stop refused: ${stopped?.message ?? 'unknown reason'}`)
+      const drained = await waitUntil(
+        ui,
+        'Codex PTY exit and public and native process drainage before notice click',
+        async () => {
+          const events = await observed()
+          const sessions = await cap('sessions')
+          const terminals = await cap('terminals')
+          const nativeProcesses = await processes(false)
+          const ptyMembers = await listPtySession(nativeIdentity.sid)
+          return events.exits.includes(terminalId) &&
+            sessions.length === 0 &&
+            terminals.length === 0 &&
+            nativeProcesses.length === 0 &&
+            ptyMembers.length === 0
+            ? { ptyExit: terminalId, sessions, terminals, nativeProcesses, ptyMembers }
+            : null
+        },
+      )
+      result.endedCodex = {
+        title: endedTitle,
+        sessionId,
+        terminalId,
+        nativeIdentity,
+        resumable: false,
+        notice: originalNotice,
+        beforeClickDrainage: drained,
+      }
+      await capture('codex-stopped-notice')
+      await click('saved notice for stopped Codex session', endedNotice)
+      const refusal = await wait('visible stopped Codex session refusal', () =>
+        evaluate(
+          `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
+        ),
+      )
+      const selectedVault = await evaluate(
+        `[...document.querySelectorAll('button[aria-label="Switch vault"]')].find(e => e.checkVisibility())?.innerText.trim()`,
+      )
+      assert.equal(selectedVault, 'alpha', 'Stopped notice changed the selected vault')
+      assert.equal(await countTabs(), 0, 'Stopped notice created a replacement tab')
+      assert.equal(await cap('sessions').then((rows) => rows.length), 0)
+      assert.equal(await cap('terminals').then((rows) => rows.length), 0)
+      assert.deepEqual(await processes(false), [], 'Stopped notice started native process')
+      assert.deepEqual(await listPtySession(nativeIdentity.sid), [])
+      const entriesAfterRefusal = (await cap('inbox')).entries
+      const retainedNotice = entriesAfterRefusal.filter(
+        (entry) => entry.title === endedTitle && entry.session === sessionId,
+      )
+      assert.equal(retainedNotice.length, 1, 'Stopped notice was lost from the Inbox')
+      assert.equal(retainedNotice[0].id, originalNotice.id)
+      const eventsAfterRefusal = await observed()
+      assert(!eventsAfterRefusal.overflow)
+      assert.deepEqual(eventsAfterRefusal.sessions, [sessionId])
+      assert.deepEqual(eventsAfterRefusal.terminals, [terminalId])
+      assert.deepEqual(eventsAfterRefusal.exits, [terminalId])
+      assert.equal(
+        await evaluate(
+          `document.querySelectorAll('[data-tab-key^="holi:session:agent:session:"]').length`,
+        ),
+        0,
+        'Stopped notice created a different session tab',
+      )
+      result.endedCodex.refusal = refusal
+      result.endedCodex.selectedVault = selectedVault
+      result.endedCodex.afterClick = {
+        tabs: 0,
+        sessions: [],
+        terminals: [],
+        nativeProcesses: [],
+        ptyMembers: [],
+      }
+      await capture('codex-stopped-notice-refused')
+    } else if (native.provider === 'pi') {
       const unavailableTitle = `Unavailable ${title}`
       const unavailableId = sessionId === 'pffffffffffff' ? 'p000000000000' : 'pffffffffffff'
       assert.match(
