@@ -107,6 +107,7 @@ export async function createClaudeTuiContext({
   theme = 'dark',
   holdFirstResponse = false,
   retainDirectoryOnClose = false,
+  setupConsent,
 }: {
   root: string
   bin: string
@@ -121,6 +122,7 @@ export async function createClaudeTuiContext({
   theme?: 'dark' | 'light'
   holdFirstResponse?: boolean
   retainDirectoryOnClose?: boolean
+  setupConsent?: 'workspace-and-synthetic-api-key'
 }) {
   if (!['default', 'native-link-hint', 'bash-tool-use'].includes(responseScenario))
     throw new TypeError('Unknown response scenario')

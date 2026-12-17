@@ -160,7 +160,7 @@ export function startModelServer({
               : holdFirstResponse && !firstResponseHeld
                 ? 'Synthetic response underway.'
                 : responseScenario === 'native-link-hint'
-                  ? 'Fixture response. https://example.invalid/holi-1169-recovery\nQuoted inert text: “Permission denied; approval required.” The fixture-command-name is plain prose, not a control.'
+                  ? 'Fixture response. https://example.invalid/holi-1169-recovery http://example.invalid/holi-1169-recovery\nQuoted inert text: “Permission denied; approval required.” The fixture-command-name is plain prose, not a control.'
                   : 'Fixture response.',
           },
         })
