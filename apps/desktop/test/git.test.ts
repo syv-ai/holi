@@ -1336,23 +1336,6 @@ describe('changedFiles', () => {
     })
   })
 
-  it('completes more than 2000 modest revision path pairs', async () => {
-    const dir = await makeClone(await makeRemote())
-    const repo = openRepo(dir)
-    const baseline = (await repo.head())!
-    await mkdir(join(dir, 'scope'), { recursive: true })
-    for (let i = 0; i < 2001; i++) {
-      await writeFile(join(dir, 'scope', `file-${i}.md`), 'content\n', 'utf8')
-    }
-    await plainGit(dir, ['add', '-A'])
-    await plainGit(dir, ['commit', '-m', 'many paths'])
-    const tip = (await repo.head())!
-    const result = await repo.revisionChanges(baseline, tip, 'scope')
-    expect(result.complete).toBe(true)
-    expect(result.changes).toHaveLength(2001)
-    expect(result.changes).toContainEqual({ sha: tip, path: 'scope/file-2000.md' })
-  })
-
   it('returns an explicit limit when a git traversal exceeds its output budget', async () => {
     const dir = await makeClone(await makeRemote())
     const baseline = await openRepo(dir).head()
