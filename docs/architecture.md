@@ -139,18 +139,20 @@ warnings; production relocation and browsing share one lazy metadata instance. S
 [ADR 0027](adr/0027-coordinator-owned-mobile-note-relocation.md).
 
 The coordinator exposes explicit offline `checkpoint(metadata)` and
-`integrateFetched(metadata)` operations. Both capture and validate author metadata at
-invocation, serialize with opens, publications and relocation, and recover native Git
-journal state against the canonical root and validated working-copy identity before strict
-storage reads. They recover retained records for the exact remote and branch and strictly
-publish dirty drafts. Fetched integration performs that checkpoint and then applies the
-already-fetched tracking ref within the same coordinator queue operation. Typing and
-confirmed retention remain synchronous during native commit and integration; results report
-whether newer work remains pending. Clean projection records are not replayed, and
-unresolved settings, publication or relocation state refuses the operation. Neither
-operation fetches, pushes or runs automatically. Retained conflicts are returned without
-acknowledgment or completion. See
-[ADR 0028](adr/0032-mobile-note-draft-checkpoints.md).
+`integrateFetched(metadata)` operations, plus networked `publish(metadata)`. They capture and
+validate author metadata at invocation, serialize with opens, publications and relocation,
+and recover native Git journal state against the canonical root and validated working-copy
+identity before strict storage reads. They recover retained records for the exact remote and
+branch and strictly publish dirty drafts. Fetched integration checkpoints before applying the
+already-fetched tracking ref; publication checkpoints before delegating to managed publication
+in the same coordinator queue operation. Typing and confirmed retention remain synchronous
+during native commit, integration and publication; results report whether newer work remains
+pending. Clean projection records are not replayed, and unresolved settings, publication or
+relocation state refuses the operation. Offline operations never access credentials or network;
+publication uses the existing bounded non-fast-forward recovery and stops at retained conflicts
+without acknowledgment or completion. Nothing runs automatically. See
+[ADR 0032](adr/0032-mobile-note-draft-checkpoints.md) and
+[ADR 0037](adr/0037-mobile-note-draft-publication.md).
 
 The native note page edits only the Markdown body through its app-owned draft handle;
 opening a note neither focuses the keyboard nor writes the source. It reports whether

@@ -39,6 +39,7 @@ async function fixture() {
     parentOID: 'b'.repeat(40),
     commitOID: 'c'.repeat(40),
   }))
+  const publish = vi.fn(async () => {})
   const merge = { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
   const integrate = vi.fn(async () => merge)
   const create = (remote = 'holi/notes', branch = 'main') => {
@@ -48,6 +49,7 @@ async function fixture() {
       storage,
       settings,
       commitWorkingCopy: commit,
+      publishWorkingCopy: publish,
       integrateFetched: integrate,
     })
     cleanup.push(() => drafts.flushAll())
@@ -58,6 +60,7 @@ async function fixture() {
     values,
     settings,
     commit,
+    publish,
     integrate,
     create,
     failSettings: (value: boolean) => {
@@ -164,6 +167,53 @@ it('captures metadata before queued publication and leaves other branches and va
     author: { name: 'Original', email: 'original@example.test' },
   })
   expect(utf8Decode((await f.storage.read('b.md')).bytes)).toBe('original B')
+})
+
+it('publishes the strict checkpoint and reports newer typing without losing it', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const draft = await drafts.open('a.md')
+  draft.change('checkpointed body')
+  let release!: () => void
+  let entered!: () => void
+  const held = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  f.publish.mockImplementationOnce(async () => {
+    entered()
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+  })
+  const publishing = drafts.publish(metadata)
+  await held
+  draft.change('newer typed body')
+  release()
+  await expect(publishing).resolves.toMatchObject({
+    checkpoint: { commit: { outcome: 'committed' }, pending: false },
+    pending: true,
+  })
+  expect(draft.getState()).toMatchObject({ currentLFBody: 'newer typed body', dirty: true })
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('checkpointed body')
+  expect(f.publish).toHaveBeenCalledOnce()
+})
+
+it('retains the local checkpoint and structured refusal when managed publication fails', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const draft = await drafts.open('a.md')
+  draft.change('retained for retry')
+  f.publish.mockRejectedValueOnce(
+    Object.assign(new Error('transport failed'), { refusal: { code: 'offline' } }),
+  )
+  await expect(drafts.publish(metadata)).rejects.toMatchObject({
+    message: 'transport failed',
+    refusal: { code: 'offline' },
+  })
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained for retry')
+  expect(f.commit).toHaveBeenCalledOnce()
+  await expect(drafts.publish(metadata)).resolves.toMatchObject({ pending: false })
+  expect(f.commit).toHaveBeenCalledTimes(2)
 })
 
 it('checkpoints cold drafts before applying fetched integration and returns retained conflicts', async () => {

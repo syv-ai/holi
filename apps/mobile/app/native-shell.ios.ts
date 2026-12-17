@@ -65,6 +65,18 @@ export function createProductionMobileShell() {
           await workingCopy.reopen()
         },
         commitWorkingCopy: (metadata) => workingCopy.commitLocal(metadata),
+        publishWorkingCopy: async (metadata) => {
+          const token = credentials().readToken()
+          if (!token) throw new Error('GitHub credential is required')
+          await createManagedWorkingCopyIOS(
+            {
+              remote: selection.remote,
+              root: roots(selection.remote, false),
+              branch: selection.branch,
+            },
+            token,
+          ).publish(metadata)
+        },
         integrateFetched: (metadata) => workingCopy.integrateFetched(metadata),
       })
       drafts.set(key, draftsForSelection)
