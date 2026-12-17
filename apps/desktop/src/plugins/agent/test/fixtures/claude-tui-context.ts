@@ -289,6 +289,15 @@ export async function createClaudeTuiContext({
             const deadline = Date.now() + 5000
             while (processIdentity(pid)?.started === identity.started && Date.now() < deadline)
               await delay(50)
+            if (processIdentity(pid)?.started === identity.started) {
+              process.kill(pid, 'SIGKILL')
+              const forcedDeadline = Date.now() + 1500
+              while (
+                processIdentity(pid)?.started === identity.started &&
+                Date.now() < forcedDeadline
+              )
+                await delay(50)
+            }
             if (processIdentity(pid)?.started === identity.started)
               throw new Error('Observed native spare did not drain')
           }
