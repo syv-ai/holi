@@ -164,6 +164,8 @@ best-effort flush; confirmed draft persistence remains the recovery guarantee. T
 local file writes do not imply a Git commit, push or sync. See the
 [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
+The iOS native bridge exposes Foundation Models availability and an explicit one-shot text prompt request. Each request uses a fresh tools-disabled `LanguageModelSession` with the system model; requests are caller-started and cancellable, and emit correlated terminal events. It does not persist prompts or responses, access files, or invoke cloud services. The compatibility diagnostic records blank-prompt rejection and cancellation evidence on the main-thread callback without invoking inference. See [ADR 0035](adr/0035-mobile-foundation-models-text-requests.md).
+
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated
 repository and branch discovery, and native vault acquisition. Views receive sanitized
