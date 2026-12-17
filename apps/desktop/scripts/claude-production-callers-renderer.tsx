@@ -1,0 +1,130 @@
+import { atom, createStore, Provider, useAtomValue } from 'jotai'
+import { createRoot } from 'react-dom/client'
+import '../src/renderer/src/index.css'
+import { Button } from '../src/renderer/src/components/ui/button'
+import { TooltipProvider } from '../src/renderer/src/components/ui/tooltip'
+import { HostHintLayer } from '../src/renderer/src/features/shell/host-hint-layer'
+import { useShortcutDispatcher } from '../src/renderer/src/hooks/use-shortcuts'
+import { HOST_HINT_REQUEST } from '../src/renderer/src/lib/host-hints'
+import { activeRemoteAtom, vaultsAtom } from '../src/renderer/src/state/vaults'
+import { sessionAtom } from '../src/renderer/src/state/session'
+import { vimCodeEditingAtom } from '../src/renderer/src/state/preferences'
+import { AgentSurface } from '../src/plugins/agent/renderer/agent-surface'
+import { AgentsView } from '../src/plugins/agent/renderer/agents/agents-view'
+import { agentCap } from '../src/plugins/agent/renderer/agent-cap'
+import {
+  agentEvents,
+  agentSessionsAtom,
+  agentTerminalsAtom,
+} from '../src/plugins/agent/renderer/state/sessions'
+import { viewTerminalsAtom } from '../src/plugins/agent/renderer/state/agents-view'
+
+type Presentation = {
+  caller: 'AgentSurface' | 'AgentsView'
+  theme: 'light' | 'dark'
+  remote: string
+  vault: string
+  sessionId: string
+  terminalId: string
+}
+const store = createStore()
+const presentationAtom = atom<Presentation | null>(null)
+store.set(sessionAtom, { login: 'synthetic-fixture' })
+store.set(vimCodeEditingAtom, true)
+window.holi.plugin.on('agent', (raw) => {
+  const event = raw as { remote: string; name: string; payload: unknown }
+  if (event.remote !== store.get(activeRemoteAtom)) return
+  agentEvents[event.name]?.(event, store)
+})
+const api = {
+  async present(value: Presentation | null) {
+    store.set(presentationAtom, null)
+    if (!value) return
+    if (
+      !['AgentSurface', 'AgentsView'].includes(value.caller) ||
+      !['light', 'dark'].includes(value.theme) ||
+      !value.remote.startsWith('fixture/')
+    )
+      throw new Error('Invalid presentation')
+    document.documentElement.classList.toggle('dark', value.theme === 'dark')
+    document.documentElement.dataset.theme = value.theme
+    store.set(activeRemoteAtom, value.remote)
+    store.set(vaultsAtom, [
+      {
+        remote: value.remote,
+        name: value.remote,
+        path: value.vault,
+        lastOpenedAt: new Date().toISOString(),
+      },
+    ])
+    const [sessions, terminals] = await Promise.all([
+      agentCap.sessions(value.remote),
+      agentCap.terminals(value.remote),
+    ])
+    if (
+      !sessions.some((row) => row.id === value.sessionId && row.provider === 'claude') ||
+      !terminals.some((row) => row.id === value.terminalId && row.launchedFor === value.sessionId)
+    )
+      throw new Error('Presentation has no live Claude owner')
+    store.set(agentSessionsAtom, sessions)
+    store.set(agentTerminalsAtom, terminals)
+    store.set(viewTerminalsAtom, { [value.sessionId]: value.terminalId })
+    store.set(presentationAtom, value)
+  },
+  hints(scope: 'global' | 'terminal') {
+    const source = document.querySelector<HTMLElement>(
+      scope === 'terminal'
+        ? '[data-session-terminal] .xterm-helper-textarea'
+        : '[data-fixture-global]',
+    )
+    if (!source) throw new Error('No hint source')
+    window.dispatchEvent(new CustomEvent(HOST_HINT_REQUEST, { detail: { source, scoped: true } }))
+  },
+  ready: true,
+}
+;(window as unknown as { claudeProductionCallers: typeof api }).claudeProductionCallers = api
+
+function Fixture() {
+  useShortcutDispatcher()
+  const value = useAtomValue(presentationAtom)
+  return (
+    <div className="flex h-screen flex-col bg-background text-foreground">
+      <header
+        className="flex h-12 shrink-0 items-center gap-4 border-b border-divider px-4"
+        data-panel-terminal="global"
+      >
+        <Button data-fixture-global variant="ghost" onClick={() => {}}>
+          Fixture navigation
+        </Button>
+        <span>
+          {value
+            ? `${value.caller} · ${value.theme} · native Claude`
+            : 'Preparing contained native Claude'}
+        </span>
+      </header>
+      <main
+        data-pane="fixture"
+        data-panel-terminal="terminal"
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {value?.caller === 'AgentSurface' ? (
+          <AgentSurface key={value.terminalId} id={value.terminalId} visible />
+        ) : value ? (
+          <AgentsView
+            key={value.sessionId}
+            selection={{ owner: 'agent', id: `session:${value.sessionId}` }}
+            visible
+          />
+        ) : null}
+      </main>
+      <HostHintLayer scopeKey={value?.terminalId ?? 'preparing'} />
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(
+  <Provider store={store}>
+    <TooltipProvider>
+      <Fixture />
+    </TooltipProvider>
+  </Provider>,
+)

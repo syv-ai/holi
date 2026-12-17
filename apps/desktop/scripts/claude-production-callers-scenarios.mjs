@@ -1,0 +1,272 @@
+import assert from 'node:assert/strict'
+
+export function assertNativePromptSafe(text, { bash = false } = {}) {
+  assert.equal(typeof text, 'string')
+  if (
+    /quick safety check|yes,? i trust this folder|use this api key|select login method|sign in to|login with|oauth|enter.*api key/i.test(
+      text,
+    )
+  )
+    throw new Error('Unexpected native setup/auth prompt; no input is authorized')
+  const approval =
+    /do you want to proceed|allow this command|enter to confirm|^\s*❯\s*(?:(?:\d+[.)]\s*)?(?:yes|no)\b|\d+[.)]\s)/im.test(
+      text,
+    )
+  if (approval && !(bash && /Bash/i.test(text) && /printf holi-fixture/.test(text)))
+    throw new Error('Unexpected native permission prompt; no input is authorized')
+  return approval
+}
+
+export function assertCancelledBash(requests) {
+  const results = requests
+    .flatMap((request) => request.body?.messages ?? [])
+    .flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+    .filter((block) => block?.type === 'tool_result' && block.tool_use_id === 'fixture_bash_1')
+  assert(results.length > 0, 'No native Bash cancellation result reached the loopback model')
+  assert(
+    results.every(
+      (result) =>
+        result.is_error === true &&
+        /reject|cancel|denied|did not|doesn.t want|does not want/i.test(
+          JSON.stringify(result.content),
+        ),
+    ),
+    'Bash was not positively refused by the native permission system',
+  )
+  assert(!results.some((result) => result.content === 'holi-fixture'), 'Bash command executed')
+}
+
+function nativeEditor(state, expected) {
+  const lines = state.lines ?? []
+  const row = lines.findLastIndex((line) => /^\s*❯/.test(line))
+  return (
+    row > 0 &&
+    /^[─━-]{10,}\s*$/.test(lines[row - 1].trim()) &&
+    lines.slice(row + 1).some((line) => /^[─━-]{10,}\s*$/.test(line.trim())) &&
+    /\? for shortcuts|esc to interrupt|ctrl\+c to interrupt|auto mode on \(shift\+tab to cycle\)/i.test(
+      state.text,
+    ) &&
+    (expected === undefined || lines[row].replace(/^\s*❯\s?/, '').trimEnd() === expected)
+  )
+}
+
+export async function runClaudeProductionScenario({ scenario, driver }) {
+  assert(['native-link-hint', 'bash-tool-use'].includes(scenario), 'Unsupported live scenario')
+  const checks = []
+  await driver.wait('native ready editor', async () => {
+    const state = await driver.state()
+    assertNativePromptSafe(state.text)
+    return nativeEditor(state, '') && state.identityReady
+  })
+  await driver.capture('native-ready')
+  await driver.hints('global')
+  await driver.wait('globally available host hints', async () =>
+    (await driver.state()).hints.some((hint) => hint.target === 'Fixture navigation'),
+  )
+  await driver.capture('global-hints')
+  await driver.clearHints()
+  checks.push('global-hints-available')
+  const prompt =
+    scenario === 'native-link-hint' ? 'f held response fixture' : 'f request synthetic Bash fixture'
+  await driver.type(prompt)
+  await driver.wait('native editor typing', async () => nativeEditor(await driver.state(), prompt))
+  await driver.capture('native-typed')
+  await driver.key('Enter')
+  await driver.wait('owned native prompt and actual model request', async () => {
+    const state = await driver.state()
+    return (
+      state.prompts.includes(prompt) &&
+      state.requests.some((request) => JSON.stringify(request.body).includes(prompt))
+    )
+  })
+  checks.push('native-typing-owned')
+  if (scenario === 'native-link-hint') {
+    await driver.wait('genuine held native response', async () => {
+      const state = await driver.state()
+      assertNativePromptSafe(state.text)
+      return (
+        state.streams.some((stream) => stream.started && !stream.closed && !stream.completed) &&
+        state.text.includes('Synthetic response underway.')
+      )
+    })
+    await driver.capture('native-held-response')
+    await driver.key('Escape')
+    await driver.wait('native interruption closed held stream', async () => {
+      const state = await driver.state()
+      assertNativePromptSafe(state.text)
+      return (
+        state.streams.some((stream) => stream.closed && !stream.completed) &&
+        nativeEditor(state, '')
+      )
+    })
+    checks.push('native-held-response-interrupted')
+    await driver.type('f show synthetic links fixture')
+    await driver.wait('native recovery editor', async () =>
+      nativeEditor(await driver.state(), 'f show synthetic links fixture'),
+    )
+    await driver.key('Enter')
+    await driver.wait('native HTTP and HTTPS prose painted', async () => {
+      const state = await driver.state()
+      assertNativePromptSafe(state.text)
+      return (
+        state.text.includes('http://example.invalid/holi-1169-recovery') &&
+        state.text.includes('https://example.invalid/holi-1169-recovery') &&
+        state.text.includes('approval required.') &&
+        state.text.includes('fixture-command-name') &&
+        state.prompts.includes('f show synthetic links fixture') &&
+        state.streams.some((stream) => stream.completed)
+      )
+    })
+    await driver.capture('native-link-and-permission-prose')
+    const before = await driver.state()
+    await driver.hints('terminal')
+    await driver.settle()
+    const after = await driver.state()
+    assert.deepEqual(after.hints, [], 'Claude hints manufactured controls from native transcript')
+    assert.equal(
+      after.inputCount,
+      before.inputCount,
+      'Claude hint invocation injected terminal input',
+    )
+    assert.deepEqual(after.opened, before.opened, 'Claude hint invocation opened a URL')
+    assert.equal(after.terminalControls, 0, 'Native prose acquired host controls')
+    checks.push('claude-hints-disabled-prose-inert')
+    for (const protocol of ['http', 'https']) {
+      const url = `${protocol}://example.invalid/holi-1169-recovery`
+      const initial = (await driver.state()).opened
+      await driver.pointer(url, false)
+      await driver.settle()
+      assert.deepEqual(
+        (await driver.state()).opened,
+        initial,
+        'Ordinary pointer activated a terminal URL',
+      )
+      await driver.pointer(url, true)
+      await driver.wait(
+        'modified pointer activates exactly once',
+        async () => (await driver.state()).opened.length > initial.length,
+      )
+      assert.deepEqual((await driver.state()).opened, [...initial, url])
+      checks.push(`${protocol}-native-pointer-modifier-only`)
+    }
+    await driver.capture('native-links-activated')
+  } else {
+    await driver.wait('genuine native Bash approval', async () => {
+      const state = await driver.state()
+      return (
+        assertNativePromptSafe(state.text, { bash: true }) && /printf holi-fixture/.test(state.text)
+      )
+    })
+    await driver.capture('native-bash-approval')
+    const before = await driver.state()
+    await driver.hints('terminal')
+    await driver.settle()
+    const after = await driver.state()
+    assert.deepEqual(after.hints, [], 'Native permission selector became host hints')
+    assert.equal(
+      after.inputCount,
+      before.inputCount,
+      'Hint invocation answered a native permission prompt',
+    )
+    assert.equal(after.terminalControls, 0)
+    await driver.key('Escape')
+    await driver.wait('native Bash selector cancelled', async () => {
+      const state = await driver.state()
+      return !assertNativePromptSafe(state.text, { bash: true }) && nativeEditor(state, '')
+    })
+    await driver.capture('native-bash-cancelled')
+    await driver.type('f acknowledge cancelled tool fixture')
+    await driver.wait('native post-refusal editor', async () =>
+      nativeEditor(await driver.state(), 'f acknowledge cancelled tool fixture'),
+    )
+    await driver.key('Enter')
+    await driver.wait('positive native tool refusal result', async () => {
+      try {
+        assertCancelledBash((await driver.state()).requests)
+        return true
+      } catch {
+        return false
+      }
+    })
+    assertCancelledBash((await driver.state()).requests)
+    checks.push('native-bash-cancelled-without-execution', 'claude-hints-cannot-approve')
+    await driver.capture('native-bash-refusal-result')
+  }
+  return { ok: true, checks }
+}
+
+export function assertClaudeProductionReceipt(report) {
+  assert(
+    Array.isArray(report.scenarios) && report.scenarios.length === 8,
+    'The caller/theme/native scenario matrix is incomplete',
+  )
+  const expected = new Set(
+    ['AgentSurface', 'AgentsView'].flatMap((caller) =>
+      ['light', 'dark'].flatMap((theme) =>
+        ['native-link-hint', 'bash-tool-use'].map((scenario) => `${caller}:${theme}:${scenario}`),
+      ),
+    ),
+  )
+  for (const scenario of report.scenarios) {
+    const key = `${scenario.caller}:${scenario.theme}:${scenario.scenario}`
+    assert(expected.delete(key), 'Duplicate or unexpected live scenario')
+    assert.equal(scenario.ok, true, 'A native scenario failed')
+    const checks =
+      scenario.scenario === 'native-link-hint'
+        ? [
+            'global-hints-available',
+            'native-typing-owned',
+            'native-held-response-interrupted',
+            'claude-hints-disabled-prose-inert',
+            'http-native-pointer-modifier-only',
+            'https-native-pointer-modifier-only',
+          ]
+        : [
+            'global-hints-available',
+            'native-typing-owned',
+            'native-bash-cancelled-without-execution',
+            'claude-hints-cannot-approve',
+          ]
+    assert(
+      checks.every((check) => scenario.checks?.includes(check)),
+      'Required native outcomes are absent',
+    )
+    assert(
+      scenario.identity?.terminalOwner?.process && scenario.identity?.listing?.pid,
+      'Native process identities are absent',
+    )
+    assert(
+      scenario.rawOutput?.bytes > 0 && /^[a-f0-9]{64}$/.test(scenario.rawOutput?.sha256),
+      'Native output provenance is absent',
+    )
+    assert.equal(scenario.context?.executableVersion, '2.1.319 (Claude Code)')
+    assert.equal(
+      scenario.context?.setupConsent?.confirmed,
+      true,
+      'Authorized native workspace consent was not observed',
+    )
+    assert(
+      scenario.closedContext?.native?.every((native) => native.receipt?.drained === true),
+      'Owned native handles were not drained',
+    )
+    assert.equal(scenario.closedModel?.listening, false, 'Model listener remained open')
+    assert.equal(scenario.closedModel?.connections, 0, 'Model clients were not drained')
+    const captures =
+      report.captures?.filter((capture) => capture.label === key.replaceAll(':', '-')) ?? []
+    assert(
+      captures.some((capture) => capture.stage === 'native-ready') &&
+        captures.some(
+          (capture) =>
+            capture.stage ===
+            (scenario.scenario === 'native-link-hint'
+              ? 'native-links-activated'
+              : 'native-bash-refusal-result'),
+        ),
+      'Actual native prompt/result captures are absent',
+    )
+  }
+  assert.equal(report.nonactivating?.visible, false)
+  assert.equal(report.nonactivating?.focused, false)
+  assert.equal(report.rejected?.length, 0)
+  assert(report.frames > 0, 'Actual live video frames are absent')
+}
