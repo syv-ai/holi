@@ -8,6 +8,7 @@ export interface SanitizedMail {
 
 export interface SanitizeMailOptions {
   allowRemoteContent?: boolean
+  inlineImages?: Record<string, { mimeType: string; data: string }>
 }
 
 const FORBID_TAGS = [
@@ -34,6 +35,23 @@ const STYLE_BLOCK = /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi
 
 const CSS_IMPORT = /@import\b[^;}]*;?/gi
 
+function validInlineData(value: string): boolean {
+  if (!/^(?:[A-Za-z0-9+/]+={0,2}|[A-Za-z0-9_-]+={0,2})$/.test(value)) return false
+  const unpadded = value.replace(/=+$/, '')
+  if (unpadded.length % 4 === 1 || (value.includes('=') && value.length % 4 !== 0)) return false
+  const standard = unpadded.replace(/-/g, '+').replace(/_/g, '/')
+  const decoded = atob(standard)
+  return btoa(decoded).replace(/=+$/, '') === standard
+}
+
+function decodeCid(value: string): string {
+  try {
+    return decodeURIComponent(value.replace(/^<|>$/g, ''))
+  } catch {
+    return value.replace(/^<|>$/g, '')
+  }
+}
+
 const CSS_REMOTE_DECLARATION = /[a-zA-Z-]+\s*:\s*[^;{}]*url\(\s*['"]?\s*(?:https?:)?\/\/[^;{}]*/g
 
 export function sanitizeMailHtml(html: string, options: SanitizeMailOptions = {}): SanitizedMail {
@@ -46,6 +64,24 @@ export function sanitizeMailHtml(html: string, options: SanitizeMailOptions = {}
 
   let blockedRemoteCount = 0
   const allowRemote = options.allowRemoteContent === true
+
+  for (const image of fragment.querySelectorAll('img[src]')) {
+    const src = image.getAttribute('src') ?? ''
+    const match = /^cid:(.+)$/i.exec(src)
+    if (!match) continue
+    const id = decodeCid(match[1]!)
+    const inline = options.inlineImages?.[id]
+    if (
+      inline &&
+      /^image\/(?:png|jpeg|gif|webp)$/.test(inline.mimeType) &&
+      validInlineData(inline.data)
+    )
+      image.setAttribute(
+        'src',
+        `data:${inline.mimeType};base64,${inline.data.replace(/-/g, '+').replace(/_/g, '/')}`,
+      )
+    else image.removeAttribute('src')
+  }
 
   for (const element of fragment.querySelectorAll('*')) {
     for (const attribute of FETCHING_ATTRS) {

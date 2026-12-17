@@ -26,6 +26,7 @@ interface SandboxedHtmlProps {
   identity?: RemoteContentIdentity
   hintScope?: string
   mailHints?: boolean
+  inlineImages?: Record<string, { mimeType: string; data: string }>
 }
 
 const NO_IDENTITY: RemoteContentIdentity = { key: null, sender: null }
@@ -36,6 +37,7 @@ export function SandboxedHtml({
   identity = NO_IDENTITY,
   hintScope = '',
   mailHints = false,
+  inlineImages,
 }: SandboxedHtmlProps): React.JSX.Element {
   const remote = useRemoteContent(identity)
   const activeRemote = useAtomValue(activeRemoteAtom)
@@ -54,8 +56,8 @@ export function SandboxedHtml({
 
   const themed = useMailPalette()
   const sanitized = useMemo(
-    () => sanitizeMailHtml(html, { allowRemoteContent }),
-    [html, allowRemoteContent],
+    () => sanitizeMailHtml(html, { allowRemoteContent, inlineImages }),
+    [html, allowRemoteContent, inlineImages],
   )
   const palette = useMemo(() => canvasFor(html, themed), [html, themed])
 
