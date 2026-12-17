@@ -45,6 +45,7 @@ const name = (path: string) => path.split('/').at(-1) ?? path
 const collectionTitle = { recents: 'Recents', favourites: 'Favourites' }
 const button = (text: string, id: string, onTap: () => void, isEnabled = true, symbol?: string) =>
   h('Button', {
+    key: id,
     text: symbol ? '' : text,
     automationText: id,
     accessibilityLabel: text,
