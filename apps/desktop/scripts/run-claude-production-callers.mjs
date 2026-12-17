@@ -64,7 +64,12 @@ function electronIdentity(pid) {
     const line = execFileSync(
       '/bin/ps',
       ['-p', String(pid), '-o', 'lstart=', '-o', 'pgid=', '-o', 'command='],
-      { encoding: 'utf8', timeout: 1000, stdio: ['ignore', 'pipe', 'ignore'] },
+      {
+        encoding: 'utf8',
+        timeout: 1000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, LANG: 'C', LC_ALL: 'C' },
+      },
     ).trim()
     const rest = /^(\d+)\s+(.*)$/.exec(line.slice(24).trim())
     return rest
@@ -353,7 +358,8 @@ export async function runClaudeProductionCallers({
     processDrained = electronDrainProof.pidAbsent && electronDrainProof.groupAbsent
     if (!processDrained) throw new Error('Electron process or process group absence is unproven')
     if (exceeded) throw new Error('Electron output exceeded the bounded log size')
-    if (!electronLaunchIdentity) throw new Error('Electron launch identity could not be recorded')
+    if (!electronLaunchIdentity || electronLaunchIdentity.group !== electronPid)
+      throw new Error('Electron launch process group identity could not be recorded')
     const report = JSON.parse(await readFile(join(evidence, 'result.json'), 'utf8'))
     result.native = report
     result.checks.push(...(Array.isArray(report.checks) ? report.checks : []))
