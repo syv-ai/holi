@@ -38,6 +38,7 @@ import {
 } from './state/document-session'
 import { TurnReview } from './turn-review'
 import { AgentStatusItem } from './sessions/agent-status-item'
+import { closeAgentWindowTabs } from './state/tab-close'
 
 const tabLooksAtom = atom((get): readonly SurfaceTabLook[] => {
   const sessions = get(agentSessionsAtom)
@@ -94,6 +95,7 @@ export const agentRenderer: RendererPlugin = {
   drawers: [TurnReview],
   statusItems: [{ id: 'sessions', side: 'right', order: 10, Component: AgentStatusItem }],
   leaveGuard: agentLeaveGuardAtom,
+  windowClosing: closeAgentWindowTabs,
   vault: (remote, store) => {
     const lookup = (id: string) => store.get(agentSessionsAtom).find((session) => session.id === id)
     sessionInVault = lookup

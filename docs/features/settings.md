@@ -18,6 +18,7 @@ A vault's settings are YAML files it carries itself, in two pairs. `.holi/settin
 | `navigationRail`                      | local         | no             | `true`                       |
 | `autoUpdateSkills`                    | committed     | no             | `false`                      |
 | `agentProvider`                       | local         | no             | `claude`                     |
+| `killAgentSessionWhenClosing`         | local         | no             | `false`                      |
 | `frontPage`                           | either        | no             | none (a New tab)             |
 
 `frontPage` ([home](home.md)) is the one setting both files answer apart (`kind: 'view'`): the resolved value keeps the vault's and this machine's (`SettingLayers`) instead of letting the local file win per key, so Settings shows and resets each, and the vault's still answers when this machine's names a file that is gone. A write names its file, and a write of `null` takes the key out of that file.

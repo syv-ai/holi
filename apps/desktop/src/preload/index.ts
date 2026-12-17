@@ -23,7 +23,7 @@ const onCommitAuthors = pushChannel<{ remote: string }>('vault:authors')
 
 const onSkillsUpdated = pushChannel<unknown>('vault:skills')
 
-const onFlushRequest = pushChannel<{ id: string }>('vault:flush')
+const onFlushRequest = pushChannel<{ id: string; purpose?: 'window-close' }>('vault:flush')
 const onFlushCancelled = pushChannel<{ id: string }>('vault:flush-cancel')
 
 const onOpen = pushChannel<{

@@ -366,7 +366,11 @@ export async function createManagedGitFixture(parent) {
       const additionalRemote = additionalRemotes.get(repositoryPath)
       if (additionalRemote) additionalRemote.transport = mode
     },
-    async withCanonicalOrigin({ root: checkout, remote }, action) {
+    async withCanonicalOrigin(
+      { root: checkout, remote },
+      action,
+      { managedIdentity = false } = {},
+    ) {
       const expectedEndpoint = additionalRemotes.has(`/${remote}.git`)
         ? `${origin}/${remote}.git`
         : endpoint
@@ -382,8 +386,25 @@ export async function createManagedGitFixture(parent) {
       const scratch = await mkdtemp(join(dirname(checkout), '.holi-ordinary-origin-'))
       const previous = join(scratch, 'original')
       const edited = join(scratch, 'config')
+      const identityPath = join(checkout, '.git/holi-managed.json')
+      const previousIdentity = join(scratch, 'original-identity')
+      const editedIdentity = join(scratch, 'identity')
       let originalMoved = false
+      let identityMoved = false
       try {
+        if (managedIdentity) {
+          const identityInfo = await lstat(identityPath)
+          if (!identityInfo.isFile() || identityInfo.nlink !== 1)
+            throw new Error('Expected the disposable managed fixture identity')
+          const identity = JSON.parse(await readFile(identityPath, 'utf8'))
+          if (identity.endpoint !== expectedEndpoint)
+            throw new Error('Expected the disposable managed fixture endpoint')
+          await writeFile(
+            editedIdentity,
+            JSON.stringify({ ...identity, endpoint: `https://github.com/${remote}.git` }),
+            { flag: 'wx', mode: identityInfo.mode & 0o7777 },
+          )
+        }
         await copyFile(config, edited)
         await git(
           checkout,
@@ -398,13 +419,25 @@ export async function createManagedGitFixture(parent) {
         originalMoved = true
         try {
           await rename(edited, config)
-          return await action()
+          if (managedIdentity) {
+            await rename(identityPath, previousIdentity)
+            identityMoved = true
+          }
+          try {
+            if (managedIdentity) await rename(editedIdentity, identityPath)
+            return await action()
+          } finally {
+            if (identityMoved) {
+              await rename(previousIdentity, identityPath)
+              identityMoved = false
+            }
+          }
         } finally {
           await rename(previous, config)
           originalMoved = false
         }
       } finally {
-        if (!originalMoved) await rm(scratch, { recursive: true, force: true })
+        if (!originalMoved && !identityMoved) await rm(scratch, { recursive: true, force: true })
       }
     },
     offline,
@@ -412,8 +445,7 @@ export async function createManagedGitFixture(parent) {
     get available() {
       return available
     },
-    async divergentHistory() {
-      const branch = 'review/divergent'
+    async divergentHistory(branch = 'review/divergent') {
       await git(seed, 'checkout', '-B', branch, selectedHead)
       await writeFile(join(seed, 'peer.md'), 'peer contribution\n')
       await git(seed, 'add', 'peer.md')
@@ -423,8 +455,7 @@ export async function createManagedGitFixture(parent) {
       await git(bare, 'update-ref', `refs/heads/${branch}`, selectedHead)
       return { branch, base: selectedHead, peerTip: tip }
     },
-    async retainedHistory() {
-      const branch = 'review/retained'
+    async retainedHistory(branch = 'review/retained', oursBranch = 'retained-ours') {
       await git(seed, 'checkout', '-B', branch, selectedHead)
       const baseFiles = {
         'note.md': 'base text\n',
@@ -478,7 +509,7 @@ export async function createManagedGitFixture(parent) {
         'push',
         bare,
         `${incoming}:refs/heads/${branch}`,
-        `${ours}:refs/heads/retained-ours`,
+        `${ours}:refs/heads/${oursBranch}`,
       )
       await git(bare, 'update-ref', `refs/heads/${branch}`, ours)
       const trees = await Promise.all(

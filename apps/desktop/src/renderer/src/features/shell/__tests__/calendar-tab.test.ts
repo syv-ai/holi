@@ -8,7 +8,7 @@ import { parseTabKey, tabKey } from '@/state/tab-descriptor'
 const CALENDAR = { kind: 'app', id: 'calendar' } as const
 
 describe('the Calendar destination', () => {
-  test('uses its registered app identity, deduplicates, and preserves the saved workspace even with beside', () => {
+  test('uses its registered app identity, deduplicates, and preserves the saved split even with beside', () => {
     const store = createStore()
     const calendarTab = tabKey(CALENDAR)
 

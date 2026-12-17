@@ -121,6 +121,7 @@ export interface ResolvedAppSettings {
   spaceAsksAgent: boolean
 
   agentProvider: AgentProviderId
+  killAgentSessionWhenClosing: boolean
 
   gridArcade: boolean
 
@@ -353,6 +354,7 @@ export type VaultSettingKey =
   | 'tableStyle'
   | 'spaceAsksAgent'
   | 'agentProvider'
+  | 'killAgentSessionWhenClosing'
   | 'gridArcade'
   | 'navigationRail'
   | 'confirmCloseSplitTabs'
@@ -661,6 +663,18 @@ export const VAULT_SETTINGS: readonly VaultSetting[] = [
     askedAtBirth: false,
     whereToChange: LOCAL_FILE_HINT,
     section: 'editor',
+  },
+  {
+    key: 'killAgentSessionWhenClosing',
+    label: 'Kill agent session when closing',
+    explanation:
+      'Closing an agent tab or the window stops its session. Background sessions without tabs are unaffected.',
+    type: { kind: 'boolean' },
+    default: false,
+    target: 'local',
+    askedAtBirth: false,
+    whereToChange: LOCAL_FILE_HINT,
+    section: 'general',
   },
   {
     key: 'agentProvider',

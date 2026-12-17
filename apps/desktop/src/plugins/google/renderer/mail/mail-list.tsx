@@ -27,6 +27,7 @@ import { useAtomValue } from 'jotai'
 import { selectedGoogleAccountIdAtom } from '../account'
 import { useMailLabels } from '../use-mail-labels'
 import { MAIL_LABEL_NAMES, type MailLabelState } from '../../shared/mail-labels'
+import { MailLabelIndicators } from './mail-label-indicators'
 import { Badge } from '@/components/ui/badge'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -55,7 +56,6 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { LabelBadge } from '@/composites/label-badge'
 import { cn } from '@/plugin-api'
 import { ThreadMenu, type ThreadActions } from '../thread-menu'
 import { useErrorToast } from '../use-error-toast'
@@ -103,7 +103,9 @@ function MailRow({
         if (
           e.target !== e.currentTarget &&
           e.target instanceof HTMLElement &&
-          e.target.closest('button, a, input, select, textarea, [role="button"], [role="checkbox"]')
+          e.target.closest(
+            'button, a, input, select, textarea, [role="button"], [role="checkbox"], [tabindex="0"]',
+          )
         )
           return
         if (e.key === 'Enter' || e.key === ' ') {
@@ -148,6 +150,7 @@ function MailItem({
   onClick,
   marker,
   labels,
+  visible,
   onRetryMarker,
   onPrimaryMarker,
   measureRef,
@@ -157,6 +160,7 @@ function MailItem({
   onClick: () => void
   marker: MarkerState
   labels: MailLabelState | undefined
+  visible: boolean
   onRetryMarker: () => void
   onPrimaryMarker: () => void
   measureRef?: Ref<HTMLDivElement>
@@ -265,13 +269,9 @@ function MailItem({
         </div>
 
         {}
-        <div className="flex h-5 min-w-0 items-center gap-2">
+        <div className="flex min-h-5 min-w-0 items-center gap-2">
           <p className="type-caption min-w-0 flex-1 truncate leading-snug">{thread.snippet}</p>
-          <div className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 overflow-hidden empty:hidden">
-            {labels?.labels.map((label) => (
-              <LabelBadge key={label} name={MAIL_LABEL_NAMES[label]} />
-            ))}
-          </div>
+          <MailLabelIndicators labels={labels?.labels ?? []} visible={visible} />
         </div>
       </div>
     </MailRow>
@@ -612,6 +612,7 @@ export function MailList({
                   measureRef={thread.id === rowIds[0] ? viewport.rowRef : undefined}
                   marker={marker}
                   labels={labels.get(thread.id)}
+                  visible={visible}
                   onRetryMarker={() => {
                     mail.markers.invalidate([thread.id])
                     void mail.retryMarker(thread.id)
