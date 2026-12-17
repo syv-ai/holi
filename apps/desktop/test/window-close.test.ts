@@ -43,6 +43,41 @@ describe('prepareWindowClose', () => {
     await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1))
   })
 
+  it('closes a non-last window without requesting application quit', async () => {
+    const close = vi.fn()
+    const quit = vi.fn()
+    const guard = prepareWindowClose({
+      isQuitting: () => false,
+      isDestroyed: () => false,
+      request: vi.fn().mockResolvedValue('flushed'),
+      close,
+      lastWindow: { isLast: () => false, quit },
+      showFailure: vi.fn(),
+    })
+    guard({ preventDefault: vi.fn() })
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1))
+    expect(quit).not.toHaveBeenCalled()
+  })
+
+  it('keeps the window open when the last-window quit is cancelled', async () => {
+    const close = vi.fn()
+    const quit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const guard = prepareWindowClose({
+      isQuitting: () => false,
+      isDestroyed: () => false,
+      request: vi.fn().mockResolvedValue('flushed'),
+      close,
+      lastWindow: { isLast: () => true, quit },
+      showFailure: vi.fn(),
+    })
+    guard({ preventDefault: vi.fn() })
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(1))
+    expect(close).not.toHaveBeenCalled()
+    guard({ preventDefault: vi.fn() })
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(2))
+    expect(close).not.toHaveBeenCalled()
+  })
+
   it('allows quit and ignores a stale successful completion after destruction', async () => {
     let resolve!: (value: 'flushed' | 'failed' | 'timeout') => void
     let quitting = true

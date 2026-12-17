@@ -21,7 +21,6 @@ import { readSeedState } from '../src/main/vault/seed/state'
 import { readVaultSettings, writeVaultSettings } from '../src/main/vault/settings'
 import { createPtySessions } from '../src/plugins/agent/main/host/pty-sessions'
 import { createAgentTerminals } from '../src/plugins/agent/main/host/terminals'
-import { createAgentClosePreference } from '../src/plugins/agent/main/host/close-preference'
 import { prepareWindowClose } from '../src/main/window-close'
 import {
   createManagedTurnBrackets,
@@ -215,121 +214,12 @@ function rig(
 const turn = (root: string, on: boolean) =>
   writeVaultSettings(root, { committed: { plugins: { fake: on } } })
 
-describe('runtime keep-alive ownership', () => {
-  it('keeps untabbed work in a default-off vault alive when an empty opted-in vault closes its window', async () => {
-    const rootA = await tempDir()
-    const rootB = await tempDir()
-    await writeVaultSettings(rootA, { local: { killAgentSessionWhenClosing: true } })
-    let reasons: readonly string[] = []
-    let backgroundSessionAlive = false
-    const preferences = new Map<string, () => Promise<boolean>>()
-    const plugin: MainPlugin = {
-      info: { id: 'fake', label: 'Fake', default: true },
-      async activate(ctx) {
-        if (ctx.remote === 'o/b') backgroundSessionAlive = true
-        const preference = createAgentClosePreference({
-          enabled: async () => (await readVaultSettings(ctx.root)).killAgentSessionWhenClosing,
-          active: () => !ctx.activationSignal.aborted,
-          keepAlive: () => ctx.keepAlive('Preserve untabbed work'),
-        })
-        preferences.set(ctx.remote, preference)
-        await preference()
-        return () => {
-          if (ctx.remote === 'o/b') backgroundSessionAlive = false
-        }
-      },
-    }
-    const { host } = rig({
-      plugins: [plugin],
-      background: {
-        registered: async () => [],
-        scan: async () => ({}) as never,
-        open: () => {},
-        viewerLogin: () => null,
-        notify: () => {},
-        onChange: (next) => {
-          reasons = next
-        },
-      },
-    })
-    await host.reconcile(openVault('o/a', rootA), 'open')
-    await host.reconcile(openVault('o/b', rootB), 'open')
-    expect(await preferences.get('o/b')!()).toBe(false)
-    let closed = false
-    const close = prepareWindowClose({
-      isQuitting: () => false,
-      isDestroyed: () => false,
-      request: async () => {
-        await preferences.get('o/a')!()
-        return 'flushed'
-      },
-      close: () => {
-        closed = true
-        if (reasons.length === 0) void host.stopAll()
-      },
-      showFailure: () => {
-        throw new Error('Close should succeed')
-      },
-    })
-    close({ preventDefault: () => {} })
-    await vi.waitFor(() => expect(closed).toBe(true))
-    expect(backgroundSessionAlive).toBe(true)
-    await host.stopAll()
-    expect(backgroundSessionAlive).toBe(false)
-    expect(reasons).toEqual([])
-  })
-
-  it.each([false, true])(
-    'preserves active leases through background reconciliation and cleanup failure=%s',
-    async (fail) => {
-      const root = await tempDir()
-      let context!: PluginCtx
-      let reasons: readonly string[] = []
-      const plugin: MainPlugin = {
-        info: { id: 'fake', label: 'Fake', default: true },
-        activate(ctx) {
-          context = ctx
-          return () => {
-            if (fail) throw new Error('cleanup unconfirmed')
-          }
-        },
-      }
-      const rigged = rig({
-        plugins: [plugin],
-        background: {
-          registered: async () => [],
-          scan: async () => ({}) as never,
-          open: () => {},
-          viewerLogin: () => null,
-          notify: () => {},
-          onChange: (next) => {
-            reasons = next
-          },
-        },
-      })
-      await rigged.enter(openVault('o/r', root))
-      const release = context.keepAlive('Session in progress')
-      await rigged.host.syncBackground()
-      expect(reasons).toContain('Session in progress')
-      await rigged.host.stopBackground()
-      expect(reasons).toContain('Session in progress')
-      if (fail) {
-        await expect(rigged.host.stopAll()).rejects.toThrow()
-        expect(reasons).toContain('Session in progress')
-        release()
-      } else await rigged.host.stopAll()
-      expect(reasons).toEqual([])
-    },
-  )
-})
-
 describe('quit coordination with plugin shutdown', () => {
   it('does not reactivate stopped lifetimes when a later shutdown step fails', async () => {
     const root = await tempDir()
     let starts = 0
     let backgroundStarts = 0
     let backgroundStops = 0
-    const backgroundChanged = vi.fn()
     const plugin: MainPlugin = {
       info: { id: 'fake', label: 'Fake', default: true },
       activate() {
@@ -364,7 +254,6 @@ describe('quit coordination with plugin shutdown', () => {
         open() {},
         viewerLogin: () => null,
         notify() {},
-        onChange: backgroundChanged,
       },
     })
     const vault = openVault('o/r', root)
@@ -3449,11 +3338,9 @@ describe('work across vaults', () => {
   it('runs while some registered vault runs the plugin, and says why', async () => {
     const [a, b] = [await tempDir(), await tempDir()]
     const log: string[] = []
-    const whys: (readonly string[])[] = []
     const across: MainPlugin = {
       info: { id: 'fake', label: 'Fake', default: false },
       background: {
-        why: 'reminders',
         start: async (ctx) => {
           log.push(`start ${(await ctx.vaults()).map((v) => v.remote).join(' ')}`)
           return () => void log.push('stop')
@@ -3485,22 +3372,18 @@ describe('work across vaults', () => {
         },
         open: () => {},
         viewerLogin: () => null,
-        onChange: (now) => void whys.push(now),
       },
     })
 
     await host.syncBackground()
     expect(log).toEqual([])
-    expect(whys.at(-1)).toEqual([])
 
     await turn(b, true)
     await host.syncBackground()
     expect(log).toEqual(['start o/b'])
-    expect(whys.at(-1)).toEqual(['reminders'])
 
     await turn(b, false)
     await host.syncBackground()
     expect(log).toEqual(['start o/b', 'stop'])
-    expect(whys.at(-1)).toEqual([])
   })
 })

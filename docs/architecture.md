@@ -495,11 +495,10 @@ registry, or no vault being open. Its context (`AppCtx`) lists those vaults, sca
 files, can show a path or navigate to its own plugin in a vault, knows the signed-in
 login and raises a notification whatever has focus, and holds no vault open. Background
 navigation is retired with its worker; the renderer checks plugin enablement after
-opening the target vault. While any runs, Holi stays in the tray with its window
-closed. Vault activations can also hold lifetime-owned `PluginCtx.keepAlive(why)` leases;
-these share the tray reasons and survive failed cleanup until the owner confirms termination.
-With neither background work nor a keep-alive lease, closing the last window quits
-(except on macOS). Turning off a plugin
+opening the target vault. Background workers do not keep Holi alive without a window.
+Closing the last window on any platform enters the confirmed quit flow, including the
+authenticated renderer flush and ordinary cleanup; closing one of several windows leaves
+the others open. There is no tray or background-only mode. See [ADR 0038](adr/0038-quit-on-last-window.md). Turning off a plugin
 whose renderer side says stopping it costs something (`leaveGuard`, the agent's busy
 sessions) asks before the write; a hand edit stops it without asking. Dispatch refuses a
 capability whose plugin is off in the calling vault, as "no such method".
