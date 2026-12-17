@@ -106,6 +106,7 @@ export function listenForPluginMessages(
 export function createRendererFlushChannel(
   win: BrowserWindow | null,
   authorizeSender: (event: Electron.IpcMainEvent) => boolean,
+  purpose?: 'window-close',
 ): FlushChannel {
   const target = win !== null && !win.isDestroyed() ? win : null
   const contents = target?.webContents ?? null
@@ -129,7 +130,7 @@ export function createRendererFlushChannel(
     send(id) {
       requestId = id
       if (target === null) queueMicrotask(() => done?.(id))
-      else target.webContents.send('vault:flush', { id })
+      else target.webContents.send('vault:flush', { id, ...(purpose ? { purpose } : {}) })
     },
     cancel(id = requestId) {
       if (target !== null && !target.isDestroyed() && id !== undefined) {

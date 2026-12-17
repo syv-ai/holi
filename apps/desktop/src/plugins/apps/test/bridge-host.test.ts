@@ -127,7 +127,7 @@ describe('vault app open bridge', () => {
     expect(replies).toEqual([])
   })
 
-  it('opens canonical Calendar for legacy and canonical targets without changing the saved workspace', async () => {
+  it('opens canonical Calendar for legacy and canonical targets without changing the saved split', async () => {
     const store = createStore() as PluginStore
     const [{ openTabAtom, shellWorkspaceAtom }, { tabKey }, { openInSplit, setSticky }] =
       await Promise.all([

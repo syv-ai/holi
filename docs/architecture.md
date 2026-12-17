@@ -138,15 +138,18 @@ always distinguishes the durable new path and draft from draft-bookkeeping and m
 warnings; production relocation and browsing share one lazy metadata instance. See
 [ADR 0027](adr/0027-coordinator-owned-mobile-note-relocation.md).
 
-The same coordinator exposes an explicit offline `checkpoint(metadata)` operation. It
-captures and validates author metadata at invocation, serializes with opens, publications
-and relocation, and runs native Git journal recovery against a canonical root and validated
-working-copy identity before any strict storage reads. It recovers retained records by
-enumerating the settings keys for its exact remote and branch, strictly publishes dirty
-drafts, then delegates to the existing working-copy commit seam. Typing and confirmed retention remain synchronous during native
-commit; the receipt reports whether newer work remains pending. Clean projection records
-are not replayed, and unresolved settings, publication or relocation state refuses the
-commit. Checkpointing performs no fetch, push or automatic trigger. See
+The coordinator exposes explicit offline `checkpoint(metadata)` and
+`integrateFetched(metadata)` operations. Both capture and validate author metadata at
+invocation, serialize with opens, publications and relocation, and recover native Git
+journal state against the canonical root and validated working-copy identity before strict
+storage reads. They recover retained records for the exact remote and branch and strictly
+publish dirty drafts. Fetched integration performs that checkpoint and then applies the
+already-fetched tracking ref within the same coordinator queue operation. Typing and
+confirmed retention remain synchronous during native commit and integration; results report
+whether newer work remains pending. Clean projection records are not replayed, and
+unresolved settings, publication or relocation state refuses the operation. Neither
+operation fetches, pushes or runs automatically. Retained conflicts are returned without
+acknowledgment or completion. See
 [ADR 0028](adr/0032-mobile-note-draft-checkpoints.md).
 
 The native note page edits only the Markdown body through its app-owned draft handle;
@@ -483,7 +486,10 @@ files, can show a path or navigate to its own plugin in a vault, knows the signe
 login and raises a notification whatever has focus, and holds no vault open. Background
 navigation is retired with its worker; the renderer checks plugin enablement after
 opening the target vault. While any runs, Holi stays in the tray with its window
-closed; with none, closing the last window quits (except on macOS). Turning off a plugin
+closed. Vault activations can also hold lifetime-owned `PluginCtx.keepAlive(why)` leases;
+these share the tray reasons and survive failed cleanup until the owner confirms termination.
+With neither background work nor a keep-alive lease, closing the last window quits
+(except on macOS). Turning off a plugin
 whose renderer side says stopping it costs something (`leaveGuard`, the agent's busy
 sessions) asks before the write; a hand edit stops it without asking. Dispatch refuses a
 capability whose plugin is off in the calling vault, as "no such method".
@@ -535,7 +541,14 @@ host (`main/host/`: PTYs, terminal mirror, turn coordinator, turn review) and pr
 between them in `main/provider.ts`. Each provider supplies its own command and capabilities.
 Claude Code sessions are background sessions run by the vault supervisor; Holi attaches
 terminals to them. Codex and Pi sessions run as processes owned by Holi. The renderer draws
-them in xterm as ordinary tabs.
+them in xterm as ordinary tabs. Session lifetime is independent of its tab by default.
+The machine-local `killAgentSessionWhenClosing` opt-in stops only sessions represented by
+explicitly closed tabs or the closing window’s captured inventory. Core owns tab inventory
+and the awaited buffer-save/window-close handshake; the agent classifies its descriptors
+and routes stops to existing provider owners. An opted-in vault holds Holi alive even
+without its own sessions, so last-window closure does not terminate untabbed work in
+other vaults with different preferences. Explicit Quit
+still stops every vault. See [ADR 0034](adr/0034-opt-in-agent-tab-lifetimes.md).
 
 Only Claude Code receives a per-vault `CLAUDE_CONFIG_DIR`, so its process inherits the
 vault's committed `.claude/`, `AGENTS.md` and `.holi/memory/`, not the machine's global

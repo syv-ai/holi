@@ -152,6 +152,26 @@ export function GeneralPage() {
       </SettingsGroup>
       <AgentsCard />
       <SettingsGroup
+        title="Agent sessions"
+        description="Closing an agent tab or the window stops its session. Background sessions without tabs are unaffected."
+      >
+        {resolved === null ? (
+          <SettingsRowsLoading rows={1} label="Reading the settings" />
+        ) : (
+          <SettingsFieldRow
+            title="Kill agent session when closing"
+            settingKey="killAgentSessionWhenClosing"
+            htmlFor="settings-killAgentSessionWhenClosing"
+          >
+            <Switch
+              id="settings-killAgentSessionWhenClosing"
+              checked={resolved.killAgentSessionWhenClosing}
+              onCheckedChange={(on) => void write('killAgentSessionWhenClosing', on)}
+            />
+          </SettingsFieldRow>
+        )}
+      </SettingsGroup>
+      <SettingsGroup
         title="Vault tools"
         description="Optional agent features available in this vault. Each can be turned off independently."
       >

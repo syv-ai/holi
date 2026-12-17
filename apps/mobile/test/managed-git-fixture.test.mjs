@@ -1,5 +1,6 @@
 import { it, vi } from 'vitest'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -76,77 +77,111 @@ it('keeps peer history independent and takes the actual authenticated listener o
   }
 }, 30000)
 
-it('uses the vault GitHub origin only during ordinary fixture requests', async () => {
-  const parent = await mkdtemp(join(tmpdir(), 'holi-ordinary-origin-'))
-  let fixture
-  try {
-    fixture = await createManagedGitFixture(parent)
-    const root = join(parent, 'receiver')
-    const target = { root, remote: 'fixture-owner/ordinary.vault' }
-    await fixture.git(parent, 'clone', '--branch', 'review/mobile', fixture.bare, root)
-    await fixture.git(root, 'remote', 'set-url', 'origin', fixture.endpoint)
-    const config = join(root, '.git/config')
-    const original = Buffer.concat([
-      await readFile(config),
-      Buffer.from('\n[core]\n\tfilemode = true\n\n'),
-    ])
-    await writeFile(config, original)
-    await chmod(config, 0o440)
-    const note = join(root, 'selected.md')
-    await writeFile(note, 'staged bytes\n')
-    await fixture.git(root, 'add', 'selected.md')
-    await writeFile(note, 'newer working bytes\n')
-    await chmod(note, 0o755)
-    await writeFile(join(root, 'untracked.md'), 'untracked bytes\n')
-
-    const worktree = async () => {
-      const paths = (await fixture.gitBytes(root, 'ls-files', '-z', '--cached', '--others'))
-        .toString()
-        .split('\0')
-        .filter(Boolean)
-      return Promise.all(
-        paths.map(async (path) => {
-          const file = join(root, path)
-          return { path, bytes: await readFile(file), mode: (await stat(file)).mode }
-        }),
-      )
-    }
-    const before = {
-      head: await fixture.git(root, 'rev-parse', 'HEAD'),
-      symbolicHead: await readFile(join(root, '.git/HEAD')),
-      index: await readFile(join(root, '.git/index')),
-      files: await worktree(),
-    }
-    const assertRestored = async () => {
-      assert.deepEqual(await readFile(config), original)
-      assert.equal((await stat(config)).mode & 0o7777, 0o440)
-      assert.equal(await fixture.git(root, 'remote', 'get-url', 'origin'), fixture.endpoint)
-      assert.equal(await fixture.git(root, 'rev-parse', 'HEAD'), before.head)
-      assert.deepEqual(await readFile(join(root, '.git/HEAD')), before.symbolicHead)
-      assert.deepEqual(await readFile(join(root, '.git/index')), before.index)
-      assert.deepEqual(await worktree(), before.files)
-    }
-    const readOrigin = () => fixture.git(root, 'remote', 'get-url', 'origin')
-    const canonicalOrigin = 'https://github.com/fixture-owner/ordinary.vault.git'
-    assert.equal(await fixture.withCanonicalOrigin(target, readOrigin), canonicalOrigin)
-    await assertRestored()
-    const failure = new Error('ordinary request failed')
-    await assert.rejects(
-      fixture.withCanonicalOrigin(target, async () => {
-        assert.equal(await readOrigin(), canonicalOrigin)
-        throw failure
-      }),
-      (error) => error === failure,
-    )
-    await assertRestored()
-  } finally {
+it.each([false, true])(
+  'uses the vault GitHub origin only during ordinary fixture requests (managed identity: %s)',
+  async (managedIdentity) => {
+    const parent = await mkdtemp(join(tmpdir(), 'holi-ordinary-origin-'))
+    let fixture
     try {
-      await fixture?.close()
+      fixture = await createManagedGitFixture(parent)
+      const root = join(parent, 'receiver')
+      const target = { root, remote: 'fixture-owner/ordinary.vault' }
+      await fixture.git(parent, 'clone', '--branch', 'review/mobile', fixture.bare, root)
+      await fixture.git(root, 'remote', 'set-url', 'origin', fixture.endpoint)
+      const config = join(root, '.git/config')
+      const identityPath = join(root, '.git/holi-managed.json')
+      const identity = {
+        remote: target.remote,
+        branch: 'review/mobile',
+        nativeId: randomUUID(),
+        endpoint: fixture.endpoint,
+      }
+      const identityBytes = Buffer.from(JSON.stringify(identity))
+      if (managedIdentity) await writeFile(identityPath, identityBytes, { flag: 'wx', mode: 0o440 })
+      const identityBefore = managedIdentity ? await stat(identityPath) : undefined
+      const original = Buffer.concat([
+        await readFile(config),
+        Buffer.from('\n[core]\n\tfilemode = true\n\n'),
+      ])
+      await writeFile(config, original)
+      await chmod(config, 0o440)
+      const note = join(root, 'selected.md')
+      await writeFile(note, 'staged bytes\n')
+      await fixture.git(root, 'add', 'selected.md')
+      await writeFile(note, 'newer working bytes\n')
+      await chmod(note, 0o755)
+      await writeFile(join(root, 'untracked.md'), 'untracked bytes\n')
+
+      const worktree = async () => {
+        const paths = (await fixture.gitBytes(root, 'ls-files', '-z', '--cached', '--others'))
+          .toString()
+          .split('\0')
+          .filter(Boolean)
+        return Promise.all(
+          paths.map(async (path) => {
+            const file = join(root, path)
+            return { path, bytes: await readFile(file), mode: (await stat(file)).mode }
+          }),
+        )
+      }
+      const before = {
+        head: await fixture.git(root, 'rev-parse', 'HEAD'),
+        symbolicHead: await readFile(join(root, '.git/HEAD')),
+        index: await readFile(join(root, '.git/index')),
+        files: await worktree(),
+      }
+      const assertRestored = async () => {
+        assert.deepEqual(await readFile(config), original)
+        assert.equal((await stat(config)).mode & 0o7777, 0o440)
+        if (managedIdentity) {
+          assert.deepEqual(await readFile(identityPath), identityBytes)
+          const restored = await stat(identityPath)
+          assert.equal(restored.ino, identityBefore.ino)
+          assert.equal(restored.mode, identityBefore.mode)
+        } else await assert.rejects(readFile(identityPath), { code: 'ENOENT' })
+        assert.equal(await fixture.git(root, 'remote', 'get-url', 'origin'), fixture.endpoint)
+        assert.equal(await fixture.git(root, 'rev-parse', 'HEAD'), before.head)
+        assert.deepEqual(await readFile(join(root, '.git/HEAD')), before.symbolicHead)
+        assert.deepEqual(await readFile(join(root, '.git/index')), before.index)
+        assert.deepEqual(await worktree(), before.files)
+      }
+      const canonicalOrigin = `https://github.com/${target.remote}.git`
+      const readOrigin = async () => {
+        if (managedIdentity)
+          assert.deepEqual(JSON.parse(await readFile(identityPath, 'utf8')), {
+            ...identity,
+            endpoint: canonicalOrigin,
+          })
+        return fixture.git(root, 'remote', 'get-url', 'origin')
+      }
+      assert.equal(
+        await fixture.withCanonicalOrigin(target, readOrigin, { managedIdentity }),
+        canonicalOrigin,
+      )
+      await assertRestored()
+      const failure = new Error('ordinary request failed')
+      await assert.rejects(
+        fixture.withCanonicalOrigin(
+          target,
+          async () => {
+            assert.equal(await readOrigin(), canonicalOrigin)
+            throw failure
+          },
+          { managedIdentity },
+        ),
+        (error) => error === failure,
+      )
+      await assertRestored()
     } finally {
-      await rm(parent, { recursive: true, force: true })
+      try {
+        await fixture?.close()
+      } finally {
+        await rm(parent, { recursive: true, force: true })
+      }
     }
-  }
-}, 30000)
+  },
+  30000,
+)
 
 it('takes the listener offline without destroying collector connections', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'holi-managed-fixture-offline-'))
