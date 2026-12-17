@@ -164,8 +164,13 @@ best-effort flush; confirmed draft persistence remains the recovery guarantee. T
 local file writes do not imply a Git commit, push or sync. See the
 [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
-The iOS `HoliFoundationModels` NSObject bridge preserves availability queries and
-exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
+The native note page offers an explicit, read-only on-device summary of the current
+unsaved draft. It shows a compact plain-text response with progress, cancellation and
+dismissal; it never edits notes or adds tools, chat, history, search, persistence or cloud
+fallback. Summary work is scoped to the visible note and is cancelled when that context
+leaves or the app suspends. Opening or resuming a note does not probe availability or
+start generation. The iOS `HoliFoundationModels` NSObject bridge preserves availability
+queries and exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
 onEvent)`. Each request creates a fresh tools-disabled `LanguageModelSession` with
 `SystemLanguageModel.default`, streams cumulative text snapshots (which may revise
 previous text), and ends with completion, error or cancellation. Immutable request IDs
@@ -180,7 +185,9 @@ prompt through this same public interface, then cancel a second request before q
 model start. Reports retain correlated events and main-thread observations made in
 JavaScript even after later compatibility failures; recovery phases skip the probe.
 This evidence does not verify physical-device inference or cancellation during
-generation. See [ADR 0035](adr/0035-mobile-foundation-models-text-requests.md).
+generation. Simulator UI can show unavailable states but cannot generate summaries;
+physical-device generation remains unverified. See
+[ADR 0035](adr/0035-mobile-foundation-models-text-requests.md).
 
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated

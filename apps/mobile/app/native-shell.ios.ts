@@ -5,6 +5,8 @@ import { listGitHubBranches, listGitHubRepositories } from './github-repositorie
 import { createNativeCredentialStore } from './native-credentials.ios'
 import { createNativeVaultAcquisition } from './native-vault-acquisition.ios'
 import { createShellView } from './shell'
+import { createNoteSummary } from './note-summary'
+import { foundationModelsAvailability, startFoundationModelsText } from './foundation-models.ios'
 import { createMobileShell } from './shell-model'
 import { createNoteMetadata } from './note-metadata'
 import { noteMetadataSettings } from './note-metadata-settings.ios'
@@ -107,22 +109,29 @@ export function createProductionMobileShell() {
     acquireVault: (selection, signal) => acquisition.acquire(selection, { signal }),
     notesFor: (selection) => createNotesBrowser(storageFor(selection.remote)),
   }
+  const summary = createNoteSummary({
+    availability: foundationModelsAvailability,
+    start: startFoundationModelsText,
+  })
   Application.on(Application.suspendEvent, () => {
+    summary.invalidate()
     void Promise.all([...drafts.values()].map((coordinator) => coordinator.flushAll()))
   })
-  return createShellView((publish) =>
-    createMobileShell(
-      {
-        ...deps,
-        notesFor: (selection) =>
-          createNotesBrowser(
-            storageFor(selection.remote),
-            () => metadataFor(selection.remote),
-            draftsFor(selection).open,
-            draftsFor(selection),
-          ),
-      },
-      publish,
-    ),
+  return createShellView(
+    (publish) =>
+      createMobileShell(
+        {
+          ...deps,
+          notesFor: (selection) =>
+            createNotesBrowser(
+              storageFor(selection.remote),
+              () => metadataFor(selection.remote),
+              draftsFor(selection).open,
+              draftsFor(selection),
+            ),
+        },
+        publish,
+      ),
+    summary,
   )
 }
