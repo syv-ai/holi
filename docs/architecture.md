@@ -164,6 +164,24 @@ best-effort flush; confirmed draft persistence remains the recovery guarantee. T
 local file writes do not imply a Git commit, push or sync. See the
 [durable draft decision](adr/0024-durable-mobile-note-drafts.md).
 
+The iOS `HoliFoundationModels` NSObject bridge preserves availability queries and
+exposes explicit one-shot text requests through `startFoundationModelsText(prompt,
+onEvent)`. Each request creates a fresh tools-disabled `LanguageModelSession` with
+`SystemLanguageModel.default`, streams cumulative text snapshots (which may revise
+previous text), and ends with completion, error or cancellation. Immutable request IDs
+correlate JSON-string envelopes across the native seam. Swift owns the task,
+cancellation arbitration and callback release; delivery is always asynchronously on
+the main thread. The checked TypeScript interface fences terminal/cancelled requests
+and converts malformed native callbacks into a stable integration error while
+cancelling native work. Blank prompts fail before session creation; simulator requests
+refuse inference. Requests do not persist prompts or responses, access files, invoke
+cloud services, or start automatically. Normal compatibility diagnostics pass a blank
+prompt through this same public interface, then cancel a second request before queued
+model start. Reports retain correlated events and main-thread observations made in
+JavaScript even after later compatibility failures; recovery phases skip the probe.
+This evidence does not verify physical-device inference or cancellation during
+generation. See [ADR 0035](adr/0035-mobile-foundation-models-text-requests.md).
+
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated
 repository and branch discovery, and native vault acquisition. Views receive sanitized
