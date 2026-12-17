@@ -41,7 +41,7 @@ function nativeEditor(state, expected) {
   const row = lines.findLastIndex((line) => /^\s*❯/.test(line))
   return (
     row > 0 &&
-    /^[─━-]{10,}\s*$/.test(lines[row - 1].trim()) &&
+    /^[─━-]{10,}/.test(lines[row - 1].trim()) &&
     lines.slice(row + 1).some((line) => /^[─━-]{10,}\s*$/.test(line.trim())) &&
     /\? for shortcuts|esc to interrupt|ctrl\+c to interrupt|auto mode on \(shift\+tab to cycle\)/i.test(
       state.text,

@@ -641,6 +641,12 @@ async function run() {
             },
           })
           Object.assign(entry, outcome)
+        } catch (error) {
+          entry.error = String(error)
+          await capture('native-failure').catch((captureError) => {
+            entry.captureError = String(captureError)
+          })
+          throw error
         } finally {
           entry.context = ctx.snapshot()
           entry.rawOutput = {
