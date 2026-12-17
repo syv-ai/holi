@@ -54,7 +54,7 @@ export async function runTransportCancellationIOSScenarios({
         '-m',
         name,
       )
-      await fixture.git(fixture.bare, 'update-ref', `refs/heads/${branch}`, incoming)
+      await fixture.git(fixture.seed, 'push', fixture.bare, `${incoming}:refs/heads/${branch}`)
     }
     fixture.setTransport(target.remote, mode)
     const started = fixture.requests.length
