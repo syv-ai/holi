@@ -499,6 +499,7 @@ final class HoliShellAcceptance: XCTestCase {
 
     func testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation() throws {
         launchOffline("notes-summary-deterministic")
+        openShellBrowser()
         notesHome("fixture/shell")
         try notesRow("note-Note 01.md").tap()
         expectSource("Note 01.md", "Public root fixture.\n")
@@ -567,6 +568,7 @@ final class HoliShellAcceptance: XCTestCase {
 
     func testNativeNoteSummarySimulatorUnavailableRefusal() throws {
         launchOffline("notes-summary-native")
+        openShellBrowser()
         notesHome("fixture/shell")
         try notesRow("note-Note 03.md").tap()
         expectSource("Note 03.md", "Public note 03.\n")

@@ -58,6 +58,14 @@ export function createShellView(
       let attemptedVault: VaultSelection | undefined
 
       const model = factory((next) => {
+        const previous = state.value
+        if (
+          next.screen !== 'notes' ||
+          next.browser !== previous?.browser ||
+          next.vault?.remote !== previous?.vault?.remote ||
+          next.vault?.branch !== previous?.vault?.branch
+        )
+          summary?.invalidate()
         state.value = next
         scheduleReconcile()
       })
@@ -88,13 +96,6 @@ export function createShellView(
         if (!frame?.isLoaded || !frame.currentPage || navigationPending || disposed || !snapshot)
           return
         const { browser, vault, screen } = snapshot
-        if (
-          screen !== 'notes' ||
-          browser !== root?.browser ||
-          vault?.remote !== root?.remote ||
-          vault?.branch !== root?.branch
-        )
-          summary?.invalidate()
         try {
           if (
             browser &&
