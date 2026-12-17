@@ -180,7 +180,23 @@ prompt through this same public interface, then cancel a second request before q
 model start. Reports retain correlated events and main-thread observations made in
 JavaScript even after later compatibility failures; recovery phases skip the probe.
 This evidence does not verify physical-device inference or cancellation during
-generation. See [ADR 0035](adr/0035-mobile-foundation-models-text-requests.md).
+generation. Explicit consumers may instead call `createFoundationModelsTextSession()`
+for a handle with `start(prompt, onEvent)` and synchronous, idempotent `dispose()`.
+Swift alone owns admission and disposal. A handle lazily retains one tools-disabled model
+session for successful sequential turns. Overlap and starts after disposal receive
+asynchronous `session-busy` and `session-disposed` errors. The admitted slot remains owned
+until terminal delivery commits, then becomes available before calling the listener, so
+completion callbacks can start the next turn. Cancelling an admitted turn, including before
+queued start or while completion is queued, permanently closes its session; cancelling a
+rejected request cannot close another turn's session. Disposal fences queued callbacks,
+cancels active work and delivers one asynchronous cancellation. Generation failure closes
+the session, while blank, unavailable (with its reason), and simulator preflight refusals
+preserve it. One-shot requests create independent handles and use the same native generation
+adapter and checked TypeScript request implementation. Compiled native contract tests inject
+a scripted generation adapter to exercise context, isolation, terminal arbitration and
+lifetime release without inference; unsupported hosts explicitly skip that runner. See
+[ADR 0035](adr/0035-mobile-foundation-models-text-requests.md) and
+[ADR 0036](adr/0036-mobile-foundation-models-session-continuity.md).
 
 The diagnostic fixture uses the same storage-backed browser and acquisition contracts.
 The model composes GitHub device authorization, Keychain credentials, paginated
