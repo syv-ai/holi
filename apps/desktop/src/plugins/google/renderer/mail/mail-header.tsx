@@ -61,9 +61,8 @@ export function AppHeader({
   const subject = thread?.subject ?? row?.subject ?? ''
   const sender = thread === null ? undefined : replyTarget(thread, mail.sendAs)?.from.email
   const parent = thread === null ? null : replyTarget(thread, mail.sendAs)
-  const repliesAll =
-    sender === undefined ||
-    (!isNoReply(sender) && parent !== null && replyAllAddsRecipients(parent, mail.sendAs))
+  const canReply = sender !== undefined && !isNoReply(sender)
+  const canReplyAll = canReply && parent !== null && replyAllAddsRecipients(parent, mail.sendAs)
   const openId = mail.openId
   const intent = openId === null ? undefined : mail.markerActions.get(openId)
   const starred = intent === undefined ? row?.starred === true : intent.starred
@@ -154,23 +153,25 @@ export function AppHeader({
           {sendActionRef !== undefined && (
             <div ref={sendActionRef} className="flex items-center gap-1" />
           )}
-          {repliesAll && (
+          {canReply && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="secondary"
+                  size="icon-sm"
+                  aria-label="Reply"
+                  disabled={thread === null}
+                  onClick={() => commands.reply(false)}
+                  className="hidden sm:flex"
+                >
+                  <ReplyIcon aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              {visible && <TooltipContent>Reply</TooltipContent>}
+            </Tooltip>
+          )}
+          {canReplyAll && (
             <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="secondary"
-                    size="icon-sm"
-                    aria-label="Reply"
-                    disabled={thread === null}
-                    onClick={() => commands.reply(false)}
-                    className="hidden sm:flex"
-                  >
-                    <ReplyIcon aria-hidden="true" />
-                  </Button>
-                </TooltipTrigger>
-                {visible && <TooltipContent>Reply</TooltipContent>}
-              </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
