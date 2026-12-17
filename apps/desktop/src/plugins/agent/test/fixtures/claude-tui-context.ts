@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { createRequire } from 'node:module'
 import { basename, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import type { BridgeServer } from '../../../../main/bridge/server'
 import { execProgram } from '../../../../main/launch'
@@ -66,15 +67,26 @@ type NativeHandle = {
     supervisorPid?: number
   }>
 }
+type SetupConsentReceipt = {
+  selected: string
+  confirmed: boolean
+  apiKeyApproved: boolean
+  apiKeyPromptObserved?: boolean
+  progressedBeyondApiKeyConsent?: boolean
+}
 type NativeModel = {
   port: number
   server: import('node:http').Server
   requests: Array<{ url: string; body?: unknown; status?: number }>
   handlerError?: Error
+  streams?: Array<{ started: boolean; closed: boolean; completed: boolean }>
 }
 type Helpers = {
   startOwnedPty(options: Record<string, unknown>): Promise<NativeHandle>
-  startModelServer(options?: { responseScenario?: string }): Promise<NativeModel>
+  startModelServer(options?: {
+    responseScenario?: string
+    holdFirstResponse?: boolean
+  }): Promise<NativeModel>
 }
 
 type ProcessIdentity = { pid: number; started: string; command: string }
@@ -126,6 +138,8 @@ export async function createClaudeTuiContext({
 }) {
   if (!['default', 'native-link-hint', 'bash-tool-use'].includes(responseScenario))
     throw new TypeError('Unknown response scenario')
+  if (setupConsent !== undefined && setupConsent !== 'workspace-and-synthetic-api-key')
+    throw new TypeError('Unknown setup consent')
   if (process.platform !== 'darwin' || !remote.startsWith('fixture/'))
     throw new Error('Native Claude context requires macOS and a synthetic vault')
   const throwIfAborted = () => {
@@ -192,6 +206,14 @@ export async function createClaudeTuiContext({
     handle: NativeHandle
     receipt?: Awaited<ReturnType<NativeHandle['close']>>
   }> = []
+  const setupInputs: Array<{
+    action: string
+    bytes: number[]
+    outputOffset: number
+    delivery: 'delivered' | 'uncertain'
+  }> = []
+  let workspaceConsent: SetupConsentReceipt | undefined
+  let executableVersion: string | undefined
   let model: NativeModel | undefined
   let detachIdentity = () => {}
   let removed = false
@@ -274,12 +296,17 @@ export async function createClaudeTuiContext({
         }
       }
       owner.diagnostics = {
+        setupConsent: workspaceConsent,
+        setupInputs: [...setupInputs],
+        executableVersion,
+        streams: model?.streams?.map((stream) => ({ ...stream })) ?? [],
         identities: [...identities],
         terminalOwners: [...terminalOwners],
         workers: [...workers],
         native: native.map((entry) => ({
           kind: entry.kind,
           output: stripVTControlCharacters(entry.handle.output.toString()).slice(-8192),
+          rawOutput: entry.handle.output.toString('base64'),
           exit: entry.handle.nativeExit,
           failure: entry.handle.failure?.message,
           receipt: entry.receipt,
@@ -303,7 +330,7 @@ export async function createClaudeTuiContext({
       await mkdir(path, { recursive: true, mode: 0o700 })
       throwIfAborted()
     }
-    configDir = await ensureAgentConfigDir(userData, remote, { theme: 'dark' })
+    configDir = await ensureAgentConfigDir(userData, remote, { theme })
     throwIfAborted()
     await writeFile(
       join(configDir, '.claude.json'),
@@ -326,7 +353,9 @@ export async function createClaudeTuiContext({
       TERM: 'xterm-256color',
       LANG: 'en_US.UTF-8',
       LC_ALL: 'en_US.UTF-8',
-      ANTHROPIC_API_KEY: 'synthetic-only-key',
+      ANTHROPIC_API_KEY: setupConsent
+        ? 'synthetic-local-fixture-not-a-credential'
+        : 'synthetic-only-key',
       ANTHROPIC_BASE_URL: 'http://127.0.0.1:' + model!.port,
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       DISABLE_AUTOUPDATER: '1',
@@ -385,6 +414,7 @@ export async function createClaudeTuiContext({
       !model.requests.some((request) => request.url === '/probe' && request.status === 404)
     )
       throw new Error('Loopback-only containment was not physically established')
+    const containmentRequests = model.requests.length
     const hookFile = join(directory, 'identity-hook.mjs')
     const endpoint =
       'http://127.0.0.1:' + port + '/fixture/claude-identity?t=' + bridge.tokenForVault(remote)
@@ -434,6 +464,76 @@ export async function createClaudeTuiContext({
       },
       remote,
     )
+    if (responseScenario === 'bash-tool-use') {
+      settings.permissions ??= {}
+      settings.permissions.ask ??= []
+      settings.permissions.ask.push('Bash')
+      await writeFile(settingsPath, JSON.stringify(settings, null, 2), { mode: 0o600 })
+    }
+    if (setupConsent) {
+      const version = await launch('version', ['--version'])
+      const exit = await version.handle.waitForExit()
+      version.receipt = await version.handle.close()
+      executableVersion = stripVTControlCharacters(version.handle.output.toString()).trim()
+      if (exit.code !== 0 || !version.receipt.drained || !executableVersion)
+        throw new Error('Native Claude version observation failed')
+      const setup = await launch('setup-consent', [])
+      const controllerUrl = pathToFileURL(
+        process.env.HOLI_INBOX_CLAUDE_MODEL
+          ? resolve(process.env.HOLI_INBOX_CLAUDE_MODEL, '../claude-native-tui-fixture.mjs')
+          : createRequire(import.meta.url).resolve(
+              '../../../../../../../scripts/claude-native-tui-fixture.mjs',
+            ),
+      ).href
+      const { consentToSyntheticWorkspace } = (await import(controllerUrl)) as {
+        consentToSyntheticWorkspace(options: {
+          tui: NativeHandle
+          deadline: number
+          requestCount(): number
+          fakeApiKey: string
+          sendInput(action: string, bytes: number[], text: string): Promise<void>
+        }): Promise<SetupConsentReceipt>
+      }
+      const consentTui: NativeHandle = {
+        get output() {
+          return setup.handle.output
+        },
+        get failure() {
+          if (activation.signal.aborted)
+            return signal?.reason ?? new DOMException('Aborted', 'AbortError')
+          return setup.handle.failure
+        },
+        get nativeExit() {
+          return setup.handle.nativeExit
+        },
+        write: (bytes) => setup.handle.write(bytes),
+        waitForExit: () => setup.handle.waitForExit(),
+        close: () => setup.handle.close(),
+      }
+      workspaceConsent = await consentToSyntheticWorkspace({
+        tui: consentTui,
+        deadline: Date.now() + 20_000,
+        requestCount: () => model!.requests.length - containmentRequests,
+        fakeApiKey: 'synthetic-local-fixture-not-a-credential',
+        async sendInput(action, bytes, text) {
+          throwIfAborted()
+          if (closing || activation.signal.aborted) throw new Error('Native fixture is closing')
+          const input: (typeof setupInputs)[number] = {
+            action,
+            bytes: [...bytes],
+            outputOffset: setup.handle.output.length,
+            delivery: 'uncertain',
+          }
+          setupInputs.push(input)
+          await setup.handle.write(text)
+          input.delivery = 'delivered'
+          throwIfAborted()
+        },
+      })
+      throwIfAborted()
+      setup.receipt = await setup.handle.close()
+      if (!setup.receipt.drained) throw new Error('Native setup consent PTY did not drain')
+    }
     const provider = claudeProvider({
       userData,
       holiBin: () => nodeBin,
@@ -561,6 +661,10 @@ export async function createClaudeTuiContext({
         remote,
         directory,
         removed,
+        setupConsent: workspaceConsent,
+        setupInputs: setupInputs.map((input) => ({ ...input, bytes: [...input.bytes] })),
+        executableVersion,
+        streams: model!.streams?.map((stream) => ({ ...stream })) ?? [],
         identities: [...identities],
         commands: [...commands],
         terminalOwners: terminalOwners.map((record) => ({ ...record })),
@@ -576,6 +680,7 @@ export async function createClaudeTuiContext({
           kind: entry.kind,
           receipt: entry.receipt,
           output: stripVTControlCharacters(entry.handle.output.toString()),
+          rawOutput: entry.handle.output.toString('base64'),
           failure: entry.handle.failure?.message,
         })),
         requestCount: model!.requests.length,
