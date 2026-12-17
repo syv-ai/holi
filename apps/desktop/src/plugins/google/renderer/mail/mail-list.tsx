@@ -671,164 +671,170 @@ export function MailList({
   }
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      {}
-      {account === undefined ? null : (
-        <div className="border-border flex h-(--header-height) shrink-0 items-center border-b px-2">
-          <div className="min-w-0 flex-1">{account}</div>
-        </div>
-      )}
-
-      {}
-      <div className="border-border flex min-h-(--header-height) shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <div ref={navigationRef} className="min-w-0 flex-1">
-            {viewsFit ? (
-              <Tabs value={selectedView} onValueChange={selectView}>
-                <div ref={viewsRef} className="w-max max-w-full overflow-hidden">
-                  <TabsList>
-                    {MAIL_VIEWS.map((view) => (
-                      <TabsTrigger key={view.id} value={view.id} className="flex-none">
-                        {view.label}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </div>
-              </Tabs>
-            ) : (
-              <DropdownMenu key={`mail-views-${visible ? 'visible' : 'hidden'}`}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="secondary"
-                    size="lg"
-                    aria-label={`Mail view: ${MAIL_VIEWS.find((view) => view.id === selectedView)?.label}`}
-                  >
-                    {MAIL_VIEWS.find((view) => view.id === selectedView)?.label}
-                    <ChevronDownIcon data-icon="inline-end" aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" size="roomy">
-                  <DropdownMenuRadioGroup value={selectedView} onValueChange={selectView}>
-                    {MAIL_VIEWS.map((view) => (
-                      <DropdownMenuRadioItem key={view.id} value={view.id}>
-                        {view.label}
-                      </DropdownMenuRadioItem>
-                    ))}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
+    <Tabs
+      value={selectedView}
+      onValueChange={selectView}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {}
+        {account === undefined ? null : (
+          <div className="border-border flex h-(--header-height) shrink-0 items-center border-b px-2">
+            <div className="min-w-0 flex-1">{account}</div>
           </div>
-          {unreadCount !== null && unreadCount > 0 && (
-            <Badge radius="full" variant="secondary">
-              {unreadCount}
-            </Badge>
-          )}
-        </div>
+        )}
 
         {}
-        <div className="ms-auto flex shrink-0 items-center gap-0.5">
-          {inbox && <CatchUpButton control={catchUp} visible={visible} />}
-          {}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Search"
-                aria-expanded={searchShown}
-                aria-controls={searchShown ? searchId : undefined}
-                onClick={toggleSearch}
+        <div className="border-border flex min-h-(--header-height) shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div ref={navigationRef} className="relative min-w-0 flex-1">
+              <div
+                ref={viewsRef}
+                aria-hidden={!viewsFit}
+                inert={!viewsFit}
+                className={cn('w-max overflow-hidden', !viewsFit && 'invisible absolute')}
               >
-                <SearchIcon aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            {visible && <TooltipContent>Search</TooltipContent>}
-          </Tooltip>
-          {}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Refresh mail"
-                aria-busy={mail.refreshing}
-                disabled={mail.refreshing}
-                onClick={mail.refresh}
-              >
-                <RefreshCwIcon
-                  aria-hidden="true"
-                  className={mail.refreshing ? 'motion-pulse' : undefined}
-                />
-              </Button>
-            </TooltipTrigger>
-            {visible && <TooltipContent>Refresh</TooltipContent>}
-          </Tooltip>
+                <TabsList>
+                  {MAIL_VIEWS.map((view) => (
+                    <TabsTrigger key={view.id} value={view.id} className="flex-none">
+                      {view.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </div>
+              {!viewsFit && (
+                <DropdownMenu key={`mail-views-${visible ? 'visible' : 'hidden'}`}>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      aria-label={`Mail view: ${MAIL_VIEWS.find((view) => view.id === selectedView)?.label}`}
+                    >
+                      {MAIL_VIEWS.find((view) => view.id === selectedView)?.label}
+                      <ChevronDownIcon data-icon="inline-end" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" size="roomy">
+                    <DropdownMenuRadioGroup value={selectedView} onValueChange={selectView}>
+                      {MAIL_VIEWS.map((view) => (
+                        <DropdownMenuRadioItem key={view.id} value={view.id}>
+                          {view.label}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
+            {unreadCount !== null && unreadCount > 0 && (
+              <Badge radius="full" variant="secondary">
+                {unreadCount}
+              </Badge>
+            )}
+          </div>
 
           {}
-          {!mail.showsDrafts && <MailLabelFilter mail={mail} visible={visible} />}
-
-          {onToggleLayout !== undefined && (
+          <div className="ms-auto flex shrink-0 items-center gap-0.5">
+            {inbox && <CatchUpButton control={catchUp} visible={visible} />}
+            {}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  aria-label={
-                    singleColumn ? 'Use split mail layout' : 'Use single-column mail layout'
-                  }
-                  onClick={onToggleLayout}
+                  aria-label="Search"
+                  aria-expanded={searchShown}
+                  aria-controls={searchShown ? searchId : undefined}
+                  onClick={toggleSearch}
                 >
-                  <>
-                    {singleColumn ? (
-                      <Columns2Icon aria-hidden="true" />
-                    ) : (
-                      <PanelTopIcon aria-hidden="true" />
-                    )}
-                  </>
+                  <SearchIcon aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
-              {visible && (
-                <TooltipContent>
-                  {singleColumn ? 'Use split layout' : 'Use single-column layout'}
-                </TooltipContent>
-              )}
+              {visible && <TooltipContent>Search</TooltipContent>}
             </Tooltip>
-          )}
-          {}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Compose new email"
-                onClick={onCompose}
-              >
-                <SquarePenIcon aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            {visible && <TooltipContent>Compose</TooltipContent>}
-          </Tooltip>
+            {}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Refresh mail"
+                  aria-busy={mail.refreshing}
+                  disabled={mail.refreshing}
+                  onClick={mail.refresh}
+                >
+                  <RefreshCwIcon
+                    aria-hidden="true"
+                    className={mail.refreshing ? 'motion-pulse' : undefined}
+                  />
+                </Button>
+              </TooltipTrigger>
+              {visible && <TooltipContent>Refresh</TooltipContent>}
+            </Tooltip>
+
+            {}
+            {!mail.showsDrafts && <MailLabelFilter mail={mail} visible={visible} />}
+
+            {onToggleLayout !== undefined && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={
+                      singleColumn ? 'Use split mail layout' : 'Use single-column mail layout'
+                    }
+                    onClick={onToggleLayout}
+                  >
+                    <>
+                      {singleColumn ? (
+                        <Columns2Icon aria-hidden="true" />
+                      ) : (
+                        <PanelTopIcon aria-hidden="true" />
+                      )}
+                    </>
+                  </Button>
+                </TooltipTrigger>
+                {visible && (
+                  <TooltipContent>
+                    {singleColumn ? 'Use split layout' : 'Use single-column layout'}
+                  </TooltipContent>
+                )}
+              </Tooltip>
+            )}
+            {}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Compose new email"
+                  onClick={onCompose}
+                >
+                  <SquarePenIcon aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              {visible && <TooltipContent>Compose</TooltipContent>}
+            </Tooltip>
+          </div>
         </div>
-      </div>
 
-      {searchShown && (
-        <MailSearchField
-          id={searchId}
-          query={query}
-          onChange={setQuery}
-          onSubmit={() => mail.search(query.trim())}
-          onClear={() => {
-            if (query === '' && !mail.searching) setSearchOpen(false)
-            else clearSearch()
-          }}
-          clearable={query !== '' || mail.searching}
-          focus={visible && searchOpen}
-        />
-      )}
+        {searchShown && (
+          <MailSearchField
+            id={searchId}
+            query={query}
+            onChange={setQuery}
+            onSubmit={() => mail.search(query.trim())}
+            onClear={() => {
+              if (query === '' && !mail.searching) setSearchOpen(false)
+              else clearSearch()
+            }}
+            clearable={query !== '' || mail.searching}
+            focus={visible && searchOpen}
+          />
+        )}
 
-      {}
-      <Tabs value={selectedView} onValueChange={selectView} className="min-h-0 flex-1">
+        {}
         <TabsContent value={selectedView} className="max-h-full min-h-0 grow">
           <div ref={viewport.viewportRef} className="h-full min-h-0 grow">
             <ScrollArea className="h-full grow [&>[data-slot=scroll-area-viewport]>div]:block! [&>[data-slot=scroll-area-viewport]>div]:h-full">
@@ -836,8 +842,8 @@ export function MailList({
             </ScrollArea>
           </div>
         </TabsContent>
-      </Tabs>
-    </div>
+      </div>
+    </Tabs>
   )
 }
 
