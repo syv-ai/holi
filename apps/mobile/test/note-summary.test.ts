@@ -66,6 +66,28 @@ describe('createNoteSummary', () => {
     failed.summary.invalidate(owner)
     expect(failed.summary.getState().phase).toBe('idle')
   })
+  it('cancels a request retired by a subscriber during a synchronous snapshot', () => {
+    const request = { cancel: vi.fn() }
+    let deliver: ((event: FoundationModelsEvent) => void) | undefined
+    const summary = createNoteSummary({
+      availability: () => 'available',
+      start(_prompt, event) {
+        deliver = event
+        event({ requestId: 'sync', kind: 'snapshot', text: 'partial' })
+        return request
+      },
+    })
+    const unsubscribe = summary.subscribe((state) => {
+      if (state.phase === 'running' && state.text) summary.cancel(owner)
+    })
+
+    summary.summarise({ owner, draft: draft().handle, isCurrent: () => true })
+    unsubscribe()
+    expect(request.cancel).toHaveBeenCalledOnce()
+    deliver?.({ requestId: 'sync', kind: 'snapshot', text: 'late output' })
+    expect(summary.getState()).toEqual({ phase: 'idle', text: '' })
+  })
+
   it('starts only on explicit request with unsaved body and never writes the draft', () => {
     const f = fixture()
     const note = draft()
