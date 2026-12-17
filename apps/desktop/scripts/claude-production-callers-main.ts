@@ -459,6 +459,12 @@ async function run() {
         sessionId = started.sessionId
         terminalId = started.terminalId
         output = Buffer.from(await ctx.terminals.attach(terminalId, lease))
+        protocol.set(terminalId, {
+          output: output.toString('utf8'),
+          cursorReplies: 0,
+          secondaryReplies: 0,
+          statusReplies: 0,
+        })
         await ctx.sessions.refresh()
         const listing = (await ctx.listing()).find((row) => row.id === sessionId)
         assert(listing?.pid && listing.sessionId, 'Native worker identity unavailable')

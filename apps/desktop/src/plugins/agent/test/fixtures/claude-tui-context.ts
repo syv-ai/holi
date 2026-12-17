@@ -274,7 +274,15 @@ export async function createClaudeTuiContext({
               assertNoProfileProcesses(result, [directory, home, configDir, vault])
               break
             } catch (error) {
-              if (Date.now() >= deadline) throw error
+              if (Date.now() >= deadline) {
+                const survivors = result
+                  .split(/\r?\n/)
+                  .filter((line) =>
+                    [directory, home, configDir, vault].some((path) => line.includes(path)),
+                  )
+                  .map((line) => line.trim().split(/\s+/)[0])
+                throw new Error(String(error) + '; profile PIDs: ' + survivors.join(','))
+              }
               await delay(50)
             }
           }
