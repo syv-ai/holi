@@ -377,6 +377,7 @@ export async function runManagedGitCheck(
       if (preparing) await copy.reopen()
       const storage = createVaultStorage(nativeFiles, request.target)
       let saveRefused = false
+      let checkpointIdentity: string | undefined
       const drafts = createNoteDrafts({
         remote: preparing
           ? (request.retainedRemote ?? request.target.remote)
@@ -393,16 +394,34 @@ export async function runManagedGitCheck(
           : storage,
         settings: noteMetadataSettings,
         recoverBeforeCheckpoint: async () => {
-          await copy.reopen()
+          checkpointIdentity = (await copy.reopen()).nativeId
         },
         commitWorkingCopy: (metadata) => copy.commitLocal(metadata),
         integrateFetched: (metadata) => copy.integrateFetched(metadata),
-        publishWorkingCopy: (metadata) =>
-          createManagedWorkingCopyIOS(request.target, credential, {
-            endpoint: request.endpoint,
-            username: request.username,
-            runId,
-          }).publish(metadata),
+        publishWorkingCopy: async (metadata) => {
+          const marker = `${documents}/draft-publication-${runId}-${request.caseId}.json`
+          const release = `${marker}.release`
+          const receipt = JSON.stringify({ ...context, nativeId: checkpointIdentity })
+          File.fromPath(marker).writeTextSync(receipt)
+          try {
+            const deadline = Date.now() + 10000
+            while (!File.exists(release) && Date.now() < deadline)
+              await new Promise<void>((resolve) => setTimeout(resolve, 25))
+            if (!File.exists(release) || File.fromPath(release).readTextSync() !== receipt)
+              throw new Error('Missing owned publication endpoint handoff')
+            const publisher = createManagedWorkingCopyIOS(request.target, credential, {
+              endpoint: request.endpoint,
+              username: request.username,
+              runId,
+            })
+            if ((await publisher.reopen()).nativeId !== checkpointIdentity)
+              throw new Error('Working copy identity changed before publication')
+            await publisher.publish(metadata)
+          } finally {
+            if (File.exists(marker)) File.fromPath(marker).removeSync()
+            if (File.exists(release)) File.fromPath(release).removeSync()
+          }
+        },
       })
       if (preparing) {
         if (typeof request.path !== 'string' || typeof request.draftBody !== 'string')
@@ -432,8 +451,15 @@ export async function runManagedGitCheck(
       const result = publishing
         ? await drafts.publish(request.metadata)
         : await drafts.integrateFetched(request.metadata)
+      const mergeId =
+        'merge' in result &&
+        result.merge &&
+        typeof result.merge === 'object' &&
+        'id' in result.merge
+          ? String(result.merge.id)
+          : undefined
       display(
-        `Note draft checkpoint: ${result.checkpoint.commit.outcome}\n${publishing ? 'Managed publication complete' : 'Fetched integration complete'}\nNewer draft pending: ${result.pending}`,
+        `Note draft checkpoint: ${result.checkpoint.commit.outcome}\n${publishing ? 'Managed publication complete' : mergeId ? `Retained merge ${mergeId}` : 'Fetched integration complete'}\nNewer draft pending: ${result.pending}`,
       )
       return { ...context, ok: true, result, nativeCheckpoints }
     } else if (request.action === 'abort-merge') {

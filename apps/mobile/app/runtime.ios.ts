@@ -164,7 +164,7 @@ export async function checkCompatibility(
       const summary = !managedGit.ok
         ? 'Request refused'
         : checkpoint
-          ? `Checkpoint ${checkpoint.commit.outcome === 'committed' ? checkpoint.commit.commitOID.slice(0, 8) : checkpoint.commit.outcome}\n${mergeId ? `Retained conflict ${mergeId}` : 'Fetched integration complete'}`
+          ? `Checkpoint ${checkpoint.commit.outcome === 'committed' ? checkpoint.commit.commitOID.slice(0, 8) : checkpoint.commit.outcome}\n${mergeId ? `Retained conflict ${mergeId}` : managedGit.action === 'coordinator-publish-draft' ? 'Managed publication complete' : 'Fetched integration complete'}`
           : mergeId
             ? `Recovered retained conflict ${mergeId}`
             : 'Managed Git request completed'
