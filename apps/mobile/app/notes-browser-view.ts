@@ -1,6 +1,7 @@
 import {
   AccessibilityRole,
   AccessibilityState,
+  Application,
   type EventData,
   type Frame,
   type ItemEventData,
@@ -45,7 +46,7 @@ const name = (path: string) => path.split('/').at(-1) ?? path
 const collectionTitle = { recents: 'Recents', favourites: 'Favourites' }
 const button = (text: string, id: string, onTap: () => void, isEnabled = true, symbol?: string) =>
   h('Button', {
-    key: id,
+    key: symbol ? `${id}:${symbol}` : id,
     text: symbol ? '' : text,
     automationText: id,
     accessibilityLabel: text,
@@ -62,7 +63,11 @@ const button = (text: string, id: string, onTap: () => void, isEnabled = true, s
     accessible: true,
     accessibilityRole: AccessibilityRole.Button,
     accessibilityState: isEnabled ? AccessibilityState.Unchecked : AccessibilityState.Disabled,
-    style: { ...dynamicType, minHeight: 44, ...(symbol ? { width: 44 } : {}) },
+    style: {
+      ...dynamicType,
+      minHeight: 44,
+      ...(symbol ? { width: 44, minWidth: 44, maxWidth: 44, height: 44, maxHeight: 44 } : {}),
+    },
   })
 const label = (text: string, id: string) =>
   h('Label', { text, automationText: id, textWrap: true, style: dynamicType })
@@ -455,6 +460,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       const favourite = ref<boolean | null>(null)
       const failedFavourite = ref<boolean | null>(null)
       let active = false
+      let mounted = true
       const eligible = ref(false)
       let controller: ReturnType<typeof createCancellation> | undefined
 
@@ -481,6 +487,7 @@ export function createNotesBrowserView(navigation: Navigation) {
           if (controller !== request) return
           if (initial) text.value = note.text
           if (note.draft) {
+            navigation.summary?.invalidate(summaryOwner)
             unsubscribeDraft?.()
             draft = note.draft
             draftOpenError.value = null
@@ -514,7 +521,16 @@ export function createNotesBrowserView(navigation: Navigation) {
         controller = undefined
         metadataLoading.value = false
       }
+      const resume = () => {
+        void nextTick(() => {
+          if (!mounted) return
+          const currentPage = notePage?.frame?.currentPage
+          if (currentPage === notePage) activate(currentPage)
+        })
+      }
+      Application.on(Application.resumeEvent, resume)
       onUnmounted(() => {
+        Application.off(Application.resumeEvent, resume)
         leave()
         navigation.summary?.invalidate(summaryOwner)
         unsubscribeSummary?.()
@@ -524,7 +540,6 @@ export function createNotesBrowserView(navigation: Navigation) {
 
       let notePage: Page | undefined
       const noteBodyHeight = ref(0)
-      let mounted = true
       const moveWarning = ref<NoteMoveResult | null>(null)
       const movePending = computed(
         () => !!moveWarning.value || !!draftState.value?.relocationPending,
@@ -694,31 +709,37 @@ export function createNotesBrowserView(navigation: Navigation) {
                       ),
                     ])
                   : null,
-                text.value !== null && props.browser.canMoveNotes
-                  ? button(
-                      'Title and location',
-                      'note-location',
-                      openLocation,
-                      !draftState.value?.saving && !movePending.value && !recoveringMove.value,
-                    )
+                text.value !== null
+                  ? h('StackLayout', { orientation: 'horizontal' }, [
+                      props.browser.canMoveNotes
+                        ? button(
+                            'Title and location',
+                            'note-location',
+                            openLocation,
+                            !draftState.value?.saving &&
+                              !movePending.value &&
+                              !recoveringMove.value,
+                            'folder',
+                          )
+                        : null,
+                      button(
+                        favourite.value === null
+                          ? 'Favourite unavailable'
+                          : favourite.value
+                            ? 'Remove favourite'
+                            : 'Add favourite',
+                        'note-favourite',
+                        () => {
+                          if (favourite.value !== null) setFavourite(!favourite.value)
+                        },
+                        favourite.value !== null &&
+                          !metadataLoading.value &&
+                          !movePending.value &&
+                          !recoveringMove.value,
+                        favourite.value ? 'star.fill' : 'star',
+                      ),
+                    ])
                   : null,
-                text.value === null
-                  ? null
-                  : button(
-                      favourite.value === null
-                        ? 'Favourite unavailable'
-                        : favourite.value
-                          ? 'Remove favourite'
-                          : 'Add favourite',
-                      'note-favourite',
-                      () => {
-                        if (favourite.value !== null) setFavourite(!favourite.value)
-                      },
-                      favourite.value !== null &&
-                        !metadataLoading.value &&
-                        !movePending.value &&
-                        !recoveringMove.value,
-                    ),
                 metadataErrors.length
                   ? h('StackLayout', [
                       ...metadataErrors.map((message, index) =>
