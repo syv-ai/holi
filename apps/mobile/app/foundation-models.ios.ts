@@ -15,7 +15,7 @@ export interface FoundationModelsTextRequest {
   cancel(): void
 }
 
-export interface FoundationModelsTextSession {
+interface FoundationModelsTextSession {
   start(
     prompt: string,
     onEvent: (event: FoundationModelsEvent) => void,

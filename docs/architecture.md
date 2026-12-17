@@ -173,11 +173,11 @@ correlate JSON-string envelopes across the native seam. Swift owns the task,
 cancellation arbitration and callback release; delivery is always asynchronously on
 the main thread. The checked TypeScript interface fences terminal/cancelled requests
 and converts malformed native callbacks into a stable integration error while
-cancelling native work. Blank prompts fail before session creation; simulator requests
+cancelling native work. Blank prompts fail before model-session creation; simulator requests
 refuse inference. Requests do not persist prompts or responses, access files, invoke
-cloud services, or start automatically. Normal compatibility diagnostics pass a blank
-prompt through this same public interface, then cancel a second request before queued
-model start. Reports retain correlated events and main-thread observations made in
+cloud services, or start automatically. Normal compatibility diagnostics create an
+explicit text-session handle, pass a blank prompt through it and dispose it, then cancel
+an independent one-shot request before queued model start. Reports retain correlated events and main-thread observations made in
 JavaScript even after later compatibility failures; recovery phases skip the probe.
 This evidence does not verify physical-device inference or cancellation during
 generation. Explicit consumers may instead call `createFoundationModelsTextSession()`

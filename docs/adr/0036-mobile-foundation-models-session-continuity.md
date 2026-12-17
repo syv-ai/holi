@@ -44,6 +44,9 @@ production adapter wrapping `LanguageModelSession`. An internal generation facto
 callback scheduler allow a compiled Swift contract harness to substitute a controlled
 scripted adapter. The harness executes production session/request operations, including
 observable prior-turn context and isolated one-shot outputs, without running inference.
+The existing native compatibility diagnostic creates a session handle, checks blank-input
+rejection and disposes the handle before its independent one-shot cancellation probe.
+Its report format remains unchanged and neither probe generates text.
 
 ## Consequences
 
