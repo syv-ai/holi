@@ -43,16 +43,25 @@ type Navigation = {
 const dynamicType = { iosAccessibilityAdjustsFontSize: true }
 const name = (path: string) => path.split('/').at(-1) ?? path
 const collectionTitle = { recents: 'Recents', favourites: 'Favourites' }
-const button = (text: string, id: string, onTap: () => void, isEnabled = true) =>
+const button = (text: string, id: string, onTap: () => void, isEnabled = true, symbol?: string) =>
   h('Button', {
-    text,
+    text: symbol ? '' : text,
     automationText: id,
+    accessibilityLabel: text,
+    onLoaded: symbol
+      ? (event: EventData) => {
+          const native = (event.object as unknown as { ios: UIButton }).ios
+          const image = UIImage.systemImageNamed(symbol)
+          if (image) native.setImageForState(image, 0)
+          else native.setTitleForState(text, 0)
+        }
+      : undefined,
     onTap,
     isEnabled,
     accessible: true,
     accessibilityRole: AccessibilityRole.Button,
     accessibilityState: isEnabled ? AccessibilityState.Unchecked : AccessibilityState.Disabled,
-    style: { ...dynamicType, minHeight: 44 },
+    style: { ...dynamicType, minHeight: 44, ...(symbol ? { width: 44 } : {}) },
   })
 const label = (text: string, id: string) =>
   h('Label', { text, automationText: id, textWrap: true, style: dynamicType })
@@ -739,6 +748,7 @@ export function createNotesBrowserView(navigation: Navigation) {
                                 'note-summary-start',
                                 startSummary,
                                 active && Boolean(draft) && !movePending.value,
+                                'sparkles',
                               )
                             : null,
                           summaryState.value.phase !== 'idle'
@@ -753,7 +763,13 @@ export function createNotesBrowserView(navigation: Navigation) {
                                           automationText: 'note-summary-progress',
                                         }),
                                         label('Summarising…', 'note-summary-status'),
-                                        button('Cancel', 'note-summary-cancel', dismissSummary),
+                                        button(
+                                          'Cancel summary',
+                                          'note-summary-cancel',
+                                          dismissSummary,
+                                          true,
+                                          'stop.fill',
+                                        ),
                                       ])
                                     : null,
                                   summaryState.value.phase === 'unavailable' ||
@@ -778,7 +794,13 @@ export function createNotesBrowserView(navigation: Navigation) {
                                         ],
                                       )
                                     : null,
-                                  button('Dismiss summary', 'note-summary-dismiss', dismissSummary),
+                                  button(
+                                    'Dismiss summary',
+                                    'note-summary-dismiss',
+                                    dismissSummary,
+                                    true,
+                                    'xmark',
+                                  ),
                                 ],
                               )
                             : null,

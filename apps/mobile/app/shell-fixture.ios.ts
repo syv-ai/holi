@@ -13,6 +13,12 @@ import { createNotesBrowser } from './notes-browser'
 import { createNoteDrafts } from './note-drafts'
 import { createManagedWorkingCopyIOS } from './managed-working-copy.ios'
 import { createShellView } from './shell'
+import { createNoteSummary } from './note-summary'
+import {
+  foundationModelsAvailability,
+  startFoundationModelsText,
+  type FoundationModelsEvent,
+} from './foundation-models.ios'
 import { createMobileShell, type ShellDependencies } from './shell-model'
 import { createNoteMetadata, type MetadataKeyValue } from './note-metadata'
 import { utf8Encode } from './utf8'
@@ -85,6 +91,15 @@ export function createFixtureMobileShell() {
   const mode = environment.objectForKey('HOLI_MOBILE_SHELL_FIXTURE_RESPONSE') as string | undefined
   const config = readFixtureConfig(runId)
   const offline = mode === 'offline' || mode?.startsWith('notes-')
+  const summaryFixture = mode === 'notes-summary-deterministic'
+  const summaryNative = mode === 'notes-summary-native'
+  const summaryTimers = new Set<ReturnType<typeof setTimeout>>()
+  const summaryEvidence: Array<{ event: string; detail?: string }> = []
+  let summaryRequestSequence = 0
+  const summaryRecord = (event: string, detail?: string) => {
+    summaryEvidence.push({ event, ...(detail ? { detail } : {}) })
+    recordEvidence(`note-summary-${mode}`, JSON.stringify(summaryEvidence))
+  }
   const recordEvidence = (name: string, value: string) => {
     const file = File.fromPath(`${knownFolders.documents().path}/shell-${name}-${runId}.txt`)
     file.writeTextSync(value, (error) => {
@@ -704,6 +719,8 @@ export function createFixtureMobileShell() {
         },
         dispose() {
           disposed = true
+          for (const timer of summaryTimers) clearTimeout(timer)
+          summaryTimers.clear()
           releaseSearchRead?.()
           releaseCreateCompletion?.()
           releaseMoveCompletion?.()
@@ -712,10 +729,85 @@ export function createFixtureMobileShell() {
       }
     },
   }
+  const summary =
+    summaryFixture || summaryNative
+      ? createNoteSummary(
+          summaryFixture
+            ? {
+                availability: () => 'available',
+                start(prompt, onEvent) {
+                  const requestId = `fixture-summary-${++summaryRequestSequence}`
+                  const requestTimers = new Set<ReturnType<typeof setTimeout>>()
+                  let terminal = false
+                  let cancelling = false
+                  const body = prompt.split('\n\n').at(-1) ?? ''
+                  const schedule = (
+                    delay: number,
+                    event: { kind: 'snapshot' | 'complete'; text: string } | { kind: 'cancelled' },
+                  ) => {
+                    const timer = setTimeout(() => {
+                      summaryTimers.delete(timer)
+                      requestTimers.delete(timer)
+                      if (terminal) return
+                      if (event.kind !== 'snapshot') terminal = true
+                      onEvent({ ...event, requestId } as FoundationModelsEvent)
+                    }, delay)
+                    summaryTimers.add(timer)
+                    requestTimers.add(timer)
+                  }
+                  summaryRecord('start')
+                  schedule(120, {
+                    kind: 'snapshot',
+                    text: `Simulated summary: ${body.slice(0, 24)}`,
+                  })
+                  schedule(320, {
+                    kind: 'snapshot',
+                    text: 'Simulated summary: revised fixture text.',
+                  })
+                  if (summaryRequestSequence === 1)
+                    schedule(520, {
+                      kind: 'complete',
+                      text: 'Simulated summary: revised fixture text.',
+                    })
+                  return {
+                    cancel() {
+                      if (terminal || cancelling) return
+                      cancelling = true
+                      for (const timer of requestTimers) {
+                        clearTimeout(timer)
+                        summaryTimers.delete(timer)
+                      }
+                      requestTimers.clear()
+                      summaryRecord('cancel')
+                      schedule(0, { kind: 'cancelled' })
+                    },
+                  }
+                },
+              }
+            : {
+                availability() {
+                  const reason = foundationModelsAvailability()
+                  summaryRecord('availability-probe', reason)
+                  return reason
+                },
+                start(prompt, onEvent) {
+                  summaryRecord('native-request-start')
+                  const request = startFoundationModelsText(prompt, onEvent)
+                  return {
+                    cancel() {
+                      summaryRecord('native-request-cancel')
+                      request.cancel()
+                    },
+                  }
+                },
+              },
+        )
+      : undefined
   Application.on(Application.suspendEvent, () => {
+    summary?.invalidate()
     void Promise.all(
       [...fixtureDraftRegistry.values()].map((coordinator) => coordinator.flushAll()),
     )
   })
-  return createShellView((publish) => createMobileShell(dependencies, publish))
+  return createShellView((publish) => createMobileShell(dependencies, publish), summary)
 }

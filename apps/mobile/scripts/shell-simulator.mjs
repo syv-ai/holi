@@ -492,6 +492,7 @@ async function runShellSimulator() {
           return bytes
         }
         let relocationBefore
+        let summaryBefore
         let offlineSnapshot
         let offlineRequestCount
         const phases = [
@@ -969,6 +970,56 @@ async function runShellSimulator() {
             },
           },
           {
+            name: 'phase-15-native-note-summary',
+            tests: [
+              'testNativeNoteSummaryExplicitDeterministicLifecycleAndInvalidation',
+              'testNativeNoteSummarySimulatorUnavailableRefusal',
+            ],
+            before: async () => {
+              offlineSnapshot = await offlineVaultSnapshot()
+              offlineRequestCount = fixture.requests.length
+              await fixture.offline()
+              summaryBefore = await vaultByteSnapshot()
+            },
+            after: async () => {
+              const actual = await vaultByteSnapshot()
+              const mutationPaths = validateNoteMutations(summaryBefore, actual, {})
+              await offlineAssertion()
+              assert.deepEqual(await ownedNoteHashes(), offlineSnapshot.shell.notes)
+              const deterministicEvidence = JSON.parse(
+                await readFile(
+                  join(appData, `shell-note-summary-notes-summary-deterministic-${runId}.txt`),
+                  'utf8',
+                ),
+              )
+              assert.ok(deterministicEvidence.some(({ event }) => event === 'start'))
+              assert.ok(deterministicEvidence.some(({ event }) => event === 'cancel'))
+              const nativeEvidence = JSON.parse(
+                await readFile(
+                  join(appData, `shell-note-summary-notes-summary-native-${runId}.txt`),
+                  'utf8',
+                ),
+              )
+              assert.ok(
+                nativeEvidence.some(
+                  ({ event, detail }) =>
+                    event === 'availability-probe' && detail === 'device-not-eligible',
+                ),
+              )
+              assert.ok(nativeEvidence.every(({ event }) => event !== 'native-request-start'))
+              await receipt('native-note-summary.json', {
+                sourceHead: provenance.sourceHead,
+                binaryHash: provenance.binaryHash,
+                bundleHash: provenance.bundleHash,
+                deterministicFixture: 'Simulated summary; no model generation',
+                nativeBridge: 'availability and refusal only; no request start',
+                noteHashesUnchanged: true,
+                mutationPaths,
+                networkRequests: 0,
+              })
+            },
+          },
+          {
             name: 'phase-14-native-note-relocation',
             tests: [
               'testNativeNoteRelocationCreationRenameNestedAndRoot',
@@ -1109,7 +1160,8 @@ async function runShellSimulator() {
               name.startsWith('phase-11') ||
               name.startsWith('phase-12') ||
               name.startsWith('phase-13') ||
-              name.startsWith('phase-14'),
+              name.startsWith('phase-14') ||
+              name.startsWith('phase-15'),
           )
         )
           assert.ok(
