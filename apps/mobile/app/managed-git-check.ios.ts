@@ -139,6 +139,7 @@ export async function runManagedGitCheck(
   const offline = [
     'integrate-fetched',
     'coordinator-integrate-fetched',
+    'coordinator-publish-draft',
     'coordinator-draft-state',
     'coordinator-prepare-draft',
   ].includes(request.action)
