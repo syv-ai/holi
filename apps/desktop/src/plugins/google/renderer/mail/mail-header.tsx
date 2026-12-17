@@ -59,9 +59,9 @@ export function AppHeader({
   const thread = reader.kind === 'ready' ? reader.thread : null
   const row = mail.openRow
   const subject = thread?.subject ?? row?.subject ?? ''
-  const sender = thread === null ? undefined : replyTarget(thread, mail.sendAs)?.from.email
   const parent = thread === null ? null : replyTarget(thread, mail.sendAs)
-  const canReply = sender !== undefined && !isNoReply(sender)
+  const sender = parent?.from.email
+  const canReply = sender === undefined || !isNoReply(sender)
   const canReplyAll = canReply && parent !== null && replyAllAddsRecipients(parent, mail.sendAs)
   const openId = mail.openId
   const intent = openId === null ? undefined : mail.markerActions.get(openId)
