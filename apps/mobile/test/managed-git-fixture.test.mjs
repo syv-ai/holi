@@ -603,6 +603,14 @@ it('retains a push accepted by the backend while its result is withheld and the 
   let fixture
   let child
   let childClosed
+  const signalClientGroup = (signal) => {
+    if (!child?.pid) return
+    try {
+      process.kill(-child.pid, signal)
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error
+    }
+  }
   try {
     fixture = await createManagedGitFixture(parent)
     const remote = 'fixture-owner/accepted-push'
@@ -637,7 +645,7 @@ it('retains a push accepted by the backend while its result is withheld and the 
         endpoint,
         'HEAD:refs/heads/review/mobile',
       ],
-      { env: fixture.env, stdio: 'ignore' },
+      { detached: true, env: fixture.env, stdio: 'ignore' },
     )
     childClosed = once(child, 'close')
     await vi.waitFor(
@@ -655,7 +663,7 @@ it('retains a push accepted by the backend while its result is withheld and the 
       { timeout: 5000 },
     )
     assert.equal(child.exitCode, null, 'client must still await the withheld result')
-    child.kill('SIGTERM')
+    signalClientGroup('SIGTERM')
     await childClosed
     await vi.waitFor(() =>
       assert.equal(
@@ -678,12 +686,17 @@ it('retains a push accepted by the backend while its result is withheld and the 
     )
     assert.equal(fixture.backendFailures, 0)
   } finally {
-    if (child?.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    await childClosed?.catch(() => undefined)
     try {
-      await fixture?.close()
+      signalClientGroup('SIGKILL')
+      await childClosed?.catch(() => undefined)
+      if (child?.pid)
+        await vi.waitFor(() => assert.throws(() => process.kill(-child.pid, 0), { code: 'ESRCH' }))
     } finally {
-      await rm(parent, { recursive: true, force: true })
+      try {
+        await fixture?.close()
+      } finally {
+        await rm(parent, { recursive: true, force: true })
+      }
     }
   }
 }, 30000)
