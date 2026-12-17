@@ -49,7 +49,7 @@ export async function workingCopyFixtureGit(root, ...args) {
 export async function createWorkingCopyCommitFixture(
   parent,
   runId,
-  { full = false, managed = false } = {},
+  { full = false, managed = false, endpoint: configuredEndpoint } = {},
 ) {
   const root = await mkdtemp(join(await realpath(parent), `holi-${runId}-commit-`))
   const git = (...args) => workingCopyFixtureGit(root, ...args)
@@ -58,7 +58,7 @@ export async function createWorkingCopyCommitFixture(
   await git('config', 'user.name', 'Fixture Author')
   await git('config', 'user.email', 'fixture@example.invalid')
   const remote = 'fixture/vault'
-  const endpoint = `https://github.com/${remote}.git`
+  const endpoint = configuredEndpoint ?? `https://github.com/${remote}.git`
   await git('remote', 'add', 'origin', endpoint)
   if (managed)
     await git(

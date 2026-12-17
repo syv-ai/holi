@@ -82,12 +82,14 @@ test.skipIf(!available && !required)(
     assert.ok(available, 'Required native commit host is unavailable')
     const parent = await mkdtemp(join(tmpdir(), 'holi-native-configured-commit-'))
     try {
-      const fixture = await createWorkingCopyCommitFixture(parent, 'configured', { managed: true })
       const endpoint = 'https://127.0.0.1:7443/fixture/vault.git'
-      await workingCopyFixtureGit(fixture.root, 'remote', 'set-url', 'origin', endpoint)
-      const identityPath = join(fixture.root, '.git/holi-managed.json')
-      const identity = JSON.parse(await readFile(identityPath, 'utf8'))
-      await writeFile(identityPath, JSON.stringify({ ...identity, endpoint }))
+      const fixture = await createWorkingCopyCommitFixture(parent, 'configured', {
+        managed: true,
+        endpoint,
+      })
+      const identity = JSON.parse(
+        await readFile(join(fixture.root, '.git/holi-managed.json'), 'utf8'),
+      )
       const before = await snapshotCommitFixture(fixture.root)
       const metadata = {
         message: 'Configured offline checkpoint',
