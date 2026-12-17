@@ -51,6 +51,27 @@ export function createHtmlPages({
   }
 
   return {
+    source(
+      frame: WebFrameMain | null,
+      owner: number,
+    ): Readonly<HtmlPublicationContext & { nonce: string }> | null {
+      try {
+        for (let ancestor = frame; ancestor; ancestor = ancestor.parent) {
+          if (ancestor.detached) return null
+          const nonce = frames.get(ancestor.frameTreeNodeId)
+          const record = nonce ? records.get(nonce) : undefined
+          if (!nonce || !record) continue
+          if (record.context.owner !== owner) return null
+          if (ancestor.url !== record.url || !current(nonce, record)) {
+            retire(nonce)
+            return null
+          }
+          record.frame = ancestor
+          return { ...record.context, nonce }
+        }
+      } catch {}
+      return null
+    },
     acquire(context: HtmlPublicationContext, valid: () => boolean) {
       const publication = publications.acquire(context)
       records.set(publication.nonce, {

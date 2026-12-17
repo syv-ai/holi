@@ -1,3 +1,5 @@
+import { dialogOpen } from '@/lib/dialog-open'
+import { splitFocusAdmissionAtom, reportedSplitFocusAtom } from './shortcuts'
 import type { LineRange } from '@holi/shared'
 import { atom, type createStore } from 'jotai'
 import { trpc } from '@/lib/trpc'
@@ -21,6 +23,7 @@ export function reportUiToMain(store: ReturnType<typeof createStore>): () => voi
   let focusedNote: string | null = null
   let focusedIn: string | null = null
   let queued = false
+  let stopped = false
 
   const keepsNote = (key: string): boolean => {
     const tab = parseTabKey(key)
@@ -32,6 +35,7 @@ export function reportUiToMain(store: ReturnType<typeof createStore>): () => voi
 
   const send = (): void => {
     queued = false
+    if (stopped) return
     const remote = store.get(activeRemoteAtom)
     if (remote === null) return
     if (remote !== focusedIn) {
@@ -53,9 +57,14 @@ export function reportUiToMain(store: ReturnType<typeof createStore>): () => voi
     if (focusedNote !== null && !openPaths.includes(focusedNote)) focusedNote = null
     const surfaces = store.get(surfacesAtom)
     const selection = store.get(editorSelectionAtom)
+    const admission = store.get(splitFocusAdmissionAtom)
+    const splitFocus =
+      admission && !dialogOpen() ? { ...admission, revision: crypto.randomUUID() } : null
+    store.set(reportedSplitFocusAtom, splitFocus)
     trpc.ui.report
       .mutate({
         remote,
+        splitFocus,
         focusedPath: focusedNote,
         selection: selection !== null && selection.path === focusedNote ? selection.lines : null,
         openPaths,
@@ -67,6 +76,7 @@ export function reportUiToMain(store: ReturnType<typeof createStore>): () => voi
       .catch((e: unknown) => console.warn('[ui] report failed:', e))
   }
   const schedule = (): void => {
+    store.set(reportedSplitFocusAtom, null)
     if (queued) return
     queued = true
     queueMicrotask(send)
@@ -82,6 +92,20 @@ export function reportUiToMain(store: ReturnType<typeof createStore>): () => voi
   }
 
   schedule()
+  const offAdmission = store.sub(splitFocusAdmissionAtom, schedule)
+  let modal = dialogOpen()
+  const observer = new MutationObserver(() => {
+    const next = dialogOpen()
+    if (modal === next) return
+    modal = next
+    schedule()
+  })
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-state', 'data-modal', 'role'],
+  })
   const offWorkspace = store.sub(shellWorkspaceAtom, schedule)
   const offRecents = store.sub(recentsAtom, schedule)
   const offRemote = store.sub(activeRemoteAtom, () => {
@@ -90,7 +114,11 @@ export function reportUiToMain(store: ReturnType<typeof createStore>): () => voi
   })
   const offSelection = store.sub(editorSelectionAtom, scheduleSelection)
   return () => {
+    stopped = true
     offWorkspace()
+    offAdmission()
+    observer.disconnect()
+    store.set(reportedSplitFocusAtom, null)
     offRecents()
     offRemote()
     offSelection()

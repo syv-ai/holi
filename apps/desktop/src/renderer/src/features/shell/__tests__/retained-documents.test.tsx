@@ -304,6 +304,7 @@ function nativeMenuCommand() {
   Object.defineProperty(window, 'holi', {
     configurable: true,
     value: {
+      plugin: { on: () => () => {} },
       menu: {
         onCommand: (listener: (id: string) => void) => {
           listeners.add(listener)

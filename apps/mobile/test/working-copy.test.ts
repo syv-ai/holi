@@ -405,6 +405,31 @@ describe('managed working copy transport', () => {
     expect(calls).toEqual(['publish'])
   })
 
+  it('resolves credential providers only for network calls and reads refreshed values', async () => {
+    const { native, calls } = transport()
+    let reads = 0
+    let token: string | undefined = 'first-token'
+    const copy = createManagedWorkingCopy(native, vault, () => {
+      reads++
+      return token
+    })
+    await copy.reopen()
+    await copy.integrateFetched()
+    expect(reads).toBe(0)
+    await copy.fetch()
+    token = 'refreshed-token'
+    await copy.fetch()
+    expect(reads).toBe(2)
+    expect(calls).toEqual([
+      { method: 'fetch', credential: 'first-token' },
+      { method: 'fetch', credential: 'refreshed-token' },
+    ])
+    token = undefined
+    await expect(copy.fetch()).rejects.toThrow('GitHub credential is required')
+    expect(reads).toBe(3)
+    expect(calls).toHaveLength(2)
+  })
+
   it('integrates an already fetched ref without requiring credentials', async () => {
     const calls: string[] = []
     const { native } = transport({

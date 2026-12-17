@@ -84,11 +84,6 @@ export async function runNoteDraftIntegrationIOSScenarios({
   )
   const localBase = await git(target.root, 'rev-parse', 'HEAD')
   await git(bare, 'update-ref', `refs/heads/${history.branch}`, history.peerTip)
-  passed(await request('draft-integration-fetch', 'fetch', target))
-  assert.equal(
-    await git(target.root, 'rev-parse', `refs/remotes/origin/${history.branch}`),
-    history.peerTip,
-  )
 
   const conflictHistory = await fixture.retainedHistory(
     'review/draft-retained',
@@ -97,11 +92,6 @@ export async function runNoteDraftIntegrationIOSScenarios({
   const conflictTarget = targetFor('draft-checkpoint-conflict', conflictHistory.branch)
   passed(await request('draft-conflict-clone', 'acquire', conflictTarget))
   await git(bare, 'update-ref', `refs/heads/${conflictHistory.branch}`, conflictHistory.incoming)
-  passed(await request('draft-conflict-fetch', 'fetch', conflictTarget))
-  assert.equal(
-    await git(conflictTarget.root, 'rev-parse', `refs/remotes/origin/${conflictHistory.branch}`),
-    conflictHistory.incoming,
-  )
 
   const body = 'cold retained draft contribution\n'
   const conflictBody = 'retained conflict draft\n'
@@ -127,15 +117,65 @@ export async function runNoteDraftIntegrationIOSScenarios({
   const edited = 'edited after settling the retained conflict\n'
   const steps = [
     async (death) => {
-      const integrated = await ordinaryRequest(
-        'draft-coordinator-integrate',
-        'coordinator-integrate-fetched',
+      const trackingRef = `refs/remotes/origin/${target.branch}`
+      const beforeTracking = await git(target.root, 'rev-parse', trackingRef)
+      fixture.setTransport(target.remote, 'drop')
+      const failedTraffic = fixture.requests.length
+      const failed = await request(
+        'draft-fetch-transport-failure',
+        'coordinator-fetch-and-integrate',
         target,
-        { metadata, offlineCredential: true },
+        { metadata },
+      )
+      fixture.setTransport(target.remote, 'normal')
+      refused(failed)
+      assert.equal(failed.refusal?.code, 'transport', JSON.stringify(failed))
+      const failedCheckpoint = await git(target.root, 'rev-parse', 'HEAD')
+      assert.notEqual(failedCheckpoint, localBase)
+      assert.equal(await git(target.root, 'show', '-s', '--format=%P', failedCheckpoint), localBase)
+      assert.equal(
+        (await gitBytes(target.root, 'show', `${failedCheckpoint}:note.md`)).toString(),
+        body,
+      )
+      assert.equal(await readFile(join(target.root, 'note.md'), 'utf8'), body)
+      assert.equal(await git(target.root, 'rev-parse', trackingRef), beforeTracking)
+      await assert.rejects(readFile(join(target.root, 'peer.md')), { code: 'ENOENT' })
+      assert.ok(
+        fixture.requests
+          .slice(failedTraffic)
+          .some((entry) => entry.authenticated && entry.path.endsWith('/info/refs')),
+      )
+      assert.ok(
+        fixture.requests
+          .slice(failedTraffic)
+          .every((entry) => !entry.path.endsWith('/git-receive-pack')),
+      )
+      const integrated = await request(
+        'draft-coordinator-integrate',
+        'coordinator-fetch-and-integrate',
+        target,
+        { metadata },
       )
       passed(integrated)
       cold(death, cleanPrepared, integrated)
-      const checkpointOID = await checkpoint(target, integrated.result, localBase, body)
+      assert.equal(integrated.result.checkpoint.commit.outcome, 'unchanged')
+      assert.equal(integrated.result.checkpoint.commit.parentOID, failedCheckpoint)
+      assert.equal(integrated.result.checkpoint.pending, false)
+      assert.equal(integrated.result.pending, false)
+      const checkpointOID = failedCheckpoint
+      assert.ok(
+        fixture.requests
+          .slice(failedTraffic)
+          .some((entry) => entry.authenticated && entry.path.endsWith('/git-upload-pack')),
+      )
+      assert.ok(
+        fixture.requests
+          .slice(failedTraffic)
+          .every(
+            (entry) =>
+              !entry.path.endsWith('/git-receive-pack') && entry.service !== 'git-receive-pack',
+          ),
+      )
       assert.equal(integrated.result.merge, null)
       assert.equal(await readFile(join(target.root, 'note.md'), 'utf8'), body)
       assert.equal(await readFile(join(target.root, 'peer.md'), 'utf8'), 'peer contribution\n')
@@ -145,18 +185,33 @@ export async function runNoteDraftIntegrationIOSScenarios({
       ])
       evidence.scenarios.push({
         name: 'cold-checkpoint-before-divergent-merge',
+        failed,
         death,
         result: integrated,
       })
     },
     async (death) => {
-      const conflict = await ordinaryRequest(
+      const conflictTraffic = fixture.requests.length
+      const conflict = await request(
         'draft-coordinator-conflict',
-        'coordinator-integrate-fetched',
+        'coordinator-fetch-and-integrate',
         conflictTarget,
-        { metadata, offlineCredential: true },
+        { metadata },
       )
       passed(conflict)
+      assert.ok(
+        fixture.requests
+          .slice(conflictTraffic)
+          .some((entry) => entry.authenticated && entry.path.endsWith('/git-upload-pack')),
+      )
+      assert.ok(
+        fixture.requests
+          .slice(conflictTraffic)
+          .every(
+            (entry) =>
+              !entry.path.endsWith('/git-receive-pack') && entry.service !== 'git-receive-pack',
+          ),
+      )
       cold(death, conflictPrepared, conflict)
       conflictCheckpoint = await checkpoint(
         conflictTarget,
@@ -242,17 +297,21 @@ export async function runNoteDraftIntegrationIOSScenarios({
   ]
   return {
     async afterDeath(death) {
+      const stepIndex = evidence.scenarios.length
       const step = steps.shift()
       if (!step) return
-      const online = fixture.available
-      await fixture.offline()
-      traffic = fixture.requests.length
+      const previouslyOnline = fixture.available
+      const online = stepIndex < 2
+      if (online) await fixture.online()
+      else await fixture.offline()
+      const traffic = fixture.requests.length
       try {
         await capture(captures.shift(), () => step(death))
-        assert.equal(fixture.requests.length, traffic)
+        if (!online) assert.equal(fixture.requests.length, traffic)
         await persist()
       } finally {
-        if (online) await fixture.online()
+        if (previouslyOnline) await fixture.online()
+        else await fixture.offline()
       }
     },
     complete() {

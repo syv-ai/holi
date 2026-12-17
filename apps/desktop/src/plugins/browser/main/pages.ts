@@ -1,4 +1,4 @@
-import type { HintPresentation } from '@holi/shared'
+import type { HintPresentation, SplitFocusContext, NativeSplitFocus } from '@holi/shared'
 import { randomUUID } from 'node:crypto'
 import {
   app,
@@ -12,7 +12,7 @@ import {
   type Session,
   type WebContents,
 } from 'electron'
-import { CapabilityError } from '../../../main/plugin-api'
+import { CapabilityError, createSplitFocusInput } from '../../../main/plugin-api'
 import {
   isPageUrl,
   type PageError,
@@ -40,6 +40,9 @@ const UNSEEN = { width: 1280, height: 800 }
 const ERR_ABORTED = -3
 
 interface PageKey {
+  splitFocus?: NativeSplitFocus
+  isComposing?: boolean
+  repeat?: boolean
   key: string
   code: string
   meta: boolean
@@ -241,6 +244,7 @@ const gone = (ref: number): CapabilityError =>
 const PAGE_KEYS = new Set(['a', 'c', 'v', 'x', 'z', 'y'])
 
 export function createPages(deps: PagesDeps): Pages & {
+  setSplitFocus(context: SplitFocusContext | null): void
   place(id: string, rect: Rect | null): void
   placementGuard(id: unknown, presentation: () => boolean): () => boolean
   dispose(): void
@@ -265,7 +269,12 @@ export function createPages(deps: PagesDeps): Pages & {
   activateHint(owner: PageHintOwner, id: string): Promise<boolean>
 } {
   const tabs = new Map<string, Tab>()
-  const shellZoomListeners: { contents: WebContents; listener: () => void }[] = []
+  const shellZoomListeners: {
+    contents: WebContents
+    listener: () => void
+    navigation: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void
+    retired: () => void
+  }[] = []
   let current: string | null = null
   let telling = false
   let disposed = false
@@ -1400,15 +1409,22 @@ export function createPages(deps: PagesDeps): Pages & {
       const listener = () => {
         for (const candidate of tabs.values()) revokeHints(candidate)
       }
-      shellZoomListeners.push({ contents: shellContents, listener })
+      const retired = () => {
+        splitFocus = null
+      }
+      const navigation = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+        if (details.isMainFrame && !details.isSameDocument) retired()
+      }
+      shellZoomListeners.push({ contents: shellContents, listener, navigation, retired })
       shellContents.on('zoom-changed', listener)
+      shellContents.on('did-start-navigation', navigation)
+      shellContents.on('render-process-gone', retired)
+      shellContents.on('destroyed', retired)
     }
     wc.on('context-menu', (_event, params) => contextMenu(tab, params))
     wc.on('before-input-event', (event, input) => {
       if (!isPresented(tab) || input.type !== 'keyDown') return
       setTimeout(() => reportVim(tab), 0)
-      const command = process.platform === 'darwin' ? input.meta : input.control
-      if (!command) return
       const win = deps.window()
       if (win === null) return
       const lease = tab.shownLease
@@ -1418,6 +1434,34 @@ export function createPages(deps: PagesDeps): Pages & {
         tab.shownLease === lease &&
         tab.attachment === attachment &&
         deps.window() === win
+      const handleSplit = createSplitFocusInput({
+        context: () => (live() ? splitFocus : null),
+        source: () => (live() ? `holi:surface:browser:${tab.id}` : null),
+        deliver: (split, valid) => {
+          win.webContents.focus()
+          deps.key(
+            tab.id,
+            {
+              key: input.key,
+              code: input.code,
+              meta: input.meta,
+              ctrl: input.control,
+              shift: input.shift,
+              alt: input.alt,
+              isComposing: input.isComposing,
+              repeat: input.isAutoRepeat,
+              splitFocus: split,
+            },
+            () => live() && valid(),
+          )
+        },
+      })
+      if (handleSplit(input)) {
+        event.preventDefault()
+        return
+      }
+      const command = process.platform === 'darwin' ? input.meta : input.control
+      if (!command) return
       const key = input.key.toLowerCase()
       if (['meta', 'control', 'shift', 'alt'].includes(key)) return
       if (PAGE_KEYS.has(key) && !input.alt) return
@@ -1444,6 +1488,8 @@ export function createPages(deps: PagesDeps): Pages & {
           ctrl: input.control,
           shift: input.shift,
           alt: input.alt,
+          isComposing: input.isComposing,
+          repeat: input.isAutoRepeat,
         },
         live,
       )
@@ -1586,11 +1632,16 @@ export function createPages(deps: PagesDeps): Pages & {
     wc.sendInputEvent({ type: 'keyUp', keyCode: code, modifiers })
   }
 
+  let splitFocus: SplitFocusContext | null = null
   const offDisplay = deps.onDisplayChange?.(() => {
+    splitFocus = null
     for (const tab of tabs.values()) hide(tab)
   })
 
   return {
+    setSplitFocus: (context) => {
+      splitFocus = context
+    },
     list,
     current: () => current,
     has: (id) => tabs.has(id),
@@ -1817,9 +1868,14 @@ export function createPages(deps: PagesDeps): Pages & {
     dispose() {
       if (disposed) return
       disposed = true
+      splitFocus = null
       offDisplay?.()
-      for (const { contents, listener } of shellZoomListeners)
+      for (const { contents, listener, navigation, retired } of shellZoomListeners) {
         contents.off('zoom-changed', listener)
+        contents.off('did-start-navigation', navigation)
+        contents.off('render-process-gone', retired)
+        contents.off('destroyed', retired)
+      }
       shellZoomListeners.length = 0
       for (const id of [...tabs.keys()]) {
         const tab = tabs.get(id)!

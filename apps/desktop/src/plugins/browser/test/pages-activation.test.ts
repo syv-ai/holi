@@ -198,12 +198,10 @@ const win = () => {
         if (at >= 0) children.splice(at, 1)
       },
     },
-    webContents: {
+    webContents: Object.assign(new EventEmitter(), {
       focus: vi.fn(),
       getZoomFactor: () => native.shellZoom,
-      on: vi.fn(),
-      off: vi.fn(),
-    },
+    }),
   } as any
 }
 
@@ -1130,6 +1128,90 @@ describe('production browser activation and host event queues', () => {
       expect(h.window.children).toEqual([native.views[1]])
     },
   )
+
+  it('admits exact split focus from the authenticated live shell report and revokes queued revisions and departures', async () => {
+    const h = await hostRig()
+    await h.call('A', 'open', { reopen: 'same', shown: true })
+    await h.tick()
+    h.place('A', box)
+    await h.tick()
+    const view = native.views[0]
+    const input = {
+      ...command,
+      key: 'ArrowRight',
+      code: 'ArrowRight',
+      meta: false,
+      control: false,
+      alt: true,
+      isComposing: false,
+      isAutoRepeat: true,
+    }
+    const report = (revision: string, keys: ('⌥→' | '⌥L')[] = ['⌥→']) =>
+      h.host.report('A', {
+        focusedPath: null,
+        selection: null,
+        openPaths: [],
+        shownPaths: [],
+        recents: [],
+        splitFocus: { revision, keys, members: ['holi:surface:browser:same', 'two.md'] },
+      })
+    expect(view.webContents.emit('before-input-event', input).defaultPrevented).toBe(false)
+    report('one')
+    expect(
+      view.webContents.emit('before-input-event', { ...input, shift: true }).defaultPrevented,
+    ).toBe(false)
+    expect(
+      view.webContents.emit('before-input-event', { ...input, isComposing: true }).defaultPrevented,
+    ).toBe(false)
+    expect(view.webContents.emit('before-input-event', input).defaultPrevented).toBe(true)
+    await h.tick()
+    expect(h.sent.filter((event) => event.name === 'key')).toMatchObject([
+      {
+        payload: {
+          splitFocus: {
+            source: 'holi:surface:browser:same',
+            revision: 'one',
+            input: { repeat: true, isComposing: false },
+          },
+        },
+      },
+    ])
+    h.sent.length = 0
+    const gate = h.block()
+    view.webContents.emit('before-input-event', input)
+    await gate.waiting
+    report('two', ['⌥L'])
+    gate.release()
+    await h.tick()
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+    expect(view.webContents.emit('before-input-event', input).defaultPrevented).toBe(false)
+    expect(
+      view.webContents.emit('before-input-event', { ...input, key: '¬', code: 'KeyL' })
+        .defaultPrevented,
+    ).toBe(true)
+    h.window.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    await h.tick()
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+    expect(
+      view.webContents.emit('before-input-event', { ...input, key: '¬', code: 'KeyL' })
+        .defaultPrevented,
+    ).toBe(false)
+    report('three', ['⌥L'])
+    expect(
+      view.webContents.emit('before-input-event', { ...input, key: '¬', code: 'KeyL' })
+        .defaultPrevented,
+    ).toBe(true)
+    h.host.setDisplayed('B')
+    h.host.setDisplayed('A')
+    h.place('A', box)
+    await h.tick()
+    expect(view.webContents.emit('before-input-event', input).defaultPrevented).toBe(false)
+    expect(
+      view.webContents.emit('before-input-event', { ...input, key: '¬', code: 'KeyL' })
+        .defaultPrevented,
+    ).toBe(false)
+    expect(h.sent.filter((event) => event.name === 'key')).toEqual([])
+  })
 
   it('leaves plain command-W to the native menu and routes modified command-W', async () => {
     const h = await hostRig()

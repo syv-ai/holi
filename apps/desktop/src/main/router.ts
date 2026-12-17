@@ -1,3 +1,4 @@
+import { parseSplitFocusContext } from '@holi/shared'
 import { realpathSync } from 'node:fs'
 import { lstat, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
@@ -2010,6 +2011,7 @@ export function createRouter(deps: RouterDeps) {
       .input((raw: unknown): UiReport & { remote: string } => {
         const { remote } = fields({ remote: 'string' })(raw)
         const r = raw as {
+          splitFocus?: unknown
           focusedPath?: unknown
           selection?: unknown
           openPaths?: unknown
@@ -2031,6 +2033,7 @@ export function createRouter(deps: RouterDeps) {
         const focusedPath = typeof r.focusedPath === 'string' ? r.focusedPath : null
         return {
           remote,
+          splitFocus: parseSplitFocusContext(r.splitFocus),
           focusedPath,
           selection: focusedPath === null ? null : lineRange(r.selection),
           openPaths: strings(r.openPaths),

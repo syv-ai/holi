@@ -150,6 +150,7 @@ export function createNoteDrafts(options: {
   metadataFor?: () => NoteMetadata
   commitWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyCommitResult>
   integrateFetched?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyStatus['merge']>
+  fetchWorkingCopy?: () => Promise<void>
   recoverBeforeCheckpoint?: () => Promise<void>
 }) {
   if (!isRemote(options.remote)) throw new Error('Invalid vault identity')
@@ -1000,12 +1001,16 @@ export function createNoteDrafts(options: {
         throw new Error('Required draft recovery is blocked')
     }
     const commit = await options.commitWorkingCopy!(captured)
+    return { commit, pending: pendingDrafts() }
+  }
+  const pendingDrafts = () => {
     let pending = [...handles.values()].some((handle) => {
       const state = handle.getState()
       return state.dirty || state.saving || state.error !== undefined
     })
     try {
-      for (const settingKey of options.settings.keys()) {
+      for (const settingKey of options.settings.keys!()) {
+        const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
         if (!settingKey.startsWith(prefixForSelection)) continue
         const path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
         const raw = options.settings.get(settingKey)
@@ -1021,7 +1026,7 @@ export function createNoteDrafts(options: {
     } catch {
       pending = true
     }
-    return { commit, pending }
+    return pending
   }
   const checkpoint = async (input: WorkingCopyCommitMetadata) => {
     const metadata = {
@@ -1055,34 +1060,36 @@ export function createNoteDrafts(options: {
     return enqueue(async () => {
       const checkpoint = await checkpointQueued(captured)
       const merge = await options.integrateFetched!(captured)
-      let pending = [...handles.values()].some((handle) => {
-        const state = handle.getState()
-        return state.dirty || state.saving || state.error !== undefined
-      })
-      try {
-        for (const settingKey of options.settings.keys!()) {
-          const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
-          if (!settingKey.startsWith(prefixForSelection)) continue
-          const path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
-          const raw = options.settings.get(settingKey)
-          if (raw === undefined) continue
-          const record = parseRecord(raw, remote, options.branch, path)
-          if (
-            record.body !== record.savedBody ||
-            record.candidate ||
-            record.recovered?.includes(record.body)
-          )
-            pending = true
-        }
-      } catch {
-        pending = true
-      }
-      return { checkpoint, merge, pending }
+      return { checkpoint, merge, pending: pendingDrafts() }
+    })
+  }
+  const fetchAndIntegrate = async (input: WorkingCopyCommitMetadata) => {
+    const metadata = {
+      message: input?.message,
+      author: { name: input?.author?.name, email: input?.author?.email },
+    }
+    if (
+      !options.fetchWorkingCopy ||
+      !options.integrateFetched ||
+      !options.commitWorkingCopy ||
+      !validWorkingCopyCommitMetadata(metadata)
+    )
+      throw new Error('Invalid integration request')
+    const captured = {
+      message: metadata.message,
+      author: { name: metadata.author.name, email: metadata.author.email },
+    }
+    return enqueue(async () => {
+      const checkpoint = await checkpointQueued(captured)
+      await options.fetchWorkingCopy!()
+      const merge = await options.integrateFetched!(captured)
+      return { checkpoint, merge, pending: pendingDrafts() }
     })
   }
   return {
     checkpoint,
     integrateFetched,
+    fetchAndIntegrate,
     async open(path: string): Promise<NoteDraftHandle> {
       const safe = vaultRelPath(path)
       if (!publicMarkdown(safe)) throw new Error(`Not a public Markdown note: ${safe}`)
