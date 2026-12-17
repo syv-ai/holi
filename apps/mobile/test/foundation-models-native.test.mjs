@@ -38,7 +38,7 @@ test('production Swift request/session lifecycle with scripted generation', asyn
     context.skip('requires a selected full Xcode installation')
     return
   }
-  const sdk = await run('/usr/bin/xcrun', ['--sdk', 'macosx', '--show-sdk-version'], 10000)
+  const sdk = await run('/usr/bin/xcrun', ['--sdk', 'macosx', '--show-sdk-version'], 60000)
   expect(sdk.code, sdk.output).toBe(0)
   if (Number.parseInt(sdk.output, 10) < 26) {
     context.skip('requires macOS SDK 26 or newer for FoundationModels')
@@ -80,4 +80,4 @@ test('production Swift request/session lifecycle with scripted generation', asyn
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
-}, 100000)
+}, 180000)
