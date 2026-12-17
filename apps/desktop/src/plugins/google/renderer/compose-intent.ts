@@ -72,6 +72,23 @@ function forwardBody(parent: ThreadMessage, subject: string): string {
   return `\n\n${lines.join('\n')}\n\n${quoteAsMarkdown(parentAsMarkdown(parent))}`
 }
 
+export function replyAllAddsRecipients(parent: ThreadMessage, self: string[]): boolean {
+  const senderOnly = composeFrom(
+    { kind: 'reply', threadId: '', subject: '', parent, all: false },
+    self,
+  )
+  const replyAll = composeFrom(
+    { kind: 'reply', threadId: '', subject: '', parent, all: true },
+    self,
+  )
+  const senderRecipients = new Set(
+    [...senderOnly.to, ...senderOnly.cc].map(({ email }) => email.toLowerCase()),
+  )
+  return [...replyAll.to, ...replyAll.cc].some(
+    ({ email }) => !senderRecipients.has(email.toLowerCase()),
+  )
+}
+
 export function composeFrom(intent: ComposeIntent, self: string[]): ComposeDraft {
   if (intent.kind === 'new')
     return { to: pickAddresses(intent.to ?? [], new Set()), cc: [], subject: '', body: '' }

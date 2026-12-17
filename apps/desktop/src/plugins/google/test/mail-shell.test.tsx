@@ -3185,6 +3185,13 @@ test('Mail reopens its saved layout and can restore split without remounting its
 })
 
 test('reply actions expose identifying tooltips on hover and keyboard focus', async () => {
+  threadMock.mockResolvedValue({
+    ...thread,
+    messages: thread.messages.map((message) => ({
+      ...message,
+      to: [...message.to, { name: 'Grace Hopper', email: 'grace@example.com' }],
+    })),
+  })
   const user = userEvent.setup()
   render(<MailShell />)
   await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
@@ -3195,6 +3202,13 @@ test('reply actions expose identifying tooltips on hover and keyboard focus', as
   const replyAll = screen.getByRole('button', { name: 'Reply all' })
   act(() => replyAll.focus())
   expect(await screen.findByRole('tooltip', { name: 'Reply all' })).toBeVisible()
+})
+
+test('hides Reply all when it would not add recipients', async () => {
+  const user = userEvent.setup()
+  render(<MailShell />)
+  await user.click(await screen.findByText('Q2 budget', { selector: 'p' }))
+  expect(screen.queryByRole('button', { name: 'Reply all' })).not.toBeInTheDocument()
 })
 
 test('sender-only Reply excludes other participants while Reply all includes them', async () => {
