@@ -15,6 +15,14 @@ export interface FoundationModelsTextRequest {
   cancel(): void
 }
 
+interface FoundationModelsTextSession {
+  start(
+    prompt: string,
+    onEvent: (event: FoundationModelsEvent) => void,
+  ): FoundationModelsTextRequest
+  dispose(): void
+}
+
 const reasons: FoundationModelsAvailability[] = [
   'available',
   'device-not-eligible',
@@ -79,12 +87,49 @@ function parseEvent(raw: unknown, requestId: string): FoundationModelsEvent {
   return value as FoundationModelsEvent
 }
 
+export function createFoundationModelsTextSession(): FoundationModelsTextSession {
+  const native = nativeHost()
+  let nativeSession: Record<string, unknown>
+  try {
+    if (typeof native.createTextSession !== 'function') throw integrationError()
+    const value: unknown = native.createTextSession()
+    if (!value || typeof value !== 'object') throw integrationError()
+    nativeSession = value as Record<string, unknown>
+    if (
+      typeof nativeSession.startTextPromptCallback !== 'function' ||
+      typeof nativeSession.dispose !== 'function'
+    )
+      throw integrationError()
+  } catch {
+    throw integrationError()
+  }
+  return {
+    start(prompt, onEvent) {
+      return startCheckedRequest(nativeSession, prompt, onEvent)
+    },
+    dispose() {
+      try {
+        ;(nativeSession.dispose as () => void).call(nativeSession)
+      } catch {
+        throw integrationError()
+      }
+    },
+  }
+}
+
 export function startFoundationModelsText(
   prompt: string,
   onEvent: (event: FoundationModelsEvent) => void,
 ): FoundationModelsTextRequest {
+  return startCheckedRequest(nativeHost(), prompt, onEvent)
+}
+
+function startCheckedRequest(
+  native: Record<string, unknown>,
+  prompt: string,
+  onEvent: (event: FoundationModelsEvent) => void,
+): FoundationModelsTextRequest {
   if (typeof prompt !== 'string' || typeof onEvent !== 'function') throw integrationError()
-  const native = nativeHost()
   let requestId: string | undefined
   let handle: FoundationModelsTextRequest | undefined
   let listener: typeof onEvent | undefined = onEvent
