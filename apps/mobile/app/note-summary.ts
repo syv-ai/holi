@@ -31,6 +31,7 @@ const initial: SummaryState = { phase: 'idle', text: '' }
 export function createNoteSummary(dependencies: Dependencies) {
   let state: SummaryState = initial
   let run: Run | undefined
+  let invocation = 0
   let presentationOwner: Owner | undefined
   const listeners = new Set<(state: SummaryState) => void>()
 
@@ -86,9 +87,11 @@ export function createNoteSummary(dependencies: Dependencies) {
       return () => listeners.delete(listener)
     },
     summarise(input: { owner: Owner; draft: NoteDraftHandle; isCurrent(): boolean }) {
+      const currentInvocation = ++invocation
       const previous = run
       if (previous) reset(previous)
       else publish(initial)
+      if (currentInvocation !== invocation) return
       presentationOwner = input.owner
 
       let snapshot: NoteDraftState
@@ -118,6 +121,7 @@ export function createNoteSummary(dependencies: Dependencies) {
         publish({ phase: 'error', text: '', reason: 'On-device summarisation is unavailable.' })
         return
       }
+      if (currentInvocation !== invocation) return
       if (availability !== 'available') {
         publish({ phase: 'unavailable', text: '', reason: availability })
         return

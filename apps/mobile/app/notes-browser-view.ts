@@ -509,6 +509,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       })
 
       let notePage: Page | undefined
+      const noteViewportHeight = ref(UIScreen.mainScreen.bounds.size.height)
       let mounted = true
       const moveWarning = ref<NoteMoveResult | null>(null)
       const movePending = computed(
@@ -580,11 +581,12 @@ export function createNotesBrowserView(navigation: Navigation) {
       }
       const startSummary = () => {
         const currentDraft = draft
+        const currentPath = path.value
         if (!active || !currentDraft || !navigation.summary) return
         navigation.summary.summarise({
           owner: summaryOwner,
           draft: currentDraft,
-          isCurrent: () => active && path.value === props.path && draft === currentDraft,
+          isCurrent: () => active && path.value === currentPath && draft === currentDraft,
         })
       }
       const dismissSummary = () => navigation.summary?.cancel(summaryOwner)
@@ -624,6 +626,10 @@ export function createNotesBrowserView(navigation: Navigation) {
           {
             automationText: 'note-page',
             style: dynamicType,
+            onLayoutChanged: (event: EventData) => {
+              const height = (event.object as Page).getActualSize().height
+              if (height > 0) noteViewportHeight.value = height
+            },
             onNavigatedTo: (event: EventData) => {
               active = true
               notePage = event.object as Page
@@ -753,11 +759,16 @@ export function createNotesBrowserView(navigation: Navigation) {
                             : null,
                           summaryState.value.phase !== 'idle'
                             ? h(
-                                'StackLayout',
-                                { automationText: 'note-summary-panel', padding: 12 },
+                                'GridLayout',
+                                {
+                                  rows: 'auto,*,auto',
+                                  automationText: 'note-summary-panel',
+                                  padding: 12,
+                                  maxHeight: Math.max(112, noteViewportHeight.value * 0.35),
+                                },
                                 [
                                   summaryState.value.phase === 'running'
-                                    ? h('StackLayout', { orientation: 'horizontal' }, [
+                                    ? h('StackLayout', { row: 0, orientation: 'horizontal' }, [
                                         h('ActivityIndicator', {
                                           busy: true,
                                           automationText: 'note-summary-progress',
@@ -784,7 +795,11 @@ export function createNotesBrowserView(navigation: Navigation) {
                                   summaryState.value.text
                                     ? h(
                                         'ScrollView',
-                                        { automationText: 'note-summary-output', maxHeight: 180 },
+                                        {
+                                          row: 1,
+                                          automationText: 'note-summary-output',
+                                          maxHeight: Math.max(48, noteViewportHeight.value * 0.2),
+                                        },
                                         [
                                           h('Label', {
                                             text: summaryState.value.text,
@@ -794,13 +809,15 @@ export function createNotesBrowserView(navigation: Navigation) {
                                         ],
                                       )
                                     : null,
-                                  button(
-                                    'Dismiss summary',
-                                    'note-summary-dismiss',
-                                    dismissSummary,
-                                    true,
-                                    'xmark',
-                                  ),
+                                  h('StackLayout', { row: 2 }, [
+                                    button(
+                                      'Dismiss summary',
+                                      'note-summary-dismiss',
+                                      dismissSummary,
+                                      true,
+                                      'xmark',
+                                    ),
+                                  ]),
                                 ],
                               )
                             : null,
