@@ -792,7 +792,13 @@ export function createFixtureMobileShell() {
                 },
                 start(prompt, onEvent) {
                   summaryRecord('native-request-start')
-                  const request = startFoundationModelsText(prompt, onEvent)
+                  const request = startFoundationModelsText(prompt, (event) => {
+                    summaryRecord(
+                      `native-${event.kind}`,
+                      event.kind === 'error' ? event.code : undefined,
+                    )
+                    onEvent(event)
+                  })
                   return {
                     cancel() {
                       summaryRecord('native-request-cancel')

@@ -454,8 +454,19 @@ export function createNotesBrowserView(navigation: Navigation) {
       const favourite = ref<boolean | null>(null)
       const failedFavourite = ref<boolean | null>(null)
       let active = false
+      const eligible = ref(false)
       let controller: ReturnType<typeof createCancellation> | undefined
 
+      const activate = (candidate: Page | undefined) => {
+        if (!candidate || candidate.frame?.currentPage !== candidate) return
+        notePage = candidate
+        active = true
+        eligible.value = true
+        unsubscribeSummary ??= navigation.summary?.subscribe((next) => {
+          summaryState.value = next
+        })
+        if (text.value === null && !contentError.value) void read()
+      }
       const read = async () => {
         if (!active || controller) return
         const request = (controller = createCancellation())
@@ -497,6 +508,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       }
       const leave = () => {
         active = false
+        eligible.value = false
         controller?.abort()
         controller = undefined
         metadataLoading.value = false
@@ -509,7 +521,7 @@ export function createNotesBrowserView(navigation: Navigation) {
       })
 
       let notePage: Page | undefined
-      const noteViewportHeight = ref(UIScreen.mainScreen.bounds.size.height)
+      const noteBodyHeight = ref(0)
       let mounted = true
       const moveWarning = ref<NoteMoveResult | null>(null)
       const movePending = computed(
@@ -569,6 +581,8 @@ export function createNotesBrowserView(navigation: Navigation) {
       const summaryReason = (reason: string | undefined) => {
         if (reason === 'device-not-eligible')
           return 'This device does not support on-device summarisation.'
+        if (reason === 'simulator-inference-unavailable')
+          return 'On-device summarisation is unavailable in the iOS simulator.'
         if (reason === 'apple-intelligence-not-enabled')
           return 'Turn on Apple Intelligence in Settings to summarise notes.'
         if (reason === 'model-not-ready')
@@ -626,21 +640,15 @@ export function createNotesBrowserView(navigation: Navigation) {
           {
             automationText: 'note-page',
             style: dynamicType,
-            onLayoutChanged: (event: EventData) => {
-              const height = (event.object as Page).getActualSize().height
-              if (height > 0) noteViewportHeight.value = height
+            onLoaded: (event: EventData) => {
+              activate(event.object as Page)
             },
             onNavigatedTo: (event: EventData) => {
-              active = true
-              notePage = event.object as Page
-              unsubscribeSummary ??= navigation.summary?.subscribe((next) => {
-                summaryState.value = next
-              })
-              if (text.value === null && !contentError.value) void read()
+              activate(event.object as Page)
               if (locationReturned) {
                 locationReturned = false
                 void read()
-                restorePageFocus(notePage, 'note-location', 'note-source')
+                restorePageFocus(event.object as Page, 'note-location', 'note-source')
               }
             },
             onNavigatedFrom: () => {
@@ -738,161 +746,185 @@ export function createNotesBrowserView(navigation: Navigation) {
                     ])
                   : null,
               ]),
-              h('GridLayout', { row: 1 }, [
-                loading.value
-                  ? spinner()
-                  : contentError.value
-                    ? h('StackLayout', [
-                        label('This note could not be read.', 'notes-error'),
-                        button('Retry', 'notes-retry', () => void read()),
-                      ])
-                    : h('GridLayout', { rows: 'auto,*' }, [
-                        h('StackLayout', { row: 0 }, [
-                          navigation.summary && summaryState.value.phase === 'idle'
-                            ? button(
-                                'Summarise note',
-                                'note-summary-start',
-                                startSummary,
-                                active && Boolean(draft) && !movePending.value,
-                                'sparkles',
-                              )
-                            : null,
-                          summaryState.value.phase !== 'idle'
-                            ? h(
-                                'GridLayout',
-                                {
-                                  rows: 'auto,*,auto',
-                                  automationText: 'note-summary-panel',
-                                  padding: 12,
-                                  maxHeight: Math.max(112, noteViewportHeight.value * 0.35),
-                                },
-                                [
-                                  summaryState.value.phase === 'running'
-                                    ? h('StackLayout', { row: 0, orientation: 'horizontal' }, [
-                                        h('ActivityIndicator', {
-                                          busy: true,
-                                          automationText: 'note-summary-progress',
-                                        }),
-                                        button(
-                                          'Cancel summary',
-                                          'note-summary-cancel',
-                                          dismissSummary,
-                                          true,
-                                          'stop.fill',
-                                        ),
-                                      ])
-                                    : null,
-                                  summaryState.value.phase === 'unavailable' ||
-                                  summaryState.value.phase === 'error' ||
-                                  summaryState.value.text
-                                    ? h(
-                                        'ScrollView',
-                                        {
-                                          row: 1,
-                                          automationText:
+              h(
+                'GridLayout',
+                {
+                  row: 1,
+                  onLayoutChanged: (event: EventData) => {
+                    const height = (
+                      event.object as unknown as { getActualSize: () => { height: number } }
+                    ).getActualSize().height
+                    if (height > 0) noteBodyHeight.value = height
+                  },
+                },
+                [
+                  loading.value
+                    ? spinner()
+                    : contentError.value
+                      ? h('StackLayout', [
+                          label('This note could not be read.', 'notes-error'),
+                          button('Retry', 'notes-retry', () => void read()),
+                        ])
+                      : h('GridLayout', { rows: 'auto,*' }, [
+                          h('StackLayout', { row: 0 }, [
+                            navigation.summary && summaryState.value.phase === 'idle'
+                              ? button(
+                                  'Summarise note',
+                                  'note-summary-start',
+                                  startSummary,
+                                  eligible.value && Boolean(draft) && !movePending.value,
+                                  'sparkles',
+                                )
+                              : null,
+                            summaryState.value.phase !== 'idle'
+                              ? h(
+                                  'GridLayout',
+                                  {
+                                    rows: 'auto,*,auto',
+                                    automationText: 'note-summary-panel',
+                                    padding: 12,
+                                    maxHeight: Math.max(
+                                      0,
+                                      Math.min(
+                                        noteBodyHeight.value * 0.45,
+                                        noteBodyHeight.value - 72,
+                                      ),
+                                    ),
+                                  },
+                                  [
+                                    summaryState.value.phase === 'running'
+                                      ? h('StackLayout', { row: 0, orientation: 'horizontal' }, [
+                                          h('ActivityIndicator', {
+                                            busy: true,
+                                            automationText: 'note-summary-progress',
+                                          }),
+                                          button(
+                                            'Cancel summary',
+                                            'note-summary-cancel',
+                                            dismissSummary,
+                                            true,
+                                            'stop.fill',
+                                          ),
+                                        ])
+                                      : null,
+                                    summaryState.value.phase === 'unavailable' ||
+                                    summaryState.value.phase === 'error' ||
+                                    summaryState.value.text
+                                      ? h(
+                                          'ScrollView',
+                                          {
+                                            row: 1,
+                                            automationText:
+                                              summaryState.value.phase === 'unavailable' ||
+                                              summaryState.value.phase === 'error'
+                                                ? 'note-summary-reason'
+                                                : 'note-summary-output',
+                                            maxHeight: Math.max(0, noteBodyHeight.value * 0.25),
+                                          },
+                                          [
                                             summaryState.value.phase === 'unavailable' ||
                                             summaryState.value.phase === 'error'
-                                              ? 'note-summary-reason'
-                                              : 'note-summary-output',
-                                          maxHeight: Math.max(48, noteViewportHeight.value * 0.2),
-                                        },
-                                        [
-                                          summaryState.value.phase === 'unavailable' ||
-                                          summaryState.value.phase === 'error'
-                                            ? label(
-                                                summaryReason(summaryState.value.reason),
-                                                'note-summary-status',
-                                              )
-                                            : h('Label', {
-                                                text: summaryState.value.text,
-                                                textWrap: true,
-                                                style: dynamicType,
-                                              }),
-                                        ],
+                                              ? label(
+                                                  summaryReason(summaryState.value.reason),
+                                                  'note-summary-status',
+                                                )
+                                              : h('Label', {
+                                                  text: summaryState.value.text,
+                                                  textWrap: true,
+                                                  style: dynamicType,
+                                                }),
+                                          ],
+                                        )
+                                      : null,
+                                    summaryState.value.phase !== 'running'
+                                      ? h('StackLayout', { row: 2 }, [
+                                          button(
+                                            'Dismiss summary',
+                                            'note-summary-dismiss',
+                                            dismissSummary,
+                                            true,
+                                            'xmark',
+                                          ),
+                                        ])
+                                      : null,
+                                  ],
+                                )
+                              : null,
+                            draftState.value || draftOpenError.value
+                              ? h('StackLayout', [
+                                  label(saveStatus, 'note-save-status'),
+                                  (draftOpenError.value ?? draftState.value?.error) &&
+                                  (!draft || draftState.value?.editable)
+                                    ? button(
+                                        'Retry save',
+                                        'note-save-retry',
+                                        () =>
+                                          draft ? void draft.retry().catch(() => {}) : void read(),
+                                        !draftState.value?.saving,
                                       )
                                     : null,
-                                  summaryState.value.phase !== 'running'
-                                    ? h('StackLayout', { row: 2 }, [
-                                        button(
-                                          'Dismiss summary',
-                                          'note-summary-dismiss',
-                                          dismissSummary,
-                                          true,
-                                          'xmark',
-                                        ),
-                                      ])
+                                  draftState.value &&
+                                  !draftState.value.editable &&
+                                  draft?.reloadSaved
+                                    ? button(
+                                        'Keep draft and reload saved note',
+                                        'note-reload-saved',
+                                        () => void draft?.reloadSaved?.().catch(() => {}),
+                                      )
                                     : null,
-                                ],
-                              )
-                            : null,
-                          draftState.value || draftOpenError.value
-                            ? h('StackLayout', [
-                                label(saveStatus, 'note-save-status'),
-                                (draftOpenError.value ?? draftState.value?.error) &&
-                                (!draft || draftState.value?.editable)
-                                  ? button(
-                                      'Retry save',
-                                      'note-save-retry',
-                                      () =>
-                                        draft ? void draft.retry().catch(() => {}) : void read(),
-                                      !draftState.value?.saving,
-                                    )
-                                  : null,
-                                draftState.value && !draftState.value.editable && draft?.reloadSaved
-                                  ? button(
-                                      'Keep draft and reload saved note',
-                                      'note-reload-saved',
-                                      () => void draft?.reloadSaved?.().catch(() => {}),
-                                    )
-                                  : null,
-                                ...(draftState.value?.recoveredLFBodies ?? []).map((body, index) =>
-                                  button(
-                                    `Copy recovered draft ${index + 1}`,
-                                    `note-copy-recovered-${index}`,
-                                    () => void copyToClipboard(body),
+                                  ...(draftState.value?.recoveredLFBodies ?? []).map(
+                                    (body, index) =>
+                                      button(
+                                        `Copy recovered draft ${index + 1}`,
+                                        `note-copy-recovered-${index}`,
+                                        () => void copyToClipboard(body),
+                                      ),
                                   ),
-                                ),
-                                (draftOpenError.value ?? draftState.value?.error) &&
-                                draftState.value?.dirty &&
-                                draftState.value.currentLFBody.length > 0
-                                  ? button('Copy retained text', 'note-copy-retained', () =>
-                                      copyToClipboard(draftState.value?.currentLFBody ?? ''),
-                                    )
-                                  : null,
-                              ])
-                            : null,
+                                  (draftOpenError.value ?? draftState.value?.error) &&
+                                  draftState.value?.dirty &&
+                                  draftState.value.currentLFBody.length > 0
+                                    ? button('Copy retained text', 'note-copy-retained', () =>
+                                        copyToClipboard(draftState.value?.currentLFBody ?? ''),
+                                      )
+                                    : null,
+                                ])
+                              : null,
+                          ]),
+                          h('TextView', {
+                            row: 1,
+                            text: text.value ?? '',
+                            editable: Boolean(draft && draftState.value?.editable),
+                            autocorrect: false,
+                            autocapitalizationType: 'none',
+                            automationText: 'note-source',
+                            accessible: true,
+                            accessibilityLabel: path.value,
+                            style: dynamicType,
+                            padding: 20,
+                            onLoaded: (event: { object: { ios?: UITextView } }) => {
+                              const view = event.object.ios
+                              if (view) {
+                                view.smartQuotesType = 1
+                                view.smartDashesType = 1
+                                view.smartInsertDeleteType = 1
+                              }
+                            },
+                            onTextChange: (event: {
+                              value?: string
+                              object?: { text?: string }
+                            }) => {
+                              const value = (event.value ?? event.object?.text ?? '').replace(
+                                /\r\n?/g,
+                                '\n',
+                              )
+                              if (!draft || !draftState.value?.editable) return
+                              draft.change(value)
+                              text.value = value
+                            },
+                          }),
                         ]),
-                        h('TextView', {
-                          row: 1,
-                          text: text.value ?? '',
-                          editable: Boolean(draft && draftState.value?.editable),
-                          autocorrect: false,
-                          autocapitalizationType: 'none',
-                          automationText: 'note-source',
-                          accessible: true,
-                          accessibilityLabel: path.value,
-                          style: dynamicType,
-                          padding: 20,
-                          onLoaded: (event: { object: { ios?: UITextView } }) => {
-                            const view = event.object.ios
-                            if (view) {
-                              view.smartQuotesType = 1
-                              view.smartDashesType = 1
-                              view.smartInsertDeleteType = 1
-                            }
-                          },
-                          onTextChange: (event: { value?: string; object?: { text?: string } }) => {
-                            const value = (event.value ?? event.object?.text ?? '').replace(
-                              /\r\n?/g,
-                              '\n',
-                            )
-                            if (!draft || !draftState.value?.editable) return
-                            draft.change(value)
-                            text.value = value
-                          },
-                        }),
-                      ]),
-              ]),
+                ],
+              ),
             ]),
           ],
         )

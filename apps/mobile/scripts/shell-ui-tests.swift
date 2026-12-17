@@ -540,6 +540,7 @@ final class HoliShellAcceptance: XCTestCase {
         XCUIDevice.shared.press(.home)
         app.activate()
         XCTAssertFalse(app.descendants(matching: .any)["note-summary-panel"].exists)
+        XCTAssertTrue(app.buttons["note-summary-start"].isEnabled, app.debugDescription)
 
         app.buttons["note-summary-start"].tap()
         XCTAssertTrue(simulated.waitForExistence(timeout: 10))
@@ -609,7 +610,11 @@ final class HoliShellAcceptance: XCTestCase {
         let status = app.staticTexts["note-summary-status"]
         XCTAssertTrue(status.waitForExistence(timeout: 15))
         capture("native-note-summary-native-after-action")
-        XCTAssertTrue(status.label.contains("does not support on-device summarisation"), status.label + "\n" + app.debugDescription)
+        XCTAssertTrue(
+            status.label.contains("does not support on-device summarisation") ||
+                status.label.contains("unavailable in the iOS simulator"),
+            status.label + "\n" + app.debugDescription
+        )
         XCTAssertFalse(app.descendants(matching: .any)["note-summary-output"].exists)
         capture("native-note-summary-simulator-refusal")
     }

@@ -1001,19 +1001,38 @@ async function runShellSimulator() {
                   'utf8',
                 ),
               )
+              const availability = nativeEvidence.find(
+                ({ event }) => event === 'availability-probe',
+              )?.detail
+              assert.ok(availability)
+              const bridgeRequests = nativeEvidence.filter(
+                ({ event }) => event === 'native-request-start',
+              ).length
+              if (availability === 'available') {
+                assert.equal(bridgeRequests, 1)
+                assert.ok(
+                  nativeEvidence.some(
+                    ({ event, detail }) =>
+                      event === 'native-error' && detail === 'simulator-inference-unavailable',
+                  ),
+                )
+              } else {
+                assert.equal(bridgeRequests, 0)
+                assert.notEqual(availability, 'unknown')
+              }
               assert.ok(
-                nativeEvidence.some(
-                  ({ event, detail }) =>
-                    event === 'availability-probe' && detail === 'device-not-eligible',
+                nativeEvidence.every(
+                  ({ event }) => event !== 'native-snapshot' && event !== 'native-complete',
                 ),
               )
-              assert.ok(nativeEvidence.every(({ event }) => event !== 'native-request-start'))
               await receipt('native-note-summary.json', {
                 sourceHead: provenance.sourceHead,
                 binaryHash: provenance.binaryHash,
                 bundleHash: provenance.bundleHash,
                 deterministicFixture: 'Simulated summary; no model generation',
-                nativeBridge: 'availability and refusal only; no request start',
+                nativeBridge: 'availability and simulator refusal only; no model inference',
+                availability,
+                bridgeRequests,
                 noteHashesUnchanged: true,
                 mutationPaths,
                 networkRequests: 0,
@@ -1210,6 +1229,17 @@ async function runShellSimulator() {
           } catch (error) {
             phaseError = error
           }
+          if (phase.name === 'phase-15-native-note-summary')
+            for (const mode of ['notes-summary-deterministic', 'notes-summary-native']) {
+              try {
+                const events = JSON.parse(
+                  await readFile(join(appData, `shell-note-summary-${mode}-${runId}.txt`), 'utf8'),
+                )
+                await receipt(`note-summary-${mode}-events.json`, events)
+              } catch (error) {
+                if (error.code !== 'ENOENT') throw error
+              }
+            }
           const captures = join(privateArtifacts, `${phase.name}-captures`)
           try {
             await command(
