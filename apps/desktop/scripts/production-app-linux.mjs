@@ -61,7 +61,7 @@ export async function runLinuxProductionWorker({
     await mkdir(dirname(resolve(evidence)), { recursive: true })
     await mkdir(resolve(evidence), { recursive: false })
     evidenceOwned = true
-    if (scenario === 'claude-inbox') {
+    if (['claude-inbox', 'claude-banner'].includes(scenario)) {
       claudeInstall = await stageProductionClaude({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -98,7 +98,9 @@ export async function runLinuxProductionWorker({
       { signal: bounded, timeoutMs: 30000 },
     )
     await chmod(policy, 0o700)
-    const display = ['codex-banner', 'pi-banner', 'desktop-bootstrap'].includes(scenario)
+    const display = ['claude-banner', 'codex-banner', 'pi-banner', 'desktop-bootstrap'].includes(
+      scenario,
+    )
       ? null
       : await startOwnedLinuxDisplay({
           runtime,
@@ -172,9 +174,14 @@ export async function runLinuxProductionWorker({
             join(scriptsDir, 'run-production-app-acceptance.mjs'),
             '--evidence',
             resolve(evidence),
-            ...(['claude-inbox', 'codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(
-              scenario,
-            )
+            ...([
+              'claude-inbox',
+              'claude-banner',
+              'codex-inbox',
+              'pi-inbox',
+              'codex-banner',
+              'pi-banner',
+            ].includes(scenario)
               ? ['--scenario', scenario]
               : []),
             ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),
@@ -232,6 +239,7 @@ export async function runLinuxProductionWorker({
       (result.status !== 'passed' ||
         !result.cleanup?.confirmed ||
         !result.cleanup.runtimeRemovalDeferred ||
+        (claudeInstall && !result.cleanup.claudeTransportClosed) ||
         (codexInstall && !result.cleanup.codexTransportClosed) ||
         (piInstall && !result.cleanup.piTransportClosed))
     )
@@ -305,7 +313,7 @@ export async function runLinuxProductionWorker({
         result.cleanup?.claudeTransportClosed ??
         result.cleanup?.codexTransportClosed ??
         result.cleanup?.piTransportClosed
-      const codexDrainage =
+      const nativeDrainage =
         (claudeInstall || codexInstall || piInstall) &&
         workerStarted &&
         (orderlyTransport !== undefined || !result.cleanup)
@@ -317,10 +325,11 @@ export async function runLinuxProductionWorker({
           : undefined
       result.workerCleanup = {
         confirmed: drained,
-        ...(codexDrainage
+        ...(nativeDrainage
           ? {
-              codexDrainage: codexInstall ? codexDrainage : undefined,
-              piDrainage: piInstall ? codexDrainage : undefined,
+              claudeDrainage: claudeInstall ? nativeDrainage : undefined,
+              codexDrainage: codexInstall ? nativeDrainage : undefined,
+              piDrainage: piInstall ? nativeDrainage : undefined,
             }
           : {}),
         runtimeRemoved: removed,
