@@ -63,6 +63,12 @@ function setup(phase = 'normal', mainThread = true) {
   let generations = 0
   vi.stubGlobal('HoliFoundationModels', {
     availabilityReason: () => 'available',
+    createTextSession() {
+      return {
+        startTextPromptCallback: HoliFoundationModels.startTextPromptCallback,
+        dispose() {},
+      }
+    },
     startTextPromptCallback(prompt: string, callback: (json: string) => void) {
       const requestId = `native-${prompts.length}`
       prompts.push(prompt)
@@ -145,10 +151,13 @@ it('records missing, malformed and off-main integration as compatibility failure
     { availabilityReason: () => 'available' },
     {
       availabilityReason: () => 'available',
-      startTextPromptCallback: (_prompt: string, callback: (value: string) => void) => {
-        queueMicrotask(() => callback('invalid'))
-        return { requestId: 'bad', cancel() {} }
-      },
+      createTextSession: () => ({
+        startTextPromptCallback: (_prompt: string, callback: (value: string) => void) => {
+          queueMicrotask(() => callback('invalid'))
+          return { requestId: 'bad', cancel() {} }
+        },
+        dispose() {},
+      }),
     },
   ]) {
     setup()

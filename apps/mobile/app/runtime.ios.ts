@@ -20,6 +20,7 @@ import { runManagedGitCheck } from './managed-git-check.ios'
 import { runCredentialCheck } from './credential-check.ios'
 import {
   foundationModelsAvailability,
+  createFoundationModelsTextSession,
   startFoundationModelsText,
   type FoundationModelsEvent,
 } from './foundation-models.ios'
@@ -154,7 +155,7 @@ export async function checkCompatibility(context?: {
       phase = 'foundation-models-text-diagnostic'
       operation = 'startFoundationModelsText'
       foundationModelsDiagnostic = { runId }
-      const probe = (name: 'blank' | 'cancelled') =>
+      const probe = (name: 'blank' | 'cancelled', start = startFoundationModelsText) =>
         new Promise<void>((resolve, reject) => {
           let request: ReturnType<typeof startFoundationModelsText> | undefined
           let settled = false
@@ -164,7 +165,7 @@ export async function checkCompatibility(context?: {
             reject(new Error('Foundation Models diagnostic callback timed out'))
           }, 5000)
           try {
-            request = startFoundationModelsText(
+            request = start(
               name === 'blank' ? ' \n' : 'Compatibility cancellation probe',
               (event: FoundationModelsEvent) => {
                 if (settled) return
@@ -199,7 +200,14 @@ export async function checkCompatibility(context?: {
             reject(error)
           }
         })
-      await probe('blank')
+      operation = 'createFoundationModelsTextSession'
+      const session = createFoundationModelsTextSession()
+      try {
+        await probe('blank', (prompt, onEvent) => session.start(prompt, onEvent))
+      } finally {
+        session.dispose()
+      }
+      operation = 'startFoundationModelsText'
       await probe('cancelled')
     }
     phase = 'note-metadata'
