@@ -391,6 +391,16 @@ export async function createManagedGitFixture(parent) {
       const editedIdentity = join(scratch, 'identity')
       let originalMoved = false
       let identityMoved = false
+      const restore = async () => {
+        if (identityMoved) {
+          await rename(previousIdentity, identityPath)
+          identityMoved = false
+        }
+        if (originalMoved) {
+          await rename(previous, config)
+          originalMoved = false
+        }
+      }
       try {
         if (managedIdentity) {
           const identityInfo = await lstat(identityPath)
@@ -425,16 +435,12 @@ export async function createManagedGitFixture(parent) {
           }
           try {
             if (managedIdentity) await rename(editedIdentity, identityPath)
-            return await action()
+            return await action(restore)
           } finally {
-            if (identityMoved) {
-              await rename(previousIdentity, identityPath)
-              identityMoved = false
-            }
+            await restore()
           }
         } finally {
-          await rename(previous, config)
-          originalMoved = false
+          await restore()
         }
       } finally {
         if (!originalMoved && !identityMoved) await rm(scratch, { recursive: true, force: true })

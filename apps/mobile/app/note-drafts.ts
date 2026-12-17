@@ -149,6 +149,7 @@ export function createNoteDrafts(options: {
   settings: Settings
   metadataFor?: () => NoteMetadata
   commitWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyCommitResult>
+  publishWorkingCopy?: (metadata: WorkingCopyCommitMetadata) => Promise<void>
   integrateFetched?: (metadata: WorkingCopyCommitMetadata) => Promise<WorkingCopyStatus['merge']>
   fetchWorkingCopy?: () => Promise<void>
   recoverBeforeCheckpoint?: () => Promise<void>
@@ -927,6 +928,31 @@ export function createNoteDrafts(options: {
       if (options.settings.get(moveKey) !== undefined) throw cause
     }
   }
+  const hasPendingDrafts = () => {
+    let pending = [...handles.values()].some((handle) => {
+      const state = handle.getState()
+      return state.dirty || state.saving || state.error !== undefined
+    })
+    try {
+      const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
+      for (const settingKey of options.settings.keys!()) {
+        if (!settingKey.startsWith(prefixForSelection)) continue
+        const path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
+        const raw = options.settings.get(settingKey)
+        if (raw === undefined) continue
+        const record = parseRecord(raw, remote, options.branch, path)
+        if (
+          record.body !== record.savedBody ||
+          record.candidate ||
+          record.recovered?.includes(record.body)
+        )
+          pending = true
+      }
+    } catch {
+      pending = true
+    }
+    return pending
+  }
   const checkpointQueued = async (captured: WorkingCopyCommitMetadata) => {
     await options.recoverBeforeCheckpoint?.()
     await recoverPending()
@@ -1001,32 +1027,7 @@ export function createNoteDrafts(options: {
         throw new Error('Required draft recovery is blocked')
     }
     const commit = await options.commitWorkingCopy!(captured)
-    return { commit, pending: pendingDrafts() }
-  }
-  const pendingDrafts = () => {
-    let pending = [...handles.values()].some((handle) => {
-      const state = handle.getState()
-      return state.dirty || state.saving || state.error !== undefined
-    })
-    try {
-      for (const settingKey of options.settings.keys!()) {
-        const prefixForSelection = `${prefix}${encodeURIComponent(remote)}:${encodeURIComponent(options.branch)}:`
-        if (!settingKey.startsWith(prefixForSelection)) continue
-        const path = vaultRelPath(decodeURIComponent(settingKey.slice(prefixForSelection.length)))
-        const raw = options.settings.get(settingKey)
-        if (raw === undefined) continue
-        const record = parseRecord(raw, remote, options.branch, path)
-        if (
-          record.body !== record.savedBody ||
-          record.candidate ||
-          record.recovered?.includes(record.body)
-        )
-          pending = true
-      }
-    } catch {
-      pending = true
-    }
-    return pending
+    return { commit, pending: hasPendingDrafts() }
   }
   const checkpoint = async (input: WorkingCopyCommitMetadata) => {
     const metadata = {
@@ -1040,6 +1041,28 @@ export function createNoteDrafts(options: {
       author: { name: metadata.author.name, email: metadata.author.email },
     }
     return enqueue(() => checkpointQueued(captured))
+  }
+
+  const publish = async (input: WorkingCopyCommitMetadata) => {
+    const metadata = {
+      message: input?.message,
+      author: { name: input?.author?.name, email: input?.author?.email },
+    }
+    if (
+      !options.publishWorkingCopy ||
+      !options.commitWorkingCopy ||
+      !validWorkingCopyCommitMetadata(metadata)
+    )
+      throw new Error('Invalid publication request')
+    const captured = {
+      message: metadata.message,
+      author: { name: metadata.author.name, email: metadata.author.email },
+    }
+    return enqueue(async () => {
+      const checkpoint = await checkpointQueued(captured)
+      await options.publishWorkingCopy!(captured)
+      return { checkpoint, pending: hasPendingDrafts() }
+    })
   }
 
   const integrateFetched = async (input: WorkingCopyCommitMetadata) => {
@@ -1060,7 +1083,7 @@ export function createNoteDrafts(options: {
     return enqueue(async () => {
       const checkpoint = await checkpointQueued(captured)
       const merge = await options.integrateFetched!(captured)
-      return { checkpoint, merge, pending: pendingDrafts() }
+      return { checkpoint, merge, pending: hasPendingDrafts() }
     })
   }
   const fetchAndIntegrate = async (input: WorkingCopyCommitMetadata) => {
@@ -1083,11 +1106,12 @@ export function createNoteDrafts(options: {
       const checkpoint = await checkpointQueued(captured)
       await options.fetchWorkingCopy!()
       const merge = await options.integrateFetched!(captured)
-      return { checkpoint, merge, pending: pendingDrafts() }
+      return { checkpoint, merge, pending: hasPendingDrafts() }
     })
   }
   return {
     checkpoint,
+    publish,
     integrateFetched,
     fetchAndIntegrate,
     async open(path: string): Promise<NoteDraftHandle> {

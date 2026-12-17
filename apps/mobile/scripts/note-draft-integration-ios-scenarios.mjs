@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 export async function runNoteDraftIntegrationIOSScenarios({
   fixture,
@@ -13,12 +14,13 @@ export async function runNoteDraftIntegrationIOSScenarios({
   refused,
   artifacts,
   capture,
+  runId: nameRunId,
 }) {
   const metadata = {
     message: 'Mobile note draft checkpoint',
     author: { name: 'Acceptance Author', email: 'acceptance@example.invalid' },
   }
-  const evidence = { prepared: [], scenarios: [], offlineRequests: 0 }
+  const evidence = { prepared: [], scenarios: [], publications: [], offlineRequests: 0 }
   const persist = () =>
     writeFile(join(artifacts, 'note-draft-integration-ios.json'), JSON.stringify(evidence, null, 2))
   const ordinaryRequest = (name, action, target, options) =>
@@ -93,6 +95,52 @@ export async function runNoteDraftIntegrationIOSScenarios({
   passed(await request('draft-conflict-clone', 'acquire', conflictTarget))
   await git(bare, 'update-ref', `refs/heads/${conflictHistory.branch}`, conflictHistory.incoming)
 
+  const publicationHistory = await fixture.divergentHistory('review/draft-publication')
+  const publicationTarget = targetFor('draft-publication', publicationHistory.branch)
+  const retryHistory = await fixture.divergentHistory('review/draft-publication-retry')
+  const retryTarget = targetFor('draft-publication-retry', retryHistory.branch)
+  for (const [name, selected] of [
+    ['publication', publicationTarget],
+    ['retry', retryTarget],
+  ]) {
+    passed(await request('draft-' + name + '-clone', 'acquire', selected))
+    await writeFile(join(selected.root, 'note.md'), 'publication source\n')
+    await git(selected.root, 'add', 'note.md')
+    await git(
+      selected.root,
+      '-c',
+      'user.name=Acceptance Author',
+      '-c',
+      'user.email=acceptance@example.invalid',
+      'commit',
+      '-m',
+      'publication draft base',
+    )
+  }
+  const publicationBase = await git(publicationTarget.root, 'rev-parse', 'HEAD')
+  const retryBase = await git(retryTarget.root, 'rev-parse', 'HEAD')
+  await git(
+    bare,
+    'update-ref',
+    'refs/heads/' + publicationHistory.branch,
+    publicationHistory.peerTip,
+  )
+  const publicationConflictHistory = await fixture.retainedHistory(
+    'review/draft-publication-conflict',
+    'draft-publication-conflict-ours',
+  )
+  const publicationConflictTarget = targetFor(
+    'draft-publication-conflict',
+    publicationConflictHistory.branch,
+  )
+  passed(await request('draft-publication-conflict-clone', 'acquire', publicationConflictTarget))
+  await git(
+    bare,
+    'update-ref',
+    'refs/heads/' + publicationConflictHistory.branch,
+    publicationConflictHistory.incoming,
+  )
+  const publicationBody = 'cold publication body\n'
   const body = 'cold retained draft contribution\n'
   const conflictBody = 'retained conflict draft\n'
   const wrongIdentity = { ...target, remote: 'fixture/wrong-vault' }
@@ -100,6 +148,9 @@ export async function runNoteDraftIntegrationIOSScenarios({
   await fixture.offline()
   let traffic = fixture.requests.length
   try {
+    await prepare('draft-publication-retain', publicationTarget, publicationBody)
+    await prepare('draft-publication-retry-retain', retryTarget, publicationBody)
+    await prepare('draft-publication-conflict-retain', publicationConflictTarget, publicationBody)
     cleanPrepared = await prepare('draft-clean-retain', target, body)
     conflictPrepared = await prepare('draft-conflict-retain', conflictTarget, conflictBody)
     wrongPrepared = await prepare(
@@ -289,6 +340,158 @@ export async function runNoteDraftIntegrationIOSScenarios({
       })
     },
   ]
+  const publish = (name, selected) =>
+    fixture.withCanonicalOrigin(
+      selected,
+      (restore) =>
+        request(name, 'coordinator-publish-draft', selected, {
+          metadata,
+          async observePending({ caseId, signal }) {
+            const documents = selected.root.slice(0, selected.root.lastIndexOf('/'))
+            const path = join(documents, 'draft-publication-' + nameRunId + '-' + caseId + '.json')
+            const deadline = Date.now() + 10000
+            let receipt
+            while (Date.now() < deadline) {
+              signal.throwIfAborted()
+              try {
+                receipt = await readFile(path, 'utf8')
+                break
+              } catch (error) {
+                if (error.code !== 'ENOENT') throw error
+              }
+              await sleep(25, undefined, { signal })
+            }
+            assert.ok(receipt, 'Native checkpoint handoff did not arrive')
+            const parsed = JSON.parse(receipt)
+            assert.equal(parsed.caseId, caseId)
+            assert.equal(parsed.runId, nameRunId)
+            assert.ok(parsed.nativeId)
+            await restore()
+            await writeFile(path + '.release', receipt, { flag: 'wx' })
+          },
+        }),
+      { managedIdentity: true },
+    )
+  let retryCheckpoint, publicationMerge, publicationStages
+  const publicationSteps = [
+    async (death) => {
+      const answer = await publish('draft-cold-publication', publicationTarget)
+      passed(answer)
+      assert.notEqual(answer.pid, death.pid)
+      const checkpointOID = await checkpoint(
+        publicationTarget,
+        answer.result,
+        publicationBase,
+        publicationBody,
+      )
+      const remoteHead = await git(bare, 'rev-parse', 'refs/heads/' + publicationHistory.branch)
+      assert.deepEqual((await git(bare, 'show', '-s', '--format=%P', remoteHead)).split(' '), [
+        checkpointOID,
+        publicationHistory.peerTip,
+      ])
+      assert.equal(
+        (await gitBytes(bare, 'show', remoteHead + ':note.md')).toString(),
+        publicationBody,
+      )
+      assert.equal(
+        (await gitBytes(bare, 'show', remoteHead + ':peer.md')).toString(),
+        'peer contribution\n',
+      )
+      evidence.publications.push({
+        name: 'cold-publication-preserves-both-clients',
+        result: answer,
+        remoteHead,
+      })
+      await fixture.offline()
+      try {
+        const failed = await publish('draft-offline-publication', retryTarget)
+        refused(failed)
+        retryCheckpoint = await git(retryTarget.root, 'rev-parse', 'HEAD')
+        assert.notEqual(retryCheckpoint, retryBase)
+        assert.equal(await git(retryTarget.root, 'show', '-s', '--format=%P', 'HEAD'), retryBase)
+        assert.equal(
+          (await gitBytes(retryTarget.root, 'show', 'HEAD:note.md')).toString(),
+          publicationBody,
+        )
+        assert.equal(
+          await git(bare, 'rev-parse', 'refs/heads/' + retryHistory.branch),
+          retryHistory.base,
+        )
+        evidence.publications.push({
+          name: 'offline-failure-retains-checkpoint',
+          result: failed,
+          retryCheckpoint,
+        })
+      } finally {
+        await fixture.online()
+      }
+    },
+    async (death) => {
+      const retried = await publish('draft-restarted-publication', retryTarget)
+      passed(retried)
+      assert.notEqual(retried.pid, death.pid)
+      assert.equal(retried.result.checkpoint.commit.outcome, 'unchanged')
+      assert.equal(await git(retryTarget.root, 'rev-parse', 'HEAD'), retryCheckpoint)
+      assert.equal(
+        await git(bare, 'rev-parse', 'refs/heads/' + retryHistory.branch),
+        retryCheckpoint,
+      )
+      evidence.publications.push({ name: 'cold-retry-no-duplicate-commit', result: retried })
+    },
+    async () => {
+      const conflict = await publish('draft-conflicting-publication', publicationConflictTarget)
+      refused(conflict)
+      assert.equal(conflict.refusal?.code, 'retained-merge')
+      const state = await ordinaryRequest(
+        'draft-publication-conflict-state',
+        'coordinator-draft-state',
+        publicationConflictTarget,
+        { offlineCredential: true },
+      )
+      passed(state)
+      publicationMerge = state.status.merge
+      assert.ok(publicationMerge?.id)
+      publicationStages = await gitBytes(publicationConflictTarget.root, 'ls-files', '-u', '-z')
+      assert.ok(publicationStages.length)
+      assert.equal(
+        await git(bare, 'rev-parse', 'refs/heads/' + publicationConflictHistory.branch),
+        publicationConflictHistory.incoming,
+      )
+      evidence.publications.push({
+        name: 'conflict-prevents-publication',
+        result: conflict,
+        merge: publicationMerge,
+      })
+    },
+    async (death) => {
+      await fixture.offline()
+      try {
+        const recovered = await ordinaryRequest(
+          'draft-publication-conflict-recovery',
+          'coordinator-draft-state',
+          publicationConflictTarget,
+          { offlineCredential: true },
+        )
+        passed(recovered)
+        assert.notEqual(recovered.pid, death.pid)
+        assert.deepEqual(recovered.status.merge, publicationMerge)
+        assert.deepEqual(
+          await gitBytes(publicationConflictTarget.root, 'ls-files', '-u', '-z'),
+          publicationStages,
+        )
+        assert.equal(
+          await readFile(join(publicationConflictTarget.root, 'note.md'), 'utf8'),
+          publicationBody,
+        )
+        evidence.publications.push({
+          name: 'cold-publication-conflict-preserved',
+          result: recovered,
+        })
+      } finally {
+        await fixture.online()
+      }
+    },
+  ]
   const captures = [
     'note-draft-integration-checkpoint',
     'note-draft-integration-retained-conflict',
@@ -313,10 +516,17 @@ export async function runNoteDraftIntegrationIOSScenarios({
         if (previouslyOnline) await fixture.online()
         else await fixture.offline()
       }
+      const publicationStep = publicationSteps.shift()
+      await capture('note-draft-publication-' + publicationSteps.length, () =>
+        publicationStep(death),
+      )
+      await persist()
     },
     complete() {
       assert.equal(steps.length, 0, 'Cold draft scenarios did not reach owned process barriers')
       assert.equal(evidence.scenarios.length, 4)
+      assert.equal(publicationSteps.length, 0)
+      assert.equal(evidence.publications.length, 5)
       return evidence
     },
   }
