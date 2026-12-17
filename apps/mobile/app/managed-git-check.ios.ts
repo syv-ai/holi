@@ -158,7 +158,6 @@ export async function runManagedGitCheck(
   const nativeCheckpoints: { phase: string; path: string }[] = []
   let cancellationTimer: ReturnType<typeof setInterval> | undefined
   let heartbeatTicks = 0
-  let cancellationMarker: string | undefined
   let matchingCheckpoints = 0
   const checkpoint = (phase: string, path: string, paths?: Record<string, string>) => {
     const matches =
@@ -190,6 +189,30 @@ export async function runManagedGitCheck(
       throw new Error('Owned integration checkpoint hold expired without host termination')
     }
   }
+  const cancellation = createCancellation()
+  let cancelled = false
+  const markerPath = `${documents}/managed-cancel-${runId}-${request.caseId}.json`
+  const cancellationMarker = markerPath
+  let polling = false
+  const cancel = () => {
+    if (cancelled) return
+    cancelled = true
+    cancellation.abort()
+  }
+  cancellationTimer = setInterval(() => {
+    heartbeatTicks++
+    if (request.cancelAt === 'after-selection-activation') return
+    if (polling) return
+    polling = true
+    try {
+      if (File.exists(markerPath)) cancel()
+    } finally {
+      polling = false
+    }
+  }, 50)
+  const cancelAt = (phase: string) => {
+    if (request.cancelAt === phase) cancel()
+  }
   try {
     if (
       request.action === 'coordinator-acquire' ||
@@ -198,30 +221,6 @@ export async function runManagedGitCheck(
       request.action === 'coordinator-list'
     ) {
       const registry = createNativeVaultSelectionRegistry()
-      const cancellation = createCancellation()
-      let cancelled = false
-      const markerPath = `${documents}/managed-cancel-${runId}-${request.caseId}.json`
-      cancellationMarker = markerPath
-      let polling = false
-      const cancel = () => {
-        if (cancelled) return
-        cancelled = true
-        cancellation.abort()
-      }
-      cancellationTimer = setInterval(() => {
-        heartbeatTicks++
-        if (request.cancelAt === 'after-selection-activation') return
-        if (polling) return
-        polling = true
-        try {
-          if (File.exists(markerPath)) cancel()
-        } finally {
-          polling = false
-        }
-      }, 50)
-      const cancelAt = (phase: string) => {
-        if (request.cancelAt === phase) cancel()
-      }
       let opened: ReturnType<typeof createManagedWorkingCopyIOS> | undefined
       let acquisitionPaths: Record<string, string> | undefined
       const coordinator = createNativeVaultAcquisition({
@@ -409,8 +408,8 @@ export async function runManagedGitCheck(
         },
         commitWorkingCopy: (metadata) => copy.commitLocal(metadata),
         integrateFetched: (metadata) => copy.integrateFetched(metadata),
-        fetchWorkingCopy: () => copy.fetch(),
-        publishWorkingCopy: async (metadata) => {
+        fetchWorkingCopy: (options) => copy.fetch(options),
+        publishWorkingCopy: async (metadata, options) => {
           const marker = `${documents}/draft-publication-${runId}-${request.caseId}.json`
           const release = `${marker}.release`
           const receipt = JSON.stringify({ ...context, nativeId: checkpointIdentity })
@@ -428,7 +427,7 @@ export async function runManagedGitCheck(
             })
             if ((await publisher.reopen()).nativeId !== checkpointIdentity)
               throw new Error('Working copy identity changed before publication')
-            await publisher.publish(metadata)
+            await publisher.publish(metadata, options)
           } finally {
             if (File.exists(marker)) File.fromPath(marker).removeSync()
             if (File.exists(release)) File.fromPath(release).removeSync()
@@ -461,9 +460,9 @@ export async function runManagedGitCheck(
       )
         throw new Error('Invalid cold draft integration input')
       const result = publishing
-        ? await drafts.publish(request.metadata)
+        ? await drafts.publish(request.metadata, { signal: cancellation.signal })
         : request.action === 'coordinator-fetch-and-integrate'
-          ? await drafts.fetchAndIntegrate(request.metadata)
+          ? await drafts.fetchAndIntegrate(request.metadata, { signal: cancellation.signal })
           : await drafts.integrateFetched(request.metadata)
       const mergeId =
         'merge' in result &&
@@ -493,9 +492,11 @@ export async function runManagedGitCheck(
         request.metadata,
       )
       return { ...context, ok: true, result, nativeCheckpoints }
-    } else if (request.action === 'publish') {
-      await copy.publish(request.metadata)
-      return { ...context, ok: true, nativeCheckpoints }
+    } else if (request.action === 'publish' || request.action === 'fetch') {
+      if (request.action === 'publish')
+        await copy.publish(request.metadata, { signal: cancellation.signal })
+      else await copy.fetch({ signal: cancellation.signal })
+      return { ...context, ok: true, nativeCheckpoints, heartbeatTicks, cancelRequested: cancelled }
     } else {
       const binding = await copy[request.action]()
       return { ...context, ok: true, ...(binding ? { identity: binding } : {}) }
