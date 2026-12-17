@@ -120,17 +120,44 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     await driver.capture('native-link-and-permission-prose')
     const before = await driver.state()
     await driver.hints('terminal')
-    await driver.settle()
-    const after = await driver.state()
-    assert.deepEqual(after.hints, [], 'Claude hints manufactured controls from native transcript')
-    assert.equal(
-      after.inputCount,
-      before.inputCount,
-      'Claude hint invocation injected terminal input',
+    await driver.wait('native HTTP and HTTPS host hints', async () => {
+      const state = await driver.state()
+      return state.hints.length === 2
+    })
+    const presented = await driver.state()
+    assert.deepEqual(
+      presented.hints.map((hint) => hint.target).sort(),
+      ['http://example.invalid/holi-1169-recovery', 'https://example.invalid/holi-1169-recovery'],
+      'Host hints included prose or native controls',
     )
-    assert.deepEqual(after.opened, before.opened, 'Claude hint invocation opened a URL')
-    assert.equal(after.terminalControls, 0, 'Native prose acquired host controls')
-    checks.push('claude-hints-disabled-prose-inert')
+    const selected = presented.hints.find((hint) => hint.target.startsWith('https://'))
+    assert(selected?.key, 'Displayed HTTPS target has no hint key')
+    await driver.capture('native-http-host-hints')
+    for (const character of selected.key) await driver.hintKey(character)
+    await driver.wait(
+      'hint activation opened exact original URL',
+      async () => (await driver.state()).opened.length > before.opened.length,
+    )
+    const activated = await driver.state()
+    assert.deepEqual(activated.opened, [...before.opened, selected.target])
+    assert.equal(activated.inputCount, before.inputCount, 'Hint keys leaked to the PTY')
+    assert.equal(activated.terminalControls, 0, 'Native prose acquired terminal controls')
+    checks.push('terminal-scoped-http-hint-activates-without-pty-leakage')
+    await driver.rememberHint(selected.target)
+    await driver.revisit()
+    assert.equal(
+      await driver.activateRememberedHint(),
+      false,
+      'Retired presentation target activated',
+    )
+    assert.deepEqual((await driver.state()).opened, activated.opened, 'Stale target opened a URL')
+    await driver.hints('terminal')
+    await driver.wait(
+      'retained visit restores current link hints',
+      async () => (await driver.state()).hints.length === 2,
+    )
+    await driver.clearHints()
+    checks.push('presentation-revisit-rejects-stale-target')
     for (const protocol of ['http', 'https']) {
       const url = `${protocol}://example.invalid/holi-1169-recovery`
       const initial = (await driver.state()).opened
@@ -217,7 +244,8 @@ export function assertClaudeProductionReceipt(report) {
             'global-hints-available',
             'native-typing-owned',
             'native-held-response-interrupted',
-            'claude-hints-disabled-prose-inert',
+            'terminal-scoped-http-hint-activates-without-pty-leakage',
+            'presentation-revisit-rejects-stale-target',
             'http-native-pointer-modifier-only',
             'https-native-pointer-modifier-only',
           ]
