@@ -51,11 +51,18 @@ export function createProductionMobileShell() {
     const key = JSON.stringify([selection.remote.toLowerCase(), selection.branch])
     let draftsForSelection = drafts.get(key)
     if (!draftsForSelection) {
-      const workingCopy = createManagedWorkingCopyIOS({
-        remote: selection.remote,
-        root: roots(selection.remote, false),
-        branch: selection.branch,
-      })
+      const workingCopy = createManagedWorkingCopyIOS(
+        {
+          remote: selection.remote,
+          root: roots(selection.remote, false),
+          branch: selection.branch,
+        },
+        () => {
+          const token = credentials().readToken()
+          if (!token) throw new Error('GitHub credential is required')
+          return token
+        },
+      )
       draftsForSelection = createNoteDrafts({
         ...selection,
         storage: storageFor(selection.remote),
@@ -65,18 +72,7 @@ export function createProductionMobileShell() {
           await workingCopy.reopen()
         },
         commitWorkingCopy: (metadata) => workingCopy.commitLocal(metadata),
-        publishWorkingCopy: async (metadata) => {
-          const token = credentials().readToken()
-          if (!token) throw new Error('GitHub credential is required')
-          await createManagedWorkingCopyIOS(
-            {
-              remote: selection.remote,
-              root: roots(selection.remote, false),
-              branch: selection.branch,
-            },
-            token,
-          ).publish(metadata)
-        },
+        publishWorkingCopy: (metadata) => workingCopy.publish(metadata),
         integrateFetched: (metadata) => workingCopy.integrateFetched(metadata),
       })
       drafts.set(key, draftsForSelection)

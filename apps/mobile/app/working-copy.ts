@@ -399,7 +399,7 @@ export async function prepareWorkingCopyTree(
 export function createManagedWorkingCopy(
   native: ManagedWorkingCopyNative,
   vault: { remote: string; root: string; branch: string },
-  credential?: string,
+  credential?: string | (() => string),
 ) {
   const { remote, root, branch } = vault
   if (!isRemote(remote) || !isValidWorkingCopyBranch(branch))
@@ -426,8 +426,9 @@ export function createManagedWorkingCopy(
     acquiredNativeId ??= identity.nativeId
   }
   const requireCredential = () => {
-    if (!credential) throw new Error('GitHub credential is required')
-    return credential
+    const token = typeof credential === 'function' ? credential() : credential
+    if (!token) throw new Error('GitHub credential is required')
+    return token
   }
   const captureMetadata = (metadata?: WorkingCopyCommitMetadata) => {
     const request =

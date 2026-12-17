@@ -46,7 +46,7 @@ function identity(value: NSDictionary<string, NSObject>): ManagedWorkingCopyIden
 
 export function createManagedWorkingCopyIOS(
   target: { remote: string; root: string; branch: string },
-  credential?: string,
+  credential?: string | (() => string),
   options: Options = {},
 ) {
   const { remote, root, branch } = target
