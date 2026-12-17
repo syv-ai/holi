@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Collaborator, LineRange, RecentEntry } from '@holi/shared'
+import type { Collaborator, LineRange, RecentEntry, SplitFocusContext } from '@holi/shared'
 import { openRepo, tryGit, type GitRepo } from '../git'
 import type { MembersCache } from '../github/members-cache'
 import type { SyncState } from '../vault/active-vault'
@@ -37,6 +37,7 @@ export interface CoreServicesDeps {
 }
 
 export interface UiReport {
+  splitFocus?: SplitFocusContext | null
   focusedPath: string | null
   selection: LineRange | null
   openPaths: string[]

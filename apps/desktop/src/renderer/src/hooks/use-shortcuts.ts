@@ -1,3 +1,5 @@
+import { SPLIT_FOCUS_EVENTS, type NativeSplitFocus } from '@holi/shared'
+import { activeRemoteAtom } from '@/state/vaults'
 import { useSetAtom, useStore } from 'jotai'
 import { useEffect, useRef } from 'react'
 
@@ -5,6 +7,7 @@ import { isMac } from '@/lib/platform'
 import { keyTargetOf, resolveShortcut } from '@/lib/shortcuts'
 import { dialogOpen } from '@/lib/dialog-open'
 import {
+  dispatchNativeSplitFocusAtom,
   handlersAtom,
   hostHintKeyAtom,
   liveShortcutIdsAtom,
@@ -86,11 +89,16 @@ export function useShortcutDispatcher(): void {
     const onCapturedKey = listener(true)
     window.addEventListener('keydown', onKey)
     window.addEventListener('keydown', onCapturedKey, true)
+    const offNative = window.holi?.plugin.on(SPLIT_FOCUS_EVENTS, (event) => {
+      if (event.remote === store.get(activeRemoteAtom) && event.name === 'key')
+        store.set(dispatchNativeSplitFocusAtom, event.payload as NativeSplitFocus)
+    })
     const offMenu = window.holi?.menu?.onCommand((id) => run(id, 0))
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keydown', onCapturedKey, true)
       offMenu?.()
+      offNative?.()
     }
   }, [store])
 }

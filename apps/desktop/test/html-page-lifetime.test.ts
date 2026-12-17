@@ -57,6 +57,27 @@ describe('HTML page lifetime', () => {
     expect(notCurrent.pages.status(notCurrent.page.nonce, context)).toBeNull()
   })
 
+  it('identifies current loading HTML and nested native input without granting a read receipt', () => {
+    const state = setup()
+    const frame = state.frame()!
+    const child = {
+      frameTreeNodeId: 100,
+      parent: frame,
+      detached: false,
+      url: 'about:blank',
+    } as unknown as WebFrameMain
+    expect(state.pages.source(child, context.owner)).toMatchObject({
+      path: 'one.html',
+      nonce: state.page.nonce,
+    })
+    expect(state.pages.status(state.page.nonce, context)).toBeNull()
+    expect(state.pages.source(child, 8)).toBeNull()
+    frame.url = 'holi-page://vault/one.html?publication=other'
+    expect(state.pages.source(child, context.owner)).toBeNull()
+    frame.url = state.page.url
+    expect(state.pages.source(child, context.owner)).toBeNull()
+  })
+
   it('does not admit a second served response for an acquired URL', () => {
     const state = setup()
     state.pages.served(

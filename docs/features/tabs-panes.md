@@ -239,7 +239,7 @@ The pill in the strip names the members, and its menu moves and closes them. **T
 the foreground's full weight, the others' muted. Clicking or focusing anywhere in a member focuses
 it.
 
-**Keys.** ⌘\ split view, ⇧⌘\ separate, ⌃⌥→ / ⌃⌥← focus the next or previous member, ⌘W closes the
+**Keys.** ⌘\ split view, ⇧⌘\ separate, ⌥→ / ⌥← (⌥L / ⌥H in Vim mode) focus the next or previous member, ⌘W closes the
 focused ordinary member inside a split and the ordinary tab otherwise; sticky
 views stay open ([keyboard shortcuts](keyboard-shortcuts.md)).
 The tab switcher (⌃Tab, ⌃⇧Tab) and ⌘1–9 go over strip entries, a split counting as one.
