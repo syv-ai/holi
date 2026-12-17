@@ -150,6 +150,78 @@ test('native Bash cancellation needs positive refusal evidence, not absence or a
   )
 })
 
+test('constructed scenario can complete interruption and links with containment probes preceding model messages', async () => {
+  const state = {
+    identityReady: true,
+    hints: [],
+    prompts: [],
+    requests: [{ method: 'GET', url: '/probe', status: 404 }],
+    streams: [],
+    opened: [],
+    inputCount: 0,
+    terminalControls: 0,
+  }
+  let editor = ''
+  let prose = ''
+  const driver = {
+    async state() {
+      const lines = [
+        prose,
+        '──────────────────────── fixture session ─',
+        '❯ ' + editor,
+        '─────────────────────────────────────────',
+        'auto mode on (shift+tab to cycle)',
+      ]
+      return structuredClone({ ...state, lines, text: lines.join('\n') })
+    },
+    async wait(label, predicate) {
+      assert.equal(await predicate(), true, label)
+    },
+    async capture() {},
+    async settle() {},
+    async hints(scope) {
+      state.hints = scope === 'global' ? [{ target: 'Fixture navigation' }] : []
+    },
+    async clearHints() {
+      state.hints = []
+    },
+    async type(text) {
+      editor += text
+      state.inputCount += text.length
+    },
+    async key(key) {
+      state.inputCount++
+      if (key === 'Escape') {
+        state.streams.at(-1).closed = true
+        prose = ''
+        return
+      }
+      assert.equal(key, 'Enter')
+      state.prompts.push(editor)
+      state.requests.push({ body: { messages: [{ role: 'user', content: editor }] } })
+      editor = ''
+      if (state.prompts.length === 1) {
+        state.streams.push({ started: true, closed: false, completed: false })
+        prose = 'Synthetic response underway.'
+      } else {
+        state.streams.push({ started: true, closed: true, completed: true })
+        prose =
+          'http://example.invalid/holi-1169-recovery https://example.invalid/holi-1169-recovery approval required. fixture-command-name'
+      }
+    },
+    async pointer(url, modified) {
+      if (modified) state.opened.push(url)
+    },
+  }
+  const outcome = await runClaudeProductionScenario({ scenario: 'native-link-hint', driver })
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(state.opened, [
+    'http://example.invalid/holi-1169-recovery',
+    'https://example.invalid/holi-1169-recovery',
+  ])
+  assert.deepEqual(state.prompts, ['f held response fixture', 'f show synthetic links fixture'])
+})
+
 test('native acceptance cannot pass from successful scenario flags without live evidence', () => {
   assert.throws(() => assertClaudeProductionReceipt({ scenarios: [] }), /matrix is incomplete/)
   const scenarios = ['AgentSurface', 'AgentsView'].flatMap((caller) =>

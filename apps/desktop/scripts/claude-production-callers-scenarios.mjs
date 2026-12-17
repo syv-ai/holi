@@ -76,7 +76,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     const state = await driver.state()
     return (
       state.prompts.includes(prompt) &&
-      state.requests.some((request) => JSON.stringify(request.body).includes(prompt))
+      state.requests.some((request) => JSON.stringify(request.body ?? null).includes(prompt))
     )
   })
   checks.push('native-typing-owned')
