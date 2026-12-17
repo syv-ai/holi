@@ -159,6 +159,18 @@ it.each([false, true])(
         canonicalOrigin,
       )
       await assertRestored()
+      await fixture.withCanonicalOrigin(
+        target,
+        async (restore) => {
+          assert.equal(await readOrigin(), canonicalOrigin)
+          await restore()
+          await assertRestored()
+          await restore()
+          await assertRestored()
+        },
+        { managedIdentity },
+      )
+      await assertRestored()
       const failure = new Error('ordinary request failed')
       await assert.rejects(
         fixture.withCanonicalOrigin(

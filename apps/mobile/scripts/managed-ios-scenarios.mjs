@@ -576,6 +576,7 @@ export async function runManagedIOSScenarios({
     fixture = await createManagedGitFixture(artifacts)
     await simctl('keychain', simulator, 'add-root-cert', fixture.cert)
     noteDraftScenarios = await runNoteDraftIntegrationIOSScenarios({
+      runId,
       fixture,
       git: fixture.git,
       gitBytes: fixture.gitBytes,

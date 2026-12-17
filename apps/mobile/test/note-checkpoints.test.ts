@@ -39,6 +39,7 @@ async function fixture() {
     parentOID: 'b'.repeat(40),
     commitOID: 'c'.repeat(40),
   }))
+  const publish = vi.fn(async () => {})
   const merge = { id: 'merge', headOID: 'a', incomingOID: 'b', baseOID: 'c' }
   const integrate = vi.fn(async () => merge)
   const create = (
@@ -52,6 +53,7 @@ async function fixture() {
       storage,
       settings,
       commitWorkingCopy: commit,
+      publishWorkingCopy: publish,
       integrateFetched: integrate,
       fetchWorkingCopy,
     })
@@ -63,6 +65,7 @@ async function fixture() {
     values,
     settings,
     commit,
+    publish,
     integrate,
     create,
     failSettings: (value: boolean) => {
@@ -70,6 +73,75 @@ async function fixture() {
     },
   }
 }
+
+it('publishes retained cold drafts only for the matching vault and branch', async () => {
+  const f = await fixture()
+  const original = f.create()
+  const draft = await original.open('a.md')
+  draft.change('retained without a live editor')
+  const save = f.storage.save.bind(f.storage)
+  f.storage.save = async (...args) => {
+    await save(...args)
+    throw new Error('publication receipt lost')
+  }
+  await expect(draft.flush()).rejects.toThrow()
+  f.storage.save = save
+  const otherBranch = f.create('holi/notes', 'other')
+  const otherVault = f.create('other/vault')
+  await expect(otherBranch.checkpoint(metadata)).resolves.toMatchObject({ pending: false })
+  await expect(otherVault.checkpoint(metadata)).resolves.toMatchObject({ pending: false })
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained without a live editor')
+  await expect(f.create('HOLI/NOTES').checkpoint(metadata)).resolves.toMatchObject({
+    pending: false,
+  })
+  expect(f.commit).toHaveBeenCalledTimes(3)
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained without a live editor')
+})
+
+it('returns a faithful unchanged commit receipt on retry after publication confirmation fails', async () => {
+  const f = await fixture()
+  f.commit.mockResolvedValueOnce({
+    outcome: 'unchanged',
+    branch: 'main',
+    treeOID: 'd'.repeat(40),
+    parentOID: 'e'.repeat(40),
+  })
+  const drafts = f.create()
+  const draft = await drafts.open('a.md')
+  draft.change('already committed')
+  const save = f.storage.save.bind(f.storage)
+  f.storage.save = async (...args) => {
+    await save(...args)
+    f.failSettings(true)
+    return
+  }
+  await expect(drafts.checkpoint(metadata)).rejects.toThrow()
+  f.failSettings(false)
+  f.storage.save = save
+  await expect(drafts.checkpoint(metadata)).resolves.toMatchObject({
+    pending: false,
+    commit: {
+      outcome: 'unchanged',
+      branch: 'main',
+      treeOID: 'd'.repeat(40),
+      parentOID: 'e'.repeat(40),
+    },
+  })
+  expect(f.commit).toHaveBeenCalledOnce()
+  expect(draft.getState()).toMatchObject({ currentLFBody: 'already committed', dirty: false })
+})
+
+it('refuses managed publication when checkpoint persistence fails', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const draft = await drafts.open('a.md')
+  draft.change('must be retained')
+  f.failSettings(true)
+  await expect(drafts.publish(metadata)).rejects.toThrow()
+  expect(f.publish).not.toHaveBeenCalled()
+  expect(f.commit).not.toHaveBeenCalled()
+  expect(draft.getState()).toMatchObject({ currentLFBody: 'must be retained', dirty: true })
+})
 
 it('refuses a settings failure on a previously published draft and can retry', async () => {
   const f = await fixture()
@@ -169,6 +241,53 @@ it('captures metadata before queued publication and leaves other branches and va
     author: { name: 'Original', email: 'original@example.test' },
   })
   expect(utf8Decode((await f.storage.read('b.md')).bytes)).toBe('original B')
+})
+
+it('publishes the strict checkpoint and reports newer typing without losing it', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const draft = await drafts.open('a.md')
+  draft.change('checkpointed body')
+  let release!: () => void
+  let entered!: () => void
+  const held = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  f.publish.mockImplementationOnce(async () => {
+    entered()
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+  })
+  const publishing = drafts.publish(metadata)
+  await held
+  draft.change('newer typed body')
+  release()
+  await expect(publishing).resolves.toMatchObject({
+    checkpoint: { commit: { outcome: 'committed' }, pending: false },
+    pending: true,
+  })
+  expect(draft.getState()).toMatchObject({ currentLFBody: 'newer typed body', dirty: true })
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('checkpointed body')
+  expect(f.publish).toHaveBeenCalledOnce()
+})
+
+it('retains the local checkpoint and structured refusal when managed publication fails', async () => {
+  const f = await fixture()
+  const drafts = f.create()
+  const draft = await drafts.open('a.md')
+  draft.change('retained for retry')
+  f.publish.mockRejectedValueOnce(
+    Object.assign(new Error('transport failed'), { refusal: { code: 'offline' } }),
+  )
+  await expect(drafts.publish(metadata)).rejects.toMatchObject({
+    message: 'transport failed',
+    refusal: { code: 'offline' },
+  })
+  expect(utf8Decode((await f.storage.read('a.md')).bytes)).toBe('retained for retry')
+  expect(f.commit).toHaveBeenCalledOnce()
+  await expect(drafts.publish(metadata)).resolves.toMatchObject({ pending: false })
+  expect(f.commit).toHaveBeenCalledTimes(2)
 })
 
 it.each(['integrateFetched', 'fetchAndIntegrate'] as const)(

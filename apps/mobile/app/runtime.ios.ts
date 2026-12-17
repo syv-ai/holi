@@ -159,12 +159,14 @@ export async function checkCompatibility(
           : 'status' in managedGit
             ? managedGit.status?.merge
             : undefined
+      const mergeId =
+        merge && typeof merge === 'object' && 'id' in merge ? String(merge.id) : undefined
       const summary = !managedGit.ok
         ? 'Request refused'
         : checkpoint
-          ? `Checkpoint ${checkpoint.commit.outcome === 'committed' ? checkpoint.commit.commitOID.slice(0, 8) : checkpoint.commit.outcome}\n${merge ? `Retained conflict ${merge.id}` : 'Fetched integration complete'}`
-          : merge
-            ? `Recovered retained conflict ${merge.id}`
+          ? `Checkpoint ${checkpoint.commit.outcome === 'committed' ? checkpoint.commit.commitOID.slice(0, 8) : checkpoint.commit.outcome}\n${mergeId ? `Retained conflict ${mergeId}` : managedGit.action === 'coordinator-publish-draft' ? 'Managed publication complete' : 'Fetched integration complete'}`
+          : mergeId
+            ? `Recovered retained conflict ${mergeId}`
             : 'Managed Git request completed'
       const status = `Managed Git request ${managedGit.caseId}\n${summary}`
       observeStatus?.(status)
