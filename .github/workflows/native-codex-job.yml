@@ -50,8 +50,8 @@ jobs:
           for tool in unshare ip cc Xvfb xauth openbox dunst xterm dbus-daemon dbus-send dbus-monitor xprop xdotool ffmpeg ffprobe; do
             command -v "$tool"
           done
-          unshare --user --map-current-user --net --pid --fork true
-          unshare --user --map-current-user --net --pid --fork /bin/bash -c 'ip link set lo up'
+          unshare --user --map-current-user --net --pid --fork --keep-caps true
+          unshare --user --map-current-user --net --pid --fork --keep-caps /bin/bash -c 'ip link set lo up'
           node -e "if (process.platform !== 'linux' || process.arch !== 'x64') process.exit(1)"
           mkdir -p "$RUNNER_TEMP/holi-evidence"
           cc -O2 -Wall -Wextra -Werror ${HOLI_DEP_ROOT:+-I"$HOLI_DEP_ROOT/usr/include"} ${HOLI_DEP_ROOT:+-L"$HOLI_DEP_ROOT/usr/lib/x86_64-linux-gnu"} apps/desktop/scripts/production-app-linux-xres-client-pid.c -lXRes -lX11 -o "$RUNNER_TEMP/holi-xres-owner"

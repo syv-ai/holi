@@ -730,12 +730,20 @@ a turn as the commit range it produced.
 electron-vite. `pnpm --filter @holi/desktop package:mac` packages it with
 electron-builder (`apps/desktop/electron-builder.yml`); `.github/workflows/release.yml`
 publishes stable and dev releases and offers a manual artifact-only preview. CI also
-contains path-gated portable mobile checks, but no dedicated native runtime checks.
+contains path-gated portable mobile checks; mobile has no dedicated native runtime checks.
 The installed app updates itself from published feeds ([updates](features/updates.md)).
 There is no Docker, database or compose file.
 
-The repository has four workflow files: CI, Release, Pages deployment and pull-request
-author assignment. CI runs structural rules and tests on pull requests and main pushes;
+The repository has five workflow files: CI, Release, Pages deployment, pull-request
+author assignment and native Codex job acceptance. The latter runs
+`pnpm smoke:production-app --scenario codex-job-banner --evidence <new-absolute-directory>`
+on a hosted Linux worker with an owned desktop and verified descendant containment.
+Two synthetic vaults use held loopback-only Responses completions to verify actual
+Codex job identity, retained Inbox targets and banner non-attachment; receipts and
+actual application captures are uploaded as workflow artifacts. Ordinary native PTY
+scenarios continue to refuse all model generations.
+
+CI runs structural rules and tests on pull requests and main pushes;
 [renderer](renderer.md#rules) lists who owns each rule. The rationale for isolation,
 sequential watcher tests and explicit tooling entries is
 [ADR 0015](adr/0015-hermetic-verification.md).
