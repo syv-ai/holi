@@ -134,6 +134,7 @@ export async function runProductionInboxScenario({
   desktop,
   completion,
   onBannerVisible,
+  bannerTarget = 'live',
 }) {
   const ui = createMdxSmokeUi(signal)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
@@ -1271,6 +1272,25 @@ export async function runProductionInboxScenario({
           )
           const sent = await notify(bannerTitle, bannerBody, sessionId)
           assert.equal(sent, 'notified')
+          if (bannerTarget === 'ended-codex') {
+            const entries = (await cap('inbox')).entries.filter(
+              (entry) => entry.title === bannerTitle,
+            )
+            assert.equal(entries.length, 1)
+            result.endedCodex = {
+              title: bannerTitle,
+              sessionId,
+              terminalId,
+              nativeIdentity,
+              resumable: false,
+              notice: entries[0],
+            }
+          }
+          if (bannerTarget === 'ended-codex') {
+            const target = (await cap('sessions')).find((entry) => entry.id === sessionId)
+            assert(target, 'Codex target must still be live before banner publication')
+            assert.equal(target.conversationId, undefined, 'Codex target must not be resumable')
+          }
           assert.equal(await cap('sessions', undefined, beta.remote).then((rows) => rows.length), 0)
           assert.equal(
             await cap('terminals', undefined, beta.remote).then((rows) => rows.length),
@@ -1279,12 +1299,48 @@ export async function runProductionInboxScenario({
           assert.deepEqual((await cap('inbox', undefined, beta.remote)).entries, [])
           return sent
         },
-        publishBurst: burstTitles.map((burstTitle) => async () => {
-          const sent = await notify(burstTitle, 'Distinct burst notice', sessionId)
-          assert.match(sent, /^(notified|added to the inbox)$/)
-          return sent
-        }),
+        publishBurst: (bannerTarget === 'ended-codex' ? [] : burstTitles).map(
+          (burstTitle) => async () => {
+            const sent = await notify(burstTitle, 'Distinct burst notice', sessionId)
+            assert.match(sent, /^(notified|added to the inbox)$/)
+            return sent
+          },
+        ),
         verifyOpened: async () => {
+          if (bannerTarget === 'ended-codex') {
+            const selectedVault = await evaluate(
+              `[...document.querySelectorAll('button[aria-label=\"Switch vault\"]')].find(e=>e.checkVisibility())?.innerText.trim()`,
+            )
+            assert.equal(selectedVault, 'alpha')
+            const refusal = await wait('visible stopped Codex session refusal', () =>
+              evaluate(
+                `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
+              ),
+            )
+            assert.equal(await cap('sessions').then((rows) => rows.length), 0)
+            assert.equal(await cap('terminals').then((rows) => rows.length), 0)
+            assert.deepEqual(await processes(false), [])
+            assert.deepEqual(await listPtySession(nativeIdentity.sid), [])
+            assert.equal(await countTabs(), 0)
+            assert.equal(
+              await evaluate(
+                `document.querySelectorAll('[data-tab-key^="holi:session:agent:session:"]').length`,
+              ),
+              0,
+            )
+            const retained = (await cap('inbox')).entries.filter((entry) => entry.title === title)
+            assert.equal(retained.length, 1)
+            assert.equal(retained[0].session, sessionId)
+            assert.equal(retained[0].id, result.endedCodex.notice.id)
+            assert.deepEqual((await cap('inbox', undefined, beta.remote)).entries, [])
+            result.endedCodex = {
+              ...result.endedCodex,
+              refusal,
+              selectedVault,
+            }
+            await capture('codex-stopped-banner-refused')
+            return
+          }
           await wait('physical banner click selects alpha', () =>
             evaluate(
               `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
@@ -1294,6 +1350,10 @@ export async function runProductionInboxScenario({
           await ensureSameNative()
         },
         onVisible: async (visible) => {
+          if (bannerTarget === 'ended-codex') {
+            await stop()
+            result.endedCodex = { ...result.endedCodex, visibleAfterDrainage: true }
+          }
           assert.equal(
             await evaluate(
               `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'beta')`,
@@ -1319,6 +1379,10 @@ export async function runProductionInboxScenario({
         signal,
       })
       result.banner.stages = bannerStages
+      if (bannerTarget === 'ended-codex') {
+        result.banner.clicked = true
+        return
+      }
       await canonical('native banner foregrounds and reopens the same terminal')
       await ensureSameNative()
       result.banner.stages.push({

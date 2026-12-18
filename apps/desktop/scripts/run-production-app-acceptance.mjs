@@ -246,7 +246,11 @@ export async function runProductionAppAcceptance({
   timeoutMs = deadlineMs,
   scenario = 'notes',
   cancelWhenNativeReady = false,
+  bannerTarget = 'live',
 } = {}) {
+  if (!['live', 'ended-codex'].includes(bannerTarget)) throw new TypeError('unknown banner target')
+  if (bannerTarget === 'ended-codex' && scenario !== 'codex-banner')
+    throw new TypeError('ended Codex banner target requires codex-banner scenario')
   if (
     ![
       'notes',
@@ -302,6 +306,7 @@ export async function runProductionAppAcceptance({
       timeoutMs,
       scenario,
       cancelWhenNativeReady,
+      bannerTarget,
     })
   }
   if (process.platform === 'linux') {
@@ -607,6 +612,7 @@ export async function runProductionAppAcceptance({
           run: processRun(owned),
           result: receipt.interaction,
           desktop,
+          bannerTarget,
           onBannerVisible(visible) {
             if (!cancelWhenNativeReady) return
             receipt.cancellation = { trigger: 'visible-native-banner', ...visible }
@@ -826,6 +832,9 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
   const scenarioIndex = args.indexOf('--scenario')
   const scenario = scenarioIndex >= 0 ? args[scenarioIndex + 1] : 'notes'
   if (scenarioIndex >= 0) args.splice(scenarioIndex, 2)
+  const bannerTargetIndex = args.indexOf('--banner-target')
+  const bannerTarget = bannerTargetIndex >= 0 ? args[bannerTargetIndex + 1] : 'live'
+  if (bannerTargetIndex >= 0) args.splice(bannerTargetIndex, 2)
   const cancelIndex = args.indexOf('--cancel-when-native-ready')
   const cancelWhenNativeReady = cancelIndex >= 0
   if (cancelWhenNativeReady) args.splice(cancelIndex, 1)
@@ -868,6 +877,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       signal: controller.signal,
       scenario,
       cancelWhenNativeReady,
+      bannerTarget,
     })
       .then((receipt) =>
         console.log(

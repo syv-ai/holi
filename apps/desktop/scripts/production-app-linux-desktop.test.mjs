@@ -103,6 +103,7 @@ for (const outcome of [
   'missing-owner',
   'spoofed-property',
   'changed-after-visible',
+  'preparation-failure',
   'cancel-visible',
   'recorder-failure',
   'delayed-window',
@@ -397,6 +398,7 @@ for (const outcome of [
               ]
             : [],
           onVisible: () => {
+            if (outcome === 'preparation-failure') throw new Error('owned preparation failed')
             if (outcome === 'unexpected-visible')
               records.get('dbus-monitor').stdout += 'method call time=3 member=Notify\n'
             if (outcome === 'monitor-exit-visible') records.get('dbus-monitor').child.exitCode = 1
@@ -426,29 +428,36 @@ for (const outcome of [
             operation,
             outcome === 'wrong-sender'
               ? /Notification sender is not production main/
-              : outcome === 'ambiguous-window'
-                ? /Expected one visible Dunst notification window/
-                : outcome === 'foreign-owner'
-                  ? /XRes owner is not Dunst/
-                  : outcome === 'missing-owner'
-                    ? /XRes client PID unavailable/
-                    : outcome === 'spoofed-property'
-                      ? /Window PID property disagrees with XRes/
-                      : outcome === 'changed-after-visible'
-                        ? /XRes owner is not Dunst/
-                        : outcome === 'recorder-failure'
-                          ? /Desktop recorder exited during native interaction/
-                          : outcome === 'late-foreground-notification'
-                            ? /Unexpected native notification/
-                            : outcome === 'unexpected-visible'
+              : outcome === 'preparation-failure'
+                ? /owned preparation failed/
+                : outcome === 'ambiguous-window'
+                  ? /Expected one visible Dunst notification window/
+                  : outcome === 'foreign-owner'
+                    ? /XRes owner is not Dunst/
+                    : outcome === 'missing-owner'
+                      ? /XRes client PID unavailable/
+                      : outcome === 'spoofed-property'
+                        ? /Window PID property disagrees with XRes/
+                        : outcome === 'changed-after-visible'
+                          ? /XRes owner is not Dunst/
+                          : outcome === 'recorder-failure'
+                            ? /Desktop recorder exited during native interaction/
+                            : outcome === 'late-foreground-notification'
                               ? /Unexpected native notification/
-                              : outcome === 'unexpected-burst'
-                                ? /Suppressed notice raised|Distinct burst notice raised/
-                                : outcome.startsWith('monitor-')
-                                  ? /monitor exited|monitor was signalled|monitor overflowed/
-                                  : (error) => error === reason,
+                              : outcome === 'unexpected-visible'
+                                ? /Unexpected native notification/
+                                : outcome === 'unexpected-burst'
+                                  ? /Suppressed notice raised|Distinct burst notice raised/
+                                  : outcome.startsWith('monitor-')
+                                    ? /monitor exited|monitor was signalled|monitor overflowed/
+                                    : (error) => error === reason,
           )
         if (!succeeds) assert.equal(clicks, outcome === 'late-foreground-notification' ? 1 : 0)
+        if (outcome === 'preparation-failure') {
+          const visible = JSON.parse(await readFile(join(evidence, 'banner-visible.json'), 'utf8'))
+          assert.equal(visible.title, title)
+          assert.equal(visible.nativePointer, true)
+        }
         if (records.has('xterm'))
           assert(
             stopped.has(records.get('xterm').child.pid),
