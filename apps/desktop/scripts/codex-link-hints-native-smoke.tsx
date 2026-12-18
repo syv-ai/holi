@@ -23,13 +23,12 @@ import '../src/renderer/src/index.css'
 const store = createStore()
 const remote = 'fixture/codex-links'
 const id = 'p0123456789ab'
-const terminalId = 'codex-1'
 const owned = { id, name: 'Native Codex', provider: 'codex' as const, state: 'idle' as const }
 store.set(sessionAtom, { login: 'isolated-native-fixture' })
 store.set(activeRemoteAtom, remote)
 store.set(vimCodeEditingAtom, true)
 store.set(agentSessionsAtom, [owned])
-store.set(agentTerminalsAtom, [{ id: terminalId, launchedFor: id, title: 'Native Codex' }])
+store.set(agentTerminalsAtom, [])
 
 type Controls = {
   path?: 'surface' | 'agents'
@@ -56,6 +55,12 @@ type Controls = {
     label: target.label,
     x: target.x,
     y: target.y,
+    element: target.element.outerHTML,
+    key: target.key,
+    root: target.root.dataset.pane ?? null,
+    surface: target.surface?.host.tagName ?? null,
+    adapter: target.adapter !== undefined,
+    token: target.token,
   })),
 })
 function Fixture() {
@@ -85,15 +90,16 @@ function Fixture() {
     if (value.visible !== undefined) setVisible(value.visible)
     if (value.provider !== undefined)
       store.set(agentSessionsAtom, [{ ...owned, provider: value.provider }])
-    if (value.owner !== undefined)
-      store.set(agentTerminalsAtom, [
-        { id: terminalId, launchedFor: value.owner, title: 'Native Codex' },
-      ])
+    if (value.owner !== undefined) {
+      const current = store.get(agentTerminalsAtom)[0]
+      if (current) store.set(agentTerminalsAtom, [{ ...current, launchedFor: value.owner }])
+    }
     if (value.account !== undefined) store.set(sessionAtom, { login: value.account })
     if (value.remote !== undefined) store.set(activeRemoteAtom, value.remote)
     if (value.vim !== undefined) store.set(vimCodeEditingAtom, value.vim)
     if (value.theme !== undefined) document.documentElement.dataset.theme = value.theme
   }
+  const terminalId = store.get(agentTerminalsAtom)[0]?.id
   return (
     <TooltipProvider>
       <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">
