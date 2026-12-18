@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useAtomValue } from 'jotai'
 import { createRoot } from 'react-dom/client'
 import { Provider, createStore } from 'jotai'
 import { HostHintLayer } from '../src/renderer/src/features/shell/host-hint-layer'
@@ -17,7 +18,7 @@ import {
   type AgentSession,
   type AgentTerminal,
 } from '../src/plugins/agent/renderer/state/sessions'
-import { discoverHostHintTargets } from '../src/renderer/src/lib/host-hints'
+import { discoverHostHintTargets, type HostHintTarget } from '../src/renderer/src/lib/host-hints'
 import '../src/renderer/src/index.css'
 
 const store = createStore()
@@ -42,16 +43,35 @@ type Controls = {
   restart?: boolean
   layout?: 'normal' | 'compact'
   native?: { sessions: AgentSession[]; terminals: AgentTerminal[] }
+  stop?: boolean
 }
-;(window as unknown as { codexHintFixtureState: () => unknown }).codexHintFixtureState = () => ({
+const keyEvents: Array<{ key: string; trusted: boolean }> = []
+window.addEventListener(
+  'keydown',
+  (event) => keyEvents.push({ key: event.key, trusted: event.isTrusted }),
+  true,
+)
+let remembered: HostHintTarget | undefined
+const targets = () => {
+  const pane = document.querySelector<HTMLElement>('[data-pane]')
+  return pane ? discoverHostHintTargets(pane) : []
+}
+const fixture = window as unknown as {
+  codexHintFixture(value: Controls): void
+  codexHintFixtureState(): unknown
+  codexHintRemember(): boolean
+  codexHintActivateRemembered(): boolean | Promise<boolean>
+}
+fixture.codexHintFixtureState = () => ({
   account: store.get(sessionAtom),
   remote: store.get(activeRemoteAtom),
   sessions: store.get(agentSessionsAtom),
   terminals: store.get(agentTerminalsAtom),
+  keyEvents,
   vim: store.get(vimCodeEditingAtom),
   focused: document.hasFocus(),
   active: document.activeElement?.outerHTML,
-  targets: discoverHostHintTargets(document.querySelector('[data-pane]')!).map((target) => ({
+  targets: targets().map((target) => ({
     label: target.label,
     x: target.x,
     y: target.y,
@@ -63,11 +83,20 @@ type Controls = {
     token: target.token,
   })),
 })
+fixture.codexHintRemember = () => {
+  remembered = targets().find(
+    (target) => target.adapter && target.label === 'https://example.invalid/fixture',
+  )
+  return Boolean(remembered)
+}
+fixture.codexHintActivateRemembered = () => remembered?.adapter?.activate(remembered) ?? false
 function Fixture() {
   const [path, setPath] = useState<'surface' | 'agents'>('surface')
   const [visible, setVisible] = useState(true)
   const [epoch, setEpoch] = useState(0)
   const [layout, setLayout] = useState<'normal' | 'compact'>('normal')
+  const terminals = useAtomValue(agentTerminalsAtom)
+  const [attached, setAttached] = useState(false)
   useShortcutDispatcher()
   useEffect(
     () =>
@@ -77,14 +106,16 @@ function Fixture() {
       }),
     [],
   )
-  ;(window as unknown as { codexHintFixture: (value: Controls) => void }).codexHintFixture = (
-    value,
-  ) => {
+  fixture.codexHintFixture = (value) => {
     if (value.native) {
       store.set(agentSessionsAtom, value.native.sessions)
       store.set(agentTerminalsAtom, value.native.terminals)
     }
     if (value.restart) setEpoch((epoch) => epoch + 1)
+    if (value.stop) {
+      setAttached(false)
+      store.set(agentTerminalsAtom, [])
+    }
     if (value.layout !== undefined) setLayout(value.layout)
     if (value.path !== undefined) setPath(value.path)
     if (value.visible !== undefined) setVisible(value.visible)
@@ -99,7 +130,11 @@ function Fixture() {
     if (value.vim !== undefined) store.set(vimCodeEditingAtom, value.vim)
     if (value.theme !== undefined) document.documentElement.dataset.theme = value.theme
   }
-  const terminalId = store.get(agentTerminalsAtom)[0]?.id
+  const terminalId = terminals[0]?.id
+  useEffect(() => {
+    if (terminalId) setAttached(true)
+  }, [terminalId])
+  const surfaceId = terminalId ?? (!attached ? 'codex-bootstrap-placeholder' : undefined)
   return (
     <TooltipProvider>
       <div className="flex h-screen flex-col" data-pane="primary" data-pane-focused="true">
@@ -112,15 +147,17 @@ function Fixture() {
           </Button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col" data-terminal-layout hidden={!visible}>
-          {path === 'surface' ? (
-            <AgentSurface key={epoch} id={terminalId} visible={visible} />
-          ) : (
-            <AgentsView
-              key={epoch}
-              selection={{ owner: 'agent', id: `session:${id}` }}
-              visible={visible}
-            />
-          )}
+          {path === 'surface'
+            ? surfaceId && (
+                <AgentSurface key={`${epoch}:${surfaceId}`} id={surfaceId} visible={visible} />
+              )
+            : attached && (
+                <AgentsView
+                  key={epoch}
+                  selection={{ owner: 'agent', id: `session:${id}` }}
+                  visible={visible}
+                />
+              )}
         </div>
         <HostHintLayer scopeKey="native-codex-links" />
       </div>
