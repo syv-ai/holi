@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { serializeDemoSession, serializeDemoVaults } from './demo/profile-state.mjs'
 
@@ -103,6 +103,11 @@ export async function prepareProductionAppProfile({ root, run }) {
     await run('git', ['clone', '--quiet', origin, clone], { env, cwd: root })
     await mkdir(join(clone, 'notes'), { recursive: true })
     await writeFile(join(clone, notePath), content)
+    await mkdir(join(clone, '.holi'), { recursive: true })
+    await copyFile(
+      new URL('../src/main/vault/seed/vault/once/.holi/vault', import.meta.url),
+      join(clone, '.holi/vault'),
+    )
     await run('git', ['add', '-A'], { env, cwd: clone })
     await run('git', ['commit', '--quiet', '-m', 'Add fixture note'], { env, cwd: clone })
     await run('git', ['push', '--quiet', '-u', 'origin', 'main'], { env, cwd: clone })
