@@ -538,7 +538,9 @@ async function run() {
             .map((identity) => identity.prompt),
           requests: ctx.model.requests,
           streams: ctx.snapshot().streams,
-          inputCount: inputs.length,
+          inputCount: inputs.filter(
+            (input) => input.action !== 'solicited-native-terminal-protocol',
+          ).length,
           opened: [...opened],
           hints: await evaluate(
             '[...document.querySelectorAll("[data-host-hints] [data-hint-target]")].map(e=>({target:e.dataset.hintTarget,key:e.dataset.hintKey}))',
