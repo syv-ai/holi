@@ -1308,6 +1308,11 @@ export async function runProductionInboxScenario({
         ),
         verifyOpened: async () => {
           if (bannerTarget === 'ended-codex') {
+            await wait('ended banner click selects alpha', () =>
+              evaluate(
+                `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
+              ),
+            )
             const selectedVault = await evaluate(
               `[...document.querySelectorAll('button[aria-label=\"Switch vault\"]')].find(e=>e.checkVisibility())?.innerText.trim()`,
             )
@@ -1328,7 +1333,9 @@ export async function runProductionInboxScenario({
               ),
               0,
             )
-            const retained = (await cap('inbox')).entries.filter((entry) => entry.title === title)
+            const retained = (await cap('inbox')).entries.filter(
+              (entry) => entry.title === bannerTitle,
+            )
             assert.equal(retained.length, 1)
             assert.equal(retained[0].session, sessionId)
             assert.equal(retained[0].id, result.endedCodex.notice.id)
@@ -1352,7 +1359,10 @@ export async function runProductionInboxScenario({
         onVisible: async (visible) => {
           if (bannerTarget === 'ended-codex') {
             await stop()
-            result.endedCodex = { ...result.endedCodex, visibleAfterDrainage: true }
+            result.endedCodex = {
+              ...result.endedCodex,
+              beforeClickDrainage: result.cleanup,
+            }
           }
           assert.equal(
             await evaluate(
