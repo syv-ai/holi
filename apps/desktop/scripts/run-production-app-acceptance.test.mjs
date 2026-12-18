@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { access, mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +8,26 @@ import { afterEach, test } from 'node:test'
 import { runProductionAppAcceptance } from './run-production-app-acceptance.mjs'
 
 const roots = []
+const execute = promisify(execFile)
+
+for (const scenario of ['codex-inbox-resume', 'pi-inbox-resume']) {
+  test(`${scenario} is accepted through the public CLI without launching on existing evidence`, async () => {
+    const root = await temporaryRoot()
+    await writeFile(join(root, 'keep'), 'owned test evidence')
+    await assert.rejects(
+      execute(process.execPath, [
+        new URL('./run-production-app-acceptance.mjs', import.meta.url).pathname,
+        '--scenario',
+        scenario,
+        '--evidence',
+        root,
+      ]),
+      (error) => error.code === 1,
+    )
+    assert.deepEqual(await readdir(root), ['keep'])
+    assert.equal(await readFile(join(root, 'keep'), 'utf8'), 'owned test evidence')
+  })
+}
 afterEach(async () =>
   Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))),
 )
@@ -109,6 +131,19 @@ test(
         /requires Linux PID namespace and process identity proof/,
       )
       await assert.rejects(access(evidence), { code: 'ENOENT' })
+    }
+  },
+)
+
+test(
+  'recognizes completed-resume scenarios as Linux-contained native scenarios',
+  { skip: process.platform === 'linux' },
+  async () => {
+    for (const scenario of ['codex-inbox-resume', 'pi-inbox-resume']) {
+      await assert.rejects(
+        runProductionAppAcceptance({ evidence: '/tmp/not-created', scenario }),
+        /requires Linux PID namespace and process identity proof/,
+      )
     }
   },
 )
