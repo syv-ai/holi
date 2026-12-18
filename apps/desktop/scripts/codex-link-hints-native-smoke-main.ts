@@ -31,7 +31,7 @@ const opened: string[] = []
 const operations: string[] = []
 let win: BrowserWindow
 let target: Context | undefined
-let terminalId: string | undefined
+let terminalId: string | null = null
 let mirror = ''
 let detach = () => {}
 let cleanupWork: Promise<void> | undefined
@@ -69,6 +69,7 @@ const proof = async () => {
     operations,
     terminalId,
     sessionId,
+    modelRequests: target?.model.requests ?? [],
     remote,
     owners,
     containment,
@@ -195,21 +196,8 @@ const start = async (input: { cols: number; rows: number; mode: 'success' | 'app
       lease,
     )
     assert(started.ok, 'Native session refused')
-    terminalId = context.sessions.terminalOf(sessionId) ?? undefined
+    await synchronizeCurrentTerminal(context)
     assert(terminalId, 'Native terminal missing')
-    assert(context.terminals.claim(terminalId, lease), 'Native claim refused')
-    const attachment = await context.terminals.attach(terminalId, lease, (data) => {
-      mirror += data
-      if (!win.isDestroyed())
-        win.webContents.send('plugin:agent', {
-          remote,
-          name: 'pty-data',
-          payload: { id: terminalId, data },
-        })
-    })
-    assert(attachment, 'Native attachment refused')
-    mirror = attachment.output
-    detach = attachment.detach
     return {
       sessionId,
       terminalId,
@@ -223,6 +211,36 @@ const start = async (input: { cols: number; rows: number; mode: 'success' | 'app
   } finally {
     starting = undefined
   }
+}
+const synchronizeCurrentTerminal = async (context: Context) => {
+  const nextId = context.sessions.terminalOf(sessionId)
+  if (target !== context || terminalId === nextId) return
+  detach()
+  detach = () => {}
+  terminalId = nextId
+  mirror = ''
+  if (!nextId) return
+  const capturedContext = context
+  const capturedId = nextId
+  const capturedLease = lease
+  assert(context.terminals.claim(capturedId, capturedLease), 'Native claim refused')
+  const attachment = await context.terminals.attach(capturedId, capturedLease, (data) => {
+    if (target !== capturedContext || terminalId !== capturedId || !capturedLease()) return
+    mirror += data
+    if (!win.isDestroyed())
+      win.webContents.send('plugin:agent', {
+        remote,
+        name: 'pty-data',
+        payload: { id: capturedId, data },
+      })
+  })
+  if (!attachment) throw new Error('Native attachment refused')
+  if (target !== capturedContext || terminalId !== capturedId || !capturedLease()) {
+    attachment.detach()
+    return
+  }
+  mirror = attachment.output
+  detach = attachment.detach
 }
 const disabled = async (): Promise<never> => {
   throw new Error('Unsupported fixture capability')
@@ -381,13 +399,14 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
   >
   const capability = table[name]
   if (!capability) return { ok: false, message: 'Unsupported fixture capability ' + name }
-  return {
-    ok: true,
-    data: await capability.run(
-      { remote, root: join(target.snapshot().directory, 'vault') },
-      capability.params(params),
-    ),
-  }
+  const context = target
+  const data = await capability.run(
+    { remote, root: join(context.snapshot().directory, 'vault') },
+    capability.params(params),
+  )
+  if (target === context && (name === 'agent.stop' || name === 'agent.open'))
+    await synchronizeCurrentTerminal(context)
+  return { ok: true, data }
 })
 ipcMain.handle('holi:openExternal', (event, url) => {
   checkSender(event)
