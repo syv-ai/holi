@@ -76,22 +76,25 @@ function validTools(tools) {
   return count <= 32
 }
 
-function validInput(input) {
-  if (!Array.isArray(input) || input.length === 0 || input.length > 128) return false
+function inputRefusal(input) {
+  if (!Array.isArray(input) || input.length === 0 || input.length > 128) return 'input-array'
   let containsPrompt = false
   for (const message of input) {
-    if (!message || typeof message !== 'object' || Array.isArray(message)) return false
-    if (!['system', 'developer', 'user', 'assistant'].includes(message.role)) return false
-    if (!Array.isArray(message.content) || message.content.length === 0) return false
-    if (message.type !== undefined && message.type !== 'message') return false
-    if (Object.keys(message).some((key) => !['type', 'role', 'content'].includes(key))) return false
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return 'message-object'
+    if (!['system', 'developer', 'user', 'assistant'].includes(message.role)) return 'role'
+    if (!Array.isArray(message.content) || message.content.length === 0) return 'content-array'
+    if (message.type !== undefined && message.type !== 'message') return 'message-type'
+    if (Object.keys(message).some((key) => !['type', 'role', 'content'].includes(key)))
+      return 'message-fields'
     for (const part of message.content) {
-      if (!part || part.type !== 'input_text' || typeof part.text !== 'string') return false
-      if (Object.keys(part).some((key) => !['type', 'text'].includes(key))) return false
+      if (!part || typeof part !== 'object' || Array.isArray(part)) return 'part-object'
+      if (part.type !== 'input_text') return 'part-type'
+      if (typeof part.text !== 'string') return 'part-text'
+      if (Object.keys(part).some((key) => !['type', 'text'].includes(key))) return 'part-fields'
       if (message.role === 'user' && part.text.includes(PROMPT)) containsPrompt = true
     }
   }
-  return containsPrompt
+  return containsPrompt ? undefined : 'marker'
 }
 
 function streamingResponse(response, fixture, responseId) {
@@ -217,7 +220,13 @@ export async function prepareProductionModelTransport({ port, completionFixture 
       else if (request.method !== 'POST' || request.url !== '/v1/responses') refusal = 'path'
       else if (!body || typeof body !== 'object' || Array.isArray(body)) refusal = 'encoding'
       else if (body.model !== MODEL) refusal = 'model'
-      else if (!validInput(body.input) || body.stream !== true) refusal = 'input-shape'
+      else if (inputRefusal(body.input)) {
+        refusal = 'input-shape'
+        entry.inputRefusal = inputRefusal(body.input)
+      } else if (body.stream !== true) {
+        refusal = 'input-shape'
+        entry.inputRefusal = 'stream'
+      }
       else if (!validTools(body.tools)) refusal = 'tools'
       else if (admitted >= fixture.maxRequests) refusal = 'budget'
       if (refusal) {
