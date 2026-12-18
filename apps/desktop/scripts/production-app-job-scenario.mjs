@@ -514,11 +514,34 @@ export async function runProductionJobScenario({
           )
           const bannerEntry = await notice(alpha, alphaId, betaTitleFromAlpha)
           assert.equal(bannerEntry.session, alphaId)
-          result.crossVault.bannerRefusal = await wait('physical banner job refusal', () =>
-            evaluate(
-              `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))?.innerText`,
-            ),
-          )
+          const bannerUiState = () =>
+            evaluate(`(() => {
+              const visible = [...document.querySelectorAll('[data-sonner-toast]')]
+                .filter((element) => element.checkVisibility())
+                .slice(0, 8)
+              return {
+                selectedAlpha: [...document.querySelectorAll('button[aria-label="Switch vault"]')]
+                  .some((element) => element.checkVisibility() && element.innerText.trim() === 'alpha'),
+                matchingNoticeVisible: [...document.querySelectorAll('body *')]
+                  .some((element) => element.children.length === 0 && element.checkVisibility() && element.innerText?.includes(${JSON.stringify(betaTitleFromAlpha)})),
+                visibleToastCount: visible.length,
+                visibleToasts: visible.map((element) => ({
+                  jobRefusal: element.innerText.includes('A job runs with no terminal'),
+                  sessionOpenRefusal: element.innerText.includes('Could not open agent session'),
+                })),
+              }
+            })()`)
+          result.crossVault.bannerPostClick = await bannerUiState()
+          try {
+            result.crossVault.bannerRefusal = await wait('physical banner job refusal', () =>
+              evaluate(
+                `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))?.innerText`,
+              ),
+            )
+          } catch (error) {
+            result.crossVault.bannerPostClickTimeout = await bannerUiState()
+            throw error
+          }
           await checkNoTerminal(alpha, alphaBaseline)
           assert.equal(
             await evaluate(
