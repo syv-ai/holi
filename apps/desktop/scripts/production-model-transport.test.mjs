@@ -77,6 +77,44 @@ test('accepts native Codex tool declarations but emits only synthetic text', asy
   }
 })
 
+test('accepts one bounded native function namespace and rejects unsafe namespace declarations', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    const functions = ['exec_command', 'write_stdin', 'update_plan', 'view_image'].map((name) => ({
+      type: 'function',
+      name,
+      parameters: { type: 'object', properties: {} },
+    }))
+    const namespace = { type: 'namespace', name: 'functions', description: 'native', tools: functions }
+    assert.equal((await send(transport.port, { value: body({ tools: [namespace] }) })).status, 200)
+    for (const tools of [
+      [{ ...namespace, name: 'unknown' }],
+      [{ ...namespace, tools: [...functions, ...functions, ...functions, ...functions, ...functions, ...functions, ...functions, ...functions, ...functions] }],
+      [{ ...namespace, tools: [{ ...namespace }] }],
+    ]) {
+      const result = await send(transport.port, { value: body({ tools }) })
+      assert.equal(result.status, 503)
+      assert.equal(transport.requests.at(-1).refusal, 'tools')
+    }
+    assert.equal(JSON.stringify(transport.requests).includes('native'), false)
+    assert.equal(JSON.stringify(transport.requests).includes('exec_command'), false)
+  } finally {
+    await transport.close()
+  }
+})
+
+test('refusal diagnostics use bounded categories without recording request data', async () => {
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
+  try {
+    await send(transport.port, { value: body({ model: 'private-model-name' }) })
+    const receipt = transport.requests[0]
+    assert.equal(receipt.refusal, 'model')
+    assert.equal(JSON.stringify(receipt).includes('private-model-name'), false)
+  } finally {
+    await transport.close()
+  }
+})
+
 test('accepts bounded Responses arrays and gzip, returning faithful SSE events', async () => {
   const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture() })
   try {
