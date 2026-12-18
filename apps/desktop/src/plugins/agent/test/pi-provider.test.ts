@@ -50,6 +50,12 @@ describe('the Pi provider', () => {
       )
       command.args.unshift('--session-dir', customDir)
       expect(await provider.canResume?.(command, cwd, id)).toBe(true)
+      expect(await provider.canResume?.(command, `${cwd}-other`, id)).toBe(false)
+      const missingId = '123e4567-e89b-42d3-a456-426614174001'
+      const missingCommand = provider.terminal(TARGET, { resume: missingId })!
+      missingCommand.env = command.env
+      missingCommand.args.unshift('--session-dir', customDir)
+      expect(await provider.canResume?.(missingCommand, cwd, missingId)).toBe(false)
       await rm(join(customDir, `${id}.jsonl`))
       command.env.PI_CODING_AGENT_DIR = config
       expect(await provider.canResume?.(command, cwd, id)).toBe(false)
