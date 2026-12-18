@@ -72,7 +72,7 @@ jobs:
               exit 1
             fi
           done
-          for binary in "$RUNNER_TEMP/holi-xres-owner" "$(command -v node)" apps/desktop/node_modules/electron/dist/electron; do
+          for binary in "$RUNNER_TEMP/holi-xres-owner" "$(command -v node)"; do
             if ldd "$binary" | grep -q 'not found'; then
               printf 'Unresolved runtime library for %s\n' "$binary" >&2
               ldd "$binary" >&2
@@ -87,6 +87,9 @@ jobs:
         run: |
           node apps/desktop/node_modules/electron/install.js
           pnpm --filter @holi/desktop run rebuild:natives
+          test -x apps/desktop/node_modules/electron/dist/electron
+          libraries=$(ldd apps/desktop/node_modules/electron/dist/electron)
+          if grep -Fq "not found" <<< "$libraries"; then printf "%s\n" "$libraries" >&2; exit 1; fi
       - name: Run contained production acceptance
         id: acceptance
         continue-on-error: true
