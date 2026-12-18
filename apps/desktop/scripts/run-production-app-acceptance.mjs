@@ -27,6 +27,7 @@ import { prepareProductionCodex } from './production-app-codex.mjs'
 import { prepareProductionPi } from './production-app-pi.mjs'
 import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 import { runProductionInboxScenario } from './production-app-inbox-scenario.mjs'
+import { runProductionJobScenario } from './production-app-job-scenario.mjs'
 
 const deadlineMs = 8 * 60 * 1000
 const appDir = resolve(dirname(new URL(import.meta.url).pathname), '..')
@@ -254,6 +255,7 @@ export async function runProductionAppAcceptance({
       'codex-inbox',
       'pi-inbox',
       'codex-banner',
+      'codex-job-banner',
       'pi-banner',
       'desktop-bootstrap',
     ].includes(scenario)
@@ -270,6 +272,7 @@ export async function runProductionAppAcceptance({
       'codex-inbox',
       'pi-inbox',
       'codex-banner',
+      'codex-job-banner',
       'pi-banner',
       'desktop-bootstrap',
     ].includes(scenario) &&
@@ -431,6 +434,17 @@ export async function runProductionAppAcceptance({
           installation,
           port,
           signal: runSignal,
+          ...(scenario === 'codex-job-banner'
+            ? {
+                completionFixture: {
+                  model: 'gpt-5.1-codex-mini',
+                  prompt: 'Holi synthetic job notification fixture',
+                  answer: 'Synthetic local job completed.',
+                  maxRequests: 2,
+                  hold: true,
+                },
+              }
+            : {}),
         })
     }
     if (claude || codex || pi) {
@@ -483,7 +497,7 @@ export async function runProductionAppAcceptance({
         `agentProvider: ${pi ? 'pi' : claude ? 'claude' : 'codex'}\n`,
       )
     }
-    if (['codex-banner', 'pi-banner'].includes(scenario)) {
+    if (['codex-banner', 'codex-job-banner', 'pi-banner'].includes(scenario)) {
       desktop = await startOwnedLinuxDesktop({
         owned,
         signal: runSignal,
@@ -797,12 +811,13 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       'codex-inbox',
       'pi-inbox',
       'codex-banner',
+      'codex-job-banner',
       'pi-banner',
       'desktop-bootstrap',
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|codex-inbox|pi-inbox|codex-banner|pi-banner [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|codex-inbox|pi-inbox|codex-banner|codex-job-banner|pi-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {
