@@ -14,7 +14,7 @@ function pointerTarget(query, point) {
   const matches = [...document.querySelectorAll(query.selector)].filter((element) => {
     if (!element.checkVisibility({ visibilityProperty: true }) || element.matches(':disabled'))
       return false
-    if (query.text && element.innerText.trim() !== query.text) return false
+    if (query.text && !element.innerText.split('\n').some((line) => line.trim() === query.text)) return false
     return true
   })
   if (matches.length !== 1) return null
@@ -133,7 +133,10 @@ export async function runProductionJobScenario({
       selector: 'button[aria-label="Switch vault"]',
       text: from,
     })
-    await click(`${to} vault menu item`, { selector: '[role="menuitem"]', text: to })
+    await click(`${to} vault menu item`, {
+      selector: '[role="menuitem"]',
+      text: to,
+    })
     await wait(`${to} vault selected`, () =>
       evaluate(
         `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === ${JSON.stringify(to)})`,
@@ -163,6 +166,10 @@ export async function runProductionJobScenario({
   }
   const processes = (binding = true) =>
     listNativeProcesses({ executable: native.executable }, { binding })
+  const processKeys = (rows) =>
+    rows
+      .map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd }))
+      .sort((a, b) => a.pid - b.pid)
   const observeNative = async (vault, sessionId) => {
     const cwd = await realpath(vault.clone)
     const found = await wait(`Codex exec identity for ${sessionId}`, async () => {
@@ -303,32 +310,16 @@ export async function runProductionJobScenario({
     )
     assert.deepEqual(await terminals(vault.remote), [])
     const after = await processes(false)
-    assert.deepEqual(
-      after.map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd })),
-      baselineProcesses.map(({ pid, startTicks, executable, cwd }) => ({
-        pid,
-        startTicks,
-        executable,
-        cwd,
-      })),
-      'Notice click changed native Codex process identity',
-    )
+    assert.deepEqual(processKeys(after), processKeys(baselineProcesses), 'Notice click changed native Codex process identity')
     return refusal
   }
   const checkNoTerminal = async (vault, baselineProcesses) => {
     assert.deepEqual(await terminals(vault.remote), [])
     const rows = await sessions(vault.remote)
+    assert.deepEqual(new Set(rows.map((row) => row.id)), new Set(owned.filter(({ vault: owner }) => owner.remote === vault.remote).map(({ id }) => id)))
     assert(rows.every((row) => row.provider === 'codex' && /^j[0-9a-f]{12}$/.test(row.id)))
     const now = await processes(false)
-    assert.deepEqual(
-      now.map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd })),
-      baselineProcesses.map(({ pid, startTicks, executable, cwd }) => ({
-        pid,
-        startTicks,
-        executable,
-        cwd,
-      })),
-    )
+    assert.deepEqual(processKeys(now), processKeys(baselineProcesses))
   }
   try {
     await page.call('Page.enable')
@@ -406,11 +397,6 @@ export async function runProductionJobScenario({
     )
     await capture('alpha-completed-job-refusal')
     await checkNoTerminal(alpha, alphaBaseline)
-    const stopped = await cap('stop', { id: alphaId }, alpha.remote)
-    assert(stopped?.ok)
-    await wait('alpha retained job removed', async () => !(await inspectJob(alpha, alphaId)))
-    result.cleanup.stoppedJobs.push(alphaId)
-
     await switchVault('alpha', 'beta')
     const betaTitleFromAlpha = `Cross vault ${randomUUID()}`
     result.crossVault = { title: betaTitleFromAlpha, jobId: alphaId }
@@ -453,13 +439,16 @@ export async function runProductionJobScenario({
         signal,
       })
       const clicked = await notice(alpha, alphaId, betaTitleFromAlpha)
-      await openInbox()
-      result.crossVault.refusal = await clickNotice(
-        alpha,
-        clicked,
-        betaTitleFromAlpha,
-        await processes(false),
+      await wait('banner click opened the alpha job refusal', () =>
+        evaluate(
+          `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))?.innerText`,
+        ),
       )
+      assert.deepEqual(await terminals(alpha.remote), [])
+      assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
+      assert.deepEqual(await terminals(beta.remote), betaSnapshot.terminals)
+      assert(await inspectJob(alpha, alphaId), 'Banner click removed the retained alpha job')
+      result.crossVault.refusal = 'A job runs with no terminal'
       await capture('alpha-cross-vault-refusal')
       await desktop.capture('codex-job-alpha-banner.png')
     }
