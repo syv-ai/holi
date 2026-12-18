@@ -1,0 +1,78 @@
+name: Native competing Inbox navigation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-competing-inbox.yml'
+      - 'apps/desktop/scripts/production-app-competing-inbox-scenario.mjs'
+      - 'apps/desktop/scripts/production-app-inbox-scenario.mjs'
+      - 'apps/desktop/scripts/production-app-linux.mjs'
+      - 'apps/desktop/scripts/production-app-codex.mjs'
+      - 'apps/desktop/scripts/production-app-profile.mjs'
+      - 'apps/desktop/scripts/production-native-processes.mjs'
+      - 'apps/desktop/scripts/production-navigation-delay.mjs'
+      - 'apps/desktop/scripts/run-production-app-acceptance.mjs'
+      - 'apps/desktop/scripts/contained-production-app.mjs'
+      - 'apps/desktop/src/plugins/agent/**'
+      - 'apps/desktop/src/main/**'
+      - 'apps/desktop/src/renderer/src/**'
+      - 'packages/shared/**'
+
+permissions:
+  contents: read
+
+jobs:
+  competing-inbox:
+    if: github.event.pull_request.head.ref == 'test/1301-competing-native-navigation'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Confirm exact pull request source
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test "$EXPECTED_REF" = 'test/1301-competing-native-navigation'
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Electron binary
+        run: env -u ELECTRON_SKIP_BINARY_DOWNLOAD node apps/desktop/node_modules/electron/install.js
+      - name: Rebuild Electron native dependencies
+        run: pnpm --filter @holi/desktop run rebuild:natives
+      - name: Verify native launch prerequisites
+        run: |
+          test "$(id -u)" -ne 0
+          test -d "$RUNNER_TEMP"
+          test "$(stat -c '%u' "$RUNNER_TEMP")" = "$(id -u)"
+          test -z "${CODEX_HOME:-}"
+          test ! -e /etc/codex
+          unshare --user --map-current-user --net --pid --fork --mount-proc true
+          cc --version
+          node --version
+      - name: Run contained two-vault navigation acceptance
+        id: acceptance
+        run: |
+          node apps/desktop/scripts/run-production-app-acceptance.mjs \
+            --scenario codex-inbox-competing \
+            --evidence "$RUNNER_TEMP/native-competing-inbox"
+      - name: Upload bounded acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: native-competing-inbox-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-competing-inbox/
+          if-no-files-found: warn
+          retention-days: 7

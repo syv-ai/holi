@@ -97,16 +97,30 @@ export function installProductionNavigationDelay(ipcMain, options = {}) {
     captured = true
     const wrapped = async function (...args) {
       const operation = args[1]
+      let params
+      try {
+        params =
+          typeof operation?.input?.paramsJson === 'string'
+            ? JSON.parse(operation.input.paramsJson)
+            : null
+      } catch {
+        params = null
+      }
+      const agentOperation =
+        operation?.path === 'cap.run' &&
+        operation.type === 'mutation' &&
+        typeof operation.input?.name === 'string' &&
+        ['agent.terminals', 'agent.open'].includes(operation.input.name)
+          ? operation.input.name
+          : null
       const gate =
-        operation &&
+        agentOperation &&
         [...gates.values()].find(
           (candidate) =>
             !candidate.held &&
             candidate.selector.remote === operation.input?.remote &&
-            candidate.selector.operation === operation.path &&
-            operation.type === (operation.path === 'agent.open' ? 'mutation' : 'query') &&
-            (operation.path !== 'agent.open' ||
-              candidate.selector.sessionId === operation.input?.attach),
+            candidate.selector.operation === agentOperation &&
+            (agentOperation !== 'agent.open' || candidate.selector.sessionId === params?.attach),
         )
       let result
       try {
@@ -127,7 +141,7 @@ export function installProductionNavigationDelay(ipcMain, options = {}) {
       if (
         closed ||
         !operation ||
-        !['agent.terminals', 'agent.open'].includes(operation.path) ||
+        !agentOperation ||
         !operation.input ||
         typeof operation.input.remote !== 'string'
       )
@@ -135,20 +149,20 @@ export function installProductionNavigationDelay(ipcMain, options = {}) {
       if (!gate || gate.held || !result?.ok || result.data === undefined) return result
       let receipt
       if (
-        operation.path === 'agent.terminals' &&
+        agentOperation === 'agent.terminals' &&
         Array.isArray(result.data) &&
         result.data.some((terminal) => typeof terminal?.id === 'string')
       ) {
-        receipt = { remote: operation.input.remote, operation: operation.path }
+        receipt = { remote: operation.input.remote, operation: agentOperation }
       } else if (
-        operation.path === 'agent.open' &&
+        agentOperation === 'agent.open' &&
         result.data?.ok === true &&
         typeof result.data.terminalId === 'string'
       ) {
         receipt = {
           remote: operation.input.remote,
-          operation: operation.path,
-          sessionId: operation.input.attach,
+          operation: agentOperation,
+          sessionId: params.attach,
           terminalId: result.data.terminalId,
         }
       }

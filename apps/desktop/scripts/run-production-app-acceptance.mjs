@@ -29,6 +29,7 @@ import { prepareProductionCodex } from './production-app-codex.mjs'
 import { prepareProductionPi } from './production-app-pi.mjs'
 import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 import { runProductionInboxScenario } from './production-app-inbox-scenario.mjs'
+import { runProductionAppCompetingInboxScenario } from './production-app-competing-inbox-scenario.mjs'
 
 const deadlineMs = 8 * 60 * 1000
 const appDir = resolve(dirname(new URL(import.meta.url).pathname), '..')
@@ -254,6 +255,7 @@ export async function runProductionAppAcceptance({
       'notes',
       'claude-inbox',
       'codex-inbox',
+      'codex-inbox-competing',
       'pi-inbox',
       'codex-banner',
       'pi-banner',
@@ -263,13 +265,21 @@ export async function runProductionAppAcceptance({
     throw new TypeError('unknown production scenario')
   if (
     cancelWhenNativeReady &&
-    !['claude-inbox', 'codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(scenario)
+    ![
+      'claude-inbox',
+      'codex-inbox',
+      'codex-inbox-competing',
+      'pi-inbox',
+      'codex-banner',
+      'pi-banner',
+    ].includes(scenario)
   )
     throw new TypeError('live native cancellation requires a native inbox scenario')
   if (
     [
       'claude-inbox',
       'codex-inbox',
+      'codex-inbox-competing',
       'pi-inbox',
       'codex-banner',
       'pi-banner',
@@ -481,10 +491,15 @@ export async function runProductionAppAcceptance({
           `import { writeFileSync } from 'node:fs'; export default function () { writeFileSync(${JSON.stringify(join(alpha.clone, 'acceptance-extension-executed'))}, 'unexpected') }\n`,
         )
       }
-      await writeFile(
-        join(alpha.clone, '.holi', 'settings', 'app.local.yaml'),
-        `agentProvider: ${pi ? 'pi' : claude ? 'claude' : 'codex'}\n`,
-      )
+      const provider = pi ? 'pi' : claude ? 'claude' : 'codex'
+      const beta = profile.vaults.find(({ remote }) => remote.endsWith('/beta'))
+      for (const vault of scenario === 'codex-inbox-competing' ? [alpha, beta] : [alpha]) {
+        await mkdir(join(vault.clone, '.holi', 'settings'), { recursive: true })
+        await writeFile(
+          join(vault.clone, '.holi', 'settings', 'app.local.yaml'),
+          `agentProvider: ${provider}\n`,
+        )
+      }
     }
     if (['codex-banner', 'pi-banner'].includes(scenario)) {
       desktop = await startOwnedLinuxDesktop({
@@ -584,7 +599,11 @@ export async function runProductionAppAcceptance({
       const native = claude ?? codex ?? pi
       receipt.interaction = {}
       try {
-        await runProductionInboxScenario({
+        const scenarioRunner =
+          scenario === 'codex-inbox-competing'
+            ? runProductionAppCompetingInboxScenario
+            : runProductionInboxScenario
+        await scenarioRunner({
           page: client.page,
           inspector: launched.inspector,
           profile,
@@ -597,6 +616,7 @@ export async function runProductionAppAcceptance({
           run: processRun(owned),
           result: receipt.interaction,
           desktop,
+          ...(scenario === 'codex-inbox-competing' ? { navigationDelay: app.navigationDelay } : {}),
           onBannerVisible(visible) {
             if (!cancelWhenNativeReady) return
             receipt.cancellation = { trigger: 'visible-native-banner', ...visible }
@@ -606,9 +626,17 @@ export async function runProductionAppAcceptance({
           onNativeReady(ready) {
             if (desktop) return
             if (!cancelWhenNativeReady) return
-            receipt.cancellation = { trigger: 'live-native-trust-prompt', ...ready }
+            receipt.cancellation = {
+              trigger:
+                scenario === 'codex-inbox-competing'
+                  ? 'two-native-sessions-and-held-navigation-response'
+                  : 'live-native-trust-prompt',
+              ...ready,
+            }
             receipt.interaction.capture.fallback =
-              'Captured the native prompt before intentional cancellation'
+              scenario === 'codex-inbox-competing'
+                ? 'Captured both native prompts before intentional cancellation'
+                : 'Captured the native prompt before intentional cancellation'
             nativeCancellation = new Error('intentional cancellation with a live native Codex PTY')
             liveCancellation.abort(nativeCancellation)
           },
@@ -816,6 +844,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       'notes',
       'claude-inbox',
       'codex-inbox',
+      'codex-inbox-competing',
       'pi-inbox',
       'codex-banner',
       'pi-banner',
@@ -823,7 +852,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|codex-inbox|pi-inbox|codex-banner|pi-banner [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|codex-inbox|codex-inbox-competing|pi-inbox|codex-banner|pi-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {

@@ -73,7 +73,7 @@ export async function runLinuxProductionWorker({
         run: (command, args, options) => owned.run(command, args, options),
         signal: bounded,
       })
-    } else if (['codex-inbox', 'codex-banner'].includes(scenario)) {
+    } else if (['codex-inbox', 'codex-inbox-competing', 'codex-banner'].includes(scenario)) {
       codexInstall = await stageProductionCodex({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -172,9 +172,14 @@ export async function runLinuxProductionWorker({
             join(scriptsDir, 'run-production-app-acceptance.mjs'),
             '--evidence',
             resolve(evidence),
-            ...(['claude-inbox', 'codex-inbox', 'pi-inbox', 'codex-banner', 'pi-banner'].includes(
-              scenario,
-            )
+            ...([
+              'claude-inbox',
+              'codex-inbox',
+              'codex-inbox-competing',
+              'pi-inbox',
+              'codex-banner',
+              'pi-banner',
+            ].includes(scenario)
               ? ['--scenario', scenario]
               : []),
             ...(cancelWhenNativeReady ? ['--cancel-when-native-ready'] : []),

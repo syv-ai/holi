@@ -15,8 +15,10 @@ function harness() {
   ipcMain.handle('holi:trpc', async (event, op) => {
     if (!event.authorized) return { ok: false, code: 'UNAUTHORIZED', message: 'denied' }
     if (event.reject) throw new Error('native failure')
-    if (op.path === 'agent.terminals') return { ok: true, data: [{ id: 'term-1' }] }
-    if (op.path === 'agent.open') return { ok: true, data: { ok: true, terminalId: 'term-1' } }
+    if (op.path === 'cap.run' && op.input.name === 'agent.terminals')
+      return { ok: true, data: [{ id: 'term-1' }] }
+    if (op.path === 'cap.run' && op.input.name === 'agent.open')
+      return { ok: true, data: { ok: true, terminalId: 'term-1' } }
     if (op.path === 'agent.reject') throw new Error('native failure')
     return { ok: true, data: 'unselected' }
   })
@@ -36,7 +38,11 @@ test('holds only matching authorized results and releases the unchanged result',
   const token = controller.arm(terminals)
   const held = controller.waitHeld(token)
   const event = { authorized: true }
-  const operation = { path: 'agent.terminals', type: 'query', input: { remote: 'ada/notes' } }
+  const operation = {
+    path: 'cap.run',
+    type: 'mutation',
+    input: { remote: 'ada/notes', name: 'agent.terminals', paramsJson: '{}' },
+  }
   let settled = false
   const delivery = invoke(event, operation).then((result) => {
     settled = true
@@ -58,7 +64,11 @@ test('expired gates release the genuine result without replacing it with an erro
   const held = controller.waitHeld(token)
   const delivery = invoke(
     { authorized: true },
-    { path: 'agent.terminals', type: 'query', input: { remote: 'ada/notes' } },
+    {
+      path: 'cap.run',
+      type: 'mutation',
+      input: { remote: 'ada/notes', name: 'agent.terminals', paramsJson: '{}' },
+    },
   )
   await held
   t.mock.timers.runAll()
@@ -76,9 +86,9 @@ test('preserves authorization denial and genuine handler rejection', async () =>
   const denial = await invoke(
     { authorized: false },
     {
-      path: 'agent.terminals',
-      type: 'query',
-      input: { remote: 'ada/notes' },
+      path: 'cap.run',
+      type: 'mutation',
+      input: { remote: 'ada/notes', name: 'agent.terminals', paramsJson: '{}' },
     },
   )
   assert.deepEqual(denial, { ok: false, code: 'UNAUTHORIZED', message: 'denied' })
@@ -90,9 +100,9 @@ test('preserves authorization denial and genuine handler rejection', async () =>
     invoke(
       { authorized: true, reject: true },
       {
-        path: 'agent.terminals',
-        type: 'query',
-        input: { remote: 'ada/notes' },
+        path: 'cap.run',
+        type: 'mutation',
+        input: { remote: 'ada/notes', name: 'agent.terminals', paramsJson: '{}' },
       },
     ),
     /native failure/,
@@ -108,9 +118,9 @@ test('passes an unselected request while one selected result is held', async () 
   const selected = invoke(
     { authorized: true },
     {
-      path: 'agent.terminals',
-      type: 'query',
-      input: { remote: 'ada/notes' },
+      path: 'cap.run',
+      type: 'mutation',
+      input: { remote: 'ada/notes', name: 'agent.terminals', paramsJson: '{}' },
     },
   )
   await held
@@ -137,9 +147,13 @@ test('holds a genuine attachment only for the selected returned terminal', async
   const delivery = invoke(
     { authorized: true },
     {
-      path: 'agent.open',
+      path: 'cap.run',
       type: 'mutation',
-      input: { remote: 'ada/notes', attach: 'session-1' },
+      input: {
+        remote: 'ada/notes',
+        name: 'agent.open',
+        paramsJson: JSON.stringify({ attach: 'session-1' }),
+      },
     },
   )
   assert.deepEqual(await held, {
@@ -160,9 +174,9 @@ test('close releases outstanding delivery and restores the registration method',
   const delivery = invoke(
     { authorized: true },
     {
-      path: 'agent.terminals',
-      type: 'query',
-      input: { remote: 'ada/notes' },
+      path: 'cap.run',
+      type: 'mutation',
+      input: { remote: 'ada/notes', name: 'agent.terminals', paramsJson: '{}' },
     },
   )
   await held
