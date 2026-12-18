@@ -19,7 +19,9 @@ function fakeHandle(drained = true) {
       async write(bytes: string) {
         writes.push(bytes)
       },
-      async resize(columns: number, rows: number) {
+      async resize(columns: number, rows: number, canResize = () => true) {
+        if (!canResize()) return null
+        writes.push(`resize:${columns}x${rows}`)
         return { columns, rows }
       },
       waitForExit: () => exit,
@@ -259,6 +261,82 @@ describe('Codex TUI terminal adapter', () => {
     expect(terminals.snapshot(opened.id).inputs).toEqual([])
     await terminals.close(opened.id)
     await expect(terminals.resize(opened.id, 120, 45, lease)).resolves.toBeNull()
+  })
+
+  it('keeps writes and resizes in invocation order while launch is pending', async () => {
+    const fake = fakeHandle()
+    let resolve!: (handle: typeof fake.handle) => void
+    const terminals = createCodexTuiTerminals({
+      launch: () => new Promise((done) => (resolve = done)),
+    })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    const first = terminals.write(opened.id, 'first')
+    const resized = terminals.resize(opened.id, 100, 40, args.lease)
+    const last = terminals.write(opened.id, 'last')
+    resolve(fake.handle)
+    await Promise.all([first, resized, last])
+    expect(fake.writes).toEqual(['first', 'resize:100x40', 'last'])
+    await terminals.close(opened.id)
+  })
+
+  it('holds later input until an earlier native resize is acknowledged', async () => {
+    const fake = fakeHandle()
+    let release!: () => void
+    const acknowledgement = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let received = false
+    fake.handle.resize = async (columns, rows, canResize = () => true) => {
+      received = true
+      await acknowledgement
+      if (!canResize()) return null
+      fake.writes.push('resized')
+      return { columns, rows }
+    }
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    const resizing = terminals.resize(opened.id, 100, 40, args.lease)
+    await expect.poll(() => received).toBe(true)
+    const writing = terminals.write(opened.id, 'later')
+    expect(fake.writes).toEqual([])
+    release()
+    await Promise.all([resizing, writing])
+    expect(fake.writes).toEqual(['resized', 'later'])
+  })
+
+  it('refuses physical resize after claimant replacement during native readiness', async () => {
+    const fake = fakeHandle()
+    let release!: () => void
+    const readiness = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let received = false
+    fake.handle.resize = async (columns, rows, canResize = () => true) => {
+      received = true
+      await readiness
+      if (!canResize()) return null
+      fake.writes.push('resized')
+      return { columns, rows }
+    }
+    const terminals = createCodexTuiTerminals({ launch: async () => fake.handle })
+    adapters.push(terminals)
+    const opened = terminals.open(args)
+    if (!opened.ok) throw new Error(opened.message)
+    const resizing = terminals.resize(opened.id, 100, 40, args.lease)
+    await expect.poll(() => received).toBe(true)
+    const replacement = () => true
+    expect(terminals.claim(opened.id, replacement)).toBe(true)
+    release()
+    await expect(resizing).resolves.toBeNull()
+    expect(fake.writes).toEqual([])
+    await expect(terminals.resize(opened.id, 90, 30, replacement)).resolves.toEqual({
+      columns: 90,
+      rows: 30,
+    })
   })
 
   it('joins close during launch and refuses queued and late human input', async () => {

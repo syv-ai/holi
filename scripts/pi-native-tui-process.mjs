@@ -209,6 +209,14 @@ export async function startOwnedPty({
     })()
     return closePromise
   }
+  const waitForNativePid = async (readinessTimeoutMs = 5000) => {
+    if (!Number.isFinite(readinessTimeoutMs) || readinessTimeoutMs <= 0)
+      throw new TypeError('Invalid native readiness timeout')
+    const deadline = Date.now() + readinessTimeoutMs
+    while (!nativePid && !closed && !failure && !nativeExit && Date.now() < deadline) await delay(5)
+    if (!nativePid) throw failure ?? new Error('Native PTY readiness timed out or closed')
+    return nativePid
+  }
   return {
     async write(bytes) {
       while (!nativePid && !closed && !failure && !nativeExit) await delay(5)
@@ -222,7 +230,7 @@ export async function startOwnedPty({
       })
       await ack
     },
-    async resize(columns, rows) {
+    async resize(columns, rows, canResize = () => true) {
       if (
         !Number.isInteger(columns) ||
         columns < 1 ||
@@ -234,9 +242,14 @@ export async function startOwnedPty({
         throw new TypeError('Invalid terminal size')
       while (!nativePid && !closed && !failure && !nativeExit) await delay(5)
       if (closed || failure || nativeExit) throw failure ?? new Error('Native PTY is closed')
+      if (!canResize()) return null
       const id = ++serial
       const ack = new Promise((resolve, reject) => acknowledgements.set(id, { resolve, reject }))
       ack.catch(() => {})
+      if (!canResize()) {
+        acknowledgements.delete(id)
+        return null
+      }
       await send({ type: 'resize', id, columns, rows }).catch((error) => {
         fail(error)
         throw error
@@ -247,6 +260,10 @@ export async function startOwnedPty({
       const result = await nativePromise
       if (failure) throw failure
       return result
+    },
+    waitForNativePid,
+    get nativePid() {
+      return nativePid
     },
     get output() {
       return Buffer.from(output)

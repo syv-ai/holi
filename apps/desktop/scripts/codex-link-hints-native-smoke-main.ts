@@ -37,6 +37,9 @@ let geometry: { cols: number; rows: number } | undefined
 const resizeReceipts: Array<{
   requested: { cols: number; rows: number }
   applied: { columns: number; rows: number }
+  outputBefore: number
+  nativePid: number
+  terminalId: string
 }> = []
 let resizeTail: Promise<void> = Promise.resolve()
 let fixtureMode: 'success' | 'approval' | undefined
@@ -72,6 +75,7 @@ const cleanup = () =>
   (cleanupWork ??= (async () => {
     const errors: unknown[] = []
     await starting?.catch(() => {})
+    await resizeTail
     detach()
     for (const context of [...contexts].reverse()) {
       try {
@@ -156,13 +160,16 @@ const start = async (input: { cols: number; rows: number; mode: 'success' | 'app
         )
         containment.push({ policy, ...probe })
         const handle = await startOwnedPty(options)
-        const state = await import('node:fs/promises').then((fs) =>
-          fs.readFile(join(String(options.stateDirectory), 'owned-pty.json'), 'utf8'),
-        )
-        const owned = JSON.parse(state) as { nativePid?: number }
-        assert(Number.isInteger(owned.nativePid), 'Native PTY identity missing')
-        nativePids.push(owned.nativePid!)
-        return handle
+        try {
+          assert(handle.waitForNativePid, 'Native PTY readiness seam missing')
+          const nativePid = await handle.waitForNativePid(5000)
+          assert(Number.isInteger(nativePid), 'Native PTY identity missing')
+          nativePids.push(nativePid)
+          return handle
+        } catch (error) {
+          await handle.close()
+          throw error
+        }
       },
     })
     target = context
@@ -222,16 +229,15 @@ ipcMain.on('plugin:agent', (event, value) => {
   if (value.name === 'pty-resize') {
     const requested = { cols: value.payload.cols, rows: value.payload.rows }
     if (!Number.isInteger(requested.cols) || !Number.isInteger(requested.rows)) return
-    if (!terminalId || !target) {
-      geometry ??= requested
-      return
-    }
+    geometry = requested
+    if (!terminalId || !target) return
     const captured = target
     const capturedId = terminalId
     const capturedLease = lease
     resizeTail = resizeTail
       .then(async () => {
         if (target !== captured || terminalId !== capturedId || cleanupWork) return
+        const outputBefore = Buffer.byteLength(mirror)
         const applied = await captured.terminals.resize(
           capturedId,
           requested.cols,
@@ -239,7 +245,13 @@ ipcMain.on('plugin:agent', (event, value) => {
           capturedLease,
         )
         if (!applied || target !== captured || terminalId !== capturedId) return
-        resizeReceipts.push({ requested, applied })
+        resizeReceipts.push({
+          requested,
+          applied,
+          outputBefore,
+          nativePid: nativePids.at(-1)!,
+          terminalId: capturedId,
+        })
       })
       .catch((error) => {
         failure = String(error)
@@ -249,10 +261,18 @@ ipcMain.on('plugin:agent', (event, value) => {
   if (!target) return
   if (value.name === 'pty-write') {
     assert(typeof value.payload.data === 'string' && value.payload.data.length <= 65536)
-    writes.push({ id: terminalId!, data: value.payload.data })
-    void target.terminals.write(terminalId!, value.payload.data, lease).catch((error) => {
-      failure = String(error)
-    })
+    const captured = target
+    const capturedId = terminalId!
+    const data = value.payload.data
+    writes.push({ id: capturedId, data })
+    resizeTail = resizeTail
+      .then(async () => {
+        if (target !== captured || terminalId !== capturedId || cleanupWork) return
+        await captured.terminals.write(capturedId, data, lease)
+      })
+      .catch((error) => {
+        failure = String(error)
+      })
   }
 })
 ipcMain.handle('holi:trpc', async (event, operation) => {

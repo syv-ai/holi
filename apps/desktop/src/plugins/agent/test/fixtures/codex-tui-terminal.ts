@@ -22,7 +22,12 @@ type Handle = {
   failure?: Error
   nativeExit?: { code: number; signal: string | null }
   write(bytes: string): Promise<void>
-  resize(columns: number, rows: number): Promise<{ columns: number; rows: number }>
+  waitForNativePid?(readinessTimeoutMs?: number): Promise<number>
+  resize(
+    columns: number,
+    rows: number,
+    canResize?: () => boolean,
+  ): Promise<{ columns: number; rows: number } | null>
   waitForExit(): Promise<unknown>
   close(): Promise<Receipt>
 }
@@ -56,7 +61,7 @@ type Session = {
   }>
   fixturePromptsHandled: Set<FixturePrompt>
   replyTail: Promise<void>
-  resizeTail: Promise<unknown>
+  dispatchTail: Promise<unknown>
   receipt?: Receipt
   timer?: ReturnType<typeof setInterval>
   retired?: boolean
@@ -171,6 +176,7 @@ export function createCodexTuiTerminals({
         await s.start
         if (!s.handle) return
         s.draining = true
+        await s.dispatchTail
         const physical = Promise.resolve().then(() => s.handle!.close())
         s.args.onDraining?.(physical.then(() => {}))
         const receipt = await physical
@@ -214,7 +220,7 @@ export function createCodexTuiTerminals({
         fixtureConsents: [],
         fixturePromptsHandled: new Set(),
         replyTail: Promise.resolve(),
-        resizeTail: Promise.resolve(),
+        dispatchTail: Promise.resolve(),
       }
       sessions.set(id, s)
       const make =
@@ -307,26 +313,40 @@ export function createCodexTuiTerminals({
     async resize(id, columns, rows, lease) {
       const s = sessions.get(id)
       if (!s || !lease() || s.retired || s.draining || s.claimant !== lease) return null
-      const work = s.resizeTail.then(async () => {
+      const work = s.dispatchTail.then(async () => {
         if (!lease() || s.retired || s.draining || s.claimant !== lease) return null
         await s.start
         if (!lease() || s.retired || s.draining || s.claimant !== lease || !s.handle) return null
-        const applied = await s.handle.resize(columns, rows)
+        const applied = await s.handle.resize(
+          columns,
+          rows,
+          () => lease() && !s.retired && !s.draining && s.claimant === lease,
+        )
         if (!lease() || s.retired || s.draining || s.claimant !== lease) return null
         return applied
       })
-      s.resizeTail = work
+      s.dispatchTail = work.then(
+        () => undefined,
+        () => undefined,
+      )
       return work
     },
     async write(id, bytes, presenting) {
       const s = sessions.get(id)
       const lease = presenting ?? s?.claimant
       if (!s || !lease?.() || s.retired || s.draining) return
-      await s.start
-      if (!lease() || !s.handle || s.draining || s.retired) return
-      s.inputs.push(bytes)
-      s.args.onInput?.(bytes)
-      await s.handle.write(bytes)
+      const work = s.dispatchTail.then(async () => {
+        await s.start
+        if (!lease() || !s.handle || s.draining || s.retired) return
+        s.inputs.push(bytes)
+        s.args.onInput?.(bytes)
+        await s.handle.write(bytes)
+      })
+      s.dispatchTail = work.then(
+        () => undefined,
+        () => undefined,
+      )
+      await work
     },
     snapshot(id) {
       const s = sessions.get(id)

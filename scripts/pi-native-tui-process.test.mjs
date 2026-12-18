@@ -97,6 +97,7 @@ test(
       '-c',
       'IFS= read -r line; printf "reply:%s\\n" "$line"',
     ])
+    assert.deepEqual(await handle.resize(90, 30), { columns: 90, rows: 30 })
     await handle.write('typed\n')
     assert.equal((await handle.waitForExit()).code, 0)
     const receipt = await handle.close()
@@ -104,6 +105,28 @@ test(
     assertGone(receipt)
   },
 )
+
+test('revoked resize admission preserves the initial native geometry', posix, async (t) => {
+  const { handle } = await fixture(t, '/bin/sh', ['-c', 'IFS= read -r line; stty size'], {
+    terminalSize: { rows: 24, columns: 80 },
+  })
+  let admitted = true
+  const resizing = handle.resize(100, 40, () => admitted)
+  admitted = false
+  assert.equal(await resizing, null)
+  await handle.write('report\n')
+  assert.equal((await handle.waitForExit()).code, 0)
+  assert.equal(handle.output.toString().trim(), '24 80')
+  assertGone(await handle.close())
+})
+
+test('closing while resize waits for readiness settles and drains ownership', posix, async (t) => {
+  const { handle } = await fixture(t, '/bin/sh', ['-c', 'IFS= read -r line'])
+  const resizing = handle.resize(100, 40)
+  const closing = handle.close()
+  await assert.rejects(resizing, /closed/)
+  assertGone(await closing)
+})
 
 test('transient permission denial still verifies group drainage', posix, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'holi-pty-eperm-'))
