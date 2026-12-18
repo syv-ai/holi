@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { delimiter, join, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
@@ -7,13 +7,30 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { installNodeFallback } from '../src/main/bridge/node-fallback'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { installSignalCommand, registerSignalRoute } from '../src/plugins/agent/main/harness/signal'
-import { notifyOverride, registerCodexRoutes } from '../src/plugins/agent/main/codex'
+import { codexProvider, registerCodexRoutes } from '../src/plugins/agent/main/codex'
 import { reconcileCodexSessionStart } from '../src/plugins/agent/main/codex/hook-config'
 import { installHoliCli } from '../src/main/bridge/cli'
 import { resolveBundledWindowsNode } from '../src/main/windows-node-runtime'
 import { bridgeLines, writeVaultEnv } from './helpers/bridge-env'
 
 const exec = promisify(execFile)
+
+function rustQuote(arg: string, always = false): string {
+  const quote = always || arg === '' || /[ \t]/.test(arg)
+  let out = quote ? '"' : ''
+  let backslashes = 0
+  for (const char of arg) {
+    if (char === '\\') backslashes += 1
+    else {
+      if (char === '"') out += '\\'.repeat(backslashes + 1)
+      backslashes = 0
+    }
+    out += char
+  }
+  return quote ? out + '\\'.repeat(backslashes) + '"' : out
+}
+
+const ASK = 'it\'s a *.md "quote" C:\\x\\\\y'
 const windows = process.platform === 'win32'
 const roots: string[] = []
 afterEach(async () => {
@@ -162,17 +179,46 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
       }
       await invokeSessionStart(env)
       await invokeSessionStart({ ...env, HOLI_AGENT_GENERATION: 'invalid' })
-      const override = notifyOverride().slice('notify='.length)
-      const argv = JSON.parse(override) as string[]
+      const launch = codexProvider({ resolveBin: () => 'codex' }).terminal({
+        root: x.root,
+        configDir: join(x.root, '.codex'),
+        binDir: join(x.userData, 'bin'),
+      })
+      const override = launch?.args.find((arg) => arg.startsWith('notify='))
+      if (!override) throw new Error('Codex was launched without its notify hook')
+      const argv = JSON.parse(override.slice('notify='.length)) as string[]
       const payload = JSON.stringify({
         type: 'agent-turn-complete',
-        'input-messages': ['hello'],
         'thread-id': '123e4567-e89b-42d3-a456-426614174000',
-      })
-      await exec(argv[0]!, [...argv.slice(1), payload], {
+        'turn-id': '1',
         cwd: x.root,
-        env,
-        timeout: 10000,
+        'input-messages': [ASK],
+        'last-assistant-message': 'done',
+      })
+      const execPath = (await exec('git', ['--exec-path'])).stdout.trim()
+      const gitCmd = join(execPath, '..', '..', '..', 'cmd')
+      expect((await stat(join(gitCmd, 'git.exe'))).isFile()).toBe(true)
+      const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+      const hookEnv = {
+        PATH: [gitCmd, join(systemRoot, 'System32')].join(delimiter),
+        SystemRoot: systemRoot,
+        HOLI_AGENT_SESSION: env.HOLI_AGENT_SESSION,
+        HOLI_AGENT_GENERATION: env.HOLI_AGENT_GENERATION,
+        HOLI_AGENT_VAULT_ROOT: env.HOLI_AGENT_VAULT_ROOT,
+      }
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(argv[0]!, [...argv.slice(1), payload].map(rustQuote), {
+          argv0: rustQuote(argv[0]!, true),
+          cwd: x.root,
+          env: hookEnv,
+          stdio: 'ignore',
+          windowsVerbatimArguments: true,
+          timeout: 10000,
+        })
+        child.once('error', reject)
+        child.once('close', (code) =>
+          code === 0 ? resolve() : reject(new Error(`notify hook exited ${code}`)),
+        )
       })
       expect(starts).toEqual([
         {
@@ -186,7 +232,7 @@ describe.skipIf(!windows)('Windows agent hook launchers', () => {
           session: 'p123456789abc',
           generation: 'a'.repeat(32),
           about: {
-            name: 'hello',
+            name: ASK,
             conversationId: '123e4567-e89b-42d3-a456-426614174000',
           },
         },
