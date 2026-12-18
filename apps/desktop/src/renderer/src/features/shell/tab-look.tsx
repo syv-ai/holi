@@ -1,6 +1,6 @@
 import { atom, useAtomValue } from 'jotai'
 import { DEFAULT_HOLI_COLOUR } from '@holi/shared'
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import {
   AppWindowIcon,
   FileTextIcon,
@@ -56,6 +56,19 @@ export function useTabLook(): (key: string) => HeaderTab {
   const apps = useSidebarApps()
   const surfaces = useAtomValue(surfacesAtom)
   const folderClaims = useAtomValue(folderClaimsAtom)
+  const surfaceTabsAtom = useMemo(
+    () =>
+      atom(
+        (get) =>
+          new Map(
+            [...surfaces].flatMap(([kind, surface]) =>
+              surface.tabs === undefined ? [] : [[kind, get(surface.tabs)] as const],
+            ),
+          ),
+      ),
+    [surfaces],
+  )
+  const surfaceTabs = useAtomValue(surfaceTabsAtom)
   const looksAtom =
     useAtomValue(runningPluginsAtom).find((plugin) => plugin.agentsMode)?.agentsMode?.tabLook ??
     NO_LOOKS
@@ -87,13 +100,19 @@ export function useTabLook(): (key: string) => HeaderTab {
         case 'surface': {
           const surface = surfaces.get(tab.surface)
           const label = surface?.label
+          const page =
+            tab.id === undefined
+              ? undefined
+              : surfaceTabs.get(tab.surface)?.find((item) => item.id === tab.id)
           const path =
             tab.id !== undefined && folderClaims.some((c) => c.folder.surface === tab.surface)
               ? tab.id
               : null
           return {
             id: key,
-            title: typeof label === 'function' ? label(tab.id ?? '') : (label ?? tab.surface),
+            title:
+              page?.label ??
+              (typeof label === 'function' ? label(tab.id ?? '') : (label ?? tab.surface)),
             icon: surface?.icon ?? AppWindowIcon,
             ...(path === null ? {} : { mark: <FolderDocumentMark name={basename(path)} /> }),
           }
@@ -125,6 +144,6 @@ export function useTabLook(): (key: string) => HeaderTab {
           return { id: key, title: key }
       }
     },
-    [apps, surfaces, folderClaims, lookUp, changedDocs],
+    [apps, surfaces, surfaceTabs, folderClaims, lookUp, changedDocs],
   )
 }
