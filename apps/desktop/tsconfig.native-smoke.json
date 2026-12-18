@@ -7,6 +7,8 @@
     "scripts/codex-link-hints-native-smoke-main.ts",
     "scripts/pi-link-hints-native-smoke.tsx",
     "scripts/pi-link-hints-native-smoke-main.ts",
+    "scripts/pi-resume-hints-native-smoke.tsx",
+    "scripts/pi-resume-hints-native-smoke-main.ts",
     "scripts/terminal-hints-native-smoke-main.ts",
     "scripts/community-hints-native-smoke.tsx",
     "scripts/community-hints-native-smoke-main.ts",

@@ -1,0 +1,536 @@
+import assert from 'node:assert/strict'
+import { spawn, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import { externalizeDepsPlugin } from 'electron-vite'
+import {
+  verifyPiProvenance,
+  reviewedPiRelease,
+  sourceEvidence,
+} from '../../../scripts/pi-native-tui-provenance.mjs'
+import { createCdpClient } from './native-smoke-cdp.mjs'
+import { finalizeScreencast } from './native-smoke-recording.mjs'
+
+const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const repository = resolve(desktop, '../..')
+const [bin, expectedVersion, destination, mode] = process.argv.slice(2)
+assert(
+  bin && expectedVersion && destination && (!mode || mode === '--cancel-when-native-ready'),
+  'usage: node run-pi-resume-hints-native-smoke.mjs BIN VERSION EVIDENCE [--cancel-when-native-ready]',
+)
+const provenance = await verifyPiProvenance({ bin, expectedVersion })
+assert.equal(expectedVersion, reviewedPiRelease.supportedVersion)
+assert.equal(provenance.packageDigest, reviewedPiRelease.reviewedBundleDigest)
+const nativeSource = sourceEvidence(provenance.packageDirectory)
+const git = (...args) => execFileSync('git', args, { cwd: repository, encoding: 'utf8' }).trim()
+const source = { commit: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')) }
+assert(!source.dirty, 'native acceptance requires committed source')
+await mkdir(destination, { recursive: true })
+const evidence = await realpath(destination)
+assert(relative(repository, evidence).startsWith('..'), 'evidence must be outside repository')
+assert.deepEqual(await readdir(evidence), [], 'evidence directory must be empty')
+const root = await mkdtemp(join(tmpdir(), 'holi-1322-native-'))
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+let child, exited, socket, client, page, exit, failure
+let outcome = 'unverified'
+let log = ''
+const cases = [],
+  frames = []
+const startedAt = process.hrtime.bigint()
+let api
+try {
+  const rendererBuild = await build({
+    configFile: false,
+    root: desktop,
+    base: './',
+    resolve: { alias: { '@': join(desktop, 'src/renderer/src') } },
+    plugins: [react(), tailwindcss()],
+    build: {
+      target: 'chrome140',
+      outDir: join(root, 'renderer'),
+      rollupOptions: { input: join(desktop, 'scripts/pi-resume-hints-native-smoke.tsx') },
+    },
+  })
+  const output = [rendererBuild].flat().flatMap((result) => result.output)
+  const entry = output.find((item) => item.type === 'chunk' && item.isEntry)
+  assert(entry)
+  const styles = output
+    .filter((item) => item.fileName.endsWith('.css'))
+    .map((item) => '<link rel="stylesheet" href="./' + item.fileName + '">')
+    .join('')
+  await writeFile(
+    join(root, 'renderer/index.html'),
+    "<!doctype html><html><head><meta charset=\"UTF-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'\"><title>Pi resume acceptance</title>" +
+      styles +
+      '</head><body><div id="root"></div><script type="module" src="./' +
+      entry.fileName +
+      '"></script></body></html>',
+  )
+  for (const [input, name] of [
+    [join(desktop, 'scripts/pi-resume-hints-native-smoke-main.ts'), 'main.cjs'],
+    [join(desktop, 'src/preload/index.ts'), 'preload.cjs'],
+  ]) {
+    await build({
+      configFile: false,
+      root: desktop,
+      plugins: [externalizeDepsPlugin({ exclude: ['@holi/shared'] })],
+      build: {
+        ssr: true,
+        target: 'node24',
+        outDir: root,
+        emptyOutDir: false,
+        rollupOptions: {
+          input,
+          external: ['electron'],
+          output: {
+            format: 'cjs',
+            entryFileNames: name,
+            banner:
+              name === 'main.cjs'
+                ? 'module.paths.unshift(' + JSON.stringify(join(desktop, 'node_modules')) + ');'
+                : '',
+          },
+        },
+      },
+    })
+  }
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'holi-pi-resume-1322', main: 'main.cjs' }),
+  )
+  child = spawn(createRequire(import.meta.url)('electron'), [root, '--remote-debugging-port=0'], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: join(root, 'home'),
+      TMPDIR: root,
+      LANG: 'en_US.UTF-8',
+      HOLI_1322_ROOT: root,
+      HOLI_1322_EVIDENCE: evidence,
+      HOLI_1322_BIN: provenance.executable,
+      HOLI_1322_NODE: process.execPath,
+      HOLI_1322_HELPERS: join(repository, 'scripts/pi-native-tui-fixture.mjs'),
+      HOLI_1322_PTY_HELPER: join(repository, 'scripts/pi-native-tui-process.mjs'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  exited = new Promise((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', (code, signal) => resolve({ code, signal }))
+  })
+  for (const stream of [child.stdout, child.stderr])
+    stream.on('data', (bytes) => {
+      log += bytes
+      process.stdout.write(bytes)
+    })
+  let endpoint
+  for (let n = 0; n < 150 && !endpoint; n++) {
+    endpoint = log.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/[^\s]+)/)?.[1]
+    if (!endpoint) await delay(100)
+  }
+  assert(endpoint, 'isolated Electron debugging endpoint missing')
+  socket = new WebSocket(endpoint)
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true })
+    socket.addEventListener('error', reject, { once: true })
+  })
+  client = createCdpClient(socket, { timeoutMs: 15000 })
+  const { targetInfos } = await client.call('Target.getTargets')
+  const target = targetInfos.find((item) => item.type === 'page')
+  assert(target, 'native renderer missing')
+  page = await client.attach(target.targetId)
+  const evaluate = (expression) => page.evaluate(expression)
+  api = (path, input) =>
+    evaluate(
+      'window.holi.trpc(' +
+        JSON.stringify({ path, input }) +
+        ').then(r=>{if(!r.ok)throw Error(r.message);return r.data})',
+    )
+  const proof = () => api('fixture.proof')
+  const wait = async (test, label, timeout = 20000) => {
+    const deadline = Date.now() + timeout
+    while (Date.now() < deadline) {
+      const result = await test()
+      if (result) return result
+      await delay(100)
+    }
+    await writeFile(
+      join(evidence, 'failure-state.json'),
+      JSON.stringify(
+        { label, proof: await proof(), renderer: await evaluate('window.piHintFixtureState?.()') },
+        null,
+        2,
+      ),
+    )
+    throw Error('Native deadline: ' + label)
+  }
+  const control = (value) => evaluate('window.piHintFixture(' + JSON.stringify(value) + ')')
+  const settle = () =>
+    evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+  const key = async (key, modifiers = 0) => {
+    const fields = {
+      key,
+      modifiers,
+      code: key.length === 1 ? 'Key' + key.toUpperCase() : key,
+      windowsVirtualKeyCode:
+        key === 'Escape' ? 27 : key === 'Enter' ? 13 : key.toUpperCase().charCodeAt(0),
+    }
+    await page.call('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      ...fields,
+      ...(key.length === 1 && !modifiers ? { text: key } : {}),
+    })
+    await page.call('Input.dispatchKeyEvent', { type: 'keyUp', ...fields })
+  }
+  const snapshot = async (name) => {
+    const image = Buffer.from(await api('fixture.capture'), 'base64')
+    assert(image.length > 100, 'empty native capture')
+    frames.push({ image, timestamp: Number(process.hrtime.bigint() - startedAt) / 1e9 })
+    await writeFile(join(evidence, name + '.png'), image)
+  }
+  const input = async (data) => {
+    const state = await api('fixture.state')
+    await api('fixture.input', { id: state.terminalId, data })
+  }
+  const hints = async (name) => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      let previous = await proof()
+      await wait(async () => {
+        await delay(200)
+        const next = await proof()
+        const stable = previous.offset === next.offset
+        previous = next
+        return stable
+      }, 'native output settlement')
+      assert(!previous.error, previous.error)
+      await settle()
+      await evaluate("document.getElementById('host-focus').focus()")
+      await key('f')
+      const selector = '[data-hint-target="https://example.invalid/fixture"]'
+      const label = await wait(
+        () =>
+          evaluate(
+            'document.querySelector(' +
+              JSON.stringify(selector) +
+              ')?.getAttribute("data-hint-key")',
+          ),
+        'native link hint',
+      )
+      const before = await proof()
+      const targets = await evaluate('window.piHintFixtureState().targets')
+      await snapshot(name)
+      const after = await proof()
+      const current = await evaluate(
+        'document.querySelector(' + JSON.stringify(selector) + ')?.getAttribute("data-hint-key")',
+      )
+      if (
+        current === label &&
+        before.offset === after.offset &&
+        JSON.stringify(targets) ===
+          JSON.stringify(await evaluate('window.piHintFixtureState().targets'))
+      ) {
+        const labels = await evaluate(
+          '[...document.querySelectorAll("[data-hint-target]")].map(e=>e.getAttribute("data-hint-target"))',
+        )
+        assert(
+          !labels.some((label) => /allow this tool|Yes|No\./.test(label)),
+          'permission prose became a control',
+        )
+        return label
+      }
+      await key('Escape')
+      await settle()
+    }
+    throw Error('Native hint identity did not settle')
+  }
+  const activate = async (label) => {
+    const before = await proof()
+    for (const character of label) await key(character)
+    await wait(
+      async () => (await proof()).opened.length === before.opened.length + 1,
+      'exact native link activation',
+    )
+    const after = await proof()
+    assert.equal(after.opened.at(-1), 'https://example.invalid/fixture')
+    assert.deepEqual(after.writes, before.writes, 'hint key leaked to native input')
+  }
+  await wait(() => evaluate('typeof window.piHintFixture==="function"'), 'production renderer')
+  for (const caller of ['surface', 'agents'])
+    for (const theme of ['light', 'dark']) {
+      const name = caller + '-' + theme
+      await control({ mounted: false, path: caller, theme })
+      await settle()
+      const initialPrompt = 'Held initial ' + name
+      const state = await api('fixture.start', { cols: 125, rows: 37, prompt: initialPrompt })
+      await control({ state, mounted: true })
+      await settle()
+      await wait(async () => {
+        const p = await proof()
+        return p.snapshot.requestCount === 1 && p.snapshot.trustObservations.launches[0]?.denied
+      }, 'native held response and trust denial')
+      if (mode) {
+        await snapshot('native-ready')
+        child.kill('SIGTERM')
+        outcome = 'cancelled'
+        break
+      }
+      await input('\u001b')
+      await wait(async () => (await proof()).streams[0].closed, 'real native response cancellation')
+      const completedPrompt = 'Completed prior exchange ' + name
+      await input(completedPrompt + '\r')
+      await wait(async () => {
+        const p = await proof()
+        return p.snapshot.requestCount === 2 && p.streams[1].closed
+      }, 'completed initial exchange')
+      const original = await proof()
+      const firstLaunch = original.launches
+        .filter(
+          (item) =>
+            item.contextIndex === original.snapshots.length - 1 && item.argv.includes('--model'),
+        )
+        .at(-1)
+      assert(
+        firstLaunch && firstLaunch.hostSession === state.sessionId,
+        'native host session association missing',
+      )
+      await activate(await hints(name + '-initial'))
+      await hints(name + '-remembered')
+      assert(await evaluate('window.piHintRemember()'), 'no actual native hint retained')
+      await key('Escape')
+      await control({ mounted: false })
+      await settle()
+      assert.equal(
+        await evaluate('window.piHintActivateRemembered()'),
+        false,
+        'unmounted old target activated',
+      )
+      const stopped = await api('cap.run', {
+        remote: state.remote,
+        name: 'agent.stop',
+        paramsJson: JSON.stringify({ id: state.sessionId }),
+      })
+      assert(stopped.ok, JSON.stringify(stopped))
+      const afterStop = await proof()
+      assert(
+        afterStop.launches.find((item) => item.pid === firstLaunch.pid).receipt?.drained,
+        'old native owner did not drain',
+      )
+      const history = await api('cap.run', {
+        remote: state.remote,
+        name: 'agent.history',
+        paramsJson: '{}',
+      })
+      const retained = history.find((item) => item.id === state.sessionId)
+      assert(retained?.conversationId, 'stopped conversation missing from History')
+      const reopened = await api('cap.run', {
+        remote: state.remote,
+        name: 'agent.open',
+        paramsJson: JSON.stringify({ attach: retained.id, cols: 125, rows: 37 }),
+      })
+      assert(reopened.ok, JSON.stringify(reopened))
+      const resumed = await api('fixture.state')
+      assert.equal(resumed.sessionId, state.sessionId)
+      assert.notEqual(resumed.terminalId, state.terminalId)
+      assert.equal(resumed.sessions[0].conversationId, retained.conversationId)
+      await control({ state: resumed, mounted: true })
+      await settle()
+      await wait(
+        async () => (await proof()).snapshot.trustObservations.launches[1]?.denied,
+        'resumed native trust cancellation',
+      )
+      await wait(
+        async () => (await proof()).output.includes('Use /trust to save a trust decision'),
+        'resumed native editor',
+      )
+      const followup = 'Resumed followup ' + name
+      await evaluate("document.querySelector('.xterm-helper-textarea').focus()")
+      await page.call('Input.insertText', { text: followup })
+      await key('Enter')
+      await wait(async () => {
+        const p = await proof()
+        return p.snapshot.requestCount === 3 && p.streams[2].closed
+      }, 'real resumed model completion')
+      const resumedProof = await proof()
+      const request = resumedProof.snapshot.requests[2]
+      const messages = request.messages
+      assert(
+        messages.some(
+          (message) =>
+            message.role === 'user' && JSON.stringify(message.content).includes(completedPrompt),
+        ),
+        'resumed request lost prior user exchange',
+      )
+      assert(
+        messages.some(
+          (message) =>
+            message.role === 'assistant' &&
+            JSON.stringify(message.content).includes('Native fixture says hello.'),
+        ),
+        'resumed request lost prior assistant exchange',
+      )
+      assert(
+        JSON.stringify(
+          messages.filter((message) => message.role === 'user').at(-1).content,
+        ).includes(followup),
+        'ordinary native input lost',
+      )
+      const secondLaunch = resumedProof.launches
+        .filter(
+          (item) =>
+            item.contextIndex === resumedProof.snapshots.length - 1 &&
+            item.argv.includes('--model'),
+        )
+        .at(-1)
+      assert(
+        secondLaunch &&
+          secondLaunch.pid !== firstLaunch.pid &&
+          secondLaunch.hostSession === state.sessionId,
+        'native launch did not change',
+      )
+      assert.equal(
+        secondLaunch.argv[secondLaunch.argv.indexOf('--session-id') + 1],
+        retained.conversationId,
+      )
+      const openedBefore = (await proof()).opened.length
+      assert.equal(
+        await evaluate('window.piHintActivateRemembered()'),
+        false,
+        'old hint revived on same resumed URL',
+      )
+      assert.equal((await proof()).opened.length, openedBefore)
+      await activate(await hints(name + '-resumed'))
+      assert.equal(
+        await evaluate('window.piHintActivateRemembered()'),
+        false,
+        'fresh discovery revived old hint',
+      )
+      await snapshot(name + '-activated')
+      const receipt = await proof()
+      const renderer = await evaluate('window.piHintFixtureState()')
+      assert(renderer.keyEvents.length && renderer.keyEvents.every((event) => event.trusted))
+      assert.equal(receipt.native.visible, false)
+      assert.equal(receipt.native.focused, false)
+      assert.deepEqual(receipt.native.events, [])
+      assert(!receipt.error, receipt.error)
+      await writeFile(
+        join(evidence, name + '-proof.json'),
+        JSON.stringify(
+          {
+            state,
+            resumed,
+            history,
+            firstPid: firstLaunch.pid,
+            secondPid: secondLaunch.pid,
+            request,
+            receipt,
+            renderer,
+          },
+          null,
+          2,
+        ),
+      )
+      cases.push({
+        caller,
+        theme,
+        action: 'real-history-resume-and-stale-hint-rejection',
+        status: 'pass',
+        sessionId: state.sessionId,
+        conversationId: retained.conversationId,
+        firstPid: firstLaunch.pid,
+        secondPid: secondLaunch.pid,
+      })
+      process.stdout.write(
+        'PI_PROGRESS: ' + name + ' native stop/reopen and hint authority passed\n',
+      )
+    }
+  if (!mode) {
+    assert.equal(cases.length, 4)
+    outcome = 'pass'
+  }
+} catch (error) {
+  failure = error
+  console.error(error)
+} finally {
+  if (api && outcome !== 'cancelled')
+    await api('fixture.quit').catch((error) => {
+      failure ??= error
+      outcome = 'unverified'
+    })
+  if (child) {
+    exit = await Promise.race([exited, delay(8000).then(() => null)])
+    if (!exit) {
+      child.kill('SIGTERM')
+      exit = await Promise.race([exited, delay(8000).then(() => null)])
+    }
+    if (!exit) {
+      child.kill('SIGKILL')
+      exit = await exited
+      failure ??= Error('Electron required forced shutdown')
+      outcome = 'unverified'
+    }
+  }
+  client?.close()
+  socket?.close()
+  let native
+  try {
+    native = JSON.parse(await readFile(join(evidence, 'native-proof.json'), 'utf8'))
+    assert(native.cleanup.ownersDrained && native.cleanup.listenersClosed)
+    assert(native.owners.every((owner) => owner.removed && owner.nativeDrained))
+    assert(native.launches.every((launch) => launch.receipt?.drained))
+    assert.equal(exit?.code, 0)
+    assert.equal(native.native.visible, false)
+    assert.equal(native.native.focused, false)
+    assert.deepEqual(native.native.events, [])
+    assert(!native.error, native.error)
+    if (frames.length)
+      await finalizeScreencast(frames, { root, evidence, filename: 'interaction.webm' })
+    else throw Error('Required native media missing')
+    await rm(root, { recursive: true, force: true })
+  } catch (error) {
+    failure ??= error
+    outcome = 'unverified'
+  }
+  await writeFile(join(evidence, 'electron.log'), log)
+  const cleanup = {
+    electron: exit,
+    ownersDrained: native?.cleanup.ownersDrained === true,
+    listenersClosed: native?.cleanup.listenersClosed === true,
+    scratchRemoved: await readdir(tmpdir()).then(
+      (entries) => !entries.includes(root.split('/').at(-1)),
+    ),
+  }
+  await writeFile(
+    join(evidence, 'result.json'),
+    JSON.stringify(
+      {
+        outcome,
+        detail: failure?.message,
+        source,
+        provenance,
+        nativeSource,
+        cases,
+        cleanup,
+        video: frames.length
+          ? {
+              file: 'interaction.webm',
+              sha256: createHash('sha256')
+                .update(
+                  await readFile(join(evidence, 'interaction.webm')).catch(() => Buffer.alloc(0)),
+                )
+                .digest('hex'),
+            }
+          : null,
+      },
+      null,
+      2,
+    ),
+  )
+}
+console.log(JSON.stringify({ outcome, evidence, cases: cases.length }))
+if (!['pass', 'cancelled'].includes(outcome)) process.exitCode = 1

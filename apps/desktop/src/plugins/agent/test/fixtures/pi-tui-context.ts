@@ -87,7 +87,7 @@ export async function createPiTuiContext({
   let launches = 0
   let providerLaunches = 0
   const trustObservations: Array<Promise<void>> = []
-  const trustResults: Array<{ denied: boolean; error?: string }> = []
+  const trustResults: Array<{ denied: boolean; error?: string; stopping: boolean }> = []
   const launch = async (args: OpenArgs) => {
     if (contextClosing) throw new Error('Pi fixture is closing')
     if (!args.command) throw new Error(args.notInstalled)
@@ -178,10 +178,17 @@ export async function createPiTuiContext({
     } = { handle, argv: commandArgs, stateDirectory }
     native.push(entry)
     const deadline = Date.now() + 45_000
-    const trustResult: { denied: boolean; error?: string } = { denied: false }
-    trustResults.push(trustResult)
+    const trustResult: { denied: boolean; error?: string; stopping: boolean } = {
+      denied: false,
+      stopping: false,
+    }
     const trustObservation = (async () => {
-      while (!contextClosing && !handle.nativeExit && Date.now() < deadline) {
+      while (
+        !contextClosing &&
+        !trustResult.stopping &&
+        !handle.nativeExit &&
+        Date.now() < deadline
+      ) {
         if (handle.failure) throw handle.failure
         const output = handle.output.toString('utf8').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
         if (/Trust project folder\?/.test(output)) {
@@ -194,6 +201,8 @@ export async function createPiTuiContext({
     })().catch((error) => {
       trustResult.error = error instanceof Error ? error.message : String(error)
     })
+    trustObservations.push(trustObservation)
+    trustResults.push(trustResult)
     return {
       get output() {
         return handle.output
@@ -209,6 +218,7 @@ export async function createPiTuiContext({
       resize: (columns: number, rows: number, canResize?: () => boolean) =>
         handle.resize(columns, rows, canResize),
       close: async () => {
+        trustResult.stopping = true
         await trustObservation
         return (entry.receipt = await handle.close())
       },
@@ -401,7 +411,11 @@ export async function createPiTuiContext({
       sessions: sessions.sessions(),
       requests: model.requests,
       requestCount: model.requests.length,
-      trustObservations: trustResults,
+      trustObservations: {
+        denied: trustResults.some(({ denied }) => denied),
+        launches: trustResults.map(({ denied, error }) => ({ denied, error })),
+      },
+
       native: native.map(({ handle, argv, stateDirectory, receipt }) => ({
         argv,
         stateDirectory,
