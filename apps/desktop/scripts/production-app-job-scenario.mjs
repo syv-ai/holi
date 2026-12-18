@@ -315,23 +315,14 @@ export async function runProductionJobScenario({
     return started.sessionId
   }
   const launchers = new Map()
-  const notify = async (vault, jobId, title) => {
+  const notify = async (vault, jobId, title, body = 'Synthetic Codex job notice') => {
     const scoped =
       launchers.get(vault.remote) ??
       (await scopedLauncher(profile.profile, vault.remote, bridgePort))
     launchers.set(vault.remote, scoped)
     const output = await run(
       policyExecutable,
-      [
-        String(bridgePort),
-        scoped.entry,
-        'agent',
-        'notify',
-        title,
-        'Synthetic Codex job notice',
-        '--session',
-        jobId,
-      ],
+      [String(bridgePort), scoped.entry, 'agent', 'notify', title, body, '--session', jobId],
       {
         cwd: vault.clone,
         env: profile.env,
@@ -475,7 +466,7 @@ export async function runProductionJobScenario({
       ),
     )
     await switchVault('alpha', 'beta')
-    const betaTitleFromAlpha = `Cross vault ${randomUUID()}`
+    const betaTitleFromAlpha = `Banner ${randomUUID()}`
     result.crossVault = {
       title: betaTitleFromAlpha,
       jobId: alphaId,
@@ -491,10 +482,15 @@ export async function runProductionJobScenario({
     if (desktop) {
       result.crossVault.banner = await desktop.interaction({
         title: betaTitleFromAlpha,
-        body: 'Synthetic Codex job notice',
+        body: 'Synthetic owned native notification',
         appPid,
         publish: async () => {
-          const sent = await notify(alpha, alphaId, betaTitleFromAlpha)
+          const sent = await notify(
+            alpha,
+            alphaId,
+            betaTitleFromAlpha,
+            'Synthetic owned native notification',
+          )
           assert.match(sent, /^(notified|added to the inbox)$/)
           assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
           assert.deepEqual(await terminals(beta.remote), betaSnapshot.terminals)

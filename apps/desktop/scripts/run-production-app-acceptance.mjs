@@ -723,7 +723,24 @@ export async function runProductionAppAcceptance({
         .map((request) => ({ ...request }))
       if (native.requestLogOverflow)
         cleanupError ??= new Error('Synthetic Codex request log overflowed')
-      if (observation.generationRequests.length > 0)
+      if (scenario === 'codex-job-banner') {
+        const allowed = observation.generationRequests
+        if (
+          allowed.length !== 2 ||
+          native.pendingCompletionCount !== 0 ||
+          !allowed.every(
+            (request) =>
+              request.method === 'POST' &&
+              request.path === '/v1/responses' &&
+              request.completion === 'complete' &&
+              request.admitted,
+          ) ||
+          new Set(allowed.map(({ responseId }) => responseId)).size !== 2
+        )
+          cleanupError ??= new Error(
+            'Native jobs did not consume exactly the two authorized completions',
+          )
+      } else if (observation.generationRequests.length > 0)
         cleanupError ??= new Error('Native agent attempted a generation request')
     }
     if (primaryError?.applicationOutput) receipt.applicationOutput = primaryError.applicationOutput
