@@ -249,7 +249,8 @@ try {
     await page.keyboard.press('Escape')
     await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
   }
-  const hints = async () => {
+  const hints = async (deadline = Date.now() + 10000) => {
+    assert(Date.now() < deadline, 'Native hint discovery did not settle')
     let last = -1
     await until(async (proof) => {
       const stable = proof.offset === last
@@ -261,8 +262,20 @@ try {
     )
     await page.locator('#host-focus').focus()
     await page.keyboard.press('f')
-    await link.waitFor({ state: 'visible' })
+    await link.waitFor({ state: 'visible', timeout: Math.max(1, deadline - Date.now()) })
+    const key = await link.getAttribute('data-hint-key')
+    const before = await proof()
     await captureFrame()
+    const currentKey = await link.evaluateAll((nodes) => nodes[0]?.getAttribute('data-hint-key'))
+    const after = await proof()
+    if (
+      currentKey !== key ||
+      before.offset !== after.offset ||
+      before.resizeReceipts.length !== after.resizeReceipts.length
+    ) {
+      if (await page.locator('[data-host-hints]').count()) await cancel()
+      return hints(deadline)
+    }
     const targets = await page
       .locator('[data-hint-target]')
       .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-hint-target')))
@@ -270,7 +283,7 @@ try {
       !targets.some((label) => /Allow this tool|Yes|No\.|command example/.test(label)),
       'Transcript became permission control',
     )
-    return link.getAttribute('data-hint-key')
+    return key
   }
   await start('success')
   await until(
