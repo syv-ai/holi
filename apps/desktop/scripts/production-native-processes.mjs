@@ -64,7 +64,7 @@ export async function listNativeProcesses(
       if (config && identity[configVariable] !== config) return null
       identity.networkNamespace = await readlink(`${directory}/ns/net`)
       identity.stdin = await readlink(`${directory}/fd/0`)
-      identity.args = command.slice(2)
+      identity.args = command.slice(1)
       const sessionIndex = identity.args.indexOf('--session-id')
       identity.conversation = sessionIndex >= 0 ? identity.args[sessionIndex + 1] : undefined
     }
