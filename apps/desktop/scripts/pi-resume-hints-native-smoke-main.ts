@@ -414,23 +414,33 @@ ipcMain.on('plugin:agent', (event, value) => {
     resizeTail = resizeTail
       .then(async () => {
         if (!captured.lease() || current !== captured || state()?.terminalId !== id) return
-        const launch = launches
-          .filter(
-            (item) =>
-              item.contextIndex === slots.indexOf(captured) && item.argv.includes('--model'),
-          )
-          .at(-1)
-        assert(launch, 'Native terminal launch missing during resize')
-        const outputBefore = Buffer.byteLength(launch.handle.output)
-        const applied = await captured.context.terminals.resize(id, cols, rows, captured.lease)
+        const applied = (await captured.context.terminals.resize(
+          id,
+          cols,
+          rows,
+          captured.lease,
+        )) as {
+          columns: number
+          rows: number
+          nativePid?: number
+          outputBefore?: number
+        } | null
         if (!applied || current !== captured || state()?.terminalId !== id) return
+        assert(
+          typeof applied.nativePid === 'number' && Number.isSafeInteger(applied.nativePid),
+          'Resize receipt missing native PID',
+        )
+        assert(
+          typeof applied.outputBefore === 'number' && Number.isSafeInteger(applied.outputBefore),
+          'Resize receipt missing output baseline',
+        )
         resizeReceipts.push({
           terminalId: id,
           sessionId: captured.sessionId,
-          nativePid: launch.pid,
+          nativePid: applied.nativePid,
           requested: { cols, rows },
-          applied,
-          outputBefore,
+          applied: { columns: applied.columns, rows: applied.rows },
+          outputBefore: applied.outputBefore,
         })
       })
       .catch((error) => {

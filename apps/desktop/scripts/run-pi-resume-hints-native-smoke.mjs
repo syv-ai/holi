@@ -38,6 +38,9 @@ const evidence = await realpath(destination)
 assert(relative(repository, evidence).startsWith('..'), 'evidence must be outside repository')
 assert.deepEqual(await readdir(evidence), [], 'evidence directory must be empty')
 const root = await mkdtemp(join(tmpdir(), 'holi-1322-native-'))
+const visionSource = join(root, 'recognize.swift')
+const visionBinary = join(root, 'recognize')
+const visionCache = join(root, 'swift-module-cache')
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let child, exited, socket, client, page, exit, failure
 let outcome = 'unverified'
@@ -47,6 +50,19 @@ const cases = [],
 const startedAt = process.hrtime.bigint()
 let api
 try {
+  await mkdir(visionCache)
+  await writeFile(
+    visionSource,
+    `import Vision\nimport Foundation\nlet url = URL(fileURLWithPath: CommandLine.arguments[1])\nlet request = VNRecognizeTextRequest()\nrequest.recognitionLevel = .accurate\nrequest.usesLanguageCorrection = false\ntry VNImageRequestHandler(url: url).perform([request])\nlet strings = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }\nlet data = try JSONSerialization.data(withJSONObject: strings)\nprint(String(data: data, encoding: .utf8)!)\n`,
+  )
+  execFileSync(
+    '/usr/bin/swiftc',
+    ['-module-cache-path', visionCache, visionSource, '-o', visionBinary],
+    {
+      timeout: 120_000,
+      maxBuffer: 1024 * 1024,
+    },
+  )
   const rendererBuild = await build({
     configFile: false,
     root: desktop,
@@ -199,6 +215,47 @@ try {
     const state = await api('fixture.state')
     await api('fixture.input', { id: state.terminalId, data })
   }
+  const normalizedText = (text) => text.toLowerCase().replace(/[^a-z]/g, '')
+  const provePaintedMarker = async (name, marker) => {
+    const before = await proof()
+    const normalizedMarker = normalizedText(marker)
+    assert(
+      !normalizedText(before.output).includes(normalizedMarker),
+      'Stage marker already existed',
+    )
+    await input(marker)
+    await delay(250)
+    await settle()
+    await snapshot(name)
+    const recognized = JSON.parse(
+      execFileSync(visionBinary, [join(evidence, name + '.png')], {
+        timeout: 15000,
+        maxBuffer: 1024 * 1024,
+        encoding: 'utf8',
+      }),
+    )
+    const normalizedRecognition = normalizedText(recognized.join(' '))
+    assert(
+      normalizedRecognition.includes(normalizedMarker),
+      'Native screenshot did not paint stage marker',
+    )
+    const after = await proof()
+    await writeFile(
+      join(evidence, name + '-ocr.json'),
+      JSON.stringify(
+        {
+          marker,
+          recognized,
+          normalizedRecognition,
+          outputBefore: before.offset,
+          outputAfter: after.offset,
+        },
+        null,
+        2,
+      ),
+    )
+    await input('\u0003')
+  }
   const hints = async (name) => {
     for (let attempt = 0; attempt < 5; attempt++) {
       let previous = await proof()
@@ -321,8 +378,12 @@ try {
             receipt.sessionId === state.sessionId &&
             receipt.nativePid === firstLaunch.pid,
         )
-        .at(-1)?.applied
+        .at(-1)
       assert(geometryA, 'initial geometry has no kernel acknowledgment')
+      assert.deepEqual(geometryA.applied, {
+        columns: geometryA.requested.cols,
+        rows: geometryA.requested.rows,
+      })
       await control({ compact: true })
       await settle()
       const compactReceipt = await wait(async () => {
@@ -333,17 +394,19 @@ try {
             receipt.sessionId === state.sessionId &&
             receipt.nativePid === firstLaunch.pid &&
             receipt.outputBefore >= beforeCompact.offset &&
-            (receipt.applied.columns !== geometryA.columns ||
-              receipt.applied.rows !== geometryA.rows),
+            (receipt.applied.columns !== geometryA.applied.columns ||
+              receipt.applied.rows !== geometryA.applied.rows),
         )
       }, 'compact geometry acknowledged by native Pi')
-      await wait(async () => {
-        const p = await proof()
-        const rendered = await evaluate('window.piHintFixtureState()')
-        return p.offset > compactReceipt.outputBefore && rendered.text?.length > 0
-      }, 'native output delivered after compact resize')
-      await settle()
-      await snapshot(name + '-compact')
+      assert.deepEqual(compactReceipt.applied, {
+        columns: compactReceipt.requested.cols,
+        rows: compactReceipt.requested.rows,
+      })
+      await wait(
+        async () => (await proof()).offset > compactReceipt.outputBefore,
+        'native output delivered after compact resize',
+      )
+      await provePaintedMarker(name + '-compact', 'resize ' + caller + ' ' + theme + ' compact')
       assert.equal(
         await evaluate('window.piHintActivateRemembered()'),
         false,
@@ -366,17 +429,17 @@ try {
             receipt.sessionId === state.sessionId &&
             receipt.nativePid === firstLaunch.pid &&
             receipt.outputBefore >= compactProof.offset &&
-            receipt.applied.columns === geometryA.columns &&
-            receipt.applied.rows === geometryA.rows,
+            receipt.applied.columns === geometryA.applied.columns &&
+            receipt.applied.rows === geometryA.applied.rows,
         )
       }, 'restored geometry acknowledged by same native Pi')
-      await wait(async () => {
-        const p = await proof()
-        const rendered = await evaluate('window.piHintFixtureState()')
-        return p.offset > restored.outputBefore && rendered.text?.length > 0
-      }, 'native output delivered after restored resize')
-      await settle()
-      await snapshot(name + '-restored')
+      assert.deepEqual(restored.requested, geometryA.requested)
+      assert.deepEqual(restored.applied, geometryA.applied)
+      await wait(
+        async () => (await proof()).offset > restored.outputBefore,
+        'native output delivered after restored resize',
+      )
+      await provePaintedMarker(name + '-restored', 'resize ' + caller + ' ' + theme + ' restored')
       assert.equal(
         await evaluate('window.piHintActivateRemembered()'),
         false,
@@ -394,7 +457,6 @@ try {
       assert.equal(afterResize.state.sessionId, state.sessionId)
       assert.equal(afterResize.launches.length, beforeCompact.launches.length)
       assert.equal(afterResize.opened.length, beforeCompact.opened.length + 1)
-      assert.deepEqual(afterResize.writes, beforeCompact.writes)
       await control({ mounted: false })
       await settle()
       assert.equal(
@@ -600,7 +662,7 @@ try {
     failure ??= error
     outcome = 'unverified'
   } finally {
-    if (drained) {
+    if (drained || !child) {
       await rm(root, { recursive: true, force: true }).catch((error) => {
         failure ??= error
         outcome = 'unverified'
