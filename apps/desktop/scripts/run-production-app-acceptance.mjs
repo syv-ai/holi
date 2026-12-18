@@ -27,6 +27,7 @@ import { prepareProductionCodex } from './production-app-codex.mjs'
 import { prepareProductionPi } from './production-app-pi.mjs'
 import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 import { runProductionInboxScenario } from './production-app-inbox-scenario.mjs'
+import { runProductionJobScenario } from './production-app-job-scenario.mjs'
 
 const deadlineMs = 8 * 60 * 1000
 const appDir = resolve(dirname(new URL(import.meta.url).pathname), '..')
@@ -261,6 +262,7 @@ export async function runProductionAppAcceptance({
       'codex-inbox-resume',
       'pi-inbox-resume',
       'codex-banner',
+      'codex-job-banner',
       'pi-banner',
       'desktop-bootstrap',
     ].includes(scenario)
@@ -289,6 +291,7 @@ export async function runProductionAppAcceptance({
       'codex-inbox-resume',
       'pi-inbox-resume',
       'codex-banner',
+      'codex-job-banner',
       'pi-banner',
       'desktop-bootstrap',
     ].includes(scenario) &&
@@ -463,6 +466,17 @@ export async function runProductionAppAcceptance({
           port,
           signal: runSignal,
           ...(completion ? { completion } : {}),
+          ...(scenario === 'codex-job-banner'
+            ? {
+                completionFixture: {
+                  model: 'gpt-5.1-codex-mini',
+                  prompt: 'Holi synthetic job notification fixture',
+                  answer: 'Synthetic local job completed.',
+                  maxRequests: 2,
+                  hold: true,
+                },
+              }
+            : {}),
         })
     }
     if (claude || codex || pi) {
@@ -494,7 +508,12 @@ export async function runProductionAppAcceptance({
                 ? { PI_CODING_AGENT_DIR: pi.config }
                 : claude
                   ? {}
-                  : { CODEX_HOME: codex.config },
+                  : {
+                      CODEX_HOME: codex.config,
+                      ...(scenario === 'codex-job-banner'
+                        ? { CODEX_API_KEY: 'synthetic-local-fixture-not-a-real-key' }
+                        : {}),
+                    },
             }
           : harness,
       )
@@ -520,6 +539,7 @@ export async function runProductionAppAcceptance({
       [
         'claude-banner',
         'codex-banner',
+        'codex-job-banner',
         'pi-banner',
         'codex-inbox-resume',
         'pi-inbox-resume',
@@ -609,7 +629,9 @@ export async function runProductionAppAcceptance({
       const native = claude ?? codex ?? pi
       receipt.interaction = {}
       try {
-        await runProductionInboxScenario({
+        await (
+          scenario === 'codex-job-banner' ? runProductionJobScenario : runProductionInboxScenario
+        )({
           page: client.page,
           inspector: launched.inspector,
           profile,
@@ -624,7 +646,9 @@ export async function runProductionAppAcceptance({
           result: receipt.interaction,
           desktop,
           bannerTarget,
-          applicationOutput: launched.output,
+          ...(scenario === 'codex-job-banner'
+            ? { applicationOutput: () => app.output() }
+            : { applicationOutput: launched.output }),
           onBannerVisible(visible) {
             if (!cancelWhenNativeReady) return
             receipt.cancellation = { trigger: 'visible-native-banner', ...visible }
@@ -764,7 +788,26 @@ export async function runProductionAppAcceptance({
       if (native.requestLogOverflow)
         cleanupError ??= new Error('Synthetic Codex request log overflowed')
       const resumeScenario = ['codex-inbox-resume', 'pi-inbox-resume'].includes(scenario)
-      if (resumeScenario && !cancelWhenNativeReady) {
+      if (scenario === 'codex-job-banner') {
+        const allowed = observation.generationRequests
+        if (primaryError) observation.completionValidation = 'not reached'
+        if (
+          !primaryError &&
+          (allowed.length !== 2 ||
+            native.pendingCompletionCount !== 0 ||
+            !allowed.every(
+              (request) =>
+                request.method === 'POST' &&
+                request.path === '/v1/responses' &&
+                request.completion === 'complete' &&
+                request.admitted,
+            ) ||
+            new Set(allowed.map(({ responseId }) => responseId)).size !== 2)
+        )
+          cleanupError ??= new Error(
+            'Native jobs did not consume exactly the two authorized completions',
+          )
+      } else if (resumeScenario && !cancelWhenNativeReady) {
         observation.generationReceipt = {
           completedCount: native.completedCount,
           validationOutcome: native.validationOutcome,
@@ -778,7 +821,7 @@ export async function runProductionAppAcceptance({
           completedCount: 0,
           validationOutcome: 'cancelled-before-generation',
         }
-        if (native.completedCount !== 0 || observation.generationRequests.length > 0)
+        if ((native.completedCount ?? 0) !== 0 || observation.generationRequests.length > 0)
           cleanupError ??= new Error('Native cancellation generated a request before readiness')
       } else if (observation.generationRequests.length > 0)
         cleanupError ??= new Error('Native agent attempted a generation request')
@@ -882,12 +925,13 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       'codex-inbox-resume',
       'pi-inbox-resume',
       'codex-banner',
+      'codex-job-banner',
       'pi-banner',
       'desktop-bootstrap',
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|codex-inbox|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|pi-banner [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|codex-inbox|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {

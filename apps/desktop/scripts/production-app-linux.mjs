@@ -74,7 +74,9 @@ export async function runLinuxProductionWorker({
         run: (command, args, options) => owned.run(command, args, options),
         signal: bounded,
       })
-    } else if (['codex-inbox', 'codex-banner', 'codex-inbox-resume'].includes(scenario)) {
+    } else if (
+      ['codex-inbox', 'codex-banner', 'codex-job-banner', 'codex-inbox-resume'].includes(scenario)
+    ) {
       codexInstall = await stageProductionCodex({
         root: runtime,
         run: (command, args, options) => owned.run(command, args, options),
@@ -99,9 +101,13 @@ export async function runLinuxProductionWorker({
       { signal: bounded, timeoutMs: 30000 },
     )
     await chmod(policy, 0o700)
-    const display = ['claude-banner', 'codex-banner', 'pi-banner', 'desktop-bootstrap'].includes(
-      scenario,
-    )
+    const display = [
+      'claude-banner',
+      'codex-banner',
+      'codex-job-banner',
+      'pi-banner',
+      'desktop-bootstrap',
+    ].includes(scenario)
       ? null
       : await startOwnedLinuxDisplay({
           runtime,
@@ -181,6 +187,7 @@ export async function runLinuxProductionWorker({
               'codex-inbox',
               'pi-inbox',
               'codex-banner',
+              'codex-job-banner',
               'pi-banner',
               'codex-inbox-resume',
               'pi-inbox-resume',
