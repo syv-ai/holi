@@ -3,6 +3,7 @@ import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { verifyCodexTuiProvenance } from '../../../scripts/codex-tui-provenance.mjs'
 import { listNativeProcesses, listPtySession } from './production-native-processes.mjs'
+import { readCompletedHistory } from './production-native-history.mjs'
 
 async function refuseSystemCodexConfiguration() {
   try {
@@ -128,6 +129,9 @@ export async function prepareProductionCodex({
     endpoint: transport.endpoint,
     port: transport.port,
     requests: transport.requests,
+    readCompletedHistory({ cwd, conversationId, markers }) {
+      return readCompletedHistory({ provider: 'codex', config, cwd, conversationId, markers })
+    },
     get completedCount() {
       return transport.completedCount
     },

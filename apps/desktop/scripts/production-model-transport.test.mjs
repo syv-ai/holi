@@ -45,6 +45,7 @@ test('deny remains default and completion is scoped to two validated Codex turns
     port: 0,
     completion: {
       provider: 'codex',
+      cwd: '/synthetic/vault',
       turns: [
         { prompt: 'first prompt', reply: 'first answer' },
         { prompt: 'second prompt', reply: 'second answer' },
@@ -54,9 +55,58 @@ test('deny remains default and completion is scoped to two validated Codex turns
   const body = (input) => ({ stream: true, input })
   try {
     assert.equal((await send(denied.port)).status, 503)
+    assert.equal(
+      (await send(denied.port, { path: '/private-credential/v1/responses/secret?token=hidden' }))
+        .status,
+      503,
+    )
+    assert.deepEqual(
+      denied.requests.map((entry) => entry.path),
+      ['/v1/responses', '/v1/responses'],
+    )
+    assert.equal((await send(transport.port, { body: body([null]) })).status, 400)
+    assert.equal(
+      (await send(transport.port, { body: body([{ role: 'assistant', content: 'first prompt' }]) }))
+        .status,
+      400,
+    )
     assert.equal((await send(transport.port, { body: {} })).status, 400)
+    assert.equal(
+      (
+        await send(transport.port, {
+          path: '/private/v1/responses/credential',
+          body: body([{ role: 'user', content: 'first prompt' }]),
+        })
+      ).status,
+      400,
+    )
+    assert.equal(transport.completedCount, 0)
     const first = await send(transport.port, {
-      body: body([{ role: 'user', content: 'first prompt' }]),
+      body: body([
+        {
+          role: 'developer',
+          content: [{ type: 'input_text', text: 'Native read-only instructions' }],
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_text',
+              text: '# AGENTS.md instructions for /synthetic/vault\nSynthetic instructions',
+            },
+          ],
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_text',
+              text: '<environment_context>\n<cwd>/synthetic/vault</cwd>\n</environment_context>',
+            },
+          ],
+        },
+        { role: 'user', content: [{ type: 'input_text', text: 'first prompt' }] },
+      ]),
     })
     assert.equal(first.status, 200)
     const parsed = frames(first.text)
@@ -77,7 +127,7 @@ test('deny remains default and completion is scoped to two validated Codex turns
     const second = await send(transport.port, {
       body: body([
         { role: 'user', content: 'first prompt' },
-        { role: 'assistant', content: 'first answer' },
+        { role: 'assistant', content: [{ type: 'output_text', text: 'first answer' }] },
         { role: 'user', content: 'second prompt' },
       ]),
     })
@@ -89,6 +139,10 @@ test('deny remains default and completion is scoped to two validated Codex turns
         .status,
       400,
     )
+    assert.equal(transport.completedCount, 2)
+    assert.equal(transport.validationOutcome, 'complete')
+    assert.equal(transport.requests.filter((entry) => entry.generation === 'completed').length, 2)
+    assert(transport.requests.some((entry) => entry.generation === 'refused'))
   } finally {
     await denied.close()
     await transport.close()

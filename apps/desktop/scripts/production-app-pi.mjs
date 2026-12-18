@@ -5,6 +5,7 @@ import {
   verifyPiProvenance,
 } from '../../../scripts/pi-native-tui-provenance.mjs'
 import { listPtySession, preparePiProcessBinding } from './production-native-processes.mjs'
+import { readCompletedHistory } from './production-native-history.mjs'
 import { join, resolve, sep } from 'node:path'
 
 const version = '1.5.2'
@@ -109,7 +110,7 @@ export async function prepareProductionPi({
   await mkdir(config, { mode: 0o700 })
   await writeFile(
     join(config, 'models.json'),
-    `${JSON.stringify({ providers: { fixture: { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', models: [{ id: 'fixture-model', name: 'Synthetic local fixture', contextWindow: 8192, maxTokens: 1024 }] } } }, null, 2)}\n`,
+    `${JSON.stringify({ providers: { fixture: { baseUrl: `http://127.0.0.1:${port}/v1`, api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'fixture-model', name: 'Synthetic local fixture', contextWindow: 8192, maxTokens: 1024 }] } } }, null, 2)}\n`,
     { mode: 0o600, flag: 'wx' },
   )
   await writeFile(
@@ -131,10 +132,14 @@ export async function prepareProductionPi({
     executable: process.execPath,
     script: staged.provenance.executable,
     config,
+    sessionDir: completion ? join(config, 'sessions', 'completed') : undefined,
     installation: staged.installation,
     endpoint: transport.endpoint,
     port: transport.port,
     requests: transport.requests,
+    readCompletedHistory({ cwd, conversationId, markers }) {
+      return readCompletedHistory({ provider: 'pi', config, cwd, conversationId, markers })
+    },
     get completedCount() {
       return transport.completedCount
     },

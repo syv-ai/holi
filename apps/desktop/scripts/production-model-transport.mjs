@@ -1,6 +1,31 @@
 import { createServer } from 'node:http'
 
 const bodyLimit = 65536
+const textOf = (content) =>
+  typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content.every(
+          (part) =>
+            part &&
+            ['input_text', 'output_text', 'text'].includes(part.type) &&
+            typeof part.text === 'string',
+        )
+        ? content.map((part) => part.text).join('')
+        : null
+      : ''
+const safeRoute = (target) => {
+  try {
+    const pathname = target.startsWith('/') ? target.split(/[?#]/, 1)[0] : new URL(target).pathname
+    const route =
+      pathname.match(
+        /(?:\/v1)?\/(?:responses|chat\/completions|messages|generate(?:content)?)(?=\/|$)/i,
+      ) ?? pathname.match(/(?:\/v1)?\/models(?=\/|$)/i)
+    return route?.[0].toLowerCase() ?? '<other>'
+  } catch {
+    return '<other>'
+  }
+}
 
 export async function prepareProductionModelTransport({ port, completion }) {
   if (completion !== undefined) {
@@ -31,7 +56,7 @@ export async function prepareProductionModelTransport({ port, completion }) {
   const server = createServer((request, response) => {
     const entry = {
       method: request.method,
-      path: request.url?.split(/[?#]/, 1)[0] ?? '<other>',
+      path: safeRoute(request.url),
       bytes: 0,
       completion: 'incomplete',
     }
@@ -59,20 +84,44 @@ export async function prepareProductionModelTransport({ port, completion }) {
         body = null
       }
       const messages = body?.input ?? body?.messages
-      const valid =
+      const nativeContext = (item) => {
+        if (!item || !['system', 'developer', 'user'].includes(item.role)) return false
+        const text = textOf(item.content)
+        if (typeof text !== 'string' || !text) return false
+        if (item.role !== 'user') return true
+        return (
+          typeof completion?.cwd === 'string' &&
+          (text.startsWith('# AGENTS.md instructions for ' + completion.cwd + '\n') ||
+            (text.startsWith('<environment_context>') &&
+              text.includes('<cwd>' + completion.cwd + '</cwd>')))
+        )
+      }
+      const conversation = Array.isArray(messages)
+        ? messages.filter((item) => !nativeContext(item))
+        : null
+      const expected = completion?.turns?.[completedCount]
+      const roles = completedCount === 0 ? ['user'] : ['user', 'assistant', 'user']
+      const expectedText =
+        completedCount === 0
+          ? [expected?.prompt]
+          : [completion?.turns?.[0]?.prompt, completion?.turns?.[0]?.reply, expected?.prompt]
+      const valid = Boolean(
         completion &&
         request.method === 'POST' &&
         request.url === endpointPath &&
         body &&
         body.stream === true &&
         completedCount < 2 &&
-        Array.isArray(messages) &&
-        messages.some((item) => item.content === completion.turns[completedCount].prompt) &&
-        (completedCount === 0 ||
-          (messages.some((item) => item.content === completion.turns[0].prompt) &&
-            messages.some((item) => item.content === completion.turns[0].reply)))
+        Array.isArray(conversation) &&
+        conversation.length === roles.length &&
+        conversation.every(
+          (item, index) =>
+            item && item.role === roles[index] && textOf(item.content) === expectedText[index],
+        ),
+      )
       if (!valid) {
-        validationOutcome = 'refused'
+        if (completion) entry.generation = 'refused'
+        validationOutcome = completedCount === 2 ? 'complete' : 'refused'
         response.writeHead(completion ? 400 : 503, {
           'content-type': 'application/json',
           connection: 'close',
@@ -81,24 +130,82 @@ export async function prepareProductionModelTransport({ port, completion }) {
         return
       }
       completedCount++
+      entry.generation = 'completed'
       validationOutcome = completedCount === 2 ? 'complete' : 'incomplete'
       const reply = completion.turns[completedCount - 1].reply
       response.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
         connection: 'close',
       })
+      const id = `local-${completedCount}`
+      const itemId = `${id}-message`
       const frames =
         completion.provider === 'codex'
           ? [
-              `event: response.created\ndata: ${JSON.stringify({ type: 'response.created', response: { id: `local-${completedCount}`, status: 'in_progress' } })}\n\n`,
-              `event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', delta: reply })}\n\n`,
-              `event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { id: `local-${completedCount}`, status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: reply }] }] } })}\n\n`,
-              'data: [DONE]\n\n',
-            ]
+              { type: 'response.created', response: { id, status: 'in_progress' } },
+              {
+                type: 'response.output_item.added',
+                output_index: 0,
+                item: { id: itemId, type: 'message', role: 'assistant', content: [] },
+              },
+              {
+                type: 'response.content_part.added',
+                item_id: itemId,
+                output_index: 0,
+                content_index: 0,
+                part: { type: 'output_text', text: '' },
+              },
+              {
+                type: 'response.output_text.delta',
+                item_id: itemId,
+                output_index: 0,
+                content_index: 0,
+                delta: reply,
+              },
+              {
+                type: 'response.output_text.done',
+                item_id: itemId,
+                output_index: 0,
+                content_index: 0,
+                text: reply,
+              },
+              {
+                type: 'response.content_part.done',
+                item_id: itemId,
+                output_index: 0,
+                content_index: 0,
+                part: { type: 'output_text', text: reply },
+              },
+              {
+                type: 'response.output_item.done',
+                output_index: 0,
+                item: {
+                  id: itemId,
+                  type: 'message',
+                  role: 'assistant',
+                  content: [{ type: 'output_text', text: reply }],
+                },
+              },
+              {
+                type: 'response.completed',
+                response: {
+                  id,
+                  status: 'completed',
+                  output: [
+                    {
+                      id: itemId,
+                      type: 'message',
+                      role: 'assistant',
+                      content: [{ type: 'output_text', text: reply }],
+                    },
+                  ],
+                },
+              },
+            ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
           : [
-              `data: ${JSON.stringify({ id: `local-${completedCount}`, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`,
-              `data: ${JSON.stringify({ id: `local-${completedCount}`, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: reply }, finish_reason: null }] })}\n\n`,
-              `data: ${JSON.stringify({ id: `local-${completedCount}`, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
+              `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`,
+              `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: reply }, finish_reason: null }] })}\n\n`,
+              `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
               'data: [DONE]\n\n',
             ]
       response.end(frames.join(''))
