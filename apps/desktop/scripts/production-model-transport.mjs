@@ -31,9 +31,9 @@ export async function prepareProductionModelTransport({ port, completion }) {
   if (completion !== undefined) {
     if (
       !completion ||
-      !['codex', 'pi'].includes(completion.provider) ||
+      !['claude', 'codex', 'pi'].includes(completion.provider) ||
       !Array.isArray(completion.turns) ||
-      completion.turns.length !== 2 ||
+      completion.turns.length !== (completion.provider === 'claude' ? 1 : 2) ||
       completion.turns.some(
         (turn) =>
           !turn ||
@@ -52,7 +52,12 @@ export async function prepareProductionModelTransport({ port, completion }) {
   let completedCount = 0
   let validationOutcome = 'pending'
   const sockets = new Set()
-  const endpointPath = completion?.provider === 'codex' ? '/v1/responses' : '/v1/chat/completions'
+  const endpointPath =
+    completion?.provider === 'codex'
+      ? '/v1/responses'
+      : completion?.provider === 'claude'
+        ? '/v1/messages'
+        : '/v1/chat/completions'
   const server = createServer((request, response) => {
     const entry = {
       method: request.method,
@@ -83,7 +88,15 @@ export async function prepareProductionModelTransport({ port, completion }) {
       } catch {
         body = null
       }
-      const messages = body?.input ?? body?.messages
+      const messages =
+        completion?.provider === 'claude'
+          ? [
+              ...(typeof body?.system === 'string'
+                ? [{ role: 'system', content: body.system }]
+                : []),
+              ...(Array.isArray(body?.messages) ? body.messages : []),
+            ]
+          : (body?.input ?? body?.messages)
       const nativeContext = (item) => {
         if (!item || !['system', 'developer', 'user'].includes(item.role)) return false
         const text = textOf(item.content)
@@ -100,18 +113,25 @@ export async function prepareProductionModelTransport({ port, completion }) {
         ? messages.filter((item) => !nativeContext(item))
         : null
       const expected = completion?.turns?.[completedCount]
-      const roles = completedCount === 0 ? ['user'] : ['user', 'assistant', 'user']
+      const roles =
+        completion?.provider === 'claude'
+          ? ['user']
+          : completedCount === 0
+            ? ['user']
+            : ['user', 'assistant', 'user']
       const expectedText =
-        completedCount === 0
+        completion?.provider === 'claude'
           ? [expected?.prompt]
-          : [completion?.turns?.[0]?.prompt, completion?.turns?.[0]?.reply, expected?.prompt]
+          : completedCount === 0
+            ? [expected?.prompt]
+            : [completion?.turns?.[0]?.prompt, completion?.turns?.[0]?.reply, expected?.prompt]
       const valid = Boolean(
         completion &&
         request.method === 'POST' &&
         request.url === endpointPath &&
         body &&
         body.stream === true &&
-        completedCount < 2 &&
+        completedCount < completion.turns.length &&
         Array.isArray(conversation) &&
         conversation.length === roles.length &&
         conversation.every(
@@ -121,7 +141,8 @@ export async function prepareProductionModelTransport({ port, completion }) {
       )
       if (!valid) {
         if (completion) entry.generation = 'refused'
-        validationOutcome = completedCount === 2 ? 'complete' : 'refused'
+        validationOutcome =
+          completedCount === (completion?.turns.length ?? 2) ? 'complete' : 'refused'
         response.writeHead(completion ? 400 : 503, {
           'content-type': 'application/json',
           connection: 'close',
@@ -131,7 +152,7 @@ export async function prepareProductionModelTransport({ port, completion }) {
       }
       completedCount++
       entry.generation = 'completed'
-      validationOutcome = completedCount === 2 ? 'complete' : 'incomplete'
+      validationOutcome = completedCount === completion.turns.length ? 'complete' : 'incomplete'
       const reply = completion.turns[completedCount - 1].reply
       response.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
@@ -140,74 +161,83 @@ export async function prepareProductionModelTransport({ port, completion }) {
       const id = `local-${completedCount}`
       const itemId = `${id}-message`
       const frames =
-        completion.provider === 'codex'
+        completion.provider === 'claude'
           ? [
-              { type: 'response.created', response: { id, status: 'in_progress' } },
-              {
-                type: 'response.output_item.added',
-                output_index: 0,
-                item: { id: itemId, type: 'message', role: 'assistant', content: [] },
-              },
-              {
-                type: 'response.content_part.added',
-                item_id: itemId,
-                output_index: 0,
-                content_index: 0,
-                part: { type: 'output_text', text: '' },
-              },
-              {
-                type: 'response.output_text.delta',
-                item_id: itemId,
-                output_index: 0,
-                content_index: 0,
-                delta: reply,
-              },
-              {
-                type: 'response.output_text.done',
-                item_id: itemId,
-                output_index: 0,
-                content_index: 0,
-                text: reply,
-              },
-              {
-                type: 'response.content_part.done',
-                item_id: itemId,
-                output_index: 0,
-                content_index: 0,
-                part: { type: 'output_text', text: reply },
-              },
-              {
-                type: 'response.output_item.done',
-                output_index: 0,
-                item: {
-                  id: itemId,
-                  type: 'message',
-                  role: 'assistant',
-                  content: [{ type: 'output_text', text: reply }],
-                },
-              },
-              {
-                type: 'response.completed',
-                response: {
-                  id,
-                  status: 'completed',
-                  output: [
-                    {
-                      id: itemId,
-                      type: 'message',
-                      role: 'assistant',
-                      content: [{ type: 'output_text', text: reply }],
-                    },
-                  ],
-                },
-              },
-            ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-          : [
-              `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`,
-              `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: reply }, finish_reason: null }] })}\n\n`,
-              `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
-              'data: [DONE]\n\n',
+              `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { id, type: 'message', role: 'assistant', content: [], model: 'claude-fixture', stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } })}\n\n`,
+              `event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\n`,
+              `event: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } })}\n\n`,
+              `event: content_block_stop\ndata: ${JSON.stringify({ type: 'content_block_stop', index: 0 })}\n\n`,
+              `event: message_delta\ndata: ${JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } })}\n\n`,
+              `event: message_stop\ndata: ${JSON.stringify({ type: 'message_stop' })}\n\n`,
             ]
+          : completion.provider === 'codex'
+            ? [
+                { type: 'response.created', response: { id, status: 'in_progress' } },
+                {
+                  type: 'response.output_item.added',
+                  output_index: 0,
+                  item: { id: itemId, type: 'message', role: 'assistant', content: [] },
+                },
+                {
+                  type: 'response.content_part.added',
+                  item_id: itemId,
+                  output_index: 0,
+                  content_index: 0,
+                  part: { type: 'output_text', text: '' },
+                },
+                {
+                  type: 'response.output_text.delta',
+                  item_id: itemId,
+                  output_index: 0,
+                  content_index: 0,
+                  delta: reply,
+                },
+                {
+                  type: 'response.output_text.done',
+                  item_id: itemId,
+                  output_index: 0,
+                  content_index: 0,
+                  text: reply,
+                },
+                {
+                  type: 'response.content_part.done',
+                  item_id: itemId,
+                  output_index: 0,
+                  content_index: 0,
+                  part: { type: 'output_text', text: reply },
+                },
+                {
+                  type: 'response.output_item.done',
+                  output_index: 0,
+                  item: {
+                    id: itemId,
+                    type: 'message',
+                    role: 'assistant',
+                    content: [{ type: 'output_text', text: reply }],
+                  },
+                },
+                {
+                  type: 'response.completed',
+                  response: {
+                    id,
+                    status: 'completed',
+                    output: [
+                      {
+                        id: itemId,
+                        type: 'message',
+                        role: 'assistant',
+                        content: [{ type: 'output_text', text: reply }],
+                      },
+                    ],
+                  },
+                },
+              ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+            : [
+                `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`,
+                `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: reply }, finish_reason: null }] })}\n\n`,
+                `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
+                'data: [DONE]\n\n',
+              ]
       response.end(frames.join(''))
     })
   })

@@ -149,6 +149,45 @@ test('deny remains default and completion is scoped to two validated Codex turns
   }
 })
 
+test('Claude completion is one strictly scoped local Messages turn', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      turns: [{ prompt: 'local background prompt', reply: 'local background answer' }],
+    },
+  })
+  try {
+    const requestBody = {
+      model: 'claude-fixture',
+      max_tokens: 32,
+      stream: true,
+      messages: [{ role: 'user', content: 'local background prompt' }],
+    }
+    assert.equal(
+      (await send(transport.port, { path: '/v1/messages', body: requestBody })).status,
+      200,
+    )
+    assert.equal(transport.completedCount, 1)
+    assert.equal(transport.validationOutcome, 'complete')
+    assert.equal(
+      (await send(transport.port, { path: '/v1/messages', body: requestBody })).status,
+      400,
+    )
+    assert.equal(
+      (
+        await send(transport.port, {
+          path: '/v1/messages',
+          body: { ...requestBody, messages: [{ role: 'user', content: 'different prompt' }] },
+        })
+      ).status,
+      400,
+    )
+  } finally {
+    await transport.close()
+  }
+})
+
 test('Pi responses are real parseable SSE and wrong endpoint refuses', async () => {
   const transport = await prepareProductionModelTransport({
     port: 0,
