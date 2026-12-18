@@ -61,15 +61,21 @@ jobs:
             libxres-dev libx11-dev xvfb xauth iproute2 dbus-x11 \
             openbox dunst xdotool x11-utils xterm ffmpeg
           pushd "$packages"
-          apt-get download libxres1 libxres-dev
+          apt-get download libxres1 libxres-dev libpulse0
           popd
           for package in "$packages"/*.deb; do
             dpkg-deb --extract "$package" "$prefix"
           done
           printf '%s\n' "$prefix/usr/bin" "$prefix/usr/sbin" >> "$GITHUB_PATH"
-          printf 'LD_LIBRARY_PATH=%s\n' "$prefix/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          printf 'LD_LIBRARY_PATH=%s\n' "$prefix/usr/lib/x86_64-linux-gnu:$prefix/usr/lib/x86_64-linux-gnu/pulseaudio${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
           printf 'XDG_DATA_DIRS=%s\n' "$prefix/usr/share:/usr/local/share:/usr/share" >> "$GITHUB_ENV"
           printf 'XDG_CONFIG_DIRS=%s\n' "$prefix/etc/xdg:/etc/xdg" >> "$GITHUB_ENV"
+
+      - name: Validate staged recorder dependencies
+        run: |
+          set -euo pipefail
+          ffmpeg -version
+          ffprobe -version
 
       - uses: pnpm/action-setup@v5
 
