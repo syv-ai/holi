@@ -1,0 +1,556 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
+import { copyFile, lstat, readFile, realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { encodeScreencast } from './native-smoke-recording.mjs'
+import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
+import { listNativeProcesses } from './production-native-processes.mjs'
+
+const waitMs = 30_000
+const maxImageBytes = 4 * 1024 * 1024
+
+function pointerTarget(query, point) {
+  const matches = [...document.querySelectorAll(query.selector)].filter((element) => {
+    if (!element.checkVisibility({ visibilityProperty: true }) || element.matches(':disabled'))
+      return false
+    if (query.text && element.innerText.trim() !== query.text) return false
+    return true
+  })
+  if (matches.length !== 1) return null
+  const [target] = matches
+  const rect = target.getBoundingClientRect()
+  const { x, y } = point ?? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+  return target.contains(document.elementFromPoint(x, y)) ? { x, y } : null
+}
+
+async function waitUntil(ui, label, observe, deadline = performance.now() + waitMs) {
+  for (;;) {
+    const value = await ui.untilDeadline(observe, deadline, label)
+    if (value) return value
+    await ui.untilDeadline(() => ui.delay(100, deadline), deadline, label)
+  }
+}
+
+async function scopedLauncher(profile, remote, port) {
+  const dir = join(
+    await realpath(profile),
+    'vault-cli',
+    ...remote.split('/').map((part) => Buffer.from(part).toString('hex')),
+  )
+  const entry = join(dir, 'bin', 'holi')
+  const descriptor = join(dir, 'cli-endpoint.json')
+  for (const path of [entry, descriptor]) {
+    const info = await lstat(path)
+    assert(
+      info.isFile() && info.uid === process.getuid() && (await realpath(path)) === path,
+      'Production CLI path must be an owned file',
+    )
+  }
+  assert((await lstat(entry)).mode & 0o100, 'Production CLI is not executable')
+  assert.equal((await lstat(descriptor)).mode & 0o777, 0o600)
+  const binding = JSON.parse(await readFile(descriptor, 'utf8'))
+  assert(
+    binding.host === '127.0.0.1' && binding.port === port && /^[0-9a-f]{32}$/.test(binding.token),
+    'Production CLI does not have the expected scoped bridge descriptor',
+  )
+  return { entry, descriptor, port }
+}
+
+export async function runProductionJobScenario({
+  page,
+  inspector,
+  profile,
+  native,
+  bridgePort,
+  policyExecutable,
+  evidence,
+  signal,
+  root,
+  run,
+  result,
+  desktop,
+}) {
+  const ui = createMdxSmokeUi(signal)
+  const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
+  const beta = profile.vaults.find(({ remote }) => remote.endsWith('/beta'))
+  assert(alpha && beta, 'Native job scenario requires alpha and beta vaults')
+  assert.equal(native.provider, 'codex')
+  assert(desktop, 'Codex job scenario requires an owned isolated desktop interaction')
+  const evaluate = (expression) => page.evaluate(expression)
+  const wait = (label, observe) => waitUntil(ui, label, observe)
+  const click = async (label, query) => {
+    const deadline = performance.now() + waitMs
+    const probe = (point = null) =>
+      evaluate(`(${pointerTarget})(${JSON.stringify(query)},${JSON.stringify(point)})`)
+    for (;;) {
+      const point = await ui.waitFor(() => probe(), label, { deadline })
+      try {
+        await ui.clickPointerAt(page, point, probe, deadline)
+        return
+      } catch (error) {
+        if (error.code !== 'NATIVE_TARGET_MOVED') throw error
+      }
+    }
+  }
+  const cap = async (verb, params, remote) => {
+    const response = await evaluate(
+      `window.holi.trpc(${JSON.stringify({
+        path: 'cap.run',
+        type: 'mutation',
+        input: {
+          remote: remote ?? alpha.remote,
+          name: `agent.${verb}`,
+          paramsJson: params && JSON.stringify(params),
+        },
+      })})`,
+    )
+    if (!response?.ok) throw new Error(`agent.${verb}: ${response?.message ?? 'no reply'}`)
+    return response.data
+  }
+  const setting = async (method, input) => {
+    const response = await evaluate(
+      `window.holi.trpc(${JSON.stringify({
+        path: `settings.${method}`,
+        type: method === 'read' ? 'query' : 'mutation',
+        input,
+      })})`,
+    )
+    if (!response?.ok) throw new Error(`settings.${method}: ${response?.message ?? 'no reply'}`)
+    return response.data
+  }
+  const openInbox = async () => {
+    await click('Inbox sidebar control', {
+      selector:
+        '[data-agents-sidebar] section[aria-label="Sessions"] button:is([aria-label="Inbox"], [aria-label^="Inbox,"])',
+    })
+    await wait('production Inbox view', () =>
+      evaluate(`!!document.querySelector('[data-agents-main="inbox"]')?.checkVisibility()`),
+    )
+  }
+  const switchVault = async (from, to) => {
+    await click(`${from} vault switcher`, {
+      selector: 'button[aria-label="Switch vault"]',
+      text: from,
+    })
+    await click(`${to} vault menu item`, { selector: '[role="menuitem"]', text: to })
+    await wait(`${to} vault selected`, () =>
+      evaluate(
+        `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === ${JSON.stringify(to)})`,
+      ),
+    )
+  }
+  const captureFrames = []
+  let frameBytes = 0
+  const startedAt = performance.now()
+  const capture = async (stage) => {
+    await ui.settledPaint(page)
+    const { data } = await ui.untilDeadline(
+      () => page.call('Page.captureScreenshot', { format: 'png', fromSurface: true }),
+      performance.now() + waitMs,
+      stage,
+    )
+    assert(typeof data === 'string' && data.length <= 4 * Math.ceil(maxImageBytes / 3))
+    const image = Buffer.from(data, 'base64')
+    assert(image.length > 24 && image.subarray(0, 8).toString('hex') === '89504e470d0a1a0a')
+    assert(image.length <= maxImageBytes && frameBytes + image.length <= 24 * 1024 * 1024)
+    frameBytes += image.length
+    const filename = `codex-job-${stage}.png`
+    await writeFile(join(evidence, filename), image, { flag: 'wx' })
+    const timestamp = (performance.now() - startedAt) / 1000
+    captureFrames.push({ image, timestamp })
+    result.capture.frames.push({ stage, filename, timestamp })
+  }
+  const processes = (binding = true) =>
+    listNativeProcesses({ executable: native.executable }, { binding })
+  const observeNative = async (vault, sessionId) => {
+    const cwd = await realpath(vault.clone)
+    const found = await wait(`Codex exec identity for ${sessionId}`, async () => {
+      const rows = await processes()
+      return rows.find(
+        (row) =>
+          row.HOLI_AGENT_SESSION === sessionId &&
+          row.cwd === cwd &&
+          row.executable === native.executable,
+      )
+    })
+    assert.equal(found.cwd, await realpath(vault.clone))
+    assert.equal(found.executable, native.executable)
+    assert.equal(found.HOLI_AGENT_SESSION, sessionId)
+    return found
+  }
+  const owned = []
+  const settings = new Map()
+  const observations = []
+  let primaryError
+  let appPid
+  let launcher
+  const encodeVideo = async () => {
+    const filename = 'codex-job-native.webm'
+    await encodeScreencast(captureFrames, {
+      root,
+      evidence: root,
+      filename,
+      run: (command, args) =>
+        run(command, args, {
+          cwd: root,
+          env: {
+            ...profile.env,
+            PATH: process.env.PATH ?? profile.env.PATH,
+            ...(process.env.LD_LIBRARY_PATH
+              ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH }
+              : {}),
+          },
+          timeoutMs: waitMs,
+          ...(signal.aborted ? {} : { signal }),
+          label: 'encode Codex job frames',
+        }),
+    })
+    const path = join(root, filename)
+    const info = await lstat(path)
+    assert(info.size > 0 && info.size <= 16 * 1024 * 1024)
+    await copyFile(path, join(evidence, filename), constants.COPYFILE_EXCL)
+    result.capture.video = filename
+  }
+  Object.assign(result, {
+    provider: 'codex',
+    source: native.provenance,
+    remote: alpha.remote,
+    capture: { frames: [], video: null },
+    cleanup: { confirmed: false, stoppedJobs: [], nativeDrained: false },
+  })
+  const sessions = (remote) => cap('sessions', undefined, remote)
+  const terminals = (remote) => cap('terminals', undefined, remote)
+  const inspectJob = async (vault, job) => {
+    const rows = await sessions(vault.remote)
+    return rows.find((row) => row.id === job)
+  }
+  const setInbox = async (vault, enabled) => {
+    const update = await setting('write', {
+      remote: vault.remote,
+      committedJson: JSON.stringify({ agentInbox: enabled }),
+    })
+    assert.equal(update.warnings.length, 0)
+  }
+  const launch = async (vault, name) => {
+    const started = await cap(
+      'job',
+      {
+        provider: 'codex',
+        name,
+        scope: { read: [], write: [] },
+        prompt: 'Holi synthetic job notification fixture',
+      },
+      vault.remote,
+    )
+    assert(started?.ok, `Codex job refused: ${started?.message ?? 'unknown reason'}`)
+    assert.match(started.sessionId, /^j[0-9a-f]{12}$/)
+    owned.push({ vault, id: started.sessionId })
+    return started.sessionId
+  }
+  const launchers = new Map()
+  const notify = async (vault, jobId, title) => {
+    const scoped =
+      launchers.get(vault.remote) ??
+      (await scopedLauncher(profile.profile, vault.remote, bridgePort))
+    launchers.set(vault.remote, scoped)
+    const output = await run(
+      policyExecutable,
+      [
+        String(bridgePort),
+        scoped.entry,
+        'agent',
+        'notify',
+        title,
+        'Synthetic Codex job notice',
+        '--session',
+        jobId,
+      ],
+      {
+        cwd: vault.clone,
+        env: profile.env,
+        signal,
+        timeoutMs: 10_000,
+        label: 'owned vault CLI Codex notice',
+      },
+    )
+    return output.stdout.trim()
+  }
+  const notice = async (vault, jobId, title) =>
+    wait('Codex job notice in production Inbox', async () => {
+      const { entries } = await cap('inbox', undefined, vault.remote)
+      return entries.find((entry) => entry.title === title && entry.session === jobId)
+    })
+  const clickNotice = async (vault, entry, title, baselineProcesses) => {
+    const selector = `li[data-inbox-entry=${JSON.stringify(entry.id)}] > button`
+    await wait('exact rendered Codex job notice', () =>
+      evaluate(`(() => {
+        const row = document.querySelector(${JSON.stringify(selector)});
+        return row?.checkVisibility() && row.innerText.includes(${JSON.stringify(title)});
+      })()`),
+    )
+    await click('actual rendered Codex job notice', { selector })
+    const refusal = await wait('visible no-terminal job refusal', () =>
+      evaluate(
+        `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))?.innerText`,
+      ),
+    )
+    assert.equal(
+      await evaluate(
+        `document.querySelectorAll('[data-tab-key^="holi:session:agent:session:"]').length`,
+      ),
+      0,
+    )
+    assert.deepEqual(await terminals(vault.remote), [])
+    const after = await processes(false)
+    assert.deepEqual(
+      after.map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd })),
+      baselineProcesses.map(({ pid, startTicks, executable, cwd }) => ({
+        pid,
+        startTicks,
+        executable,
+        cwd,
+      })),
+      'Notice click changed native Codex process identity',
+    )
+    return refusal
+  }
+  const checkNoTerminal = async (vault, baselineProcesses) => {
+    assert.deepEqual(await terminals(vault.remote), [])
+    const rows = await sessions(vault.remote)
+    assert(rows.every((row) => row.provider === 'codex' && /^j[0-9a-f]{12}$/.test(row.id)))
+    const now = await processes(false)
+    assert.deepEqual(
+      now.map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd })),
+      baselineProcesses.map(({ pid, startTicks, executable, cwd }) => ({
+        pid,
+        startTicks,
+        executable,
+        cwd,
+      })),
+    )
+  }
+  try {
+    await page.call('Page.enable')
+    const inspect = await inspector.evaluate(
+      `({pid:process.pid,userData:require('electron').app.getPath('userData')})`,
+    )
+    assert.equal(inspect.userData, await realpath(profile.profile))
+    appPid = inspect.pid
+    result.application = inspect
+    await wait('alpha selected in production app', () =>
+      evaluate(
+        `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
+      ),
+    )
+    const providerRows = await cap('providers')
+    assert(providerRows.some(({ id, installed }) => id === 'codex' && installed))
+    assert.deepEqual(await processes(false), [])
+    launcher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
+    launchers.set(alpha.remote, launcher)
+    const alphaSettings = await setting('read', { remote: alpha.remote })
+    const betaSettings = await setting('read', { remote: beta.remote })
+    settings.set(alpha.remote, alphaSettings.agentInbox)
+    settings.set(beta.remote, betaSettings.agentInbox)
+    await setInbox(alpha, true)
+    await setInbox(beta, true)
+
+    const alphaId = await launch(alpha, `Synthetic alpha ${randomUUID()}`)
+    result.jobs = [{ remote: alpha.remote, id: alphaId }]
+    const alphaNative = await observeNative(alpha, alphaId)
+    result.jobs[0].nativeIdentity = alphaNative
+    assert.equal(native.requests.length, 1)
+    assert.equal(native.requests[0].method, 'POST')
+    assert.equal(native.requests[0].path, '/v1/responses')
+    assert(native.requests[0].bytes > 0)
+    assert.equal(native.requests[0].completion, 'complete')
+    assert.equal(native.requests[0].admitted, true)
+    assert.match(native.requests[0].responseId, /^resp_[0-9a-f]{32}$/)
+    assert.equal(native.pendingCompletionCount, 1)
+    result.jobs[0].transport = { ...native.requests[0] }
+    const alphaTitle = `Alpha active job ${randomUUID()}`
+    assert.match(await notify(alpha, alphaId, alphaTitle), /^(notified|added to the inbox)$/)
+    const alphaEntry = await notice(alpha, alphaId, alphaTitle)
+    await capture('alpha-active-job-notice')
+    const alphaNativeBeforeClick = await processes()
+    await openInbox()
+    result.jobs[0].activeRefusal = await clickNotice(
+      alpha,
+      alphaEntry,
+      alphaTitle,
+      alphaNativeBeforeClick,
+    )
+    await capture('alpha-active-job-refusal')
+    await checkNoTerminal(alpha, alphaNativeBeforeClick)
+    assert.equal(native.pendingCompletionCount, 1)
+    await native.releaseNextCompletion()
+    const alphaCompleted = await wait('completed retained alpha job', async () => {
+      const row = await inspectJob(alpha, alphaId)
+      return row?.outcome === 'completed' ? row : null
+    })
+    assert.equal(alphaCompleted.provider, 'codex')
+    result.jobs[0].completed = alphaCompleted
+    await wait('alpha Codex process drainage', async () => (await processes(false)).length === 0)
+    assert.equal(native.pendingCompletionCount, 0)
+    const completedTitle = `Alpha completed job ${randomUUID()}`
+    assert.match(await notify(alpha, alphaId, completedTitle), /^(notified|added to the inbox)$/)
+    const completedEntry = await notice(alpha, alphaId, completedTitle)
+    await capture('alpha-completed-job-notice')
+    const alphaBaseline = await processes()
+    await openInbox()
+    result.jobs[0].completedRefusal = await clickNotice(
+      alpha,
+      completedEntry,
+      completedTitle,
+      alphaBaseline,
+    )
+    await capture('alpha-completed-job-refusal')
+    await checkNoTerminal(alpha, alphaBaseline)
+    const stopped = await cap('stop', { id: alphaId }, alpha.remote)
+    assert(stopped?.ok)
+    await wait('alpha retained job removed', async () => !(await inspectJob(alpha, alphaId)))
+    result.cleanup.stoppedJobs.push(alphaId)
+
+    await switchVault('alpha', 'beta')
+    const betaTitleFromAlpha = `Cross vault ${randomUUID()}`
+    result.crossVault = { title: betaTitleFromAlpha, jobId: alphaId }
+    const betaSnapshot = {
+      sessions: await sessions(beta.remote),
+      terminals: await terminals(beta.remote),
+    }
+    assert.deepEqual(betaSnapshot.sessions, [])
+    assert.deepEqual(betaSnapshot.terminals, [])
+    await capture('beta-selected-before-alpha-banner')
+    if (desktop) {
+      result.crossVault.banner = await desktop.interaction({
+        title: betaTitleFromAlpha,
+        body: 'Synthetic Codex job notice',
+        appPid,
+        publish: async () => {
+          const sent = await notify(alpha, alphaId, betaTitleFromAlpha)
+          assert.match(sent, /^(notified|added to the inbox)$/)
+          assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
+          assert.deepEqual(await terminals(beta.remote), betaSnapshot.terminals)
+          return sent
+        },
+        verifyOpened: async () => {
+          await wait('physical notice selected alpha', () =>
+            evaluate(
+              `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
+            ),
+          )
+        },
+        onVisible: async () => {
+          assert.equal(
+            await evaluate(
+              `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'beta')`,
+            ),
+            true,
+          )
+          await capture('alpha-banner-visible-beta-selected')
+          await desktop.capture('codex-job-alpha-banner-visible.png')
+        },
+        signal,
+      })
+      const clicked = await notice(alpha, alphaId, betaTitleFromAlpha)
+      await openInbox()
+      result.crossVault.refusal = await clickNotice(
+        alpha,
+        clicked,
+        betaTitleFromAlpha,
+        await processes(false),
+      )
+      await capture('alpha-cross-vault-refusal')
+      await desktop.capture('codex-job-alpha-banner.png')
+    }
+
+    await switchVault('alpha', 'beta')
+    const betaId = await launch(beta, `Synthetic beta ${randomUUID()}`)
+    result.jobs.push({ remote: beta.remote, id: betaId })
+    const betaNative = await observeNative(beta, betaId)
+    result.jobs[1].nativeIdentity = betaNative
+    assert.equal(native.requests.length, 2)
+    assert(
+      native.requests.every((request) => request.admitted && request.completion === 'complete'),
+    )
+    result.jobs[1].transport = { ...native.requests[1] }
+    await native.releaseNextCompletion()
+    const betaCompleted = await wait('completed retained beta job', async () => {
+      const row = await inspectJob(beta, betaId)
+      return row?.outcome === 'completed' ? row : null
+    })
+    result.jobs[1].completed = betaCompleted
+    await wait('beta Codex process drainage', async () => (await processes(false)).length === 0)
+    const betaTitle = `Beta job ${randomUUID()}`
+    assert.match(await notify(beta, betaId, betaTitle), /^(notified|added to the inbox)$/)
+    const betaEntry = await notice(beta, betaId, betaTitle)
+    await capture('beta-job-notice')
+    const betaBaseline = await processes()
+    await openInbox()
+    result.jobs[1].refusal = await clickNotice(beta, betaEntry, betaTitle, betaBaseline)
+    await capture('beta-retained-job-refusal')
+    await checkNoTerminal(beta, betaBaseline)
+  } catch (error) {
+    primaryError = error
+    result.failure = String(error.message ?? error).slice(0, 1200)
+  } finally {
+    const cleanupErrors = []
+    for (const item of [...owned].reverse()) {
+      try {
+        const row = await inspectJob(item.vault, item.id)
+        if (row) {
+          const stopped = await cap('stop', { id: item.id }, item.vault.remote)
+          assert(stopped?.ok, `Owned job stop refused: ${stopped?.message ?? 'unknown reason'}`)
+          result.cleanup.stoppedJobs.push(item.id)
+        }
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
+    }
+    try {
+      const deadline = performance.now() + waitMs
+      await ui.untilDeadline(
+        async () => {
+          const live = await processes(false)
+          return live.length === 0 ? true : null
+        },
+        deadline,
+        'owned Codex exec drainage',
+      )
+      result.cleanup.nativeDrained = true
+    } catch (error) {
+      cleanupErrors.push(error)
+    }
+    for (const [remote, enabled] of settings) {
+      try {
+        await setInbox(
+          profile.vaults.find((vault) => vault.remote === remote),
+          enabled,
+        )
+      } catch (error) {
+        cleanupErrors.push(error)
+      }
+    }
+    try {
+      if (observations.length) await evaluate('window.__productionJobObservation?.unsubscribe?.()')
+    } catch (error) {
+      cleanupErrors.push(error)
+    }
+    if (!result.capture.frames.length)
+      cleanupErrors.push(new Error('No production UI capture was recorded'))
+    result.cleanup.confirmed = cleanupErrors.length === 0 && result.cleanup.nativeDrained
+    if (cleanupErrors.length) {
+      const errors = [...(primaryError ? [primaryError] : []), ...cleanupErrors]
+      throw new AggregateError(errors, errors.map((error) => error.message).join('; '))
+    }
+  }
+  if (captureFrames.length) {
+    try {
+      await encodeVideo()
+    } catch (error) {
+      result.capture.video = null
+      result.capture.fallback = `Production PNG sequence; WebM unavailable: ${String(error.message).slice(0, 300)}`
+    }
+  }
+  if (primaryError) throw primaryError
+}
