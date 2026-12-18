@@ -433,14 +433,20 @@ test.each(['pi', 'codex', 'claude', 'unknown'] as const)(
       act(() => {
         store.set(agentTerminalsAtom, [])
         store.set(agentTerminalsAtom, [
-          { id: 'replacement-terminal', launchedFor: 'hint-session', title: '' },
+          { id: 'hint-terminal', launchedFor: 'hint-session', title: '' },
         ])
       })
       expect(activateHostHint(next)).toBe(false)
+      const beforeReplacement = discover()[0]!
+      act(() =>
+        store.set(agentTerminalsAtom, [
+          { id: 'replacement-terminal', launchedFor: 'hint-session', title: '' },
+        ]),
+      )
+      expect(activateHostHint(beforeReplacement)).toBe(false)
+      expect(discover()).toHaveLength(0)
+      expect(activateHostHint(beforeReplacement)).toBe(false)
       expect(fixture.openExternal).toHaveBeenCalledTimes(1)
-      const refreshed = discover()
-      expect(refreshed).toHaveLength(0)
-      expect(activateHostHint(next)).toBe(false)
       act(() =>
         store.set(agentSessionsAtom, [
           {

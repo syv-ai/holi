@@ -244,7 +244,7 @@ try {
     )
   }
   const compact = (value) => stripVTControlCharacters(value).replace(/\s+/g, '').toLowerCase()
-  const link = page.locator('[data-hint-target="https://example.invalid/fixture"]')
+  const link = page.locator('[data-hint-target="https://example.invalid/fixture"]').last()
   const cancel = async () => {
     await page.keyboard.press('Escape')
     await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
