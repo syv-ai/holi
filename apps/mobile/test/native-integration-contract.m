@@ -67,12 +67,29 @@ int main(int argc, char **argv) {
     HoliNativeGit *native = [[HoliNativeGit alloc] initWithOwner:@"fixture"
       repositoryName:@"vault" endpoint:endpoint error:&error];
     if (!native) { fprintf(stderr, "%s\n", error.description.UTF8String); return 2; }
+    __block BOOL mutated = NO;
     HoliGitIntegrationAuthorizer authorize = ^NSArray *(NSDictionary *plan) {
       for (NSString *key in @[@"oldEntries", @"newEntries", @"baseEntries", @"incomingEntries"]) {
         NSDictionary *entries = plan[key];
         if (![entries isKindOfClass:NSDictionary.class]) continue;
         for (NSString *path in entries) {
           if (options[@"denyPath"] && [path isEqual:options[@"denyPath"]]) return nil;
+        }
+      }
+      if ([action hasPrefix:@"merge-"]) checkpoint(@"inspection-authorization",options[@"path"] ?: @"");
+      NSDictionary *mutation = options[@"mutation"];
+      NSDictionary *entries = plan[@"newEntries"];
+      NSDictionary *candidate = entries[mutation[@"trigger"] ?: @""];
+      BOOL metadata = candidate && !candidate[@"oid"];
+      BOOL ready = [mutation[@"when"] isEqual:@"metadata"] ? metadata : (candidate && candidate[@"oid"] && [plan[@"oldEntries"] count] == 0);
+      if (mutation && !mutated && ready) {
+        mutated = YES;
+        NSString *path = [root stringByAppendingPathComponent:mutation[@"path"]];
+        if ([mutation[@"kind"] isEqual:@"write"]) [@"racing bytes\n" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
+        if ([mutation[@"kind"] isEqual:@"delete"]) [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+        if ([mutation[@"kind"] isEqual:@"swap"]) {
+          rename(path.fileSystemRepresentation,[[path stringByAppendingString:@".held"] fileSystemRepresentation]);
+          symlink([mutation[@"target"] fileSystemRepresentation],path.fileSystemRepresentation);
         }
       }
       return plan[@"requiredPaths"];

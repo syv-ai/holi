@@ -1901,81 +1901,104 @@ NSDictionary *HGIRetainedMergeStatus(NSString *root, NSError **error) {
   }
   return @{@"merge":NSNull.null};
 }
-NSDictionary *HGIReadRetainedMergeSide(HoliNativeGit *native, NSString *root, NSString *identityJSON, NSString *mergeId, NSString *path, NSString *side, HoliGitIntegrationAuthorizer authorize, NSError **error) {
-  if (!HGIString(identityJSON) || !HGIString(mergeId) || !HGIWorkingPath(path) || ![@[@"base", @"ours", @"theirs"] containsObject:side]) { HGIFailure(error, @"Invalid retained side read"); return nil; }
-  NSData *identityBytes = [identityJSON dataUsingEncoding:NSUTF8StringEncoding];
-  NSDictionary *expected = identityBytes.length <= 16384 ? [NSJSONSerialization JSONObjectWithData:identityBytes options:0 error:error] : nil;
+static NSDictionary *HGIWithRetainedInspection(HoliNativeGit *native, NSString *root, NSString *identityJSON,
+    NSString *mergeId, HoliGitIntegrationAuthorizer authorize,
+    NSDictionary *(^read)(HoliGitIntegrationJournal *, NSDictionary *, git_repository *, NSError **), NSError **error) {
+  if (!HGIString(identityJSON) || !HGIString(mergeId) || ![[NSUUID alloc] initWithUUIDString:mergeId]) {
+    HGIFailure(error,@"Invalid retained inspection request"); return nil;
+  }
   root = [native canonicalRoot:root error:error];
-  NSDictionary *identity = root ? [native managedIdentity:root error:error] : nil;
-  if (!identity || !HGIExpectedIdentity(expected, identity)) { HGIFailure(error, @"Retained side binding changed"); return nil; }
-  NSArray *inventory = HGITransactions(root, error); if (!inventory) return nil;
-  NSArray *active = HGIUnfinished(inventory);
-  NSDictionary *manifest = active.count == 1 ? active[0][@"manifest"] : nil;
-  NSDictionary *plan = manifest[@"plan"], *a = plan[@"authorization"];
-  if (![manifest[@"uuid"] isEqual:mergeId] || ![plan[@"version"] isEqual:@2] || !HGIExpectedIdentity(expected, a[@"identity"])) { HGIFailure(error, @"Retained merge is stale"); return nil; }
-  if (!HGIAuthorize(a, authorize, error)) return nil;
-  NSDictionary *trees = @{ @"base": a[@"baseEntries"], @"ours": a[@"oldEntries"], @"theirs": a[@"incomingEntries"] };
-  NSDictionary *entry = trees[side][path];
-  if (!entry) return @{ @"present": @NO, @"bytes": NSNull.null, @"mode": NSNull.null };
-  NSDictionary *request = HGIResolutionAuthorization(a, @{ path: entry });
-  if (!HGIAuthorize(request, authorize, error)) return nil;
-  git_repository *repo = NULL; git_blob *blob = NULL;
-  int rc = git_repository_open(&repo, root.fileSystemRepresentation);
-  if (!rc && (!HNGVerifyCommitTree(repo, a[@"headOid"], a[@"oldEntries"], error) ||
-      !HNGVerifyCommitTree(repo, a[@"incomingOid"], a[@"incomingEntries"], error) ||
-      !HNGVerifyCommitTree(repo, a[@"baseOid"], a[@"baseEntries"], error))) rc = GIT_EINVALIDSPEC;
-  git_oid oid;
-  if (!rc) rc = git_oid_fromstr(&oid, [entry[@"oid"] UTF8String]);
-  if (!rc) rc = git_blob_lookup(&blob, repo, &oid);
-  if (rc) { if (blob) git_blob_free(blob); if (repo) git_repository_free(repo); HGIFailure(error, @"Recorded merge object is unavailable"); return nil; }
-  NSData *data = [NSData dataWithBytes:git_blob_rawcontent(blob) length:git_blob_rawsize(blob)];
-  NSDictionary *result = @{ @"present": @YES, @"bytes": [data base64EncodedStringWithOptions:0], @"mode": entry[@"mode"], @"oid": entry[@"oid"] };
-  git_blob_free(blob); git_repository_free(repo);
+  if (!root) return nil;
+  NSData *bytes = [identityJSON dataUsingEncoding:NSUTF8StringEncoding];
+  NSDictionary *expected = bytes.length <= 16384 ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:error] : nil;
+  __attribute__((objc_precise_lifetime)) HoliGitMutationLease *lease = [HoliGitMutationLease acquireAtRoot:root absent:NULL error:error];
+  NSDictionary *identity = lease ? [[HoliManagedIdentity new] readIdentityAtRoot:root error:error] : nil;
+  if (!identity || !HGIExpectedIdentity(expected,identity) || !HGINoPendingCommit(root,error)) {
+    HGIFailure(error,@"Retained inspection binding changed or recovery is pending"); return nil;
+  }
+  NSArray *inventory = HGITransactions(root,error), *active = inventory ? HGIUnfinished(inventory) : nil;
+  NSDictionary *record = active.count == 1 ? active.firstObject : nil, *state = record[@"manifest"];
+  NSDictionary *plan = state[@"plan"], *a = plan[@"authorization"], *c = state[@"progress"][@"coordinator"];
+  if (inventory.count != 1 || ![plan[@"version"] isEqual:@2] || ![c[@"phase"] isEqual:@"settled"] ||
+      c[@"abortAttempt"] || [state[@"progress"][@"fileDirection"] isEqual:@"inverse"] ||
+      ![state[@"uuid"] isEqual:mergeId] || !HGIExpectedIdentity(expected,a[@"identity"])) {
+    HGIFailure(error,@"The exact settled retained merge is required"); return nil;
+  }
+  HoliGitIntegrationJournal *journal = [[HoliGitIntegrationJournal alloc] openAtPath:record[@"path"] lease:lease error:error];
+  if (!journal) return nil;
+  HGITransaction *transaction = [HGITransaction new]; transaction.journal = journal;
+  BOOL (^validate)(NSError **) = ^BOOL(NSError **validationError) {
+    NSDictionary *live = [[HoliManagedIdentity new] readIdentityAtRoot:root error:validationError];
+    NSArray *current = HGITransactions(root,validationError);
+    return live && HGIExpectedIdentity(expected,live) && HGINoPendingCommit(root,validationError) &&
+      [current isEqual:inventory] && [[journal readState:validationError] isEqual:state] &&
+      [transaction validateOwnership:validationError] && [transaction retainedGuards:validationError] &&
+      [transaction noForeignLocks:validationError] && [journal validateFence:validationError];
+  };
+  BOOL ok = validate(error) && HGIAuthorize(a,authorize,error);
+  for (NSString *key in @[@"oldEntries",@"incomingEntries",@"baseEntries"]) {
+    if (ok) ok = HGIAuthorize(HGIResolutionAuthorization(a,a[key]),authorize,error) != nil;
+  }
+  HoliGitSnapshot *snapshot = nil;
+  git_repository *repo = ok ? [native openSafeRepository:root snapshot:&snapshot error:error] : NULL;
+  ok = repo && HNGVerifyCommitTree(repo,a[@"headOid"],a[@"oldEntries"],error) &&
+    HNGVerifyCommitTree(repo,a[@"incomingOid"],a[@"incomingEntries"],error) &&
+    HNGVerifyCommitTree(repo,a[@"baseOid"],a[@"baseEntries"],error) && validate(error);
+  NSDictionary *result = ok ? read(journal,a,repo,error) : nil;
+  if (repo) git_repository_free(repo);
+  if (snapshot && ![snapshot closeWithError:error]) result = nil;
+  if (result && !validate(error)) result = nil;
+  [journal close];
+  if (!result && !(error && *error)) HGIFailure(error,@"Retained inspection evidence changed");
   return result;
 }
 
-NSDictionary *HGICaptureRetainedMergeResult(HoliNativeGit *native, NSString *root, NSString *identityJSON, NSString *mergeId, NSInteger (^policy)(NSString *), HoliGitIntegrationAuthorizer authorize, NSError **error) {
-  if (!HGIString(identityJSON) || !HGIString(mergeId) || !policy) { HGIFailure(error, @"Invalid retained result capture"); return nil; }
-  NSData *identityBytes = [identityJSON dataUsingEncoding:NSUTF8StringEncoding];
-  NSDictionary *expected = identityBytes.length <= 16384 ? [NSJSONSerialization JSONObjectWithData:identityBytes options:0 error:error] : nil;
-  root = [native canonicalRoot:root error:error];
-  NSDictionary *identity = root ? [native managedIdentity:root error:error] : nil;
-  if (!identity || !HGIExpectedIdentity(expected, identity)) { HGIFailure(error, @"Retained capture binding changed"); return nil; }
-  NSArray *inventory = HGITransactions(root, error); if (!inventory) return nil;
-  NSArray *active = HGIUnfinished(inventory);
-  NSDictionary *manifest = active.count == 1 ? active[0][@"manifest"] : nil;
-  NSDictionary *plan = manifest[@"plan"], *a = plan[@"authorization"];
-  if (![manifest[@"uuid"] isEqual:mergeId] || ![plan[@"version"] isEqual:@2] || !HGIExpectedIdentity(expected, a[@"identity"])) { HGIFailure(error, @"Retained merge is stale"); return nil; }
-  if (!HGIAuthorize(a, authorize, error)) return nil;
-  int rootFD = HGIRoot(root, error); if (rootFD < 0) return nil;
-  struct stat rootIdentity;
-  if (fstat(rootFD, &rootIdentity)) { close(rootFD); HGIFailure(error, @"Cannot fence retained result root"); return nil; }
-  git_repository *repo = NULL; int rc = git_repository_open(&repo, root.fileSystemRepresentation);
-  if (!rc && (!HNGVerifyCommitTree(repo, a[@"headOid"], a[@"oldEntries"], error) ||
-      !HNGVerifyCommitTree(repo, a[@"incomingOid"], a[@"incomingEntries"], error) ||
-      !HNGVerifyCommitTree(repo, a[@"baseOid"], a[@"baseEntries"], error))) rc = GIT_EINVALIDSPEC;
-  NSMutableDictionary *entries = [NSMutableDictionary dictionary]; NSUInteger total = 0;
-  NSDirectoryEnumerator *enumerator = [[NSFileManager defaultManager] enumeratorAtPath:root];
-  NSString *relative;
-  while (!rc && (relative = [enumerator nextObject])) {
-    if ([relative isEqual:@".git"] || [relative hasPrefix:@".git/"]) { [enumerator skipDescendants]; continue; }
-    if (!HGIWorkingPath(relative) || policy(relative) != 1) { [enumerator skipDescendants]; continue; }
-    NSString *full = [root stringByAppendingPathComponent:relative]; struct stat before, after;
-    if (lstat(full.fileSystemRepresentation, &before) || !S_ISREG(before.st_mode) || before.st_nlink != 1) continue;
-    NSData *data = [NSData dataWithContentsOfFile:full options:NSDataReadingMappedIfSafe error:error];
-    if (!data || data.length > 128 * 1024 * 1024 || total + data.length > 128 * 1024 * 1024 || lstat(full.fileSystemRepresentation, &after) || !HGIMatches(before, HGIIdentity(after)) || before.st_size != after.st_size || before.st_mtimespec.tv_sec != after.st_mtimespec.tv_sec || before.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec || before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec || before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec) { rc = GIT_ELOCKED; break; }
-    git_oid oid; rc = git_odb_hash(&oid, data.bytes, data.length, GIT_OBJECT_BLOB); if (rc) break;
-    entries[relative] = @{ @"oid": [NSString stringWithUTF8String:git_oid_tostr_s(&oid)], @"mode": @((before.st_mode & S_IXUSR) ? GIT_FILEMODE_BLOB_EXECUTABLE : GIT_FILEMODE_BLOB) };
-    total += data.length;
+NSDictionary *HGIReadRetainedMergeSide(HoliNativeGit *native, NSString *root, NSString *identityJSON, NSString *mergeId, NSString *path, NSString *side, HoliGitIntegrationAuthorizer authorize, NSError **error) {
+  if (!HGIWorkingPath(path) || ![@[@"base",@"ours",@"theirs"] containsObject:side]) {
+    HGIFailure(error,@"Invalid retained side read"); return nil;
   }
-  struct stat currentRoot;
-  int fencedRoot = HGIRoot(root, error);
-  BOOL sameRoot = fencedRoot >= 0 && !fstat(fencedRoot, &currentRoot) && HGIMatches(currentRoot, HGIIdentity(rootIdentity));
-  if (fencedRoot >= 0) close(fencedRoot);
-  close(rootFD); if (repo) git_repository_free(repo);
-  if (rc || !sameRoot) { HGIFailure(error, @"Working result changed or exceeded capture bounds"); return nil; }
-  if (!HGIAuthorize(HGIResolutionAuthorization(a, entries), authorize, error)) return nil;
-  return @{ @"mergeId": mergeId, @"entries": entries };
+  return HGIWithRetainedInspection(native,root,identityJSON,mergeId,authorize,
+    ^NSDictionary *(HoliGitIntegrationJournal *journal, NSDictionary *a, git_repository *repo, NSError **readError) {
+      NSDictionary *selected = nil;
+      for (NSDictionary *conflict in a[@"conflicts"]) {
+        BOOL matches = NO;
+        for (NSString *key in @[@"base",@"ours",@"theirs"]) {
+          id stage = conflict[key];
+          if (stage != NSNull.null && [stage[@"path"] isEqual:path]) matches = YES;
+        }
+        if (matches) {
+          if (selected) { HGIFailure(readError,@"Ambiguous recorded conflict path"); return nil; }
+          selected = conflict;
+        }
+      }
+      if (!selected) { HGIFailure(readError,@"Path is not a recorded conflict"); return nil; }
+      id entry = selected[side];
+      if (entry == NSNull.null) return @{ @"present":@NO, @"bytes":NSNull.null, @"mode":NSNull.null };
+      NSString *treeKey = [@{@"base":@"baseEntries",@"ours":@"oldEntries",@"theirs":@"incomingEntries"} objectForKey:side];
+      NSDictionary *image = @{ @"oid":entry[@"oid"], @"mode":entry[@"mode"] };
+      if (![a[treeKey][entry[@"path"]] isEqual:image] || !HGIAuthorize(HGIResolutionAuthorization(a,@{entry[@"path"]:image}),authorize,readError)) return nil;
+      git_oid oid; git_blob *blob = NULL;
+      int rc = git_oid_fromstr(&oid,[entry[@"oid"] UTF8String]);
+      if (!rc) rc = git_blob_lookup(&blob,repo,&oid);
+      if (rc) { HGIFailure(readError,@"Recorded merge object is unavailable"); return nil; }
+      if (git_blob_rawsize(blob) > 16 * 1024 * 1024) { git_blob_free(blob); HGIFailure(readError,@"Recorded merge side exceeds the byte budget"); return nil; }
+      NSData *data = [NSData dataWithBytes:git_blob_rawcontent(blob) length:git_blob_rawsize(blob)];
+      NSDictionary *result = @{ @"present":@YES, @"bytes":[data base64EncodedStringWithOptions:0],
+        @"mode":entry[@"mode"], @"oid":entry[@"oid"], @"path":entry[@"path"] };
+      git_blob_free(blob);
+      return result;
+    },error);
+}
+
+NSDictionary *HGICaptureRetainedMergeResult(HoliNativeGit *native, NSString *root, NSString *identityJSON, NSString *mergeId, NSInteger (^policy)(NSString *), HoliGitIntegrationAuthorizer authorize, NSError **error) {
+  if (!policy) { HGIFailure(error,@"Missing capture policy"); return nil; }
+  return HGIWithRetainedInspection(native,root,identityJSON,mergeId,authorize,
+    ^NSDictionary *(HoliGitIntegrationJournal *journal, NSDictionary *a, git_repository *repo, NSError **readError) {
+      NSDictionary *entries = HGIDiscoverResolutionFiles(journal,policy,^BOOL(NSDictionary *candidates, NSError **authorizationError) {
+        return HGIAuthorize(HGIResolutionAuthorization(a,candidates),authorize,authorizationError) != nil;
+      },readError);
+      return entries ? @{ @"mergeId":mergeId, @"entries":entries } : nil;
+    },error);
 }
 
 NSDictionary *HGIAcknowledgeRetainedMerge(HoliNativeGit *native, NSString *root, NSString *identityJSON, NSString *mergeId,

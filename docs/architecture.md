@@ -77,7 +77,16 @@ only if the live result and index still match. A fresh complete declaration can 
 settled consent through the same witnessed index publication, invalidating the old
 receipt without changing premerge evidence or overwriting newer staging. The
 acknowledged state stays settled, preserves ordinary commit holds and remains safely
-abortable. `completeMerge(id, acknowledgmentId, metadata)` revalidates that consent and
+abortable. The checked managed interface also exposes `inspectMerge()`,
+`readMergeSide(id, path, side)` and `captureMergeResult(id)`. Inspection is scoped to the
+retained identity and reports conflict stages, clean entries and acknowledgment evidence;
+side reads address only recorded base/ours/theirs stages and preserve binary bytes while
+keeping a missing stage distinct from an empty blob. Capture returns the complete current
+path/blob/mode inventory for later review only; it neither acknowledges nor publishes it.
+These operations remain under canonical-root serialization and managed identity checks,
+with native root, recovery and authorization authority. See
+[retained merge inspection](adr/0039-managed-retained-merge-inspection.md).
+`completeMerge(id, acknowledgmentId, metadata)` revalidates that consent and
 uses `HoliGitCommit` to publish an offline commit with ordered parents [ours, theirs].
 Completion progress belongs to the same retained journal, not a competing commit
 transaction. Before-ref recovery abandons only completion preparation, retaining the

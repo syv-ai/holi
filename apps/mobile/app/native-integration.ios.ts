@@ -6,6 +6,7 @@ import {
   type ManagedWorkingCopyIdentity,
   type WorkingCopyCommitMetadata,
   type WorkingCopyRefusal,
+  type RetainedMergeSide,
 } from './working-copy'
 
 export class NativeGitFailure extends Error {
@@ -172,6 +173,33 @@ function authorizeIntegration(plan: NSDictionary<string, NSObject>): NSArray<str
   return authorized
 }
 
+function nativeObject(value: unknown, key?: string): unknown {
+  if (value === NSNull.null()) return null
+  if (value instanceof NSDictionary) {
+    const keys = value.allKeys as NSArray<NSObject>
+    return Object.fromEntries(
+      Array.from({ length: keys.count }, (_, index) => {
+        const key = text(keys.objectAtIndex(index))
+        return [key, nativeObject(value.objectForKey(key), key)]
+      }),
+    )
+  }
+  if (value instanceof NSArray)
+    return Array.from({ length: value.count }, (_, index) =>
+      nativeObject(value.objectAtIndex(index)),
+    )
+  if (value instanceof NSString) return String(value)
+  if (value instanceof NSNumber) {
+    const number = Number(value)
+    if (key === 'acknowledged' || key === 'present') {
+      if (number === 0) return false
+      if (number === 1) return true
+    }
+    return number
+  }
+  return value
+}
+
 function withAuthorization<T>(
   operation: (authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null) => T,
 ): T {
@@ -197,6 +225,67 @@ function withAuthorization<T>(
       cause: rejection,
     })
   }
+}
+
+export function inspectNativeWorkingCopyMerge(client: HoliNativeGit, root: string): unknown {
+  const status = checkedNativeGit((error) => client.retainedMergeStatusError(root, error))
+  const result = nativeObject(status) as Record<string, unknown>
+  return result.merge ?? null
+}
+
+export function readNativeWorkingCopyMergeSide(
+  client: HoliNativeGit,
+  root: string,
+  identity: ManagedWorkingCopyIdentity,
+  mergeId: string,
+  path: string,
+  side: RetainedMergeSide,
+): unknown {
+  const expected = JSON.stringify({
+    remote: identity.remote,
+    branch: identity.branch,
+    nativeId: identity.nativeId,
+  })
+  const result = withAuthorization((authorize) =>
+    checkedNativeGit((error) =>
+      client.readRetainedMergeSideIdentityMergeIdPathSideAuthorizeError(
+        root,
+        expected,
+        mergeId,
+        path,
+        side,
+        authorize,
+        error,
+      ),
+    ),
+  )
+  return nativeObject(result)
+}
+
+export function captureNativeWorkingCopyMergeResult(
+  client: HoliNativeGit,
+  root: string,
+  identity: ManagedWorkingCopyIdentity,
+  mergeId: string,
+): unknown {
+  const expected = JSON.stringify({
+    remote: identity.remote,
+    branch: identity.branch,
+    nativeId: identity.nativeId,
+  })
+  const result = withAuthorization((authorize) =>
+    checkedNativeGit((error) =>
+      client.captureRetainedMergeResultIdentityMergeIdPolicyAuthorizeError(
+        root,
+        expected,
+        mergeId,
+        mobileGitPathPolicy,
+        authorize,
+        error,
+      ),
+    ),
+  )
+  return nativeObject(result)
 }
 
 export function integrateNativeWorkingCopy(

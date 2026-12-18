@@ -236,6 +236,20 @@ static BOOL HGIConflictBlock(NSData *bytes) {
   return NO;
 }
 
+static NSDictionary *HGIGeneration(struct stat st) {
+  return @{ @"dev": @((unsigned long long)st.st_dev), @"ino": @((unsigned long long)st.st_ino),
+    @"mode": @(st.st_mode), @"links": @(st.st_nlink), @"size": @(st.st_size),
+    @"mtime": @(st.st_mtimespec.tv_sec), @"mtimeNS": @(st.st_mtimespec.tv_nsec),
+    @"ctime": @(st.st_ctimespec.tv_sec), @"ctimeNS": @(st.st_ctimespec.tv_nsec) };
+}
+
+typedef NS_ENUM(NSInteger, HGIResolutionMode) {
+  HGIResolutionVerify,
+  HGIResolutionDiscover,
+  HGIResolutionInventory,
+  HGIResolutionRevalidate
+};
+
 @interface HGIResolutionCapture : NSObject
 @property(nonatomic, strong) NSDictionary *entries;
 @property(nonatomic, strong) NSSet *witnessPaths;
@@ -243,6 +257,11 @@ static BOOL HGIConflictBlock(NSData *bytes) {
 @property(nonatomic, strong) NSMutableDictionary *witnesses;
 @property(nonatomic, copy) NSInteger (^policy)(NSString *);
 @property(nonatomic, assign) git_repository *repo;
+@property(nonatomic, assign) HGIResolutionMode inventoryMode;
+@property(nonatomic, strong) NSMutableDictionary *candidates;
+@property(nonatomic, strong) NSMutableDictionary *generations;
+@property(nonatomic, strong) NSDictionary *requiredGenerations;
+@property(nonatomic, strong) NSMutableDictionary *capturedEntries;
 @property(nonatomic, assign) NSUInteger visits;
 @property(nonatomic, assign) NSUInteger bytes;
 @property(nonatomic, assign) NSUInteger files;
@@ -253,6 +272,11 @@ static BOOL HGIConflictBlock(NSData *bytes) {
 - (BOOL)scan:(int)fd prefix:(NSString *)prefix depth:(NSUInteger)depth error:(NSError **)error {
   struct stat before, after;
   if (depth > 64 || fstat(fd,&before)) return HGIFail(error,EBUSY,@"Resolution directory exceeds bounds or changed");
+  if (_inventoryMode) {
+    NSDictionary *generation = HGIGeneration(before);
+    if (_requiredGenerations && ![generation isEqual:_requiredGenerations[prefix]]) return HGIFail(error,EBUSY,@"Resolution directory changed");
+    _generations[prefix] = generation;
+  }
   int scanFD = openat(fd,".",O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   DIR *scan = scanFD >= 0 ? fdopendir(scanFD) : NULL;
   if (!scan) { if (scanFD >= 0) close(scanFD); return HGIFail(error,EBUSY,@"Cannot scan resolution directory"); }
@@ -270,8 +294,13 @@ static BOOL HGIConflictBlock(NSData *bytes) {
     if (decision != 1 || !HGIPath(path) || [part caseInsensitiveCompare:@".git"] == NSOrderedSame) { ok = NO; break; }
     struct stat named, opened;
     if (fstatat(fd,entry->d_name,&named,AT_SYMLINK_NOFOLLOW)) { ok = NO; break; }
+    if (_inventoryMode) {
+      NSDictionary *generation = HGIGeneration(named);
+      if (_requiredGenerations && ![generation isEqual:_requiredGenerations[path]]) { ok = NO; break; }
+      _generations[path] = generation;
+    }
     if (_expected && [_witnessPaths containsObject:path] && !HGIMatches(named,_expected[path])) { ok = NO; break; }
-    if (S_ISDIR(named.st_mode) && !_entries[path]) {
+    if (S_ISDIR(named.st_mode) && (_inventoryMode || !_entries[path])) {
       int child = openat(fd,entry->d_name,O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
       ok = child >= 0 && !fstat(child,&opened) && HGISame(opened,named) &&
         [self scan:child prefix:path depth:depth + 1 error:error] &&
@@ -280,11 +309,17 @@ static BOOL HGIConflictBlock(NSData *bytes) {
       if (ok && [_witnessPaths containsObject:path]) _witnesses[path] = HGIIdentity(named);
       continue;
     }
-    if (!_entries[path] || !S_ISREG(named.st_mode) || named.st_nlink != 1) { ok = NO; break; }
+    if ((!_inventoryMode && !_entries[path]) || !S_ISREG(named.st_mode) || named.st_nlink != 1) { ok = NO; break; }
+    if (_inventoryMode) {
+      if (named.st_size < 0 || named.st_size > 16 * 1024 * 1024 || _bytes + (NSUInteger)named.st_size > 128 * 1024 * 1024) { ok = NO; break; }
+      _candidates[path] = @{ @"mode": @((named.st_mode & S_IXUSR) ? 33261 : 33188) };
+      if (_inventoryMode != HGIResolutionInventory) { _bytes += (NSUInteger)named.st_size; _files++; continue; }
+    }
     NSData *bytes = nil;
     id image = HGIReadFileState(fd,part,&opened,&bytes,error);
-    if (![image isEqual:_entries[path]] || !HGIUnchanged(named,opened) || _bytes + bytes.length > 128 * 1024 * 1024) { ok = NO; break; }
+    if (!image || (!_inventoryMode && ![image isEqual:_entries[path]]) || !HGIUnchanged(named,opened) || _bytes + bytes.length > 128 * 1024 * 1024) { ok = NO; break; }
     _bytes += bytes.length;
+    if (_inventoryMode) _capturedEntries[path] = image;
     if (_repo) {
       if (HGIConflictBlock(bytes)) { closedir(scan); return HGIFail(error,EINVAL,@"Resolution still contains a conflict block"); }
       git_oid oid;
@@ -295,7 +330,7 @@ static BOOL HGIConflictBlock(NSData *bytes) {
     _files++;
   }
   closedir(scan);
-  ok = ok && !fstat(fd,&after) && HGISame(before,after) && before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec &&
+  ok = ok && !fstat(fd,&after) && (!_inventoryMode || [HGIGeneration(before) isEqual:HGIGeneration(after)]) && HGISame(before,after) && before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec &&
     before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec && before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec && before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec;
   return ok ? YES : HGIFail(error,EBUSY,@"Working resolution does not match the authorized inventory");
 }
@@ -310,6 +345,33 @@ NSDictionary *HGICaptureResolutionFiles(HoliGitIntegrationJournal *journal, NSDi
   if (![capture scan:journal.rootFD prefix:@"" depth:0 error:error] || ![journal validateFence:error]) return nil;
   if (capture.files != entries.count) { HGIFail(error,EBUSY,@"Declared resolution file is missing or aliased"); return nil; }
   return [capture.witnesses copy];
+}
+
+NSDictionary *HGIDiscoverResolutionFiles(HoliGitIntegrationJournal *journal, NSInteger (^policy)(NSString *),
+    BOOL (^authorize)(NSDictionary *, NSError **), NSError **error) {
+  NSDictionary *generations = nil, *candidates = nil, *entries = nil;
+  for (HGIResolutionMode mode = HGIResolutionDiscover; mode <= HGIResolutionRevalidate; mode++) {
+    if (![journal validateFence:error]) return nil;
+    HGIResolutionCapture *capture = [HGIResolutionCapture new];
+    capture.inventoryMode = mode; capture.policy = policy;
+    capture.candidates = [NSMutableDictionary dictionary]; capture.generations = [NSMutableDictionary dictionary];
+    capture.capturedEntries = [NSMutableDictionary dictionary]; capture.witnesses = [NSMutableDictionary dictionary];
+    capture.requiredGenerations = generations;
+    if (![capture scan:journal.rootFD prefix:@"" depth:0 error:error] || ![journal validateFence:error]) return nil;
+    if (mode == HGIResolutionDiscover) {
+      generations = [capture.generations copy]; candidates = [capture.candidates copy];
+      if (!authorize(candidates,error)) return nil;
+    } else {
+      if (![capture.generations isEqual:generations] || ![capture.candidates isEqual:candidates]) {
+        HGIFail(error,EBUSY,@"Complete resolution inventory changed"); return nil;
+      }
+      if (mode == HGIResolutionInventory) {
+        entries = [capture.capturedEntries copy];
+        if (!authorize(entries,error)) return nil;
+      }
+    }
+  }
+  return entries;
 }
 
 static NSDictionary *HGIProgress(HoliGitIntegrationJournal *journal, NSError **error) {
