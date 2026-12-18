@@ -388,8 +388,8 @@ describe('sessions Holi runs', () => {
     const resumed = await t.sessions.start('codex', { resume: resumeId }, () => true)
     if (!resumed.ok) throw new Error(resumed.message)
     expect(t.asked[0]?.resume).toBe(resumeId)
-    expect(t.asked[0]?.conversation).toBeUndefined()
-    expect(t.sessions.sessions()[0]?.conversationId).toBeUndefined()
+    expect(t.asked[0]?.conversation).toBe(resumeId)
+    expect(t.sessions.sessions()[0]?.conversationId).toBe(resumeId)
     const resumedGeneration = t.asked[0]?.generation
     if (resumedGeneration === undefined) throw new Error('Resume generation was not supplied')
     expect(

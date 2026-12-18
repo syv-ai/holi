@@ -55,6 +55,31 @@ test('records bounded, sanitized attempts and refuses generations', async () => 
   }
 })
 
+test('synthetic completion mode streams local Codex and Pi replies while deny remains default', async () => {
+  const denied = await prepareProductionModelTransport({ port: 0 })
+  const synthetic = await prepareProductionModelTransport({
+    port: 0,
+    generationMode: 'synthetic-completion',
+  })
+  try {
+    const refusal = await send(denied.port, { body: '{}', path: '/v1/responses' })
+    assert.equal(refusal.status, 503)
+    const responses = await send(synthetic.port, { body: '{}', path: '/v1/responses' })
+    assert.equal(responses.status, 200)
+    assert.match(responses.text, /response\.output_text\.delta/u)
+    assert.match(responses.text, /Synthetic local completion\./u)
+    const chat = await send(synthetic.port, { body: '{}', path: '/v1/chat/completions' })
+    assert.equal(chat.status, 200)
+    assert.match(chat.text, /chat\.completion\.chunk/u)
+    assert.match(chat.text, /Synthetic local completion\./u)
+    assert.equal(synthetic.requests.length, 2)
+    assert(synthetic.requests.every((entry) => entry.completion === 'complete'))
+  } finally {
+    await denied.close()
+    await synthetic.close()
+  }
+})
+
 test('records incomplete headers and close drains an open request', async () => {
   const transport = await prepareProductionModelTransport({ port: 0 })
   const socket = await import('node:net').then(({ createConnection }) =>
