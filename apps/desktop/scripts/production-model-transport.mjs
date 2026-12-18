@@ -88,15 +88,8 @@ export async function prepareProductionModelTransport({ port, completion }) {
       } catch {
         body = null
       }
-      const messages =
-        completion?.provider === 'claude'
-          ? [
-              ...(typeof body?.system === 'string'
-                ? [{ role: 'system', content: body.system }]
-                : []),
-              ...(Array.isArray(body?.messages) ? body.messages : []),
-            ]
-          : (body?.input ?? body?.messages)
+      const claude = completion?.provider === 'claude'
+      const messages = claude ? body?.messages : (body?.input ?? body?.messages)
       const nativeContext = (item) => {
         if (!item || !['system', 'developer', 'user'].includes(item.role)) return false
         const text = textOf(item.content)
@@ -110,7 +103,9 @@ export async function prepareProductionModelTransport({ port, completion }) {
         )
       }
       const conversation = Array.isArray(messages)
-        ? messages.filter((item) => !nativeContext(item))
+        ? claude
+          ? messages
+          : messages.filter((item) => !nativeContext(item))
         : null
       const expected = completion?.turns?.[completedCount]
       const roles =
@@ -131,12 +126,31 @@ export async function prepareProductionModelTransport({ port, completion }) {
         request.url === endpointPath &&
         body &&
         body.stream === true &&
+        (completion.provider !== 'claude' ||
+          (typeof body.model === 'string' &&
+            body.model.length > 0 &&
+            Number.isSafeInteger(body.max_tokens) &&
+            body.max_tokens > 0 &&
+            (body.system === undefined ||
+              typeof body.system === 'string' ||
+              (Array.isArray(body.system) &&
+                body.system.every(
+                  (block) => block && block.type === 'text' && typeof block.text === 'string',
+                ))))) &&
         completedCount < completion.turns.length &&
         Array.isArray(conversation) &&
         conversation.length === roles.length &&
         conversation.every(
           (item, index) =>
-            item && item.role === roles[index] && textOf(item.content) === expectedText[index],
+            item &&
+            item.role === roles[index] &&
+            (!claude || typeof item.content === 'string' || Array.isArray(item.content)) &&
+            (!claude ||
+              typeof item.content === 'string' ||
+              item.content.every(
+                (block) => block && block.type === 'text' && typeof block.text === 'string',
+              )) &&
+            textOf(item.content) === expectedText[index],
         ),
       )
       if (!valid) {
