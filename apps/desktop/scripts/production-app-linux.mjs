@@ -98,12 +98,9 @@ export async function runLinuxProductionWorker({
       { signal: bounded, timeoutMs: 30000 },
     )
     await chmod(policy, 0o700)
-    const display = [
-      'codex-banner',
-      'codex-job-banner',
-      'pi-banner',
-      'desktop-bootstrap',
-    ].includes(scenario)
+    const display = ['codex-banner', 'codex-job-banner', 'pi-banner', 'desktop-bootstrap'].includes(
+      scenario,
+    )
       ? null
       : await startOwnedLinuxDisplay({
           runtime,

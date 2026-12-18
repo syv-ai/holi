@@ -223,7 +223,7 @@ export async function runProductionJobScenario({
       const request = native.requests[requestIndex]
       if (!request?.admitted || request.path !== '/v1/responses') return null
       const captured = typeof applicationOutput === 'function' ? applicationOutput() : ''
-      const output = typeof captured === 'string' ? captured : (captured.stdout ?? '')
+      const output = typeof captured === 'string' ? captured : (captured.stdout?.tail ?? '')
       const thread = String(output).match(
         new RegExp(`\\[agent-jobs\\] ${sessionId}: thread ([0-9a-f-]{36})`, 'i'),
       )?.[1]
@@ -507,12 +507,20 @@ export async function runProductionJobScenario({
             ),
           )
           const bannerEntry = await notice(alpha, alphaId, betaTitleFromAlpha)
-          result.crossVault.bannerRefusal = await clickNotice(
-            alpha,
-            bannerEntry,
-            betaTitleFromAlpha,
-            alphaBaseline,
+          assert.equal(bannerEntry.session, alphaId)
+          result.crossVault.bannerRefusal = await wait('physical banner job refusal', () =>
+            evaluate(
+              `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))?.innerText`,
+            ),
           )
+          await checkNoTerminal(alpha, alphaBaseline)
+          assert.equal(
+            await evaluate(
+              `document.querySelectorAll('[data-tab-key^="holi:session:agent:session:"]').length`,
+            ),
+            0,
+          )
+          await capture('physical-banner-job-refusal')
           assert.deepEqual(await sessions(alpha.remote), [alphaCompleted])
           assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
           assert.deepEqual(await cap('providers'), providerRows)
