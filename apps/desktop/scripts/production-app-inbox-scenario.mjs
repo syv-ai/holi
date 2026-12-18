@@ -277,7 +277,8 @@ export async function runProductionInboxScenario({
       .split(/\r?\n/u)
       .map((line) => /^\[agent-terminals\] terminal (.+) exited \(code (-?\d+)\)$/u.exec(line))
       .filter((match) => match?.[1] === id)
-    assert.equal(diagnostics.length, 1, 'Expected one genuine original terminal exit diagnostic')
+    assert(diagnostics.length <= 1, 'Ambiguous original terminal exit diagnostics')
+    if (diagnostics.length === 0) return null
     return { terminalId: id, exitCode: Number(diagnostics[0][2]), source: 'owned-main-stdout' }
   }
   const stop = async () => {
@@ -291,10 +292,13 @@ export async function runProductionInboxScenario({
       async () => {
         const sessions = await cap('sessions')
         const live = findSession(sessions)
-        if (!live)
-          return sessionId && terminalId && (await observed()).exits.includes(terminalId)
-            ? { stopped: true }
-            : null
+        if (!live) {
+          const exited =
+            bannerTarget === 'ended-codex'
+              ? terminalId && observeNativeExit(terminalId)
+              : (await observed()).exits.includes(terminalId)
+          return sessionId && terminalId && exited ? { stopped: true } : null
+        }
         sessionId = live.id
         result.sessionConversationId = live.conversationId
         const terminal = findTerminal(await cap('terminals'))
