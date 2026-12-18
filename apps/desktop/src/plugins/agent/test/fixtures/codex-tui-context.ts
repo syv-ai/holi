@@ -177,6 +177,7 @@ export async function createCodexTuiContext({
           })
           await handle.write(bytes)
         },
+        resize: (columns, rows) => handle.resize(columns, rows),
         close: async () => {
           entry.receipt = await handle.close()
           return entry.receipt
