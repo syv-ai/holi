@@ -128,8 +128,12 @@ export async function prepareProductionCodex({
     endpoint: transport.endpoint,
     port: transport.port,
     requests: transport.requests,
-    get completedCount() { return transport.completedCount },
-    get validationOutcome() { return transport.validationOutcome },
+    get completedCount() {
+      return transport.completedCount
+    },
+    get validationOutcome() {
+      return transport.validationOutcome
+    },
     get requestLogOverflow() {
       return transport.requestLogOverflow
     },

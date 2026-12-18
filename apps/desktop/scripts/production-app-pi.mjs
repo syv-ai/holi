@@ -93,7 +93,14 @@ export async function stageProductionPi({ root, run, signal, installation }) {
   return { installation: targetReal, provenance }
 }
 
-export async function prepareProductionPi({ root, stageRoot = root, signal, installation, port, completion }) {
+export async function prepareProductionPi({
+  root,
+  stageRoot = root,
+  signal,
+  installation,
+  port,
+  completion,
+}) {
   signal?.throwIfAborted()
   if (!installation) throw new Error('Pi must be staged before preparing the fixture')
   const staged = await stageProductionPi({ root: stageRoot, signal, installation })
@@ -128,8 +135,12 @@ export async function prepareProductionPi({ root, stageRoot = root, signal, inst
     endpoint: transport.endpoint,
     port: transport.port,
     requests: transport.requests,
-    get completedCount() { return transport.completedCount },
-    get validationOutcome() { return transport.validationOutcome },
+    get completedCount() {
+      return transport.completedCount
+    },
+    get validationOutcome() {
+      return transport.validationOutcome
+    },
     get requestLogOverflow() {
       return transport.requestLogOverflow
     },
