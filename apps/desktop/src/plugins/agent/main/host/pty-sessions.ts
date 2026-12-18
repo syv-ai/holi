@@ -151,7 +151,12 @@ interface Session {
   documentPath?: string
   terminalId: string
   conversationId?: string
-  ownership: { generation: string; revoked: boolean; boundConversationId?: string }
+  ownership: {
+    generation: string
+    revoked: boolean
+    boundConversationId?: string
+    expectedConversationId?: string
+  }
   signIn: boolean
   persistConversation: boolean
   programStatus?: import('./terminal-appearance').ProgramStatus
@@ -245,7 +250,11 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
   const configured = new Map<ProviderId, Promise<{ dir: string } | null>>()
   let left = deps.activationSignal?.aborted === true
   const starting = new Set<Promise<StartResult>>()
-  const ownershipRecords = new Set<{ generation: string; revoked: boolean }>()
+  const ownershipRecords = new Set<{
+    generation: string
+    revoked: boolean
+    expectedConversationId?: string
+  }>()
   deps.activationSignal?.addEventListener(
     'abort',
     () => {
@@ -483,17 +492,23 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     const id = sessionId ?? `p${randomBytes(6).toString('hex')}`
     if (sessions.has(id) || finishedFences.has(id))
       return { ok: false, message: 'That session is already open.' }
-    const ownershipRecord = { generation: randomBytes(16).toString('hex'), revoked: false }
+    const ownershipRecord: Session['ownership'] = {
+      generation: randomBytes(16).toString('hex'),
+      revoked: false,
+    }
     ownershipRecords.add(ownershipRecord)
     const owner: Finalization = { pending: new Set(), failures: new Set() }
     const conversationId =
-      provider.id === 'codex' && resume !== undefined
-        ? undefined
-        : resume !== undefined && resume !== 'pick'
-          ? resume
-          : provider.namesConversation === true && (fork !== undefined || resume === undefined)
-            ? randomUUID()
-            : undefined
+      resume !== undefined && resume !== 'pick'
+        ? resume
+        : provider.namesConversation === true && (fork !== undefined || resume === undefined)
+          ? randomUUID()
+          : undefined
+    if (provider.id === 'codex' && resume !== undefined && resume !== 'pick') {
+      ownershipRecord.expectedConversationId = resume
+    }
+    const terminalConversationId =
+      provider.id === 'codex' && resume !== undefined ? undefined : conversationId
     const target = {
       root: deps.vault.root,
       configDir: config.dir,
@@ -561,7 +576,7 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
         ...(prompt === undefined ? {} : { prompt }),
         ...(resume === undefined ? {} : { resume }),
         ...(fork === undefined ? {} : { fork }),
-        ...(conversationId === undefined ? {} : { conversation: conversationId }),
+        ...(terminalConversationId === undefined ? {} : { conversation: terminalConversationId }),
         ...(documentPath === undefined
           ? {}
           : {
@@ -574,6 +589,26 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
       ownershipRecords.delete(ownershipRecord)
       signals.dispose()
       return { ok: false, message: (err as Error).message }
+    }
+    if (resume !== undefined && resume !== 'pick' && provider.canResume !== undefined) {
+      let available = false
+      try {
+        available = command !== null && (await provider.canResume(command, target.root, resume))
+      } catch {
+        available = false
+      }
+      if (left || !lease()) {
+        ownershipRecord.revoked = true
+        ownershipRecords.delete(ownershipRecord)
+        signals.dispose()
+        return { ok: false, message: 'That vault has been left.' }
+      }
+      if (!available) {
+        ownershipRecord.revoked = true
+        ownershipRecords.delete(ownershipRecord)
+        signals.dispose()
+        return { ok: false, message: 'That native conversation is no longer available.' }
+      }
     }
     let notice: string | undefined
     try {
@@ -964,8 +999,16 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
 
     bindConversation(providerId, id, generation, conversationId) {
       const s = liveOwnedSession(providerId, id, generation)
-      if (s === null || !CONVERSATION_ID.test(conversationId)) return false
+      if (
+        s === null ||
+        !CONVERSATION_ID.test(conversationId) ||
+        (s.ownership.expectedConversationId !== undefined &&
+          s.ownership.boundConversationId === undefined &&
+          s.ownership.expectedConversationId !== conversationId)
+      )
+        return false
       s.ownership.boundConversationId = conversationId
+      s.ownership.expectedConversationId = undefined
       s.conversationId = conversationId
       push()
       return true
