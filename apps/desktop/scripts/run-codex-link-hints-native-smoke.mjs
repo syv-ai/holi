@@ -250,6 +250,7 @@ try {
     await page.locator('[data-host-hints]').waitFor({ state: 'detached' })
   }
   const hints = async (deadline = Date.now() + 10000) => {
+    await pause(550)
     assert(Date.now() < deadline, 'Native hint discovery did not settle')
     let last = -1
     await until(async (proof) => {
