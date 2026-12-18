@@ -244,9 +244,9 @@ export async function prepareProductionModelTransport({ port, completion, comple
   if (
     completion !== undefined &&
     (!completion ||
-      !['codex', 'pi'].includes(completion.provider) ||
+      !['claude', 'codex', 'pi'].includes(completion.provider) ||
       !Array.isArray(completion.turns) ||
-      completion.turns.length !== 2 ||
+      completion.turns.length !== (completion.provider === 'claude' ? 1 : 2) ||
       completion.turns.some(
         (turn) =>
           !turn ||
@@ -292,6 +292,7 @@ export async function prepareProductionModelTransport({ port, completion, comple
       if (receivedBytes > maxWireBytes) {
         oversized = true
         entry.completion = 'oversized'
+        if (completion !== undefined) validationOutcome = 'refused'
         request.destroy()
       } else if (fixture || resumeEnabled) chunks.push(chunk)
     })
@@ -306,9 +307,17 @@ export async function prepareProductionModelTransport({ port, completion, comple
           bytes = gunzipSync(bytes, { maxOutputLength: MAX_REQUEST_BYTES })
         else if (encoding === 'gzip') throw new Error('unsupported encoding')
         else if (encoding && encoding !== 'identity') throw new Error('unsupported encoding')
-        if (bytes.length > MAX_REQUEST_BYTES) throw new Error('oversized')
+        if (bytes.length > (fixture ? MAX_REQUEST_BYTES : RESUME_BODY_BYTES))
+          throw new Error('oversized')
         body = JSON.parse(bytes.toString('utf8'))
       } catch {
+        if (completion !== undefined) {
+          entry.generation = 'refused'
+          validationOutcome = 'refused'
+          response.writeHead(400, { 'content-type': 'application/json', connection: 'close' })
+          response.end('{"error":{"message":"Synthetic local fixture refused request"}}')
+          return
+        }
         if (fixture && request.method === 'POST' && request.url === '/v1/responses')
           entry.refusal = 'encoding'
         response.writeHead(503, { 'content-type': 'application/json', connection: 'close' })
@@ -318,7 +327,8 @@ export async function prepareProductionModelTransport({ port, completion, comple
       let refusal = null
       if (!fixture && !resumeEnabled) refusal = 'fixture'
       else if (resumeEnabled) {
-        const messages = body?.input ?? body?.messages
+        const claude = completion.provider === 'claude'
+        const messages = claude ? body?.messages : (body?.input ?? body?.messages)
         const nativeContext = (item) => {
           if (!item || !['system', 'developer', 'user'].includes(item.role)) return false
           const text = textOf(item.content)
@@ -333,109 +343,184 @@ export async function prepareProductionModelTransport({ port, completion, comple
           )
         }
         const conversation = Array.isArray(messages)
-          ? messages.filter((item) => !nativeContext(item))
+          ? claude
+            ? messages
+            : messages.filter((item) => !nativeContext(item))
           : null
         const expected = completion.turns[completedCount]
-        const roles = completedCount === 0 ? ['user'] : ['user', 'assistant', 'user']
-        const expectedText =
-          completedCount === 0
+        const roles = claude
+          ? ['user']
+          : completedCount === 0
+            ? ['user']
+            : ['user', 'assistant', 'user']
+        const expectedText = claude
+          ? [expected?.prompt]
+          : completedCount === 0
             ? [expected?.prompt]
             : [completion.turns[0].prompt, completion.turns[0].reply, expected?.prompt]
         const valid =
           request.method === 'POST' &&
           request.url ===
-            (completion.provider === 'codex' ? '/v1/responses' : '/v1/chat/completions') &&
+            (completion.provider === 'claude'
+              ? '/v1/messages'
+              : completion.provider === 'codex'
+                ? '/v1/responses'
+                : '/v1/chat/completions') &&
           body &&
           body.stream === true &&
-          completedCount < 2 &&
+          (!claude ||
+            (typeof body.model === 'string' &&
+              body.model.length > 0 &&
+              Number.isSafeInteger(body.max_tokens) &&
+              body.max_tokens > 0 &&
+              (body.system === undefined ||
+                typeof body.system === 'string' ||
+                (Array.isArray(body.system) &&
+                  body.system.every(
+                    (block) => block && block.type === 'text' && typeof block.text === 'string',
+                  ))))) &&
+          completedCount < completion.turns.length &&
           Array.isArray(conversation) &&
           conversation.length === roles.length &&
           conversation.every(
             (item, index) =>
-              item && item.role === roles[index] && textOf(item.content) === expectedText[index],
+              item &&
+              item.role === roles[index] &&
+              (!claude ||
+                typeof item.content === 'string' ||
+                (Array.isArray(item.content) &&
+                  item.content.every(
+                    (block) => block && block.type === 'text' && typeof block.text === 'string',
+                  ))) &&
+              textOf(item.content) === expectedText[index],
           )
         if (!valid) {
           entry.generation = 'refused'
-          validationOutcome = completedCount === 2 ? 'complete' : 'refused'
+          validationOutcome = completedCount === completion.turns.length ? 'complete' : 'refused'
           response.writeHead(400, { 'content-type': 'application/json', connection: 'close' })
           response.end('{"error":{"message":"Synthetic local fixture refused request"}}')
           return
         }
         completedCount++
         entry.generation = 'completed'
-        validationOutcome = completedCount === 2 ? 'complete' : 'incomplete'
+        validationOutcome = completedCount === completion.turns.length ? 'complete' : 'incomplete'
         const reply = completion.turns[completedCount - 1].reply
         const id = `local-${completedCount}`
         const itemId = `${id}-message`
         const events =
-          completion.provider === 'codex'
+          completion.provider === 'claude'
             ? [
-                { type: 'response.created', response: { id, status: 'in_progress' } },
-                {
-                  type: 'response.output_item.added',
-                  output_index: 0,
-                  item: { id: itemId, type: 'message', role: 'assistant', content: [] },
-                },
-                {
-                  type: 'response.content_part.added',
-                  item_id: itemId,
-                  output_index: 0,
-                  content_index: 0,
-                  part: { type: 'output_text', text: '' },
-                },
-                {
-                  type: 'response.output_text.delta',
-                  item_id: itemId,
-                  output_index: 0,
-                  content_index: 0,
-                  delta: reply,
-                },
-                {
-                  type: 'response.output_text.done',
-                  item_id: itemId,
-                  output_index: 0,
-                  content_index: 0,
-                  text: reply,
-                },
-                {
-                  type: 'response.content_part.done',
-                  item_id: itemId,
-                  output_index: 0,
-                  content_index: 0,
-                  part: { type: 'output_text', text: reply },
-                },
-                {
-                  type: 'response.output_item.done',
-                  output_index: 0,
-                  item: {
-                    id: itemId,
-                    type: 'message',
-                    role: 'assistant',
-                    content: [{ type: 'output_text', text: reply }],
+                [
+                  'message_start',
+                  {
+                    type: 'message_start',
+                    message: {
+                      id,
+                      type: 'message',
+                      role: 'assistant',
+                      content: [],
+                      model: body.model,
+                      stop_reason: null,
+                      stop_sequence: null,
+                      usage: { input_tokens: 1, output_tokens: 0 },
+                    },
                   },
-                },
-                {
-                  type: 'response.completed',
-                  response: {
-                    id,
-                    status: 'completed',
-                    output: [
-                      {
-                        id: itemId,
-                        type: 'message',
-                        role: 'assistant',
-                        content: [{ type: 'output_text', text: reply }],
-                      },
-                    ],
+                ],
+                [
+                  'content_block_start',
+                  {
+                    type: 'content_block_start',
+                    index: 0,
+                    content_block: { type: 'text', text: '' },
                   },
-                },
-              ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-            : [
-                `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`,
-                `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: reply }, finish_reason: null }] })}\n\n`,
-                `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
-                'data: [DONE]\n\n',
-              ]
+                ],
+                [
+                  'content_block_delta',
+                  {
+                    type: 'content_block_delta',
+                    index: 0,
+                    delta: { type: 'text_delta', text: reply },
+                  },
+                ],
+                ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+                [
+                  'message_delta',
+                  {
+                    type: 'message_delta',
+                    delta: { stop_reason: 'end_turn', stop_sequence: null },
+                    usage: { output_tokens: 1 },
+                  },
+                ],
+                ['message_stop', { type: 'message_stop' }],
+              ].map(([type, value]) => `event: ${type}\ndata: ${JSON.stringify(value)}\n\n`)
+            : completion.provider === 'codex'
+              ? [
+                  { type: 'response.created', response: { id, status: 'in_progress' } },
+                  {
+                    type: 'response.output_item.added',
+                    output_index: 0,
+                    item: { id: itemId, type: 'message', role: 'assistant', content: [] },
+                  },
+                  {
+                    type: 'response.content_part.added',
+                    item_id: itemId,
+                    output_index: 0,
+                    content_index: 0,
+                    part: { type: 'output_text', text: '' },
+                  },
+                  {
+                    type: 'response.output_text.delta',
+                    item_id: itemId,
+                    output_index: 0,
+                    content_index: 0,
+                    delta: reply,
+                  },
+                  {
+                    type: 'response.output_text.done',
+                    item_id: itemId,
+                    output_index: 0,
+                    content_index: 0,
+                    text: reply,
+                  },
+                  {
+                    type: 'response.content_part.done',
+                    item_id: itemId,
+                    output_index: 0,
+                    content_index: 0,
+                    part: { type: 'output_text', text: reply },
+                  },
+                  {
+                    type: 'response.output_item.done',
+                    output_index: 0,
+                    item: {
+                      id: itemId,
+                      type: 'message',
+                      role: 'assistant',
+                      content: [{ type: 'output_text', text: reply }],
+                    },
+                  },
+                  {
+                    type: 'response.completed',
+                    response: {
+                      id,
+                      status: 'completed',
+                      output: [
+                        {
+                          id: itemId,
+                          type: 'message',
+                          role: 'assistant',
+                          content: [{ type: 'output_text', text: reply }],
+                        },
+                      ],
+                    },
+                  },
+                ].map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+              : [
+                  `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }] })}\n\n`,
+                  `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: reply }, finish_reason: null }] })}\n\n`,
+                  `data: ${JSON.stringify({ id, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`,
+                  'data: [DONE]\n\n',
+                ]
         response.writeHead(200, {
           'content-type': 'text/event-stream; charset=utf-8',
           connection: 'close',

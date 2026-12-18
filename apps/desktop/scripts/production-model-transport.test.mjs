@@ -326,6 +326,17 @@ test('held completions release in order and close drains held requests', async (
   await assert.rejects(draining.releaseNextCompletion(), /No pending completion/)
 })
 
+test('completion interfaces cannot be combined, including Claude and a job fixture', async () => {
+  const completion = {
+    provider: 'claude',
+    turns: [{ prompt: 'prompt', reply: 'answer' }],
+  }
+  await assert.rejects(
+    prepareProductionModelTransport({ port: 0, completion, completionFixture: fixture() }),
+    /mutually exclusive/,
+  )
+})
+
 test('invalid opt-in fixture fails before binding', async () => {
   await assert.rejects(
     prepareProductionModelTransport({
@@ -494,6 +505,177 @@ test('deny remains default and completion is scoped to two validated Codex turns
   }
 })
 
+test('Claude completion is one strictly scoped local Messages turn', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      cwd: '/synthetic/vault',
+      turns: [{ prompt: 'local background prompt', reply: 'local background answer' }],
+    },
+  })
+  try {
+    const requestBody = {
+      model: 'claude-fixture',
+      max_tokens: 32,
+      stream: true,
+      messages: [{ role: 'user', content: 'local background prompt' }],
+    }
+    const withExtraMessage = await sendResume(transport.port, {
+      path: '/v1/messages',
+      body: {
+        ...requestBody,
+        messages: [
+          {
+            role: 'user',
+            content: '<environment_context>\n<cwd>/synthetic/vault</cwd>\n</environment_context>',
+          },
+          ...requestBody.messages,
+        ],
+      },
+    })
+    assert.equal(withExtraMessage.status, 400)
+    assert.equal(transport.completedCount, 0)
+    assert.equal(
+      (
+        await sendResume(transport.port, {
+          path: '/v1/messages',
+          body: { ...requestBody, messages: [{ role: 'user', content: 'different prompt' }] },
+        })
+      ).status,
+      400,
+    )
+    assert.equal(
+      (
+        await sendResume(transport.port, {
+          path: '/v1/messages',
+          body: { ...requestBody, system: { text: 'not valid system metadata' } },
+        })
+      ).status,
+      400,
+    )
+    assert.equal(transport.completedCount, 0)
+    const reply = await sendResume(transport.port, { path: '/v1/messages', body: requestBody })
+    assert.equal(reply.status, 200)
+    assert.equal(transport.completedCount, 1)
+    assert.equal(transport.validationOutcome, 'complete')
+    const parsed = resumeFrames(reply.text).map((frame) => ({
+      event: frame.event,
+      data: JSON.parse(frame.data),
+    }))
+    assert(parsed.every(({ event, data }) => event === data.type))
+    assert.deepEqual(
+      parsed
+        .filter(({ data }) => data.type === 'content_block_delta')
+        .map(({ data }) => data.delta.text),
+      ['local background answer'],
+    )
+    assert.equal(
+      parsed.find(({ data }) => data.type === 'message_delta').data.delta.stop_reason,
+      'end_turn',
+    )
+    assert.equal(
+      parsed.filter(({ data }) => data.type === 'content_block_start')[0].data.content_block.type,
+      'text',
+    )
+    assert.equal(
+      (await sendResume(transport.port, { path: '/v1/messages', body: requestBody })).status,
+      400,
+    )
+  } finally {
+    await transport.close()
+  }
+})
+
+test('Claude accepts native text blocks and top-level system context without extra turns', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: {
+      provider: 'claude',
+      turns: [{ prompt: 'native prompt', reply: 'native answer' }],
+    },
+  })
+  try {
+    const reply = await sendResume(transport.port, {
+      path: '/v1/messages',
+      body: {
+        model: 'claude-fixture',
+        max_tokens: 32,
+        stream: true,
+        system: [
+          { type: 'text', text: 'Native system context', cache_control: { type: 'ephemeral' } },
+        ],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'native prompt' }] }],
+      },
+    })
+    assert.equal(reply.status, 200)
+    const events = resumeFrames(reply.text).map((frame) => JSON.parse(frame.data))
+    assert.equal(
+      events.find((event) => event.type === 'content_block_delta').delta.text,
+      'native answer',
+    )
+    assert.equal(events.at(-1).type, 'message_stop')
+  } finally {
+    await transport.close()
+  }
+})
+
+test('Claude refuses invalid and oversized traffic without consuming the turn or retaining raw input', async () => {
+  const transport = await prepareProductionModelTransport({
+    port: 0,
+    completion: { provider: 'claude', turns: [{ prompt: 'allowed', reply: 'answer' }] },
+  })
+  const body = {
+    model: 'claude-fixture',
+    max_tokens: 32,
+    stream: true,
+    messages: [{ role: 'user', content: 'allowed' }],
+  }
+  try {
+    for (const options of [
+      { method: 'PUT', path: '/v1/messages', body },
+      { path: '/v1/chat/completions', body },
+      { path: '/v1/messages', body: { ...body, stream: false } },
+      { path: '/v1/messages', body: { ...body, model: null } },
+      { path: '/v1/messages', body: { ...body, max_tokens: 0 } },
+      { path: '/v1/messages', body: { ...body, messages: 'allowed' } },
+      {
+        path: '/v1/messages',
+        body: {
+          ...body,
+          messages: [{ role: 'user', content: [{ type: 'tool_result', text: 'allowed' }] }],
+        },
+      },
+      { path: '/v1/messages', body: { ...body, system: [{ type: 'image', text: 'unexpected' }] } },
+    ])
+      assert.equal((await send(transport.port, options)).status, 400)
+    const oversized = await sendResume(transport.port, {
+      path: '/v1/messages',
+      body: { ...body, system: 'x'.repeat(100_000) },
+    }).catch(() => null)
+    assert.notEqual(oversized?.status, 200)
+    const traffic = 40
+    for (let index = 0; index < traffic; index++) {
+      assert.equal(
+        (
+          await sendResume(transport.port, {
+            path: '/private-secret-marker/v1/messages?token=private-secret-marker',
+            body,
+          })
+        ).status,
+        400,
+      )
+    }
+    assert(transport.requestLogOverflow)
+    assert(transport.requests.length < traffic)
+    assert(!JSON.stringify(transport.requests).includes('private-secret-marker'))
+    assert.equal((await sendResume(transport.port, { path: '/v1/messages', body })).status, 200)
+  } finally {
+    await transport.close()
+  }
+  await assert.rejects(send(transport.port, { path: '/v1/messages', body }))
+})
+
 test('Pi responses are real parseable SSE and wrong endpoint refuses', async () => {
   const transport = await prepareProductionModelTransport({
     port: 0,
@@ -520,6 +702,32 @@ test('Pi responses are real parseable SSE and wrong endpoint refuses', async () 
       .filter((frame) => frame.data && frame.data !== '[DONE]')
       .map((frame) => JSON.parse(frame.data))
     assert(parsed.some((frame) => frame.choices[0].delta.content === 'answer one'))
+    const missingContext = await sendResume(transport.port, {
+      path: '/v1/chat/completions',
+      body: { stream: true, messages: [{ role: 'user', content: 'two' }] },
+    })
+    assert.equal(missingContext.status, 400)
+    const second = await sendResume(transport.port, {
+      path: '/v1/chat/completions',
+      body: {
+        stream: true,
+        messages: [
+          { role: 'user', content: 'one' },
+          { role: 'assistant', content: 'answer one' },
+          { role: 'user', content: 'two' },
+        ],
+      },
+    })
+    assert.equal(second.status, 200)
+    assert.equal(
+      (
+        await sendResume(transport.port, {
+          path: '/v1/chat/completions',
+          body: { stream: true, messages: [{ role: 'user', content: 'two' }] },
+        })
+      ).status,
+      400,
+    )
   } finally {
     await transport.close()
   }
