@@ -735,12 +735,16 @@ test
   assert.equal(retained.error, null)
   assert.equal(retained.result.outcome, 'retained-conflict')
   const mergeId = retained.result.mergeId
-  assert.deepEqual(invoke(root, 'merge-status').result.merge, {
-    id: mergeId,
-    headOID: ours,
-    incomingOID: theirs,
-    baseOID: baseOid,
-  })
+  const mergeStatus = invoke(root, 'merge-status').result.merge
+  assert.deepEqual(
+    {
+      id: mergeStatus.id,
+      headOID: mergeStatus.headOID,
+      incomingOID: mergeStatus.incomingOID,
+      baseOID: mergeStatus.baseOID,
+    },
+    { id: mergeId, headOID: ours, incomingOID: theirs, baseOID: baseOid },
+  )
   assert.equal(git(root, 'rev-parse', 'HEAD'), ours)
   assert.deepEqual(git(root, 'ls-files', '--unmerged').split('\n').sort(), expectedStages.sort())
   assert.equal(await readFile(join(root, 'clean.md'), 'utf8'), 'incoming clean\n')
@@ -1458,6 +1462,26 @@ test.skipIf(!enabled).each([
     await checkout(root, tip, 'new\n')
     await reclaimed(root)
     await nextIntegration(root, tip)
+  },
+)
+
+test.skipIf(!enabled)(
+  'retained inspection preserves original conflict evidence after live stages clear',
+  async () => {
+    const { root } = await retainedFixture('retained-inspection', 'text')
+    const integrated = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result
+    const before = invoke(root, 'merge-status').result.merge
+    assert.equal(before.id, integrated.mergeId)
+    assert.equal(before.remote, 'fixture/vault')
+    assert.equal(before.branch, 'main')
+    assert.equal(Boolean(before.acknowledged), false)
+    assert.ok(before.conflicts.some((conflict) => conflict.ours?.path === 'note.md'))
+    assert.equal(before.cleanEntries['clean.md'].mode, 33188)
+    git(root, 'add', 'note.md')
+    assert.equal(git(root, 'ls-files', '--unmerged'), '')
+    const after = invoke(root, 'merge-status').result.merge
+    assert.deepEqual(after.conflicts, before.conflicts)
+    assert.equal(after.id, before.id)
   },
 )
 

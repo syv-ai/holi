@@ -1887,7 +1887,16 @@ NSDictionary *HGIRetainedMergeStatus(NSString *root, NSError **error) {
       if (current >= 0) close(current);
       close(directory);
       if (!safe) { HGIFailure(error,@"Unsafe or changed retained working paths"); return nil; }
-      return @{@"merge":@{@"id":manifest[@"uuid"],@"headOID":a[@"headOid"],@"incomingOID":a[@"incomingOid"],@"baseOID":a[@"baseOid"]}};
+      NSDictionary *identity = a[@"identity"];
+      NSDictionary *coordinator = manifest[@"progress"][@"coordinator"];
+      NSDictionary *acknowledgment = coordinator[@"acknowledgment"];
+      NSMutableDictionary *merge = [@{@"id":manifest[@"uuid"], @"remote":identity[@"remote"],
+        @"branch":identity[@"branch"], @"nativeId":identity[@"nativeId"],
+        @"headOID":a[@"headOid"], @"incomingOID":a[@"incomingOid"], @"baseOID":a[@"baseOid"],
+        @"conflicts":a[@"conflicts"], @"cleanEntries":a[@"cleanEntries"],
+        @"acknowledged":@(acknowledgment != nil), @"acknowledgmentId":acknowledgment[@"id"] ?: NSNull.null,
+        @"acknowledgedEntries":acknowledgment[@"entries"] ?: NSNull.null} mutableCopy];
+      return @{@"merge":merge};
     }
   }
   return @{@"merge":NSNull.null};
