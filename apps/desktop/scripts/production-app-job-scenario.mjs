@@ -166,8 +166,7 @@ export async function runProductionJobScenario({
     captureFrames.push({ image, timestamp })
     result.capture.frames.push({ stage, filename, timestamp })
   }
-  const processes = (binding = true) =>
-    listNativeProcesses({ executable: native.executable }, { binding })
+  const processes = () => listNativeProcesses({ executable: native.executable }, { binding: true })
   const processKeys = (rows) =>
     rows
       .map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd }))
@@ -250,10 +249,8 @@ export async function runProductionJobScenario({
   }
   const owned = []
   const settings = new Map()
-  const observations = []
   let primaryError
   let appPid
-  let launcher
   const encodeVideo = async () => {
     const filename = 'codex-job-native.webm'
     await encodeScreencast(captureFrames, {
@@ -371,7 +368,7 @@ export async function runProductionJobScenario({
       0,
     )
     assert.deepEqual(await terminals(vault.remote), [])
-    const after = await processes(false)
+    const after = await processes()
     assert.deepEqual(
       processKeys(after),
       processKeys(baselineProcesses),
@@ -389,7 +386,7 @@ export async function runProductionJobScenario({
       ),
     )
     assert(rows.every((row) => row.provider === 'codex' && /^j[0-9a-f]{12}$/.test(row.id)))
-    const now = await processes(false)
+    const now = await processes()
     assert.deepEqual(processKeys(now), processKeys(baselineProcesses))
   }
   try {
@@ -407,9 +404,9 @@ export async function runProductionJobScenario({
     )
     const providerRows = await cap('providers')
     assert(providerRows.some(({ id, installed }) => id === 'codex' && installed))
-    assert.deepEqual(await processes(false), [])
-    launcher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
-    launchers.set(alpha.remote, launcher)
+    assert.deepEqual(await processes(), [])
+    const alphaLauncher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
+    launchers.set(alpha.remote, alphaLauncher)
     const alphaSettings = await setting('read', { remote: alpha.remote })
     const betaSettings = await setting('read', { remote: beta.remote })
     settings.set(alpha.remote, alphaSettings.agentInbox)
@@ -456,7 +453,7 @@ export async function runProductionJobScenario({
     })
     assert.equal(alphaCompleted.provider, 'codex')
     result.jobs[0].completed = alphaCompleted
-    await wait('alpha Codex process drainage', async () => (await processes(false)).length === 0)
+    await wait('alpha Codex process drainage', async () => (await processes()).length === 0)
     assert.equal(native.pendingCompletionCount, 0)
     const completedTitle = `Alpha completed job ${randomUUID()}`
     assert.match(await notify(alpha, alphaId, completedTitle), /^(notified|added to the inbox)$/)
@@ -472,9 +469,18 @@ export async function runProductionJobScenario({
     )
     await capture('alpha-completed-job-refusal')
     await checkNoTerminal(alpha, alphaBaseline)
+    await wait('completed refusal toast dismissed', () =>
+      evaluate(
+        `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))`,
+      ),
+    )
     await switchVault('alpha', 'beta')
     const betaTitleFromAlpha = `Cross vault ${randomUUID()}`
-    result.crossVault = { title: betaTitleFromAlpha, jobId: alphaId }
+    result.crossVault = {
+      title: betaTitleFromAlpha,
+      jobId: alphaId,
+      baselineIdentity: result.jobs[0].nativeIdentity,
+    }
     const betaSnapshot = {
       sessions: await sessions(beta.remote),
       terminals: await terminals(beta.remote),
@@ -500,6 +506,17 @@ export async function runProductionJobScenario({
               `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
             ),
           )
+          const bannerEntry = await notice(alpha, alphaId, betaTitleFromAlpha)
+          result.crossVault.bannerRefusal = await clickNotice(
+            alpha,
+            bannerEntry,
+            betaTitleFromAlpha,
+            alphaBaseline,
+          )
+          assert.deepEqual(await sessions(alpha.remote), [alphaCompleted])
+          assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
+          assert.deepEqual(await cap('providers'), providerRows)
+          assert.deepEqual(await terminals(beta.remote), betaSnapshot.terminals)
         },
         onVisible: async () => {
           assert.equal(
@@ -513,17 +530,12 @@ export async function runProductionJobScenario({
         },
         signal,
       })
-      const clicked = await notice(alpha, alphaId, betaTitleFromAlpha)
-      await wait('banner click opened the alpha job refusal', () =>
+      await wait('banner refusal toast dismissed', () =>
         evaluate(
-          `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))?.innerText`,
+          `![...document.querySelectorAll('[data-sonner-toast]')].some(e => e.checkVisibility() && e.innerText.includes('A job runs with no terminal'))`,
         ),
       )
       assert.deepEqual(await terminals(alpha.remote), [])
-      assert.deepEqual(await sessions(beta.remote), betaSnapshot.sessions)
-      assert.deepEqual(await terminals(beta.remote), betaSnapshot.terminals)
-      assert(await inspectJob(alpha, alphaId), 'Banner click removed the retained alpha job')
-      result.crossVault.refusal = 'A job runs with no terminal'
       await capture('alpha-cross-vault-refusal')
       await desktop.capture('codex-job-alpha-banner.png')
     }
@@ -548,7 +560,7 @@ export async function runProductionJobScenario({
       return row?.outcome === 'completed' ? row : null
     })
     result.jobs[1].completed = betaCompleted
-    await wait('beta Codex process drainage', async () => (await processes(false)).length === 0)
+    await wait('beta Codex process drainage', async () => (await processes()).length === 0)
     const betaTitle = `Beta job ${randomUUID()}`
     assert.match(await notify(beta, betaId, betaTitle), /^(notified|added to the inbox)$/)
     const betaEntry = await notice(beta, betaId, betaTitle)
@@ -563,27 +575,48 @@ export async function runProductionJobScenario({
     result.failure = String(error.message ?? error).slice(0, 1200)
   } finally {
     const cleanupErrors = []
+    const cleanupUi = createMdxSmokeUi(AbortSignal.timeout(30_000))
+    const cleanupDeadline = performance.now() + 30_000
+    const cleanupCall = (label, operation) =>
+      cleanupUi.untilDeadline(operation, cleanupDeadline, label)
     for (const item of [...owned].reverse()) {
       try {
-        const row = await inspectJob(item.vault, item.id)
-        if (row) {
-          const stopped = await cap('stop', { id: item.id }, item.vault.remote)
+        let row = await cleanupCall('read owned job before stop', () =>
+          inspectJob(item.vault, item.id),
+        )
+        for (let attempt = 0; row && attempt < 2; attempt += 1) {
+          const stopped = await cleanupCall('stop owned job', () =>
+            cap('stop', { id: item.id }, item.vault.remote),
+          )
           assert(stopped?.ok, `Owned job stop refused: ${stopped?.message ?? 'unknown reason'}`)
-          result.cleanup.stoppedJobs.push(item.id)
+          if (!result.cleanup.stoppedJobs.includes(item.id))
+            result.cleanup.stoppedJobs.push(item.id)
+          row = await cleanupCall('confirm owned job stop', () => inspectJob(item.vault, item.id))
         }
       } catch (error) {
         cleanupErrors.push(error)
       }
     }
     try {
-      const deadline = performance.now() + waitMs
-      await ui.untilDeadline(
+      await waitUntil(
+        cleanupUi,
+        'owned jobs, terminals, and native processes drained',
         async () => {
-          const live = await processes(false)
-          return live.length === 0 ? true : null
+          for (const vault of [alpha, beta]) {
+            const ids = (
+              await cleanupCall('read remaining job sessions', () => sessions(vault.remote))
+            ).map(({ id }) => id)
+            if (ids.length) return null
+            if (
+              (await cleanupCall('read remaining terminals', () => terminals(vault.remote))).length
+            )
+              return null
+          }
+          if ((await cleanupCall('read native Codex processes', () => processes())).length)
+            return null
+          return true
         },
-        deadline,
-        'owned Codex exec drainage',
+        cleanupDeadline,
       )
       result.cleanup.nativeDrained = true
     } catch (error) {
@@ -591,27 +624,29 @@ export async function runProductionJobScenario({
     }
     for (const [remote, enabled] of settings) {
       try {
-        await setInbox(
-          profile.vaults.find((vault) => vault.remote === remote),
-          enabled,
+        await cleanupCall('restore original agent Inbox setting', () =>
+          setInbox(
+            profile.vaults.find((vault) => vault.remote === remote),
+            enabled,
+          ),
         )
       } catch (error) {
         cleanupErrors.push(error)
       }
-    }
-    try {
-      if (observations.length) await evaluate('window.__productionJobObservation?.unsubscribe?.()')
-    } catch (error) {
-      cleanupErrors.push(error)
     }
     if (!result.capture.frames.length)
       cleanupErrors.push(new Error('No production UI capture was recorded'))
     result.cleanup.confirmed = cleanupErrors.length === 0 && result.cleanup.nativeDrained
     if (cleanupErrors.length) {
       const errors = [...(primaryError ? [primaryError] : []), ...cleanupErrors]
+      result.cleanup.failure = cleanupErrors
+        .map((error) => String(error.message ?? error))
+        .join('; ')
+        .slice(0, 1200)
       throw new AggregateError(errors, errors.map((error) => error.message).join('; '))
     }
   }
+  if (primaryError) throw primaryError
   if (captureFrames.length) {
     try {
       await encodeVideo()
@@ -620,5 +655,4 @@ export async function runProductionJobScenario({
       result.capture.fallback = `Production PNG sequence; WebM unavailable: ${String(error.message).slice(0, 300)}`
     }
   }
-  if (primaryError) throw primaryError
 }
