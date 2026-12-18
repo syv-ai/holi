@@ -560,10 +560,11 @@ try {
       assert(resumedTerminal)
       await snapshot('resume-' + path + '-' + theme + '-resumed')
       await rejectRememberedTarget()
-      const writesBefore = (await proof()).writes.length
       const followup = 'Continue the fixture conversation with a brief acknowledgement.'
       await page.locator('.xterm-helper-textarea').focus()
-      await page.keyboard.type(followup)
+      const writesBefore = (await proof()).writes.length
+      await page.keyboard.type(followup, { delay: 25 })
+      await pause(150)
       await page.keyboard.press('Enter')
       const messageText = (message) =>
         typeof message.content === 'string'
