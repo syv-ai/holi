@@ -642,9 +642,6 @@ function MailAccountShell({
     <MailList
       mail={guardedMail}
       account={hosted ? undefined : accountMenu}
-      onSelectFolder={(folder) => {
-        void navigate(() => mail.setFolder(folder))
-      }}
       onSelectTab={(folder, unreadOnly) => {
         void navigate(() => {
           mail.setFolder(folder)
