@@ -32,18 +32,26 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/holi-desktop-deps"
           mkdir -p "$root/packages" "$root/extracted"
-          if ! command -v dunst >/dev/null || ! command -v Xvfb >/dev/null || ! command -v xdotool >/dev/null || ! command -v openbox >/dev/null; then
-            (
-              cd "$root/packages"
-              apt-get download xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6
-            )
-            for package in "$root"/packages/*.deb; do dpkg-deb -x "$package" "$root/extracted"; done
-            printf '%s\n' "$root/extracted/usr/bin" "$root/extracted/usr/sbin" >> "$GITHUB_PATH"
-            printf 'LD_LIBRARY_PATH=%s/extracted/usr/lib/x86_64-linux-gnu:%s/extracted/lib/x86_64-linux-gnu\n' "$root" "$root" >> "$GITHUB_ENV"
-            printf 'PKG_CONFIG_PATH=%s/extracted/usr/lib/x86_64-linux-gnu/pkgconfig\n' "$root" >> "$GITHUB_ENV"
-            printf 'XDG_DATA_DIRS=%s/extracted/usr/share:/usr/local/share:/usr/share\n' "$root" >> "$GITHUB_ENV"
-            printf 'HOLI_DEP_ROOT=%s/extracted\n' "$root" >> "$GITHUB_ENV"
-          fi
+          (
+            cd "$root/packages"
+            apt-get download xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6
+            dpkg-query -W -f='${db:Status-Abbrev} ${binary:Package}\n' | awk '$1 == "ii" {sub(/:.*/, "", $2); print $2}' | sort -u > "$root/installed-packages"
+            apt-cache depends --recurse --no-recommends --no-suggests --no-breaks --no-conflicts --no-replaces --no-enhances xvfb xauth openbox dunst dbus-x11 x11-utils xdotool ffmpeg libxres-dev libxres1 libx11-dev libx11-6 libxcb1 gcc iproute2 libstartup-notification0 libobrender32v5 libobt2v5 libimlib2 libxdo3 libpangoxft-1.0-0 xterm libutempter0 libxaw7 libxmu6 | awk '/^[[:alnum:]][[:alnum:]+.-]*$/ {print}' | sort -u > "$root/dependency-names"
+            : > "$root/missing-packages"
+            while IFS= read -r package; do
+              grep -Fxq "$package" "$root/installed-packages" || printf '%s\n' "$package" >> "$root/missing-packages"
+            done < "$root/dependency-names"
+            while IFS= read -r package; do
+              apt-cache show "$package" >/dev/null 2>&1 || { printf 'Unresolved dependency package: %s\n' "$package" >&2; exit 1; }
+            done < "$root/missing-packages"
+            if [ -s "$root/missing-packages" ]; then xargs -r apt-get download < "$root/missing-packages"; fi
+          )
+          for package in "$root"/packages/*.deb; do dpkg-deb -x "$package" "$root/extracted"; done
+          printf '%s\n' "$root/extracted/usr/bin" "$root/extracted/usr/sbin" >> "$GITHUB_PATH"
+          printf 'LD_LIBRARY_PATH=%s/extracted/usr/lib/x86_64-linux-gnu:%s/extracted/lib/x86_64-linux-gnu\n' "$root" "$root" >> "$GITHUB_ENV"
+          printf 'PKG_CONFIG_PATH=%s/extracted/usr/lib/x86_64-linux-gnu/pkgconfig\n' "$root" >> "$GITHUB_ENV"
+          printf 'XDG_DATA_DIRS=%s/extracted/usr/share:/usr/local/share:/usr/share\n' "$root" >> "$GITHUB_ENV"
+          printf 'HOLI_DEP_ROOT=%s/extracted\n' "$root" >> "$GITHUB_ENV"
       - name: Preflight contained desktop dependencies
         run: |
           set -euo pipefail
@@ -56,6 +64,21 @@ jobs:
           mkdir -p "$RUNNER_TEMP/holi-evidence"
           cc -O2 -Wall -Wextra -Werror ${HOLI_DEP_ROOT:+-I"$HOLI_DEP_ROOT/usr/include"} ${HOLI_DEP_ROOT:+-L"$HOLI_DEP_ROOT/usr/lib/x86_64-linux-gnu"} apps/desktop/scripts/production-app-linux-xres-client-pid.c -lXRes -lX11 -o "$RUNNER_TEMP/holi-xres-owner"
           chmod 700 "$RUNNER_TEMP/holi-xres-owner"
+          for tool in cc ip Xvfb xauth openbox dunst xterm dbus-daemon dbus-send dbus-monitor xprop xdotool ffmpeg ffprobe; do
+            binary=$(command -v "$tool")
+            if ldd "$binary" | grep -q 'not found'; then
+              printf 'Unresolved runtime library for %s\n' "$tool" >&2
+              ldd "$binary" >&2
+              exit 1
+            fi
+          done
+          for binary in "$RUNNER_TEMP/holi-xres-owner" "$(command -v node)" apps/desktop/node_modules/electron/dist/electron; do
+            if ldd "$binary" | grep -q 'not found'; then
+              printf 'Unresolved runtime library for %s\n' "$binary" >&2
+              ldd "$binary" >&2
+              exit 1
+            fi
+          done
           test -r apps/desktop/scripts/production-app-linux-policy.c
           test -r apps/desktop/scripts/production-app-linux-desktop.mjs
       - name: Install workspace dependencies
