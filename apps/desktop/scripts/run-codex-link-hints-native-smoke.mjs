@@ -505,6 +505,7 @@ try {
       )
       const closeReceipt = stopped.snapshot.native.at(-1)?.receipt
       assert.equal(closeReceipt?.drained, true, 'Original native PTY did not drain')
+      await controls({ stop: true, native: await request('fixture.state') })
       await rejectRememberedTarget()
       if (await page.locator('[data-host-hints]').count()) await cancel()
       const originalNative = stopped.snapshot.native.at(-1)
@@ -519,7 +520,6 @@ try {
         () => process.kill(originalPid, 0),
         (error) => error.code === 'ESRCH',
       )
-      await controls({ stop: true, native: await request('fixture.state') })
       await snapshot('resume-' + path + '-' + theme + '-stopped')
       const history = await request('cap.run', {
         remote: state.remote,
