@@ -86,6 +86,7 @@ export async function createCodexTuiContext({
     remote: string
     id: string
     kind: string
+    generation: string
     admitted: boolean
     before: unknown
     after: unknown
@@ -358,6 +359,7 @@ enabled = false
             remote: origin,
             id,
             kind: 'turn',
+            generation,
             admitted,
             before,
             after: sessions.sessions(),

@@ -477,10 +477,13 @@ try {
       const oldHint = await hints()
       const oldTarget = await page.evaluate(() => window.codexHintRemember())
       assert(oldTarget, 'Could not retain pre-stop native hint')
-      const rejectRememberedTarget = async (label) => {
+      const rejectRememberedTarget = async () => {
         const before = await proof()
-        await page.keyboard.type(label)
-        await pause(100)
+        assert.equal(await page.evaluate(() => window.codexHintActivateRemembered()), false)
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        )
         const settled = await proof()
         await captureFrame()
         const after = await proof()
@@ -502,7 +505,8 @@ try {
       )
       const closeReceipt = stopped.snapshot.native.at(-1)?.receipt
       assert.equal(closeReceipt?.drained, true, 'Original native PTY did not drain')
-      await rejectRememberedTarget(oldHint)
+      await rejectRememberedTarget()
+      if (await page.locator('[data-host-hints]').count()) await cancel()
       const originalNative = stopped.snapshot.native.at(-1)
       const originalGeneration = originalNative?.generation
       assert(
@@ -555,13 +559,13 @@ try {
         'resumed conversation admitted for its current native generation',
       )
       assert.notEqual(resumed.nativePids.at(-1), originalPid, 'Resume reused the native process')
-      await rejectRememberedTarget(oldHint)
+      await rejectRememberedTarget()
       const resumedTerminal = resumedState.terminals[0]
       assert(resumedTerminal)
       await controls({ native: resumedState })
       await page.locator('.xterm-helper-textarea').waitFor({ state: 'visible' })
       await snapshot('resume-' + path + '-' + theme + '-resumed')
-      await rejectRememberedTarget(oldHint)
+      await rejectRememberedTarget()
       const writesBefore = (await proof()).writes.length
       const followup = 'Continue the fixture conversation with a brief acknowledgement.'
       await page.locator('.xterm-helper-textarea').focus()
@@ -601,7 +605,17 @@ try {
         const followupIndex = messages.findIndex(
           (item) => item.role === 'user' && messageText(item) === followup,
         )
-        return priorPrompt >= 0 && priorResponse > priorPrompt && followupIndex > priorResponse
+        return (
+          priorPrompt >= 0 &&
+          priorResponse > priorPrompt &&
+          followupIndex > priorResponse &&
+          current.snapshot.consumed.some(
+            (event) =>
+              event.admitted &&
+              event.id === originalSession.id &&
+              event.generation === current.snapshot.native.at(-1).generation,
+          )
+        )
       }, 'real resumed request has ordered user, assistant, and follow-up turns')
       const resumedRequest = currentRequest(continued)?.modelRequest
       const newGeneration = resumed.snapshot.native.at(-1).generation
@@ -616,7 +630,11 @@ try {
       )
       assert(
         continued.snapshot.consumed.some(
-          (event) => event.admitted && event.kind === 'turn' && event.id === originalSession.id,
+          (event) =>
+            event.admitted &&
+            event.kind === 'turn' &&
+            event.id === originalSession.id &&
+            event.generation === newGeneration,
         ),
         'Resumed turn did not complete',
       )
@@ -628,10 +646,9 @@ try {
         followup + '\r',
       )
       await page.locator('#host-focus').focus()
-      await rejectRememberedTarget(oldHint)
-      await hints()
-      await rejectRememberedTarget(oldHint)
+      await rejectRememberedTarget()
       const freshLabel = await hints()
+      await rejectRememberedTarget()
       const beforeFresh = await proof()
       await page.keyboard.type(freshLabel)
       const freshActivation = await until(
