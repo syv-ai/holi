@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -209,6 +210,12 @@ try {
         return stable
       }, 'native output settlement')
       assert(!previous.error, previous.error)
+      assert(
+        stripVTControlCharacters(previous.output)
+          .replace(/\s+/g, ' ')
+          .includes('allow this tool [1] Yes [2] No.'),
+        'native permission-looking prose was not exercised',
+      )
       await settle()
       await evaluate("document.getElementById('host-focus').focus()")
       await key('f')
@@ -483,7 +490,8 @@ try {
   }
   client?.close()
   socket?.close()
-  let native
+  let native, video
+  let drained = false
   try {
     native = JSON.parse(await readFile(join(evidence, 'native-proof.json'), 'utf8'))
     assert(native.cleanup.ownersDrained && native.cleanup.listenersClosed)
@@ -493,14 +501,28 @@ try {
     assert.equal(native.native.visible, false)
     assert.equal(native.native.focused, false)
     assert.deepEqual(native.native.events, [])
+    drained = true
     assert(!native.error, native.error)
-    if (frames.length)
+    assert(frames.length, 'Required native capture missing')
+    if (!mode) {
       await finalizeScreencast(frames, { root, evidence, filename: 'interaction.webm' })
-    else throw Error('Required native media missing')
-    await rm(root, { recursive: true, force: true })
+      video = {
+        file: 'interaction.webm',
+        sha256: createHash('sha256')
+          .update(await readFile(join(evidence, 'interaction.webm')))
+          .digest('hex'),
+      }
+    }
   } catch (error) {
     failure ??= error
     outcome = 'unverified'
+  } finally {
+    if (drained) {
+      await rm(root, { recursive: true, force: true }).catch((error) => {
+        failure ??= error
+        outcome = 'unverified'
+      })
+    }
   }
   await writeFile(join(evidence, 'electron.log'), log)
   const cleanup = {
@@ -522,16 +544,8 @@ try {
         nativeSource,
         cases,
         cleanup,
-        video: frames.length
-          ? {
-              file: 'interaction.webm',
-              sha256: createHash('sha256')
-                .update(
-                  await readFile(join(evidence, 'interaction.webm')).catch(() => Buffer.alloc(0)),
-                )
-                .digest('hex'),
-            }
-          : null,
+        video: video ?? null,
+        cancellationCapture: mode && frames.length ? 'surface-light-native-ready.png' : null,
       },
       null,
       2,
