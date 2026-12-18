@@ -167,6 +167,25 @@ test('holds a genuine attachment only for the selected returned terminal', async
   await controller.close()
 })
 
+test('close releases armed gates before a later inventory request', async () => {
+  const { controller, invoke } = harness()
+  const token = controller.arm(terminals)
+  const held = controller.waitHeld(token)
+  await controller.close()
+  await assert.rejects(held, /released before hold/u)
+  assert.deepEqual(
+    await invoke(
+      { authorized: true },
+      {
+        path: 'cap.run',
+        type: 'mutation',
+        input: { remote: 'ada/notes', name: 'agent.terminals', paramsJson: '{}' },
+      },
+    ),
+    { ok: true, data: [{ id: 'term-1' }] },
+  )
+})
+
 test('close releases outstanding delivery and restores the registration method', async () => {
   const { controller, ipcMain, invoke, invokeChannel } = harness()
   const token = controller.arm(terminals)

@@ -34,15 +34,19 @@ export async function runProductionAppCompetingInboxScenario({
   assert(alpha && beta, 'Competing Inbox requires both fixture vaults')
   const vaults = [alpha, beta]
   const evaluate = (source) => page.evaluate(source)
-  const wait = async (label, observe) => {
-    const deadline = performance.now() + waitMs
-    return ui.untilDeadline(async () => (await observe()) || null, deadline, label)
+  const wait = async (label, observe, waitUi = ui, deadline = performance.now() + waitMs) => {
+    for (;;) {
+      const value = await waitUi.untilDeadline(observe, deadline, label)
+      if (value) return value
+      await waitUi.untilDeadline(() => waitUi.delay(100, deadline), deadline, label)
+    }
   }
   const click = async (selector, text) => {
     const deadline = performance.now() + waitMs
-    const query = selector.startsWith('li[data-inbox-entry]')
-      ? { selector, title: text }
-      : { selector, text }
+    const query =
+      selector.startsWith('li[data-inbox-entry]') || selector === '[role="menuitem"]'
+        ? { selector, title: text }
+        : { selector, text }
     const probe = (point = null) =>
       evaluate(`(${pointerTarget})(${JSON.stringify(query)},${JSON.stringify(point)})`)
     for (;;) {
@@ -113,7 +117,6 @@ export async function runProductionAppCompetingInboxScenario({
   const sessions = new Map()
   const terminals = new Map()
   const notices = new Map()
-  const gates = []
   let evidenceBytes = 0
   const recordingFrames = []
   const capture = async (name) => {
@@ -169,10 +172,17 @@ export async function runProductionAppCompetingInboxScenario({
       nativeIdentities: live.map(({ pid, startTicks }) => ({ pid, startTicks })),
     }
   }
+  const cleanupSessions = new Map()
   const stopBoth = async () => {
-    const live = vaults.filter((vault) => sessions.has(vault.remote))
+    const obligations = vaults.flatMap((vault) => {
+      const ids = new Set([
+        ...(sessions.has(vault.remote) ? [sessions.get(vault.remote)] : []),
+        ...(cleanupSessions.get(vault.remote) ?? []),
+      ])
+      return [...ids].map((id) => ({ remote: vault.remote, id }))
+    })
     const outcomes = await Promise.allSettled(
-      live.map((vault) => cap(vault.remote, 'stop', { id: sessions.get(vault.remote) })),
+      obligations.map(({ remote, id }) => cap(remote, 'stop', { id })),
     )
     const failures = outcomes.filter((entry) => entry.status === 'rejected' || !entry.value?.ok)
     if (failures.length)
@@ -389,18 +399,15 @@ export async function runProductionAppCompetingInboxScenario({
       await switchVault(targetVault, targetVault === 'alpha' ? 'beta' : 'alpha')
       currentVault = targetVault === 'alpha' ? 'beta' : 'alpha'
       const inventoryToken = await navigationDelay.arm({ remote, operation: 'agent.terminals' })
-      gates.push(inventoryToken)
       const attachToken = await navigationDelay.arm({
         remote,
         operation: 'agent.open',
         sessionId: sessions.get(remote),
       })
-      gates.push(attachToken)
       await switchInbox(remote, title)
       const inventoryHeld = await navigationDelay.waitHeld(inventoryToken)
       const attachHeld = await navigationDelay.waitHeld(attachToken)
       await navigationDelay.release(inventoryToken)
-      gates.splice(gates.indexOf(inventoryToken), 1)
       result.navigationCases ??= []
       const caseEvidence = {
         remote,
@@ -428,7 +435,6 @@ export async function runProductionAppCompetingInboxScenario({
     await visibleTarget(terminals.get(beta.remote))
     await capture('newer-beta-while-alpha-held')
     await navigationDelay.release(firstAlpha.token)
-    gates.splice(gates.indexOf(firstAlpha.token), 1)
     await visibleTarget(terminals.get(beta.remote))
     await selected('beta')
     Object.assign(firstAlpha.evidence, {
@@ -449,7 +455,6 @@ export async function runProductionAppCompetingInboxScenario({
     await visibleNote(true)
     await capture('explicit-alpha-note-while-stale-alpha-held')
     await navigationDelay.release(secondAlpha.token)
-    gates.splice(gates.indexOf(secondAlpha.token), 1)
     await visibleNote(true)
     await selected('alpha')
     Object.assign(secondAlpha.evidence, {
@@ -468,7 +473,6 @@ export async function runProductionAppCompetingInboxScenario({
     await switchInbox(alpha.remote, names.get(alpha.remote))
     await visibleTarget(terminals.get(alpha.remote))
     await navigationDelay.release(delayedBeta.token)
-    gates.splice(gates.indexOf(delayedBeta.token), 1)
     await visibleTarget(terminals.get(alpha.remote))
     await selected('alpha')
     Object.assign(delayedBeta.evidence, {
@@ -491,54 +495,103 @@ export async function runProductionAppCompetingInboxScenario({
   } catch (error) {
     primary = error
   } finally {
-    for (const token of gates) {
-      try {
-        await navigationDelay?.release(token)
-      } catch {}
-    }
+    const cleanupErrors = []
     try {
-      for (const vault of vaults) {
+      await navigationDelay?.close()
+    } catch (error) {
+      cleanupErrors.push(error)
+    }
+    const cleanupSignal = AbortSignal.timeout(waitMs)
+    const cleanupUi = createMdxSmokeUi(cleanupSignal)
+    for (const vault of vaults) {
+      try {
         const live = (await cap(vault.remote, 'sessions')).filter((session) => !session.closed)
         for (const session of live) {
-          sessions.set(vault.remote, session.id)
-          const terminal = (await cap(vault.remote, 'terminals')).find(
-            ({ launchedFor }) => launchedFor === session.id,
-          )
-          if (terminal) terminals.set(vault.remote, terminal.id)
+          if (!sessions.has(vault.remote)) sessions.set(vault.remote, session.id)
+          else if (sessions.get(vault.remote) !== session.id) {
+            const known = cleanupSessions.get(vault.remote) ?? new Set()
+            known.add(session.id)
+            cleanupSessions.set(vault.remote, known)
+          }
+          try {
+            const terminal = (await cap(vault.remote, 'terminals')).find(
+              ({ launchedFor }) => launchedFor === session.id,
+            )
+            if (terminal) terminals.set(vault.remote, terminal.id)
+          } catch (error) {
+            cleanupErrors.push(
+              new Error(`Could not discover ${vault.remote} terminals: ${error.message}`),
+            )
+          }
         }
+      } catch (error) {
+        cleanupErrors.push(
+          new Error(`Could not discover ${vault.remote} sessions: ${error.message}`),
+        )
       }
+    }
+    try {
       if (sessions.size) await stopBoth()
-      result.cleanup.stopAttempts = [...sessions.entries()].map(([remote, id]) => ({ remote, id }))
-      const deadline = performance.now() + waitMs
-      await ui.untilDeadline(
+    } catch (error) {
+      cleanupErrors.push(error)
+    }
+    result.cleanup.stopAttempts = vaults.flatMap((vault) => [
+      ...(sessions.has(vault.remote)
+        ? [{ remote: vault.remote, id: sessions.get(vault.remote) }]
+        : []),
+      ...[...(cleanupSessions.get(vault.remote) ?? [])].map((id) => ({ remote: vault.remote, id })),
+    ])
+    const deadline = performance.now() + waitMs
+    try {
+      await wait(
+        'both competing Codex sessions, processes, and PTYs drain',
         async () => {
-          const inventory = await Promise.all(
-            vaults.map(async (vault) => [
-              await cap(vault.remote, 'sessions'),
-              await cap(vault.remote, 'terminals'),
+          const checks = await Promise.allSettled([
+            ...vaults.flatMap((vault) => [
+              cap(vault.remote, 'sessions'),
+              cap(vault.remote, 'terminals'),
             ]),
-          )
-          const nativeRows = await processes()
-          const pty = await Promise.all(
-            [...identities.values()].map(({ sid }) => listPtySession(sid)),
-          )
-          return inventory.every(([s, t]) => !s.length && !t.length) &&
+            processes(),
+            ...[...identities.values()].map(({ sid }) => listPtySession(sid)),
+          ])
+          const failures = checks.filter((entry) => entry.status === 'rejected')
+          if (failures.length)
+            throw new AggregateError(
+              failures.map((entry) => entry.reason),
+              'Could not verify every competing session, terminal, process, and PTY inventory',
+            )
+          const values = checks.map((entry) => entry.value)
+          const inventories = vaults.map((_, index) => [values[index * 2], values[index * 2 + 1]])
+          const nativeRows = values[vaults.length * 2]
+          const pty = values.slice(vaults.length * 2 + 1)
+          return (
+            inventories.every(([sessions, terminals]) => !sessions.length && !terminals.length) &&
             nativeRows.length === 0 &&
             pty.every((rows) => rows.length === 0)
-            ? true
-            : null
+          )
         },
+        cleanupUi,
         deadline,
-        'both competing Codex sessions, processes, and PTYs drain',
       )
-      assert.equal(
-        verifyCodexTuiProvenance(native.installation).executableSha256,
-        native.provenance.executableSha256,
+      await cleanupUi.untilDeadline(
+        () =>
+          assert.equal(
+            verifyCodexTuiProvenance(native.installation).executableSha256,
+            native.provenance.executableSha256,
+          ),
+        deadline,
+        'pinned Codex provenance after cleanup',
       )
+      if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Competing cleanup failed')
       result.cleanup.confirmed = true
     } catch (error) {
-      result.cleanup.error = error.message
-      primary ??= error
+      const diagnostics = [...cleanupErrors, error]
+      const cleanupFailure = new AggregateError(
+        diagnostics,
+        diagnostics.map(({ message }) => message).join('; '),
+      )
+      result.cleanup.error = cleanupFailure.message
+      primary ??= cleanupFailure
     }
   }
   if (primary) throw primary
