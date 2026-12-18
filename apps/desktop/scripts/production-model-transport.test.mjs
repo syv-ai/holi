@@ -55,6 +55,45 @@ test('records bounded, sanitized attempts and refuses generations', async () => 
   }
 })
 
+test('opts into only a bounded exact synthetic Responses fixture', async () => {
+  const fixture = {
+    model: 'gpt-5.1-codex-mini',
+    input: 'Holi synthetic job fixture',
+    remaining: 1,
+    response: {
+      id: 'resp_fixture',
+      object: 'response',
+      status: 'completed',
+      output: [
+        {
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'fixture completion' }],
+        },
+      ],
+    },
+  }
+  const transport = await prepareProductionModelTransport({ port: 0, completionFixture: fixture })
+  try {
+    const allowed = await send(transport.port, {
+      body: JSON.stringify({ model: fixture.model, input: fixture.input }),
+    })
+    assert.equal(allowed.status, 200)
+    assert.equal(JSON.parse(allowed.text).output[0].content[0].text, 'fixture completion')
+    const repeated = await send(transport.port, {
+      body: JSON.stringify({ model: fixture.model, input: fixture.input }),
+    })
+    assert.equal(repeated.status, 503)
+    const other = await send(transport.port, {
+      body: JSON.stringify({ model: fixture.model, input: 'different request' }),
+    })
+    assert.equal(other.status, 503)
+    assert.equal(JSON.stringify(transport.requests).includes(fixture.input), false)
+  } finally {
+    await transport.close()
+  }
+})
+
 test('records incomplete headers and close drains an open request', async () => {
   const transport = await prepareProductionModelTransport({ port: 0 })
   const socket = await import('node:net').then(({ createConnection }) =>
