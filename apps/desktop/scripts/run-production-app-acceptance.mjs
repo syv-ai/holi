@@ -249,7 +249,11 @@ export async function runProductionAppAcceptance({
   timeoutMs = deadlineMs,
   scenario = 'notes',
   cancelWhenNativeReady = false,
+  bannerTarget = 'live',
 } = {}) {
+  if (!['live', 'ended-codex'].includes(bannerTarget)) throw new TypeError('unknown banner target')
+  if (bannerTarget === 'ended-codex' && scenario !== 'codex-banner')
+    throw new TypeError('ended Codex banner target requires codex-banner scenario')
   if (
     ![
       'notes',
@@ -308,6 +312,7 @@ export async function runProductionAppAcceptance({
       timeoutMs,
       scenario,
       cancelWhenNativeReady,
+      bannerTarget,
     })
   }
   if (process.platform === 'linux') {
@@ -637,6 +642,8 @@ export async function runProductionAppAcceptance({
           result: receipt.interaction,
           desktop,
           ...(scenario === 'codex-inbox-competing' ? { navigationDelay: app.navigationDelay } : {}),
+          bannerTarget,
+          applicationOutput: launched.output,
           onBannerVisible(visible) {
             if (!cancelWhenNativeReady) return
             receipt.cancellation = { trigger: 'visible-native-banner', ...visible }
@@ -748,6 +755,24 @@ export async function runProductionAppAcceptance({
       await owned.stopAll()
       drained = owned.size === 0
       if (!drained) throw new Error('owned processes remain after cleanup')
+      if (bannerTarget === 'ended-codex') {
+        const cleanup = receipt.interaction?.cleanup
+        const terminalId = cleanup?.terminalId
+        const stdout = app?.output().stdout
+        if (!terminalId || !stdout || stdout.truncated)
+          throw new Error('owned Codex terminal exit evidence is unavailable or truncated')
+        const exits = stdout.tail
+          .split(/\r?\n/u)
+          .map((line) => /^\[agent-terminals\] terminal (.+) exited \(code (-?\d+)\)$/u.exec(line))
+          .filter((match) => match?.[1] === terminalId)
+        if (
+          exits.length !== 1 ||
+          cleanup.nativeExitAck?.terminalId !== terminalId ||
+          cleanup.nativeExitAck.exitCode !== Number(exits[0][2]) ||
+          cleanup.nativeExitAck.source !== 'owned-main-stdout'
+        )
+          throw new Error('owned Codex terminal exit acknowledgement did not survive cleanup')
+      }
     } catch (error) {
       cleanupError ??= error
     }
@@ -869,6 +894,9 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
   const scenarioIndex = args.indexOf('--scenario')
   const scenario = scenarioIndex >= 0 ? args[scenarioIndex + 1] : 'notes'
   if (scenarioIndex >= 0) args.splice(scenarioIndex, 2)
+  const bannerTargetIndex = args.indexOf('--banner-target')
+  const bannerTarget = bannerTargetIndex >= 0 ? args[bannerTargetIndex + 1] : 'live'
+  if (bannerTargetIndex >= 0) args.splice(bannerTargetIndex, 2)
   const cancelIndex = args.indexOf('--cancel-when-native-ready')
   const cancelWhenNativeReady = cancelIndex >= 0
   if (cancelWhenNativeReady) args.splice(cancelIndex, 1)
@@ -912,6 +940,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       signal: controller.signal,
       scenario,
       cancelWhenNativeReady,
+      bannerTarget,
     })
       .then((receipt) =>
         console.log(

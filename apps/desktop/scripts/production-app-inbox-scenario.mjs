@@ -134,6 +134,8 @@ export async function runProductionInboxScenario({
   desktop,
   completion,
   onBannerVisible,
+  bannerTarget = 'live',
+  applicationOutput,
 }) {
   const ui = createMdxSmokeUi(signal)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
@@ -267,6 +269,18 @@ export async function runProductionInboxScenario({
     assert.deepEqual(events.terminals, [terminalId], 'Unexpected production terminal events')
     assert.deepEqual(events.exits, [], 'Production PTY exited before cleanup')
   }
+  const observeNativeExit = (id) => {
+    const output = applicationOutput?.()
+    assert(output, 'Owned production application output is unavailable')
+    assert.equal(output.stdout.truncated, false, 'Owned production stdout was truncated')
+    const diagnostics = output.stdout.tail
+      .split(/\r?\n/u)
+      .map((line) => /^\[agent-terminals\] terminal (.+) exited \(code (-?\d+)\)$/u.exec(line))
+      .filter((match) => match?.[1] === id)
+    assert(diagnostics.length <= 1, 'Ambiguous original terminal exit diagnostics')
+    if (diagnostics.length === 0) return null
+    return { terminalId: id, exitCode: Number(diagnostics[0][2]), source: 'owned-main-stdout' }
+  }
   const stop = async () => {
     const cleanupSignal = AbortSignal.timeout(waitMs)
     const cleanup = createMdxSmokeUi(cleanupSignal)
@@ -278,10 +292,13 @@ export async function runProductionInboxScenario({
       async () => {
         const sessions = await cap('sessions')
         const live = findSession(sessions)
-        if (!live)
-          return sessionId && terminalId && (await observed()).exits.includes(terminalId)
-            ? { stopped: true }
-            : null
+        if (!live) {
+          const exited =
+            bannerTarget === 'ended-codex'
+              ? terminalId && observeNativeExit(terminalId)
+              : (await observed()).exits.includes(terminalId)
+          return sessionId && terminalId && exited ? { stopped: true } : null
+        }
         sessionId = live.id
         result.sessionConversationId = live.conversationId
         const terminal = findTerminal(await cap('terminals'))
@@ -322,11 +339,14 @@ export async function runProductionInboxScenario({
       assert(stopped?.ok, `Production stop refused: ${stopped?.message ?? 'unknown reason'}`)
     }
     assert(nativeIdentity, 'No native PTY identity was confirmed for drainage')
+    const endedCodex = bannerTarget === 'ended-codex'
     const drained = await waitUntil(
       cleanup,
       'production PTY exit, retired session and terminal, and native process drainage',
       async () => {
-        const event = (await observed()).exits.includes(terminalId)
+        const event = endedCodex
+          ? observeNativeExit(terminalId)
+          : (await observed()).exits.includes(terminalId)
         const sessions = await cap('sessions')
         const terminals = await cap('terminals')
         const native = await processes(false)
@@ -338,6 +358,7 @@ export async function runProductionInboxScenario({
           ptyMembers.length === 0
           ? {
               ptyExit: terminalId,
+              ...(endedCodex ? { nativeExitAck: event } : {}),
               stoppedByCapability: !pending.stopped,
               sessions,
               terminals,
@@ -1271,6 +1292,25 @@ export async function runProductionInboxScenario({
           )
           const sent = await notify(bannerTitle, bannerBody, sessionId)
           assert.equal(sent, 'notified')
+          if (bannerTarget === 'ended-codex') {
+            const entries = (await cap('inbox')).entries.filter(
+              (entry) => entry.title === bannerTitle,
+            )
+            assert.equal(entries.length, 1)
+            result.endedCodex = {
+              title: bannerTitle,
+              sessionId,
+              terminalId,
+              nativeIdentity,
+              resumable: false,
+              notice: entries[0],
+            }
+          }
+          if (bannerTarget === 'ended-codex') {
+            const target = (await cap('sessions')).find((entry) => entry.id === sessionId)
+            assert(target, 'Codex target must still be live before banner publication')
+            assert.equal(target.conversationId, undefined, 'Codex target must not be resumable')
+          }
           assert.equal(await cap('sessions', undefined, beta.remote).then((rows) => rows.length), 0)
           assert.equal(
             await cap('terminals', undefined, beta.remote).then((rows) => rows.length),
@@ -1279,12 +1319,55 @@ export async function runProductionInboxScenario({
           assert.deepEqual((await cap('inbox', undefined, beta.remote)).entries, [])
           return sent
         },
-        publishBurst: burstTitles.map((burstTitle) => async () => {
-          const sent = await notify(burstTitle, 'Distinct burst notice', sessionId)
-          assert.match(sent, /^(notified|added to the inbox)$/)
-          return sent
-        }),
+        publishBurst: (bannerTarget === 'ended-codex' ? [] : burstTitles).map(
+          (burstTitle) => async () => {
+            const sent = await notify(burstTitle, 'Distinct burst notice', sessionId)
+            assert.match(sent, /^(notified|added to the inbox)$/)
+            return sent
+          },
+        ),
         verifyOpened: async () => {
+          if (bannerTarget === 'ended-codex') {
+            await wait('ended banner click selects alpha', () =>
+              evaluate(
+                `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
+              ),
+            )
+            const selectedVault = await evaluate(
+              `[...document.querySelectorAll('button[aria-label=\"Switch vault\"]')].find(e=>e.checkVisibility())?.innerText.trim()`,
+            )
+            assert.equal(selectedVault, 'alpha')
+            const refusal = await wait('visible stopped Codex session refusal', () =>
+              evaluate(
+                `[...document.querySelectorAll('[data-sonner-toast]')].find(e => e.checkVisibility() && e.innerText.includes('Could not open agent session'))?.innerText`,
+              ),
+            )
+            assert.equal(await cap('sessions').then((rows) => rows.length), 0)
+            assert.equal(await cap('terminals').then((rows) => rows.length), 0)
+            assert.deepEqual(await processes(false), [])
+            assert.deepEqual(await listPtySession(nativeIdentity.sid), [])
+            assert.equal(await countTabs(), 0)
+            assert.equal(
+              await evaluate(
+                `document.querySelectorAll('[data-tab-key^="holi:session:agent:session:"]').length`,
+              ),
+              0,
+            )
+            const retained = (await cap('inbox')).entries.filter(
+              (entry) => entry.title === bannerTitle,
+            )
+            assert.equal(retained.length, 1)
+            assert.equal(retained[0].session, sessionId)
+            assert.equal(retained[0].id, result.endedCodex.notice.id)
+            assert.deepEqual((await cap('inbox', undefined, beta.remote)).entries, [])
+            result.endedCodex = {
+              ...result.endedCodex,
+              refusal,
+              selectedVault,
+            }
+            await capture('codex-stopped-banner-refused')
+            return
+          }
           await wait('physical banner click selects alpha', () =>
             evaluate(
               `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
@@ -1294,6 +1377,13 @@ export async function runProductionInboxScenario({
           await ensureSameNative()
         },
         onVisible: async (visible) => {
+          if (bannerTarget === 'ended-codex') {
+            await stop()
+            result.endedCodex = {
+              ...result.endedCodex,
+              beforeClickDrainage: result.cleanup,
+            }
+          }
           assert.equal(
             await evaluate(
               `[...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'beta')`,
@@ -1319,6 +1409,10 @@ export async function runProductionInboxScenario({
         signal,
       })
       result.banner.stages = bannerStages
+      if (bannerTarget === 'ended-codex') {
+        result.banner.clicked = true
+        return
+      }
       await canonical('native banner foregrounds and reopens the same terminal')
       await ensureSameNative()
       result.banner.stages.push({
