@@ -8,6 +8,10 @@ import { promisify } from 'node:util'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { createCodexTuiContext } from '../src/plugins/agent/test/fixtures/codex-tui-context'
+import {
+  agentCapabilities,
+  type AgentCapabilitiesDeps,
+} from '../src/plugins/agent/main/host/capabilities'
 
 const root = process.env.HOLI_1192_ROOT!
 const evidence = process.env.HOLI_1192_EVIDENCE!
@@ -220,6 +224,57 @@ const start = async (input: { cols: number; rows: number; mode: 'success' | 'app
     starting = undefined
   }
 }
+const disabled = async (): Promise<never> => {
+  throw new Error('Unsupported fixture capability')
+}
+const capabilities = (context: Context) =>
+  agentCapabilities({
+    liveRemote: () => (target === context && lease() ? remote : null),
+    presentationLease: () => lease,
+    own: context.sessions,
+    sessions: {
+      ensure: async () => {},
+      sessions: () => [],
+      past: () => [],
+      watched: () => false,
+      open: disabled,
+      start: disabled,
+      launch: disabled,
+      send: disabled,
+      message: disabled,
+      stop: disabled,
+      respawn: disabled,
+      duplicate: disabled,
+    } as AgentCapabilitiesDeps['sessions'],
+    terminals: {
+      list: () => context.terminals.list(),
+      claim: (id, currentLease) => context.terminals.claim(id, currentLease),
+      close: (id) => context.terminals.close(id),
+      attach: async (id, currentLease) => {
+        const attached = await context.terminals.attach(id, currentLease, (data) => {
+          if (target === context && lease() && !win.isDestroyed())
+            win.webContents.send('plugin:agent', {
+              remote,
+              name: 'pty-data',
+              payload: { id, data },
+            })
+        })
+        return attached?.output ?? ''
+      },
+    },
+    jobs: {
+      sessions: () => [],
+      has: () => false,
+      start: disabled,
+      message: () => {},
+      reply: () => null,
+      stop: disabled,
+    },
+    fenced: { start: disabled },
+    providers: () => [],
+    defaultProvider: async () => 'codex',
+    commitNow: async () => {},
+  })
 const checkSender = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => {
   assert(
     win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame,
@@ -320,21 +375,18 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
   const name = operation.input.name
   const params = JSON.parse(operation.input.paramsJson ?? '{}')
   operations.push(name)
-  if ((name === 'agent.attach' || name === 'agent.detach') && params.id !== terminalId)
-    return { ok: false, message: 'Unowned terminal' }
-  if (name === 'agent.open' && params.attach !== sessionId)
-    return { ok: false, message: 'Unowned session' }
-  switch (name) {
-    case 'agent.attach':
-      return { ok: true, data: mirror }
-    case 'agent.open':
-      return { ok: true, data: { ok: true, terminalId } }
-    case 'agent.detach':
-      return { ok: true, data: null }
-    case 'agent.turns':
-      return { ok: true, data: [] }
-    default:
-      return { ok: false, message: 'Unsupported fixture capability ' + name }
+  const table = capabilities(target) as unknown as Record<
+    string,
+    { params(raw: unknown): unknown; run(ctx: unknown, params: unknown): unknown }
+  >
+  const capability = table[name]
+  if (!capability) return { ok: false, message: 'Unsupported fixture capability ' + name }
+  return {
+    ok: true,
+    data: await capability.run(
+      { remote, root: join(target.snapshot().directory, 'vault') },
+      capability.params(params),
+    ),
   }
 })
 ipcMain.handle('holi:openExternal', (event, url) => {
