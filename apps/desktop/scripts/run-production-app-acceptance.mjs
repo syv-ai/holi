@@ -255,6 +255,7 @@ export async function runProductionAppAcceptance({
     ![
       'notes',
       'claude-inbox',
+      'claude-banner',
       'codex-inbox',
       'pi-inbox',
       'codex-inbox-resume',
@@ -269,6 +270,7 @@ export async function runProductionAppAcceptance({
     cancelWhenNativeReady &&
     ![
       'claude-inbox',
+      'claude-banner',
       'codex-inbox',
       'pi-inbox',
       'codex-banner',
@@ -281,6 +283,7 @@ export async function runProductionAppAcceptance({
   if (
     [
       'claude-inbox',
+      'claude-banner',
       'codex-inbox',
       'pi-inbox',
       'codex-inbox-resume',
@@ -415,13 +418,13 @@ export async function runProductionAppAcceptance({
         stageRoot,
         ['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)
           ? 'pi-install'
-          : scenario === 'claude-inbox'
+          : ['claude-inbox', 'claude-banner'].includes(scenario)
             ? 'claude-install'
             : 'codex-install',
       )
       const installVariable = ['pi-inbox', 'pi-banner', 'pi-inbox-resume'].includes(scenario)
         ? 'HOLI_PI_INSTALL'
-        : scenario === 'claude-inbox'
+        : ['claude-inbox', 'claude-banner'].includes(scenario)
           ? 'HOLI_CLAUDE_INSTALL'
           : 'HOLI_CODEX_INSTALL'
       if (process.env[installVariable] !== installation)
@@ -429,7 +432,7 @@ export async function runProductionAppAcceptance({
       let port
       do port = await reservePort()
       while (port === bridgePort || port === rendererPort)
-      if (scenario === 'claude-inbox')
+      if (['claude-inbox', 'claude-banner'].includes(scenario))
         claude = await prepareProductionClaude({
           root: runtime,
           stageRoot,
@@ -513,7 +516,15 @@ export async function runProductionAppAcceptance({
         `agentProvider: ${pi ? 'pi' : claude ? 'claude' : 'codex'}\n`,
       )
     }
-    if (['codex-banner', 'pi-banner', 'codex-inbox-resume', 'pi-inbox-resume'].includes(scenario)) {
+    if (
+      [
+        'claude-banner',
+        'codex-banner',
+        'pi-banner',
+        'codex-inbox-resume',
+        'pi-inbox-resume',
+      ].includes(scenario)
+    ) {
       desktop = await startOwnedLinuxDesktop({
         owned,
         signal: runSignal,
@@ -865,6 +876,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
     ![
       'notes',
       'claude-inbox',
+      'claude-banner',
       'codex-inbox',
       'pi-inbox',
       'codex-inbox-resume',
@@ -875,7 +887,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|codex-inbox|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|pi-banner [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|codex-inbox|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|pi-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {
