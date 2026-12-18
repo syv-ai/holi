@@ -76,6 +76,40 @@ function validTools(tools) {
   return count <= 32
 }
 
+function toolRefusal(tools) {
+  if (!Array.isArray(tools)) return 'not-array'
+  if (tools.length > 32) return 'count'
+  let count = 0
+  for (const tool of tools) {
+    if (!tool || typeof tool !== 'object' || Array.isArray(tool)) return 'not-object'
+    if (tool.type === 'namespace') {
+      if (tool.name !== 'functions') return 'namespace-name'
+      if (!Array.isArray(tool.tools)) return 'not-array'
+      count += tool.tools.length
+      if (count > 32) return 'count'
+      for (const nested of tool.tools) {
+        if (!nested || typeof nested !== 'object' || Array.isArray(nested)) return 'not-object'
+        if (nested.type === 'namespace') return 'nested-namespace'
+        if (nested.type !== 'function' && nested.type !== 'custom') return 'unsupported-type'
+        if (!validTool(nested)) return namedToolRefusal(nested.name)
+      }
+      if (Object.keys(tool).some((key) => !['type', 'name', 'description', 'tools'].includes(key)))
+        return 'unsupported-type'
+      continue
+    }
+    if (tool.type !== 'function' && tool.type !== 'custom') return 'unsupported-type'
+    if (!validTool(tool)) return namedToolRefusal(tool.name)
+    count++
+  }
+  return count > 32 ? 'count' : 'unsupported-type'
+}
+
+function namedToolRefusal(name) {
+  if (name === 'request_permissions') return 'native-permissions'
+  if (name === 'request_user_input') return 'native-user-input'
+  return 'unknown-name'
+}
+
 function inputRefusal(input) {
   if (!Array.isArray(input) || input.length === 0 || input.length > 128) return 'input-array'
   let containsPrompt = false
@@ -281,8 +315,10 @@ export async function prepareProductionModelTransport({ port, completionFixture 
       } else if (body.stream !== true) {
         refusal = 'input-shape'
         entry.inputRefusal = 'stream'
-      } else if (!validTools(body.tools)) refusal = 'tools'
-      else if (admitted >= fixture.maxRequests) refusal = 'budget'
+      } else if (!validTools(body.tools)) {
+        refusal = 'tools'
+        entry.toolRefusal = toolRefusal(body.tools)
+      } else if (admitted >= fixture.maxRequests) refusal = 'budget'
       if (refusal) {
         if (fixture && request.method === 'POST' && request.url === '/v1/responses')
           entry.refusal = refusal
