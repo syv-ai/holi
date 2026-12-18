@@ -483,17 +483,21 @@ export function createPtySessions(deps: PtySessionsDeps): PtySessions {
     const id = sessionId ?? `p${randomBytes(6).toString('hex')}`
     if (sessions.has(id) || finishedFences.has(id))
       return { ok: false, message: 'That session is already open.' }
-    const ownershipRecord = { generation: randomBytes(16).toString('hex'), revoked: false }
+    const ownershipRecord = {
+      generation: randomBytes(16).toString('hex'),
+      revoked: false,
+      ...(provider.id === 'codex' && resume !== undefined && resume !== 'pick'
+        ? { boundConversationId: resume }
+        : {}),
+    }
     ownershipRecords.add(ownershipRecord)
     const owner: Finalization = { pending: new Set(), failures: new Set() }
     const conversationId =
-      provider.id === 'codex' && resume !== undefined
-        ? undefined
-        : resume !== undefined && resume !== 'pick'
-          ? resume
-          : provider.namesConversation === true && (fork !== undefined || resume === undefined)
-            ? randomUUID()
-            : undefined
+      resume !== undefined && resume !== 'pick'
+        ? resume
+        : provider.namesConversation === true && (fork !== undefined || resume === undefined)
+          ? randomUUID()
+          : undefined
     const target = {
       root: deps.vault.root,
       configDir: config.dir,
