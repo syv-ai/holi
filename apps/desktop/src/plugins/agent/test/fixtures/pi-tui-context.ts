@@ -19,6 +19,7 @@ type NativeHandle = {
   failure?: Error
   nativeExit?: { code: number; signal: string | null }
   write(bytes: string): Promise<void>
+  resize(columns: number, rows: number): Promise<{ columns: number; rows: number }>
   waitForExit(): Promise<unknown>
   close(): Promise<{ drained: boolean }>
 }
@@ -200,6 +201,7 @@ export async function createPiTuiContext({
       },
       waitForExit: () => handle.waitForExit(),
       write: (bytes: string) => handle.write(bytes),
+      resize: (columns: number, rows: number) => handle.resize(columns, rows),
       close: async () => {
         retiring = true
         await trustObservation

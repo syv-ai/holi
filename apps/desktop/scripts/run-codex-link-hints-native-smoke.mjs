@@ -301,6 +301,62 @@ try {
       cases.push({ path, theme, action: 'native-link-activation', status: 'pass' })
     }
   }
+  for (const [path, theme] of [
+    ['surface', 'light'],
+    ['agents', 'dark'],
+  ]) {
+    await controls({ path, theme })
+    const before = await proof()
+    const nativePid = before.nativePids.at(-1)
+    assert(nativePid, 'Native terminal pid missing before resize')
+    const stale = await hints()
+    const receiptCount = before.resizeReceipts.length
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+    await controls({ layout: 'compact' })
+    await until(
+      (current) => current.resizeReceipts.length > receiptCount,
+      path + ' compact native resize',
+    )
+    await until((current) => current.offset > before.offset, path + ' Codex redraw after resize')
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+    await snapshot(path + '-' + theme + '-compact')
+    const compactReceipt = (await proof()).resizeReceipts.at(-1)
+    assert.notDeepEqual(compactReceipt.requested, before.resizeReceipts.at(-1)?.requested)
+    assert.deepEqual(compactReceipt.applied, {
+      columns: compactReceipt.requested.cols,
+      rows: compactReceipt.requested.rows,
+    })
+    await controls({ layout: 'normal' })
+    await until(
+      (current) => current.resizeReceipts.length > receiptCount + 1,
+      path + ' restored native resize',
+    )
+    await snapshot(path + '-' + theme + '-restored')
+    const restored = await proof()
+    assert.notDeepEqual(
+      restored.resizeReceipts.at(-1)?.requested,
+      compactReceipt.requested,
+      'Restored xterm geometry did not change',
+    )
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
+    assert.equal(restored.nativePids.at(-1), nativePid)
+    await page.keyboard.type(stale)
+    assert.equal(
+      (await proof()).opened.length,
+      before.opened.length,
+      'Old hint revived after resize',
+    )
+    await cancel()
+    const fresh = await hints()
+    const prior = await proof()
+    await page.keyboard.type(fresh)
+    await until(
+      (current) => current.opened.length === prior.opened.length + 1,
+      'fresh hint callback',
+    )
+    assert.deepEqual((await proof()).writes.slice(prior.writes.length), [], 'Hint key leaked')
+    cases.push({ action: path + '-native-resize-and-hint-rediscovery', status: 'pass' })
+  }
   await controls({ path: 'surface' })
   for (const [name, away, back] of [
     ['provider', { provider: 'claude' }, { provider: 'codex' }],
@@ -512,7 +568,7 @@ try {
         cases,
         evidence:
           'Focused Electron fixture using real Codex plus production AgentSurface, AgentsView, SessionTerminal, preload and agentEvents; not full production application',
-        resize: 'Initial native geometry measured from xterm; dynamic native resize unsupported',
+        resize: 'xterm geometry receipts acknowledged by the owned native PTY',
         cleanup: {
           electronClosed: shutdown,
           nativeDrained: drained,

@@ -34,9 +34,15 @@ let cleanupWork: Promise<void> | undefined
 let starting: Promise<unknown> | undefined
 let failure: string | undefined
 let geometry: { cols: number; rows: number } | undefined
+const resizeReceipts: Array<{
+  requested: { cols: number; rows: number }
+  applied: { columns: number; rows: number }
+}> = []
+let resizeTail: Promise<void> = Promise.resolve()
 let fixtureMode: 'success' | 'approval' | undefined
 const lease = () => !cleanupWork
 const nativeEvents: string[] = []
+const nativePids: number[] = []
 const proof = () => ({
   native:
     win && !win.isDestroyed()
@@ -57,6 +63,8 @@ const proof = () => ({
   owners,
   containment,
   geometry,
+  resizeReceipts,
+  nativePids,
   error: failure,
   snapshot: target?.snapshot(),
 })
@@ -147,7 +155,14 @@ const start = async (input: { cols: number; rows: number; mode: 'success' | 'app
           'Descendant network containment unproven',
         )
         containment.push({ policy, ...probe })
-        return startOwnedPty(options)
+        const handle = await startOwnedPty(options)
+        const state = await import('node:fs/promises').then((fs) =>
+          fs.readFile(join(String(options.stateDirectory), 'owned-pty.json'), 'utf8'),
+        )
+        const owned = JSON.parse(state) as { nativePid?: number }
+        assert(Number.isInteger(owned.nativePid), 'Native PTY identity missing')
+        nativePids.push(owned.nativePid!)
+        return handle
       },
     })
     target = context
@@ -205,7 +220,30 @@ ipcMain.on('plugin:agent', (event, value) => {
   if (value.remote !== remote || value.payload?.id !== (terminalId ?? 'codex-1') || cleanupWork)
     return
   if (value.name === 'pty-resize') {
-    geometry = { cols: value.payload.cols, rows: value.payload.rows }
+    const requested = { cols: value.payload.cols, rows: value.payload.rows }
+    if (!Number.isInteger(requested.cols) || !Number.isInteger(requested.rows)) return
+    if (!terminalId || !target) {
+      geometry ??= requested
+      return
+    }
+    const captured = target
+    const capturedId = terminalId
+    const capturedLease = lease
+    resizeTail = resizeTail
+      .then(async () => {
+        if (target !== captured || terminalId !== capturedId || cleanupWork) return
+        const applied = await captured.terminals.resize(
+          capturedId,
+          requested.cols,
+          requested.rows,
+          capturedLease,
+        )
+        if (!applied || target !== captured || terminalId !== capturedId) return
+        resizeReceipts.push({ requested, applied })
+      })
+      .catch((error) => {
+        failure = String(error)
+      })
     return
   }
   if (!target) return

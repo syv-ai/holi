@@ -44,6 +44,9 @@ async function fixture({
     async write(text: string) {
       if (text === '\x1b') output = Buffer.from('Project trust denied')
     },
+    async resize(columns: number, rows: number) {
+      return { columns, rows }
+    },
     waitForExit: () => exited,
     async close() {
       nativeExit = { code: 0, signal: null }
@@ -76,6 +79,7 @@ async function fixture({
           output: Buffer.from(JSON.stringify({ status: 404, external })),
           nativeExit: { code: 0, signal: null },
           write: async () => {},
+          resize: async (columns: number, rows: number) => ({ columns, rows }),
           waitForExit: async () => ({ code: 0, signal: null }),
           close: async () => ({ drained: true }),
         }

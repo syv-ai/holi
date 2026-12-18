@@ -53,6 +53,42 @@ test('native applications observe the requested PTY dimensions', posix, async (t
   assertGone(await handle.close())
 })
 
+test('resizes the owned PTY and notifies the same native process', posix, async (t) => {
+  const { handle } = await fixture(
+    t,
+    'python3',
+    [
+      '-c',
+      'import fcntl, os, signal, struct, termios; signal.signal(signal.SIGWINCH, lambda *_: os.write(1, ("SIZE:%s:%s\\n" % struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))[:2]) .encode())); os.write(1, ("PID:%s\\n" % os.getpid()).encode()); exec("while True: signal.pause()")',
+    ],
+    { terminalSize: { rows: 24, columns: 80 } },
+  )
+  const until = Date.now() + 2000
+  while (!handle.output.toString().includes('PID:')) {
+    assert.ok(Date.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  const pid = /PID:(\d+)/.exec(handle.output.toString())?.[1]
+  assert.ok(Number(pid) > 1)
+  assert.deepEqual(await handle.resize(100, 40), { columns: 100, rows: 40 })
+  const resizedUntil = Date.now() + 2000
+  while (!handle.output.toString().includes('SIZE:40:100')) {
+    assert.ok(Date.now() < resizedUntil, handle.output.toString())
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(/PID:(\d+)/.exec(handle.output.toString())?.[1], pid)
+  await assert.rejects(handle.resize(0, 40), /size|dimension/i)
+  assert.deepEqual(await handle.resize(120, 50), { columns: 120, rows: 50 })
+  const secondResizeUntil = Date.now() + 2000
+  while (!handle.output.toString().includes('SIZE:50:120')) {
+    assert.ok(Date.now() < secondResizeUntil)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(/PID:(\d+)/.exec(handle.output.toString())?.[1], pid)
+  assert.equal(handle.output.toString().includes('100;40'), false)
+  await handle.close()
+})
+
 test(
   'forwards real raw PTY input through a separate acknowledged control channel',
   posix,
@@ -157,8 +193,10 @@ test(
     const { handle } = await fixture(t, '/bin/sh', ['-c', 'exit 0'])
     await handle.waitForExit()
     await assert.rejects(handle.write('late-before-release'), /closed/)
+    await assert.rejects(handle.resize(80, 24), /closed/)
     assertGone(await handle.close())
     await assert.rejects(handle.write('late'), /closed/)
+    await assert.rejects(handle.resize(80, 24), /closed/)
   },
 )
 
