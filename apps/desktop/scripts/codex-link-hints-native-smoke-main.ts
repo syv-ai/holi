@@ -46,31 +46,35 @@ let fixtureMode: 'success' | 'approval' | undefined
 const lease = () => !cleanupWork
 const nativeEvents: string[] = []
 const nativePids: number[] = []
-const proof = () => ({
-  native:
-    win && !win.isDestroyed()
-      ? {
-          visible: win.isVisible(),
-          focused: win.isFocused(),
-          events: nativeEvents,
-        }
-      : null,
-  offset: Buffer.byteLength(mirror),
-  output: mirror,
-  writes,
-  opened,
-  operations,
-  terminalId,
-  sessionId,
-  remote,
-  owners,
-  containment,
-  geometry,
-  resizeReceipts,
-  nativePids,
-  error: failure,
-  snapshot: target?.snapshot(),
-})
+const proof = async () => {
+  const snapshot = target?.snapshot()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  return {
+    native:
+      win && !win.isDestroyed()
+        ? {
+            visible: win.isVisible(),
+            focused: win.isFocused(),
+            events: nativeEvents,
+          }
+        : null,
+    offset: Buffer.byteLength(mirror),
+    output: mirror,
+    writes,
+    opened,
+    operations,
+    terminalId,
+    sessionId,
+    remote,
+    owners,
+    containment,
+    geometry,
+    resizeReceipts,
+    nativePids,
+    error: failure,
+    snapshot,
+  }
+}
 const cleanup = () =>
   (cleanupWork ??= (async () => {
     const errors: unknown[] = []
@@ -95,7 +99,7 @@ const cleanup = () =>
       join(evidence, 'native-proof.json'),
       JSON.stringify(
         {
-          ...proof(),
+          ...(await proof()),
           contexts: contexts.map((context) => context.snapshot()),
           cleanup: {
             bridgeClosed,
@@ -288,7 +292,7 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
     operations.push('fixture.native-editor-redraw')
     return { ok: true, data: null }
   }
-  if (operation.path === 'fixture.proof') return { ok: true, data: proof() }
+  if (operation.path === 'fixture.proof') return { ok: true, data: await proof() }
   if (operation.path === 'fixture.capture') {
     assert(win && !win.isDestroyed(), 'Native capture window is unavailable')
     const image = await win.webContents.capturePage(undefined, {
