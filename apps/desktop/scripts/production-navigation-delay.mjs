@@ -54,7 +54,7 @@ export function installProductionNavigationDelay(ipcMain, options = {}) {
     gate.timer = setTimeout(() => {
       const error = new Error('navigation delay expired')
       if (!gate.held) rejectWait(error)
-      finish(gate, error)
+      finish(gate)
     }, maxLifetimeMs)
     gate.release = (error) => {
       if (!gate.held) rejectWait(error ?? new Error('navigation delay released before hold'))

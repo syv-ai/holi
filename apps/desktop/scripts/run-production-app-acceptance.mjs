@@ -531,9 +531,11 @@ export async function runProductionAppAcceptance({
       ownedProcesses: owned,
       connectInspector: async (...args) => {
         const inspector = await connectUpgradeInspector(...args)
+        if (scenario !== 'codex-inbox-competing') return inspector
         navigationDelay = createProductionNavigationDelay(inspector)
         const resume = inspector.resume.bind(inspector)
         inspector.resume = async () => {
+          inspector.resume = resume
           await navigationDelay.install()
           await resume()
         }

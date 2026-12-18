@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { installProductionNavigationDelay } from './production-navigation-delay.mjs'
 
 function harness() {
@@ -36,12 +37,36 @@ test('holds only matching authorized results and releases the unchanged result',
   const held = controller.waitHeld(token)
   const event = { authorized: true }
   const operation = { path: 'agent.terminals', type: 'query', input: { remote: 'ada/notes' } }
-  const delivery = invoke(event, operation)
+  let settled = false
+  const delivery = invoke(event, operation).then((result) => {
+    settled = true
+    return result
+  })
   const receipt = await held
+  await setImmediate()
+  assert.equal(settled, false)
   assert.deepEqual(receipt, { remote: 'ada/notes', operation: 'agent.terminals' })
   controller.release(token)
   assert.deepEqual(await delivery, { ok: true, data: [{ id: 'term-1' }] })
   await controller.close()
+})
+
+test('expired gates release the genuine result without replacing it with an error', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { controller, invoke } = harness()
+  const token = controller.arm(terminals)
+  const held = controller.waitHeld(token)
+  const delivery = invoke(
+    { authorized: true },
+    { path: 'agent.terminals', type: 'query', input: { remote: 'ada/notes' } },
+  )
+  await held
+  t.mock.timers.runAll()
+  try {
+    assert.deepEqual(await delivery, { ok: true, data: [{ id: 'term-1' }] })
+  } finally {
+    await controller.close()
+  }
 })
 
 test('preserves authorization denial and genuine handler rejection', async () => {
