@@ -35,6 +35,7 @@ type Controls = {
   mounted?: boolean
   path?: 'surface' | 'agents'
   theme?: 'light' | 'dark'
+  compact?: boolean
 }
 const keyEvents: Array<{ key: string; trusted: boolean }> = []
 window.addEventListener(
@@ -71,6 +72,7 @@ function Fixture() {
   const [live, setLive] = useState<LiveState | null>(null)
   const [mounted, setMounted] = useState(false)
   const [path, setPath] = useState<'surface' | 'agents'>('surface')
+  const [compact, setCompact] = useState(false)
   useShortcutDispatcher()
   useEffect(
     () =>
@@ -89,6 +91,7 @@ function Fixture() {
     if (value.mounted !== undefined) setMounted(value.mounted)
     if (value.path !== undefined) setPath(value.path)
     if (value.theme !== undefined) document.documentElement.dataset.theme = value.theme
+    if (value.compact !== undefined) setCompact(value.compact)
   }
   return (
     <TooltipProvider>
@@ -98,7 +101,13 @@ function Fixture() {
             Native Pi resume acceptance
           </Button>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div
+          className={
+            compact
+              ? 'flex h-72 w-[640px] shrink-0 flex-col overflow-hidden'
+              : 'flex min-h-0 flex-1 flex-col'
+          }
+        >
           {mounted &&
             live?.terminalId &&
             (path === 'surface' ? (

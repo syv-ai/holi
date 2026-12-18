@@ -218,8 +218,17 @@ export async function createPiTuiContext({
       },
       waitForExit: () => handle.waitForExit(),
       write: (bytes: string) => handle.write(bytes),
-      resize: (columns: number, rows: number, canResize?: () => boolean) =>
-        handle.resize(columns, rows, canResize),
+      resize: async (columns: number, rows: number, canResize?: () => boolean) => {
+        const outputBefore = handle.output.length
+        const applied = await handle.resize(columns, rows, canResize)
+        return applied
+          ? {
+              ...applied,
+              outputBefore,
+              nativePid: handle.nativePid,
+            }
+          : null
+      },
       close: async () => {
         trustResult.stopping = true
         await trustObservation
