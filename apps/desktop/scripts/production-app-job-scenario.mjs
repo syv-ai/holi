@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, lstat, readFile, realpath, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, readFile, readdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { encodeScreencast } from './native-smoke-recording.mjs'
 import { createMdxSmokeUi } from './mdx-native-smoke-ui.mjs'
@@ -70,6 +70,7 @@ export async function runProductionJobScenario({
   run,
   result,
   desktop,
+  applicationOutput,
 }) {
   const ui = createMdxSmokeUi(signal)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
@@ -170,21 +171,74 @@ export async function runProductionJobScenario({
     rows
       .map(({ pid, startTicks, executable, cwd }) => ({ pid, startTicks, executable, cwd }))
       .sort((a, b) => a.pid - b.pid)
-  const observeNative = async (vault, sessionId) => {
-    const cwd = await realpath(vault.clone)
-    const found = await wait(`Codex exec identity for ${sessionId}`, async () => {
+  const observeNative = async (vault, sessionId, requestIndex) => {
+    const vaultRoot = await realpath(vault.clone)
+    const scope = createHash('sha256')
+      .update(JSON.stringify([vault.remote.toLowerCase(), vaultRoot]))
+      .digest('hex')
+    const scratch = join(profile.profile, 'agent-scratch', scope, 'jobs')
+    const jobCwd = join(scratch, sessionId)
+    const state = `${jobCwd}.agent`
+    const codeHome = join(state, 'home')
+    const ownership = join(profile.profile, 'agent-ownership', scope, 'jobs')
+    const readReceipt = async (path, expected) => {
+      const info = await lstat(path)
+      assert(info.isFile() && !info.isSymbolicLink() && info.nlink === 1)
+      assert.equal(info.uid, process.getuid?.())
+      assert(info.size > 0 && info.size <= 1024)
+      const text = await readFile(path, 'utf8')
+      if (expected !== undefined) assert.equal(text, expected)
+      return text
+    }
+    const observed = await wait(`Codex job admission for ${sessionId}`, async () => {
+      const turns = await readReceipt(join(scratch, `${sessionId}.turn`)).catch(() => '')
+      if (turns !== `HOLI-JOB-1 ${sessionId}\nACTIVE\n`) return null
+      const pidText = await readReceipt(join(scratch, `${sessionId}.pid`)).catch(() => '')
+      const [pidLine, cwdLine, extra] = pidText.trimEnd().split('\n')
+      if (extra !== undefined || !/^\\d+$/.test(pidLine ?? '') || cwdLine !== jobCwd) return null
+      const links = await readdir(ownership).catch(() => [])
+      let owner
+      for (const nonce of links) {
+        const path = join(ownership, nonce, 'link')
+        const text = await readReceipt(path).catch(() => '')
+        if (text.includes(`generation native ${sessionId}`)) {
+          if (owner) throw new Error(`Ambiguous owned Codex job ${sessionId}`)
+          owner = { nonce, path }
+        }
+      }
+      if (!owner) return null
       const rows = await processes()
-      return rows.find(
-        (row) =>
-          row.HOLI_AGENT_SESSION === sessionId &&
-          row.cwd === cwd &&
-          row.executable === native.executable,
+      const candidates = rows.filter((row) =>
+        row.executable === native.executable &&
+        row.cwd === jobCwd &&
+        row.CODEX_HOME === codeHome &&
+        row.args?.[0] === 'exec' &&
+        row.pid === Number(pidLine),
       )
+      if (candidates.length !== 1) return null
+      const request = native.requests[requestIndex]
+      if (!request?.admitted || request.path !== '/v1/responses') return null
+      const output = typeof applicationOutput === 'function' ? applicationOutput() : ''
+      const thread = String(output).match(new RegExp(`\\[agent-jobs\\] ${sessionId}: thread ([0-9a-f-]{36})`, 'i'))?.[1]
+      if (!thread) return null
+      return { process: candidates[0], owner, thread, turns, pidText }
     })
-    assert.equal(found.cwd, await realpath(vault.clone))
-    assert.equal(found.executable, native.executable)
-    assert.equal(found.HOLI_AGENT_SESSION, sessionId)
-    return found
+    return {
+      ...observed.process,
+      command: observed.process.args,
+      jobId: sessionId,
+      remote: vault.remote,
+      thread: observed.thread,
+      proof: {
+        pidReceipt: observed.pidText,
+        turnReceipt: observed.turns,
+        ownershipLink: observed.owner.path,
+        processStartTicks: observed.process.startTicks,
+        processCwd: observed.process.cwd,
+        codeHome: observed.process.CODEX_HOME,
+        requestIndex,
+      },
+    }
   }
   const owned = []
   const settings = new Map()
@@ -348,8 +402,11 @@ export async function runProductionJobScenario({
 
     const alphaId = await launch(alpha, `Synthetic alpha ${randomUUID()}`)
     result.jobs = [{ remote: alpha.remote, id: alphaId }]
-    const alphaNative = await observeNative(alpha, alphaId)
+    const alphaNative = await observeNative(alpha, alphaId, 0)
     result.jobs[0].nativeIdentity = alphaNative
+    await wait('admitted alpha Responses request', () =>
+      native.requests[0]?.admitted && native.pendingCompletionCount === 1,
+    )
     assert.equal(native.requests.length, 1)
     assert.equal(native.requests[0].method, 'POST')
     assert.equal(native.requests[0].path, '/v1/responses')
@@ -456,8 +513,11 @@ export async function runProductionJobScenario({
     await switchVault('alpha', 'beta')
     const betaId = await launch(beta, `Synthetic beta ${randomUUID()}`)
     result.jobs.push({ remote: beta.remote, id: betaId })
-    const betaNative = await observeNative(beta, betaId)
+    const betaNative = await observeNative(beta, betaId, 1)
     result.jobs[1].nativeIdentity = betaNative
+    await wait('admitted beta Responses request', () =>
+      native.requests[1]?.admitted && native.pendingCompletionCount === 1,
+    )
     assert.equal(native.requests.length, 2)
     assert(
       native.requests.every((request) => request.admitted && request.completion === 'complete'),
