@@ -545,6 +545,8 @@ try {
       assert.equal(resumedState.sessions[0].id, originalSession.id)
       assert.equal(resumedState.sessions[0].conversationId, originalSession.conversationId)
       assert.notEqual(resumedState.terminals[0].id, originalTerminal.id)
+      await controls({ native: resumedState })
+      await page.locator('.xterm-helper-textarea').waitFor({ state: 'visible' })
       const resumed = await until(
         (current) =>
           current.snapshot.native?.at(-1)?.generation !== originalGeneration &&
@@ -562,8 +564,6 @@ try {
       await rejectRememberedTarget()
       const resumedTerminal = resumedState.terminals[0]
       assert(resumedTerminal)
-      await controls({ native: resumedState })
-      await page.locator('.xterm-helper-textarea').waitFor({ state: 'visible' })
       await snapshot('resume-' + path + '-' + theme + '-resumed')
       await rejectRememberedTarget()
       const writesBefore = (await proof()).writes.length
