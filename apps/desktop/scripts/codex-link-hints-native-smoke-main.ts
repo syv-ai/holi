@@ -8,6 +8,10 @@ import { promisify } from 'node:util'
 import { app, BrowserWindow, ipcMain, session } from 'electron'
 import { createBridgeServer } from '../src/main/bridge/server'
 import { createCodexTuiContext } from '../src/plugins/agent/test/fixtures/codex-tui-context'
+import {
+  agentCapabilities,
+  type AgentCapabilitiesDeps,
+} from '../src/plugins/agent/main/host/capabilities'
 
 const root = process.env.HOLI_1192_ROOT!
 const evidence = process.env.HOLI_1192_EVIDENCE!
@@ -27,7 +31,8 @@ const opened: string[] = []
 const operations: string[] = []
 let win: BrowserWindow
 let target: Context | undefined
-let terminalId: string | undefined
+let terminalId: string | null = null
+let terminalContext: Context | undefined
 let mirror = ''
 let detach = () => {}
 let cleanupWork: Promise<void> | undefined
@@ -46,6 +51,8 @@ let fixtureMode: 'success' | 'approval' | undefined
 const lease = () => !cleanupWork
 const nativeEvents: string[] = []
 const nativePids: number[] = []
+const currentOutput = () =>
+  target && terminalId ? target.terminals.snapshot(terminalId).output : ''
 const proof = async () => {
   const snapshot = target?.snapshot()
   await new Promise<void>((resolve) => setImmediate(resolve))
@@ -58,13 +65,14 @@ const proof = async () => {
             events: nativeEvents,
           }
         : null,
-    offset: Buffer.byteLength(mirror),
-    output: mirror,
+    offset: Buffer.byteLength(currentOutput()),
+    output: currentOutput(),
     writes,
     opened,
     operations,
     terminalId,
     sessionId,
+    modelRequests: target?.model.requests ?? [],
     remote,
     owners,
     containment,
@@ -191,21 +199,8 @@ const start = async (input: { cols: number; rows: number; mode: 'success' | 'app
       lease,
     )
     assert(started.ok, 'Native session refused')
-    terminalId = context.sessions.terminalOf(sessionId) ?? undefined
+    await synchronizeCurrentTerminal(context)
     assert(terminalId, 'Native terminal missing')
-    assert(context.terminals.claim(terminalId, lease), 'Native claim refused')
-    const attachment = await context.terminals.attach(terminalId, lease, (data) => {
-      mirror += data
-      if (!win.isDestroyed())
-        win.webContents.send('plugin:agent', {
-          remote,
-          name: 'pty-data',
-          payload: { id: terminalId, data },
-        })
-    })
-    assert(attachment, 'Native attachment refused')
-    mirror = attachment.output
-    detach = attachment.detach
     return {
       sessionId,
       terminalId,
@@ -220,6 +215,88 @@ const start = async (input: { cols: number; rows: number; mode: 'success' | 'app
     starting = undefined
   }
 }
+const synchronizeCurrentTerminal = async (context: Context) => {
+  const nextId = context.sessions.terminalOf(sessionId)
+  if (target !== context || (terminalContext === context && terminalId === nextId)) return
+  detach()
+  detach = () => {}
+  terminalContext = context
+  terminalId = nextId
+  mirror = ''
+  if (!nextId) return
+  const capturedContext = context
+  const capturedId = nextId
+  const capturedLease = lease
+  assert(context.terminals.claim(capturedId, capturedLease), 'Native claim refused')
+  const attachment = await context.terminals.attach(capturedId, capturedLease, (data) => {
+    if (target !== capturedContext || terminalId !== capturedId || !capturedLease()) return
+    mirror += data
+    if (!win.isDestroyed())
+      win.webContents.send('plugin:agent', {
+        remote,
+        name: 'pty-data',
+        payload: { id: capturedId, data },
+      })
+  })
+  if (!attachment) throw new Error('Native attachment refused')
+  if (target !== capturedContext || terminalId !== capturedId || !capturedLease()) {
+    attachment.detach()
+    return
+  }
+  mirror = attachment.output
+  detach = attachment.detach
+}
+const disabled = async (): Promise<never> => {
+  throw new Error('Unsupported fixture capability')
+}
+const capabilities = (context: Context) =>
+  agentCapabilities({
+    liveRemote: () => (target === context && lease() ? remote : null),
+    presentationLease: () => lease,
+    own: context.sessions,
+    sessions: {
+      ensure: async () => {},
+      sessions: () => [],
+      past: () => [],
+      watched: () => false,
+      open: disabled,
+      start: disabled,
+      launch: disabled,
+      send: disabled,
+      message: disabled,
+      stop: disabled,
+      respawn: disabled,
+      duplicate: disabled,
+    } as AgentCapabilitiesDeps['sessions'],
+    terminals: {
+      list: () => context.terminals.list(),
+      claim: (id, currentLease) => context.terminals.claim(id, currentLease),
+      close: (id) => context.terminals.close(id),
+      attach: async (id, currentLease) => {
+        const attached = await context.terminals.attach(id, currentLease, (data) => {
+          if (target === context && lease() && !win.isDestroyed())
+            win.webContents.send('plugin:agent', {
+              remote,
+              name: 'pty-data',
+              payload: { id, data },
+            })
+        })
+        return attached?.output ?? ''
+      },
+    },
+    jobs: {
+      sessions: () => [],
+      has: () => false,
+      start: disabled,
+      message: () => {},
+      reply: () => null,
+      stop: disabled,
+    },
+    fenced: { start: disabled },
+    providers: () => [],
+    defaultProvider: async () => 'codex',
+    commitNow: async () => {},
+  })
 const checkSender = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => {
   assert(
     win && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame,
@@ -241,7 +318,7 @@ ipcMain.on('plugin:agent', (event, value) => {
     resizeTail = resizeTail
       .then(async () => {
         if (target !== captured || terminalId !== capturedId || cleanupWork) return
-        const outputBefore = Buffer.byteLength(mirror)
+        const outputBefore = Buffer.byteLength(captured.terminals.snapshot(capturedId).output)
         const applied = await captured.terminals.resize(
           capturedId,
           requested.cols,
@@ -292,6 +369,19 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
     operations.push('fixture.native-editor-redraw')
     return { ok: true, data: null }
   }
+  if (operation.path === 'fixture.state') {
+    assert(target && !cleanupWork, 'Native context unavailable')
+    return {
+      ok: true,
+      data: {
+        sessionId,
+        terminalId,
+        remote,
+        sessions: target.sessions.sessions(),
+        terminals: target.terminals.list(),
+      },
+    }
+  }
   if (operation.path === 'fixture.proof') return { ok: true, data: await proof() }
   if (operation.path === 'fixture.capture') {
     assert(win && !win.isDestroyed(), 'Native capture window is unavailable')
@@ -320,22 +410,20 @@ ipcMain.handle('holi:trpc', async (event, operation) => {
   const name = operation.input.name
   const params = JSON.parse(operation.input.paramsJson ?? '{}')
   operations.push(name)
-  if ((name === 'agent.attach' || name === 'agent.detach') && params.id !== terminalId)
-    return { ok: false, message: 'Unowned terminal' }
-  if (name === 'agent.open' && params.attach !== sessionId)
-    return { ok: false, message: 'Unowned session' }
-  switch (name) {
-    case 'agent.attach':
-      return { ok: true, data: mirror }
-    case 'agent.open':
-      return { ok: true, data: { ok: true, terminalId } }
-    case 'agent.detach':
-      return { ok: true, data: null }
-    case 'agent.turns':
-      return { ok: true, data: [] }
-    default:
-      return { ok: false, message: 'Unsupported fixture capability ' + name }
-  }
+  const table = capabilities(target) as unknown as Record<
+    string,
+    { params(raw: unknown): unknown; run(ctx: unknown, params: unknown): unknown }
+  >
+  const capability = table[name]
+  if (!capability) return { ok: false, message: 'Unsupported fixture capability ' + name }
+  const context = target
+  const data = await capability.run(
+    { remote, root: join(context.snapshot().directory, 'vault') },
+    capability.params(params),
+  )
+  if (target === context && (name === 'agent.stop' || name === 'agent.open'))
+    await synchronizeCurrentTerminal(context)
+  return { ok: true, data }
 })
 ipcMain.handle('holi:openExternal', (event, url) => {
   checkSender(event)

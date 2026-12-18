@@ -86,6 +86,7 @@ export async function createCodexTuiContext({
     remote: string
     id: string
     kind: string
+    generation: string
     admitted: boolean
     before: unknown
     after: unknown
@@ -119,7 +120,10 @@ export async function createCodexTuiContext({
       if (marker.remote !== remote || !remote.startsWith('fixture/'))
         throw new Error('Native fixture consent lacks a synthetic vault identity')
       const session = args.command.env.HOLI_AGENT_SESSION
-      const launch = native.find((entry) => entry.session === session)
+      const generation = args.command.env.HOLI_AGENT_GENERATION
+      const launch = native.find(
+        (entry) => entry.session === session && entry.generation === generation,
+      )
       if (!launch) throw new Error('Native fixture consent has no session owner')
       const input = prompt === HOOKS_REVIEW_PROMPT ? '\x1b[B\r' : '\r'
       if (prompt.startsWith('Hooks need review')) {
@@ -252,6 +256,14 @@ export async function createCodexTuiContext({
     ])
       await mkdir(path, { recursive: true, mode: 0o700 })
     await writeFile(join(vault, '.holi/vault'), JSON.stringify({ remote }), { mode: 0o600 })
+    const { execFile } = await import('node:child_process')
+    const { promisify } = await import('node:util')
+    const git = promisify(execFile)
+    await git('git', ['init', '--quiet', vault], { timeout: 5000 })
+    await git('git', ['-C', vault, 'config', 'user.name', 'Holi fixture'])
+    await git('git', ['-C', vault, 'config', 'user.email', 'fixture@invalid.example'])
+    await git('git', ['-C', vault, 'add', '.holi/vault'])
+    await git('git', ['-C', vault, 'commit', '--quiet', '-m', 'fixture vault'])
     const configured = await provider.configure({ root: vault, remote })
     if (configured === null) throw new Error('Codex provider did not configure the vault')
     const hooksConfig = await readFile(join(vault, '.codex/hooks.json'), 'utf8')
@@ -347,6 +359,7 @@ enabled = false
             remote: origin,
             id,
             kind: 'turn',
+            generation,
             admitted,
             before,
             after: sessions.sessions(),
