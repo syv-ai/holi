@@ -93,6 +93,16 @@ int main(int argc, char **argv) {
         result = @([native integrationRecoveryPending:root error:&error]);
       } else if ([action isEqual:@"merge-status"]) {
         result = [native retainedMergeStatus:root error:&error];
+      } else if ([action isEqual:@"merge-read-side"]) {
+        NSData *bytes = [NSJSONSerialization dataWithJSONObject:options[@"identity"] options:0 error:&error];
+        NSString *identity = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+        result = [native readRetainedMergeSide:root identity:identity mergeId:options[@"mergeId"] path:options[@"path"] side:options[@"side"] authorize:authorize error:&error];
+      } else if ([action isEqual:@"merge-capture-result"]) {
+        NSData *bytes = [NSJSONSerialization dataWithJSONObject:options[@"identity"] options:0 error:&error];
+        NSString *identity = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+        result = [native captureRetainedMergeResult:root identity:identity mergeId:options[@"mergeId"] policy:^NSInteger(NSString *path) {
+          return [path.lowercaseString isEqual:@".env"] ? 0 : 1;
+        } authorize:authorize error:&error];
       } else if ([action isEqual:@"recover"]) {
         result = @([native recoverIntegration:root authorize:authorize checkpoint:checkpoint error:&error]);
       } else {

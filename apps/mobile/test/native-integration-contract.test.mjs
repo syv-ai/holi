@@ -1812,6 +1812,45 @@ async function resolutionManifest(root, paths) {
 }
 
 test.skipIf(!enabled)(
+  'retained inspection reads recorded sides and captures the full permitted result without publishing',
+  async () => {
+    const { root } = await retainedFixture('inspection', 'binary')
+    const mergeId = invoke(root, 'integrate', 0, { metadata: mergeMetadata }).result.mergeId
+    const recordedBinding = invoke(root, 'binding').result
+    const binding = {
+      remote: recordedBinding.remote,
+      branch: recordedBinding.branch,
+      nativeId: recordedBinding.nativeId,
+    }
+    const sideResponse = invoke(root, 'merge-read-side', 0, {
+      identity: binding,
+      mergeId,
+      path: 'note.md',
+      side: 'ours',
+    })
+    assert.equal(sideResponse.error, null)
+    const side = sideResponse.result
+    assert.equal(Buffer.from(side.bytes, 'base64').toString('hex'), '000302')
+    const absent = invoke(root, 'merge-read-side', 0, {
+      identity: binding,
+      mergeId,
+      path: 'clean.md',
+      side: 'base',
+    }).result
+    assert.equal(absent.present, false)
+    await writeFile(join(root, 'unrelated.md'), 'unrelated\n')
+    await chmod(join(root, 'unrelated.md'), 0o755)
+    const beforeHead = git(root, 'rev-parse', 'HEAD')
+    const beforeIndex = await readFile(join(root, '.git/index'))
+    const capture = invoke(root, 'merge-capture-result', 0, { identity: binding, mergeId }).result
+    assert.ok(capture.entries['unrelated.md'])
+    assert.equal(capture.entries['unrelated.md'].mode, 0o100755)
+    assert.equal(git(root, 'rev-parse', 'HEAD'), beforeHead)
+    assert.deepEqual(await readFile(join(root, '.git/index')), beforeIndex)
+  },
+)
+
+test.skipIf(!enabled)(
   'explicit acknowledgment publishes the chosen index without advancing HEAD, and remains abortable',
   async () => {
     const { root, ours, oursFiles } = await retainedFixture('ack-text', 'text')
