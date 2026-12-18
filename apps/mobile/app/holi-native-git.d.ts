@@ -57,6 +57,23 @@ declare class HoliNativeGit extends NSObject {
     root: string,
     error: interop.Pointer | interop.Reference<NSError>,
   ): NSDictionary<string, NSObject> | null
+  readRetainedMergeSideIdentityMergeIdPathSideAuthorizeError(
+    root: string,
+    identity: string,
+    mergeId: string,
+    path: string,
+    side: string,
+    authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): NSDictionary<string, NSObject> | null
+  captureRetainedMergeResultIdentityMergeIdPolicyAuthorizeError(
+    root: string,
+    identity: string,
+    mergeId: string,
+    policy: (path: string) => number,
+    authorize: (plan: NSDictionary<string, NSObject>) => NSArray<string> | null,
+    error: interop.Pointer | interop.Reference<NSError>,
+  ): NSDictionary<string, NSObject> | null
   completeRetainedMergeIdentityMergeIdAcknowledgmentIdMetadataPolicyAuthorizeCheckpointError(
     root: string,
     identity: string,
