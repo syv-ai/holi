@@ -85,11 +85,31 @@ test('accepts one bounded native function namespace and rejects unsafe namespace
       name,
       parameters: { type: 'object', properties: {} },
     }))
-    const namespace = { type: 'namespace', name: 'functions', description: 'native', tools: functions }
+    const namespace = {
+      type: 'namespace',
+      name: 'functions',
+      description: 'native',
+      tools: functions,
+    }
     assert.equal((await send(transport.port, { value: body({ tools: [namespace] }) })).status, 200)
     for (const tools of [
       [{ ...namespace, name: 'unknown' }],
-      [{ ...namespace, tools: [...functions, ...functions, ...functions, ...functions, ...functions, ...functions, ...functions, ...functions, ...functions] }],
+      [
+        {
+          ...namespace,
+          tools: [
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+            ...functions,
+          ],
+        },
+      ],
       [{ ...namespace, tools: [{ ...namespace }] }],
     ]) {
       const result = await send(transport.port, { value: body({ tools }) })
