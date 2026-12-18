@@ -17,7 +17,12 @@ const NATIVE_TOOLS = new Set([
 
 function sanitizedRoute(target) {
   try {
-    return target.startsWith('/') ? target.split(/[?#]/, 1)[0].toLowerCase() : '<other>'
+    const pathname = target.startsWith('/') ? target.split(/[?#]/, 1)[0] : new URL(target).pathname
+    const route =
+      pathname.match(
+        /(?:\/v1)?\/(?:responses|chat\/completions|messages|generate(?:content)?)(?=\/|$)/i,
+      ) ?? pathname.match(/(?:\/v1)?\/models(?=\/|$)/i)
+    return route?.[0].toLowerCase() ?? '<other>'
   } catch {
     return '<other>'
   }
@@ -139,6 +144,7 @@ export async function prepareProductionModelTransport({ port, completionFixture 
   const fixture = completionFixture && { ...completionFixture }
   if (completionFixture !== undefined && !validFixture(fixture))
     throw new TypeError('invalid bounded synthetic completion fixture')
+  const maxWireBytes = fixture ? MAX_WIRE_BYTES : 65536
   let admitted = 0
   let closed = false
   let requestLogOverflow = false
@@ -161,12 +167,12 @@ export async function prepareProductionModelTransport({ port, completionFixture 
     let oversized = false
     request.on('data', (chunk) => {
       receivedBytes += chunk.length
-      entry.bytes = Math.min(MAX_WIRE_BYTES, receivedBytes)
-      if (receivedBytes > MAX_WIRE_BYTES) {
+      entry.bytes = Math.min(maxWireBytes, receivedBytes)
+      if (receivedBytes > maxWireBytes) {
         oversized = true
         entry.completion = 'oversized'
         request.destroy()
-      } else chunks.push(chunk)
+      } else if (fixture) chunks.push(chunk)
     })
     request.on('end', () => {
       if (closed || response.destroyed) return
