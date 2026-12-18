@@ -44,7 +44,6 @@ let application,
   child,
   childClosed,
   connection,
-  recording,
   cancelled,
   outcome = 'unverified',
   failure,
@@ -175,26 +174,30 @@ try {
   application = {
     close: async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
-      await bounded(childClosed, 'Electron closure')
+      const closed = await bounded(childClosed, 'Electron closure')
+      assert.equal(closed.code, 0, 'Electron fixture exited unsuccessfully')
     },
   }
-  connection = await chromium.connectOverCDP(await bounded(endpoint, 'Electron startup'))
+  connection = await chromium.connectOverCDP(await bounded(endpoint, 'Electron startup'), {
+    noDefaults: true,
+  })
   const browserContext = connection.contexts()[0]
   page =
     browserContext.pages()[0] ?? (await browserContext.waitForEvent('page', { timeout: 10000 }))
   page.on('console', (message) => logs.push(message.text()))
   page.on('pageerror', (error) => logs.push(String(error)))
-  recording = await browserContext.newCDPSession(page)
-  recording.on('Page.screencastFrame', (packet) => {
-    frames.push({ at: Date.now(), bytes: Buffer.from(packet.data, 'base64') })
-    void recording.send('Page.screencastFrameAck', { sessionId: packet.sessionId }).catch(() => {})
-  })
-  await recording.send('Page.startScreencast', {
-    format: 'jpeg',
-    quality: 75,
-    maxWidth: 980,
-    maxHeight: 680,
-  })
+  const captureFrame = async () => {
+    const encoded = await request('fixture.capture')
+    const bytes = Buffer.from(encoded, 'base64')
+    assert(bytes.length > 100, 'Native capture was empty')
+    const native = await proof()
+    assert.equal(native.native.visible, false, 'Native window became visible')
+    assert.equal(native.native.focused, false, 'Native window received focus')
+    assert.deepEqual(native.native.events, [], 'Native window activation was observed')
+    frames.push({ at: Date.now(), bytes })
+    return bytes
+  }
+  const snapshot = async (name) => writeFile(join(evidence, name + '.png'), await captureFrame())
   const request = (path, input) =>
     page.evaluate(
       async ({ path, input }) => {
@@ -259,6 +262,7 @@ try {
     await page.locator('#host-focus').focus()
     await page.keyboard.press('f')
     await link.waitFor({ state: 'visible' })
+    await captureFrame()
     const targets = await page
       .locator('[data-hint-target]')
       .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-hint-target')))
@@ -282,8 +286,9 @@ try {
       await controls({ theme })
       const label = await hints(),
         before = await proof()
-      await page.screenshot({ path: join(evidence, path + '-' + theme + '.png') })
+      await snapshot(path + '-' + theme)
       await page.keyboard.type(label)
+      await captureFrame()
       const after = await until(
         (proof) => proof.opened.length === before.opened.length + 1,
         'original external callback',
@@ -310,6 +315,7 @@ try {
     await controls(away)
     await controls(back)
     await page.keyboard.type(label)
+    await captureFrame()
     assert.equal((await proof()).opened.length, before, name + ' revived stale target')
     await cancel()
     cases.push({ action: name + '-a-b-a-rejected', status: 'pass' })
@@ -322,17 +328,20 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'host-focus')
   await link.waitFor({ state: 'detached' })
   await page.keyboard.type(label)
+  await captureFrame()
   assert.equal((await proof()).opened.length, before.opened.length)
   await cancel()
   cases.push({ action: 'native-output-invalidates', status: 'pass' })
   await page.locator('.xterm-helper-textarea').focus()
   before = await proof()
   await page.keyboard.press('f')
+  await captureFrame()
   await until(
     (proof) => proof.writes.slice(before.writes.length).some(({ data }) => data === 'f'),
     'plain native f',
   )
   await page.keyboard.press('Control+c')
+  await captureFrame()
   await until(
     (proof) => proof.writes.slice(before.writes.length).some(({ data }) => data === '\u0003'),
     'native interrupt',
@@ -349,20 +358,22 @@ try {
   await page.locator('#host-focus').focus()
   before = await proof()
   await page.keyboard.press('f')
+  await captureFrame()
   const approvalTargets = await page
     .locator('[data-hint-target]')
     .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-hint-target')))
   assert(!approvalTargets.some((label) => /Yes|proceed|printf|cancel/.test(label)))
   assert.deepEqual((await proof()).writes.slice(before.writes.length), [])
-  await page.screenshot({ path: join(evidence, 'native-approval.png') })
+  await snapshot('native-approval')
   await cancel()
   await page.locator('.xterm-helper-textarea').focus()
   await page.keyboard.press('Escape')
+  await captureFrame()
   await until(
     (proof) => compact(proof.output).includes('youcanceledtherequest'),
     'native approval cancellation',
   )
-  await page.screenshot({ path: join(evidence, 'native-cancelled.png') })
+  await snapshot('native-cancelled')
   cases.push({ action: 'native-approval-cancelled-not-hinted', status: 'pass' })
   await request('fixture.quit')
   await application.close()
@@ -392,43 +403,71 @@ try {
       failure = [failure, 'Electron close: ' + error].filter(Boolean).join('; ')
     }
   }
-  await connection?.close().catch(() => {})
-  if (frames.length) {
-    const lines = ['ffconcat version 1.0']
-    for (let n = 0; n < frames.length; n++) {
-      const file = join(root, 'frames', n + '.jpg')
-      await writeFile(file, frames[n].bytes)
-      lines.push(
-        "file '" + file + "'",
-        'duration ' +
-          Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 500) - frames[n].at) / 1000),
-      )
+  if (child && child.exitCode === null && child.signalCode === null) {
+    child.kill('SIGKILL')
+    try {
+      await bounded(childClosed, 'Electron forced closure')
+      shutdown = true
+    } catch (error) {
+      failure = [failure, 'Electron forced closure: ' + error].filter(Boolean).join('; ')
+      shutdown = false
     }
-    await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
-    const encoded = spawnSync(
-      'ffmpeg',
-      [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'concat',
-        '-safe',
-        '0',
-        '-i',
-        join(root, 'frames.ffconcat'),
-        '-vf',
-        'fps=12,format=yuv420p',
-        '-movflags',
-        '+faststart',
-        join(evidence, 'interaction.mp4'),
-      ],
-      { encoding: 'utf8', timeout: 60000 },
-    )
-    if (encoded.status !== 0) {
-      failure = 'Interaction encoding failed: ' + encoded.stderr
+  }
+  await connection?.close().catch(() => {})
+  try {
+    if (frames.length) {
+      const lines = ['ffconcat version 1.0']
+      for (let n = 0; n < frames.length; n++) {
+        const file = join(root, 'frames', n + '.png')
+        await writeFile(file, frames[n].bytes)
+        lines.push(
+          "file '" + file + "'",
+          'duration ' +
+            Math.max(0.04, ((frames[n + 1]?.at ?? frames[n].at + 500) - frames[n].at) / 1000),
+        )
+      }
+      await writeFile(join(root, 'frames.ffconcat'), lines.join('\n'))
+      const encoded = spawnSync(
+        'ffmpeg',
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          join(root, 'frames.ffconcat'),
+          '-vf',
+          'fps=12,format=yuv420p',
+          '-movflags',
+          '+faststart',
+          join(evidence, 'interaction.mp4'),
+        ],
+        { encoding: 'utf8', timeout: 60000 },
+      )
+      if (
+        encoded.status !== 0 ||
+        !(await readFile(join(evidence, 'interaction.mp4'))
+          .then((bytes) => bytes.length > 1000)
+          .catch(() => false))
+      ) {
+        failure =
+          'Interaction encoding failed: ' + (encoded.stderr || encoded.error || 'empty video')
+        outcome = 'unverified'
+      }
+    } else {
+      failure = 'Required interaction video has no captured frames'
       outcome = 'unverified'
     }
+    if (outcome === 'pass' && !frames.length) {
+      failure = 'Required interaction video missing'
+      outcome = 'unverified'
+    }
+  } catch (error) {
+    failure = 'Interaction recording failed: ' + error
+    outcome = 'unverified'
   }
   let native
   try {
