@@ -393,7 +393,14 @@ export async function runProductionJobScenario({
         `document.hasFocus() && [...document.querySelectorAll('button[aria-label="Switch vault"]')].some(e=>e.checkVisibility() && e.innerText.trim() === 'alpha')`,
       ),
     )
-    const providerRows = await cap('providers')
+    const providerRows = await wait('agent capabilities registered for alpha', async () => {
+      try {
+        return await cap('providers')
+      } catch (error) {
+        if (error.message === 'agent.providers: no such method: agent.providers') return false
+        throw error
+      }
+    })
     assert(providerRows.some(({ id, installed }) => id === 'codex' && installed))
     assert.deepEqual(await processes(), [])
     const alphaLauncher = await scopedLauncher(profile.profile, alpha.remote, bridgePort)
