@@ -152,6 +152,13 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       'Retired presentation target activated',
     )
     assert.deepEqual((await driver.state()).opened, activated.opened, 'Stale target opened a URL')
+    await driver.hints('terminal')
+    await driver.wait(
+      'current link targets after retained visit',
+      async () => (await driver.state()).hints.length === 2,
+    )
+    await driver.rememberHint(selected.target)
+    await driver.capture('native-before-resize')
     const resize = await driver.resizeWindow()
     assert(
       resize.owner?.pid && resize.before?.cols > 0 && resize.before?.rows > 0,
@@ -167,6 +174,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       resize.redraw?.bytes > 0 && resize.redraw.sha256,
       'Native resize redraw was not observed',
     )
+    await driver.capture('native-resized')
     assert.equal(await driver.activateRememberedHint(), false, 'Resize revived a stale target')
     assert.deepEqual(
       (await driver.state()).opened,
@@ -184,6 +192,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
       restored.restoreRedraw?.bytes > 0 && restored.restoreRedraw.sha256,
       'Native restoration redraw was not observed',
     )
+    await driver.capture('native-restored')
     assert.equal(
       await driver.activateRememberedHint(),
       false,
@@ -208,6 +217,7 @@ export async function runClaudeProductionScenario({ scenario, driver }) {
     const freshState = await driver.state()
     const freshTarget = freshState.hints.find((hint) => hint.target === selected.target && hint.key)
     assert(freshTarget, 'Resize did not discover a fresh current link target')
+    await driver.capture('native-restored-fresh-hints')
     const beforeFreshActivation = freshState.opened
     for (const character of freshTarget.key) await driver.hintKey(character)
     await driver.wait(

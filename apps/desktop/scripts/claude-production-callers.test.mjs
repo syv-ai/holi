@@ -195,6 +195,7 @@ test('constructed scenario waits for a new hint activation when its URL was alre
             ]
     },
     async resizeWindow() {
+      this.presentation++
       const before = { ...terminalSize }
       terminalSize = { cols: 90, rows: 28 }
       const redraw = Buffer.from('native terminal reflow at resized dimensions')
