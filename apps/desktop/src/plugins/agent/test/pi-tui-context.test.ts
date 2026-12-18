@@ -20,11 +20,6 @@ async function fixture({
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'holi-pi-context-test-'))
   roots.push(root)
-  let finish!: () => void
-  const exited = new Promise<void>((resolve) => {
-    finish = resolve
-  })
-  let nativeExit: { code: number; signal: null } | undefined
   let output = Buffer.from('Trust project folder?')
   let providerStarted = false
   let release!: () => void, acquired!: () => void
@@ -38,19 +33,14 @@ async function fixture({
     get output() {
       return output
     },
-    get nativeExit() {
-      return nativeExit
-    },
     async write(text: string) {
       if (text === '\x1b') output = Buffer.from('Project trust denied')
     },
     async resize(columns: number, rows: number) {
       return { columns, rows }
     },
-    waitForExit: () => exited,
+    waitForExit: () => new Promise<void>(() => {}),
     async close() {
-      nativeExit = { code: 0, signal: null }
-      finish()
       return { drained }
     },
   }
@@ -122,6 +112,33 @@ describe.skipIf(process.platform !== 'darwin')('Pi native context lifetime', () 
     expect(f.providerStarted()).toBe(false)
     await expect(f.context.close()).rejects.toThrow()
     expect(f.server.listening).toBe(false)
+  })
+  it('can stop a terminal and launch another before closing the context', async () => {
+    const f = await fixture()
+    const first = await f.context.terminals.attach(
+      f.opened.id,
+      () => true,
+      () => {},
+    )
+    expect(first).not.toBeNull()
+    await f.context.terminals.close(f.opened.id)
+    const reopened = f.context.terminals.open({
+      remote: 'fixture/pi-lifetime',
+      cwd: join(f.directory, 'vault'),
+      command: { bin: process.execPath, args: [], env: {} },
+      notInstalled: 'Unavailable',
+      lease: () => true,
+    })
+    expect(reopened.ok).toBe(true)
+    if (!reopened.ok) return
+    expect(
+      await f.context.terminals.attach(
+        reopened.id,
+        () => true,
+        () => {},
+      ),
+    ).not.toBeNull()
+    await f.context.close()
   })
   it('drains an active owned terminal and closes its model before removing the context', async () => {
     const f = await fixture()
