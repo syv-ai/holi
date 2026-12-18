@@ -274,8 +274,8 @@ try {
         const p = await proof()
         return p.snapshot.requestCount === 1 && p.snapshot.trustObservations.launches[0]?.denied
       }, 'native held response and trust denial')
+      await snapshot(name + '-native-ready')
       if (mode) {
-        await snapshot('native-ready')
         child.kill('SIGTERM')
         outcome = 'cancelled'
         break scenarios
@@ -296,7 +296,10 @@ try {
         )
         .at(-1)
       assert(
-        firstLaunch && firstLaunch.hostSession === state.sessionId,
+        firstLaunch &&
+          original.snapshot.native.some(
+            (item) => item.nativePid === firstLaunch.pid && item.hostSession === state.sessionId,
+          ),
         'native host session association missing',
       )
       await activate(await hints(name + '-initial'))
@@ -390,7 +393,9 @@ try {
       assert(
         secondLaunch &&
           secondLaunch.pid !== firstLaunch.pid &&
-          secondLaunch.hostSession === state.sessionId,
+          resumedProof.snapshot.native.some(
+            (item) => item.nativePid === secondLaunch.pid && item.hostSession === state.sessionId,
+          ),
         'native launch did not change',
       )
       assert.equal(

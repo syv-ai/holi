@@ -39,7 +39,6 @@ const launches: Array<{
   pid: number
   contextIndex: number
   argv: string[]
-  hostSession?: string
   handle: NativeHandle
   receipt?: { drained: boolean }
 }> = []
@@ -151,12 +150,12 @@ const start = async (input: { cols: number; rows: number; prompt: string }) => {
             pid,
             contextIndex,
             argv: options.args as string[],
-            hostSession: (options.env as Record<string, string>).HOLI_AGENT_SESSION,
             handle,
             receipt: undefined as { drained: boolean } | undefined,
           }
           launches.push(entry)
           return {
+            nativePid: pid,
             get output() {
               return handle.output
             },

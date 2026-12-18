@@ -15,6 +15,7 @@ import type { AgentProvider } from '../../main/provider'
 import { createCodexTuiTerminals } from './codex-tui-terminal'
 
 type NativeHandle = {
+  nativePid?: number
   output: Buffer
   failure?: Error
   nativeExit?: { code: number; signal: string | null }
@@ -80,6 +81,7 @@ export async function createPiTuiContext({
     handle: NativeHandle
     argv: string[]
     stateDirectory: string
+    hostSession?: string
     receipt?: { drained: boolean }
   }> = []
   let closed: Promise<void> | undefined
@@ -174,8 +176,9 @@ export async function createPiTuiContext({
       handle: NativeHandle
       argv: string[]
       stateDirectory: string
+      hostSession?: string
       receipt?: { drained: boolean }
-    } = { handle, argv: commandArgs, stateDirectory }
+    } = { handle, argv: commandArgs, stateDirectory, hostSession: args.attach }
     native.push(entry)
     const deadline = Date.now() + 45_000
     const trustResult: { denied: boolean; error?: string; stopping: boolean } = {
@@ -416,7 +419,9 @@ export async function createPiTuiContext({
         launches: trustResults.map(({ denied, error }) => ({ denied, error })),
       },
 
-      native: native.map(({ handle, argv, stateDirectory, receipt }) => ({
+      native: native.map(({ handle, argv, stateDirectory, receipt, hostSession }) => ({
+        nativePid: handle.nativePid,
+        hostSession,
         argv,
         stateDirectory,
         receipt,
