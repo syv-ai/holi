@@ -22,7 +22,7 @@ const waitMs = 30_000
 const maxImageBytes = 4 * 1024 * 1024
 const normalize = (text) => text.replace(/\s+/gu, ' ').trim()
 
-function pointerTarget(query, point) {
+export function pointerTarget(query, point) {
   const matches = [...document.querySelectorAll(query.selector)].filter((element) => {
     if (!element.checkVisibility({ visibilityProperty: true }) || element.matches(':disabled'))
       return false
@@ -51,7 +51,7 @@ async function waitUntil(ui, label, observe, deadline = performance.now() + wait
   }
 }
 
-function observeAgent(remote) {
+export function observeAgent(remote) {
   const seen = {
     sessions: [],
     terminals: [],
@@ -89,7 +89,7 @@ function observeAgent(remote) {
   window.__productionInboxObservation = { seen, unsubscribe }
 }
 
-async function scopedLauncher(profile, remote, port) {
+export async function scopedLauncher(profile, remote, port) {
   const dir = join(
     await realpath(profile),
     'vault-cli',

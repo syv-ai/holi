@@ -186,6 +186,28 @@ test(
   },
 )
 
+test('recognizes competing Codex Inbox acceptance and cancellation before worker launch', async () => {
+  const root = await temporaryRoot()
+  const evidence = join(root, 'evidence')
+  const controller = new AbortController()
+  const reason = new Error('cancel before worker start')
+  controller.abort(reason)
+  for (const cancelWhenNativeReady of [false, true]) {
+    await assert.rejects(
+      runProductionAppAcceptance({
+        evidence,
+        scenario: 'codex-inbox-competing',
+        cancelWhenNativeReady,
+        signal: controller.signal,
+      }),
+      process.platform === 'linux'
+        ? (error) => error === reason
+        : /requires Linux PID namespace and process identity proof/,
+    )
+    await assert.rejects(access(evidence), { code: 'ENOENT' })
+  }
+})
+
 test(
   'recognizes Pi inbox as a Linux-contained native scenario',
   { skip: process.platform === 'linux' },

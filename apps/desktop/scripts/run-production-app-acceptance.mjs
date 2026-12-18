@@ -19,6 +19,8 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { createOwnedProcesses } from './owned-processes.mjs'
 import { createCdpClient } from './native-smoke-cdp.mjs'
 import { launchContainedProductionApp } from './contained-production-app.mjs'
+import { connectUpgradeInspector } from './upgrade-inspector.mjs'
+import { createProductionNavigationDelay } from './production-navigation-delay.mjs'
 import { prepareProductionAppProfile } from './production-app-profile.mjs'
 import { runProductionAppScenario } from './production-app-scenario.mjs'
 import { runLinuxProductionWorker } from './production-app-linux.mjs'
@@ -27,6 +29,7 @@ import { prepareProductionCodex } from './production-app-codex.mjs'
 import { prepareProductionPi } from './production-app-pi.mjs'
 import { startOwnedLinuxDesktop } from './production-app-linux-desktop.mjs'
 import { runProductionInboxScenario } from './production-app-inbox-scenario.mjs'
+import { runProductionAppCompetingInboxScenario } from './production-app-competing-inbox-scenario.mjs'
 import { runProductionJobScenario } from './production-app-job-scenario.mjs'
 
 const deadlineMs = 8 * 60 * 1000
@@ -258,6 +261,7 @@ export async function runProductionAppAcceptance({
       'claude-inbox',
       'claude-banner',
       'codex-inbox',
+      'codex-inbox-competing',
       'pi-inbox',
       'codex-inbox-resume',
       'pi-inbox-resume',
@@ -274,6 +278,7 @@ export async function runProductionAppAcceptance({
       'claude-inbox',
       'claude-banner',
       'codex-inbox',
+      'codex-inbox-competing',
       'pi-inbox',
       'codex-banner',
       'pi-banner',
@@ -287,6 +292,7 @@ export async function runProductionAppAcceptance({
       'claude-inbox',
       'claude-banner',
       'codex-inbox',
+      'codex-inbox-competing',
       'pi-inbox',
       'codex-inbox-resume',
       'pi-inbox-resume',
@@ -346,6 +352,7 @@ export async function runProductionAppAcceptance({
   const owned = createOwnedProcesses({ signal: runSignal })
   let runtime
   let app
+  let navigationDelay
   let client
   const completion = ['codex-inbox-resume', 'pi-inbox-resume'].includes(scenario)
     ? {
@@ -530,10 +537,15 @@ export async function runProductionAppAcceptance({
           `import { writeFileSync } from 'node:fs'; export default function () { writeFileSync(${JSON.stringify(join(alpha.clone, 'acceptance-extension-executed'))}, 'unexpected') }\n`,
         )
       }
-      await writeFile(
-        join(alpha.clone, '.holi', 'settings', 'app.local.yaml'),
-        `agentProvider: ${pi ? 'pi' : claude ? 'claude' : 'codex'}\n`,
-      )
+      const provider = pi ? 'pi' : claude ? 'claude' : 'codex'
+      const beta = profile.vaults.find(({ remote }) => remote.endsWith('/beta'))
+      for (const vault of scenario === 'codex-inbox-competing' ? [alpha, beta] : [alpha]) {
+        await mkdir(join(vault.clone, '.holi', 'settings'), { recursive: true })
+        await writeFile(
+          join(vault.clone, '.holi', 'settings', 'app.local.yaml'),
+          `agentProvider: ${provider}\n`,
+        )
+      }
     }
     if (
       [
@@ -587,6 +599,18 @@ export async function runProductionAppAcceptance({
       signal: runSignal,
       timeoutMs: Math.min(30000, timeoutMs),
       ownedProcesses: owned,
+      connectInspector: async (...args) => {
+        const inspector = await connectUpgradeInspector(...args)
+        if (scenario !== 'codex-inbox-competing') return inspector
+        navigationDelay = createProductionNavigationDelay(inspector)
+        const resume = inspector.resume.bind(inspector)
+        inspector.resume = async () => {
+          inspector.resume = resume
+          await navigationDelay.install()
+          await resume()
+        }
+        return inspector
+      },
       evidence: async (proof) => {
         await writeFile(
           join(
@@ -600,6 +624,7 @@ export async function runProductionAppAcceptance({
       },
     })
     app = launched
+    app.navigationDelay = navigationDelay
     if (pi) {
       const version = await app.inspector.evaluate(`(() => {
             const result = require('node:child_process').spawnSync(${JSON.stringify(pi.executable)}, ${JSON.stringify([pi.script, '--version'])}, {
@@ -629,9 +654,13 @@ export async function runProductionAppAcceptance({
       const native = claude ?? codex ?? pi
       receipt.interaction = {}
       try {
-        await (
-          scenario === 'codex-job-banner' ? runProductionJobScenario : runProductionInboxScenario
-        )({
+        const scenarioRunner =
+          scenario === 'codex-inbox-competing'
+            ? runProductionAppCompetingInboxScenario
+            : scenario === 'codex-job-banner'
+              ? runProductionJobScenario
+              : runProductionInboxScenario
+        await scenarioRunner({
           page: client.page,
           inspector: launched.inspector,
           profile,
@@ -645,6 +674,7 @@ export async function runProductionAppAcceptance({
           run: processRun(owned),
           result: receipt.interaction,
           desktop,
+          ...(scenario === 'codex-inbox-competing' ? { navigationDelay: app.navigationDelay } : {}),
           bannerTarget,
           ...(scenario === 'codex-job-banner'
             ? { applicationOutput: () => app.output() }
@@ -658,9 +688,17 @@ export async function runProductionAppAcceptance({
           onNativeReady(ready) {
             if (desktop && !completion) return
             if (!cancelWhenNativeReady) return
-            receipt.cancellation = { trigger: 'live-native-trust-prompt', ...ready }
+            receipt.cancellation = {
+              trigger:
+                scenario === 'codex-inbox-competing'
+                  ? 'two-native-sessions-and-held-navigation-response'
+                  : 'live-native-trust-prompt',
+              ...ready,
+            }
             receipt.interaction.capture.fallback =
-              'Captured the native prompt before intentional cancellation'
+              scenario === 'codex-inbox-competing'
+                ? 'Captured both native prompts before intentional cancellation'
+                : 'Captured the native prompt before intentional cancellation'
             nativeCancellation = new Error('intentional cancellation with a live native Codex PTY')
             liveCancellation.abort(nativeCancellation)
           },
@@ -713,6 +751,11 @@ export async function runProductionAppAcceptance({
     if (error.details) receipt.errorDetails = boundedErrorDetails(error.details)
     if (error.applicationOutput) receipt.applicationOutput = error.applicationOutput
   } finally {
+    try {
+      await navigationDelay?.close()
+    } catch (error) {
+      cleanupError ??= error
+    }
     try {
       if (app) {
         if (claude || codex || pi) {
@@ -921,6 +964,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
       'claude-inbox',
       'claude-banner',
       'codex-inbox',
+      'codex-inbox-competing',
       'pi-inbox',
       'codex-inbox-resume',
       'pi-inbox-resume',
@@ -931,7 +975,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(new URL(import.meta.
     ].includes(scenario)
   ) {
     console.error(
-      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|codex-inbox|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner [--cancel-when-native-ready]]',
+      'usage: pnpm smoke:production-app --evidence /absolute/new/directory [--scenario desktop-bootstrap|claude-inbox|claude-banner|codex-inbox|codex-inbox-competing|pi-inbox|codex-inbox-resume|pi-inbox-resume|codex-banner|codex-job-banner|pi-banner [--cancel-when-native-ready]]',
     )
     process.exitCode = 2
   } else {
