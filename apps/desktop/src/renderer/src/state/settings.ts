@@ -20,6 +20,11 @@ export const vaultSettingsAtom = atom<{
   settings: ResolvedVaultSettings
 } | null>(null)
 const settingsReadRevisionAtom = atom(0)
+const inFlightSettingsReadAtom = atom<{
+  remote: string
+  revision: number
+  promise: Promise<ResolvedVaultSettings>
+} | null>(null)
 
 export const loadVaultSettingsAtom = atom(
   null,
@@ -58,11 +63,22 @@ export const loadVaultSettingsAtom = atom(
 
     const revision = get(settingsReadRevisionAtom) + 1
     set(settingsReadRevisionAtom, revision)
-    const settings = await trpc.settings.read.query({ remote })
-    if (revision === get(settingsReadRevisionAtom) && get(activeRemoteAtom) === remote) {
-      set(vaultSettingsAtom, { remote, settings })
+    const promise = Promise.resolve().then(() => trpc.settings.read.query({ remote }))
+    const read = { remote, revision, promise }
+    set(inFlightSettingsReadAtom, read)
+    try {
+      const settings = await promise
+      if (revision === get(settingsReadRevisionAtom) && get(activeRemoteAtom) === remote) {
+        set(vaultSettingsAtom, { remote, settings })
+      }
+      if (revision !== get(settingsReadRevisionAtom)) {
+        const latest = get(inFlightSettingsReadAtom)
+        if (latest?.remote === remote && latest.revision > revision) return await latest.promise
+      }
+      return settings
+    } finally {
+      if (get(inFlightSettingsReadAtom) === read) set(inFlightSettingsReadAtom, null)
     }
-    return settings
   },
 )
 
