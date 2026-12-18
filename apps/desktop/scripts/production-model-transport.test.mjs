@@ -182,9 +182,11 @@ test('rejects invalid declaration shapes without recording declaration names', a
   try {
     const arbitrarySecret = 'private-secret-tool-name'
     assert.equal(
-      (await send(transport.port, {
-        value: body({ tools: [{ type: 'function', name: arbitrarySecret }] }),
-      })).status,
+      (
+        await send(transport.port, {
+          value: body({ tools: [{ type: 'function', name: arbitrarySecret }] }),
+        })
+      ).status,
       200,
     )
     for (const tool of [

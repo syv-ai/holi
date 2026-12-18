@@ -63,7 +63,8 @@ function toolRefusal(tools) {
     if (tool.type === 'namespace') {
       if (!IDENTIFIER.test(tool.name)) return 'identifier'
       if (!Array.isArray(tool.tools)) return 'not-array'
-      if (Object.keys(tool).some((key) => !NAMESPACE_FIELDS.includes(key))) return 'unsupported-type'
+      if (Object.keys(tool).some((key) => !NAMESPACE_FIELDS.includes(key)))
+        return 'unsupported-type'
       count += tool.tools.length
       if (count > 32) return 'count'
       for (const nested of tool.tools) {
