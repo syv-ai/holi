@@ -1,5 +1,6 @@
+import { statSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { isRunnable, resolveBin } from '../../../../main/plugin-api'
+import { isRunnable, resolveBin, resolveBundledWindowsNode } from '../../../../main/plugin-api'
 import { buildAgentEnv } from '../claude/cli'
 import { hasCodexHistory } from '../native-history'
 import { personCodexHome, prepareCodexHome, releaseCodexHome } from './home'
@@ -53,6 +54,27 @@ export const NOTIFY_SCRIPT = [
 /** @public */
 export const notifyOverride = (): string =>
   `notify=${JSON.stringify(['sh', '-c', NOTIFY_SCRIPT, 'holi-notify'])}`
+
+/** @public */
+export const NOTIFY_JS = [
+  'try{',
+  'const e=process.env,s=e.HOLI_AGENT_SESSION||"",r=e.HOLI_AGENT_VAULT_ROOT||"",fs=require("fs");',
+  'if(/^p[0-9a-fp]*$/.test(s)&&r&&fs.statSync(r+"/.holi/vault").isFile()){',
+  'const t=fs.readFileSync(r+"/.holi/state/bridge.local.env","utf8").split("\\n");',
+  'const g=n=>{const l=t.find(x=>x.startsWith(n+"="));return l?l.slice(n.length+1):""};',
+  'const p=g("HOLI_BRIDGE_PORT"),k=g("HOLI_BRIDGE_TOKEN");',
+  'if(p&&k&&/^[0-9a-f]*$/.test(p+k)){',
+  'setTimeout(()=>process.exit(0),2e3).unref();',
+  'const q=require("http").request("http://127.0.0.1:"+p+"/codex/turn-end?t="+k+"&session="+s+"&generation="+encodeURIComponent(e.HOLI_AGENT_GENERATION||""),',
+  '{method:"POST",agent:false,headers:{"content-type":"application/json"}},x=>x.resume());',
+  'q.on("error",()=>{});q.end(process.argv[1]||"")',
+  '}}',
+  '}catch(_){}',
+].join('')
+
+/** @public */
+export const windowsNotifyOverride = (node: string): string =>
+  `notify=${JSON.stringify([node, '-e', NOTIFY_JS])}`
 
 /** @public */
 export function readTurn(body: string): { name?: string; conversationId?: string } {
@@ -265,12 +287,38 @@ export interface CodexProviderDeps {
   resolveBin?: () => string | null
   base?: NodeJS.ProcessEnv
   env?: () => Record<string, string>
+  platform?: NodeJS.Platform
+  windowsNode?: () => string | null
+}
+
+function bundledNode(): string | null {
+  const node = resolveBundledWindowsNode()
+  try {
+    return node !== null && statSync(node).isFile() ? node : null
+  } catch {
+    return null
+  }
 }
 
 export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
   const base = deps.base ?? process.env
   const person = (): NodeJS.ProcessEnv => ({ ...base, ...deps.env?.() })
   const bin = deps.resolveBin ?? (() => resolveCodexBin(base))
+  const platform = deps.platform ?? process.platform
+  const windowsNode = deps.windowsNode ?? bundledNode
+  let warnedNoNode = false
+  const notifyArgs = (): string[] => {
+    if (platform !== 'win32') return ['-c', notifyOverride()]
+    const node = windowsNode()
+    if (node !== null) return ['-c', windowsNotifyOverride(node)]
+    if (!warnedNoNode) {
+      warnedNoNode = true
+      console.error(
+        "[codex] Holi's bundled Node was not found, so Codex starts without its turn-end hook.",
+      )
+    }
+    return []
+  }
   const provider: AgentProvider = {
     id: 'codex',
     label: 'Codex',
@@ -302,8 +350,7 @@ export function codexProvider(deps: CodexProviderDeps = {}): JobsProvider {
       return {
         bin: path,
         args: [
-          '-c',
-          notifyOverride(),
+          ...notifyArgs(),
           '-c',
           NOTIFICATIONS_OVERRIDE,
           ...(opts.fence === undefined ? [] : fenceArgs(opts.fence.dir)),

@@ -229,6 +229,7 @@ export {
 export { seedFolder } from './vault/seed/folder'
 export { jsonFileStore, JsonFileUpdateCancelledError, type JsonFileStore } from './json-file-store'
 export { delimiterFor, isRunnable, nodeFallbackDir, resolveBin, toolPath, withPath } from './bin'
+export { resolveBundledWindowsNode } from './windows-node-runtime'
 export { execProgram, spawnProgram } from './launch'
 export { spawnOwnedProgram, ownedProcessDrain } from './owned-process'
 export { preparePosixLaunch, type PosixLaunch } from './posix-launch-lease'

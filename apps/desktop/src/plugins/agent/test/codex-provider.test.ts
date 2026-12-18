@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   codexProvider,
+  NOTIFY_JS,
   NOTIFY_SCRIPT,
   notifyOverride,
   NOTIFICATIONS_OVERRIDE,
@@ -10,6 +11,7 @@ import {
   SESSION_ENV,
   GENERATION_ENV,
   VAULT_ROOT_ENV,
+  windowsNotifyOverride,
 } from '../main/codex'
 import type { BridgeRoute } from '../../../main/plugin-api'
 import { delimiter, join } from 'node:path'
@@ -18,6 +20,59 @@ import { tmpdir } from 'node:os'
 
 const TARGET = { root: '/Users/ada/Holi/syv/vault', configDir: '/home/.codex', binDir: '/holi/bin' }
 const SIGNAL = new AbortController().signal
+
+const POSIX_NOTIFY = `notify=["sh","-c","case \\"\${HOLI_AGENT_SESSION:-}\\" in p*) ;; *) exit 0 ;; esac; case \\"$HOLI_AGENT_SESSION\\" in *[!0-9a-fp]*) exit 0 ;; esac; holi_dir=\\"\${HOLI_AGENT_VAULT_ROOT:-}\\"; [ -n \\"$holi_dir\\" ] && [ -f \\"$holi_dir/.holi/vault\\" ] || exit 0; holi_env=\\"$holi_dir/.holi/state/bridge.local.env\\"; HOLI_BRIDGE_PORT=$(grep '^HOLI_BRIDGE_PORT=' \\"$holi_env\\" 2>/dev/null | head -n 1 | cut -d= -f2-); HOLI_BRIDGE_TOKEN=$(grep '^HOLI_BRIDGE_TOKEN=' \\"$holi_env\\" 2>/dev/null | head -n 1 | cut -d= -f2-); case \\"$HOLI_BRIDGE_PORT$HOLI_BRIDGE_TOKEN\\" in *[!0-9a-f]*) exit 0 ;; esac; if [ -n \\"$HOLI_BRIDGE_PORT\\" ] && [ -n \\"$HOLI_BRIDGE_TOKEN\\" ]; then printf '%s' \\"$1\\" | curl -s -m 2 -o /dev/null -H 'content-type: application/json' --data-binary @- \\"http://127.0.0.1:$HOLI_BRIDGE_PORT/codex/turn-end?t=$HOLI_BRIDGE_TOKEN&session=$HOLI_AGENT_SESSION&generation=$HOLI_AGENT_GENERATION\\" >/dev/null 2>&1; fi; true","holi-notify"]`
+
+describe.each(['darwin', 'linux'] as const)('the Codex launch on %s', (platform) => {
+  it('keeps the hook and its arguments as they have always been', () => {
+    const cmd = codexProvider({ resolveBin: () => '/usr/local/bin/codex', platform }).terminal(
+      TARGET,
+    )
+    expect(cmd?.args).toEqual([
+      '-c',
+      POSIX_NOTIFY,
+      '-c',
+      'tui.notifications=["approval-requested"]',
+    ])
+  })
+})
+
+describe('the Codex launch on win32', () => {
+  const NODE = 'C:\\Program Files\\Holi\\resources\\node.exe'
+
+  it('runs the hook on the bundled Node', () => {
+    const cmd = codexProvider({
+      resolveBin: () => 'codex',
+      platform: 'win32',
+      windowsNode: () => NODE,
+    }).terminal(TARGET)
+    expect(cmd?.args).toEqual(['-c', windowsNotifyOverride(NODE), '-c', NOTIFICATIONS_OVERRIDE])
+    const override = JSON.parse(windowsNotifyOverride(NODE).slice('notify='.length))
+    expect(override).toEqual([NODE, '-e', NOTIFY_JS])
+  })
+
+  it('starts Codex without the hook, and says so once, when there is no runtime', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const codex = codexProvider({
+        resolveBin: () => 'codex',
+        platform: 'win32',
+        windowsNode: () => null,
+      })
+      expect(codex.terminal(TARGET)?.args).toEqual(['-c', NOTIFICATIONS_OVERRIDE])
+      expect(codex.terminal(TARGET, { prompt: 'hi' })?.args).toEqual([
+        '-c',
+        NOTIFICATIONS_OVERRIDE,
+        '--',
+        'hi',
+      ])
+      expect(log).toHaveBeenCalledTimes(1)
+      expect(String(log.mock.calls[0]?.[0])).toMatch(/^\[codex\] /)
+    } finally {
+      log.mockRestore()
+    }
+  })
+})
 
 describe('the Codex provider', () => {
   it('admits only history in the command-selected Codex home with the exact native id and cwd', async () => {
@@ -32,7 +87,7 @@ describe('the Codex provider', () => {
         join(dir, 'saved.jsonl'),
         `${JSON.stringify({ type: 'session_meta', payload: { id, cwd } })}\n`,
       )
-      const provider = codexProvider({ resolveBin: () => '/codex' })
+      const provider = codexProvider({ resolveBin: () => '/codex', platform: 'linux' })
       const command = provider.terminal(TARGET, { resume: id })!
       command.env.CODEX_HOME = home
       expect(await provider.canResume?.(command, cwd, id)).toBe(true)
@@ -58,7 +113,7 @@ describe('the Codex provider', () => {
       await rm(root, { recursive: true, force: true })
     }
   })
-  const codex = codexProvider({ resolveBin: () => '/usr/local/bin/codex' })
+  const codex = codexProvider({ resolveBin: () => '/usr/local/bin/codex', platform: 'linux' })
 
   it('runs Codex with its hook, notifications, and host-owned session identity', () => {
     const cmd = codex.terminal(TARGET, {
@@ -86,7 +141,7 @@ describe('the Codex provider', () => {
   })
 
   it('has no terminal without the CLI', () => {
-    const missing = codexProvider({ resolveBin: () => null })
+    const missing = codexProvider({ resolveBin: () => null, platform: 'linux' })
     expect(missing.terminal(TARGET)).toBeNull()
     expect(missing.installed()).toBe(false)
   })
