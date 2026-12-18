@@ -135,6 +135,7 @@ export async function runProductionInboxScenario({
   completion,
   onBannerVisible,
   bannerTarget = 'live',
+  applicationOutput,
 }) {
   const ui = createMdxSmokeUi(signal)
   const alpha = profile.vaults.find(({ remote }) => remote.endsWith('/alpha'))
@@ -268,6 +269,17 @@ export async function runProductionInboxScenario({
     assert.deepEqual(events.terminals, [terminalId], 'Unexpected production terminal events')
     assert.deepEqual(events.exits, [], 'Production PTY exited before cleanup')
   }
+  const observeNativeExit = (id) => {
+    const output = applicationOutput?.()
+    assert(output, 'Owned production application output is unavailable')
+    assert.equal(output.stdout.truncated, false, 'Owned production stdout was truncated')
+    const diagnostics = output.stdout.tail
+      .split(/\r?\n/u)
+      .map((line) => /^\[agent-terminals\] terminal (.+) exited \(code (-?\d+)\)$/u.exec(line))
+      .filter((match) => match?.[1] === id)
+    assert.equal(diagnostics.length, 1, 'Expected one genuine original terminal exit diagnostic')
+    return { terminalId: id, exitCode: Number(diagnostics[0][2]), source: 'owned-main-stdout' }
+  }
   const stop = async () => {
     const cleanupSignal = AbortSignal.timeout(waitMs)
     const cleanup = createMdxSmokeUi(cleanupSignal)
@@ -323,11 +335,14 @@ export async function runProductionInboxScenario({
       assert(stopped?.ok, `Production stop refused: ${stopped?.message ?? 'unknown reason'}`)
     }
     assert(nativeIdentity, 'No native PTY identity was confirmed for drainage')
+    const endedCodex = bannerTarget === 'ended-codex'
     const drained = await waitUntil(
       cleanup,
       'production PTY exit, retired session and terminal, and native process drainage',
       async () => {
-        const event = (await observed()).exits.includes(terminalId)
+        const event = endedCodex
+          ? observeNativeExit(terminalId)
+          : (await observed()).exits.includes(terminalId)
         const sessions = await cap('sessions')
         const terminals = await cap('terminals')
         const native = await processes(false)
@@ -339,6 +354,7 @@ export async function runProductionInboxScenario({
           ptyMembers.length === 0
           ? {
               ptyExit: terminalId,
+              ...(endedCodex ? { nativeExitAck: event } : {}),
               stoppedByCapability: !pending.stopped,
               sessions,
               terminals,
